@@ -47,7 +47,6 @@ impl Tool {
     }
 }
 
-pub const MARKER_COLORS: [Color32; 2] = [Color32::from_rgb(0x8a, 0xb8, 0xe8), Color32::from_rgb(0xf0, 0xb4, 0x6a)];
 const MARKER_RGB: [Rgb; 2] = [Rgb(0x8a, 0xb8, 0xe8), Rgb(0xf0, 0xb4, 0x6a)];
 
 type Range = (f64, f64);
@@ -177,8 +176,11 @@ pub struct Out {
     pub action: Option<Action>,
 }
 
+/// A series colour on screen. The chart palette is made for dark grounds; on a light theme it is
+/// darkened so thin lines keep their contrast.
 fn c32(c: Rgb) -> Color32 {
-    Color32::from_rgb(c.0, c.1, c.2)
+    let c = Color32::from_rgb(c.0, c.1, c.2);
+    if theme::p().dark { c } else { theme::mix(c, theme::p().ink, 0.45) }
 }
 
 /// Position along an axis in its own space (decades on a log axis).
@@ -233,7 +235,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     let mono = theme::mono(10.5);
     let yt = chart::ticks(&ya, ((outer.height() - 60.0) / 46.0).clamp(2.0, 10.0) as f64);
     let ylabels: Vec<String> = yt.major.iter().map(|&v| chart::tick_label(v, &yt, &ya)).collect();
-    let label_w = ylabels.iter().map(|l| p.layout_no_wrap(l.clone(), mono.clone(), theme::MUTED).size().x).fold(0.0, f32::max);
+    let label_w = ylabels.iter().map(|l| p.layout_no_wrap(l.clone(), mono.clone(), theme::p().muted).size().x).fold(0.0, f32::max);
     let left = label_w + 30.0;
     let plot = Rect::from_min_max(pos2(outer.left() + left, outer.top() + 8.0), pos2(outer.right() - 12.0, outer.bottom() - 38.0));
     out.plot = plot;
@@ -414,10 +416,10 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     let xt = chart::ticks(&xa, (plot.width() / 96.0).clamp(2.0, 14.0) as f64);
 
     // --- drawing -------------------------------------------------------------------------
-    p.rect_filled(plot, CornerRadius::ZERO, theme::SCREEN_BG);
+    p.rect_filled(plot, CornerRadius::ZERO, theme::p().screen);
     let clip = p.with_clip_rect(plot);
     if opts.grid {
-        let minor = Stroke::new(1.0, theme::dim(theme::GRID, 0.6));
+        let minor = Stroke::new(1.0, theme::dim(theme::p().grid, 0.6));
         for &v in &xt.minor {
             let x = to_x(v).round() + 0.5;
             clip.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], minor);
@@ -426,20 +428,20 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             let y = to_y(v).round() + 0.5;
             clip.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], minor);
         }
-        let major = Stroke::new(1.0, theme::GRID);
+        let major = Stroke::new(1.0, theme::p().grid);
         for &v in &xt.major {
             let x = to_x(v).round() + 0.5;
-            clip.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], if v == 0.0 && !log_x { Stroke::new(1.0, theme::GRID_AXIS) } else { major });
+            clip.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], if v == 0.0 && !log_x { Stroke::new(1.0, theme::p().grid_axis) } else { major });
         }
         for &v in &yt.major {
             let y = to_y(v).round() + 0.5;
-            clip.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], if v == 0.0 && !log_y { Stroke::new(1.0, theme::GRID_AXIS) } else { major });
+            clip.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], if v == 0.0 && !log_y { Stroke::new(1.0, theme::p().grid_axis) } else { major });
         }
     }
     // band between the markers
     if let [Some(a), Some(b)] = view.markers {
         let (x0, x1) = (to_x(a.min(b)), to_x(a.max(b)));
-        clip.rect_filled(Rect::from_x_y_ranges(x0..=x1, plot.y_range()), CornerRadius::ZERO, theme::INFO.gamma_multiply(0.07));
+        clip.rect_filled(Rect::from_x_y_ranges(x0..=x1, plot.y_range()), CornerRadius::ZERO, theme::p().info.gamma_multiply(0.07));
     }
     for s in &chart.series {
         draw_series(&clip, s, &xa, &ya, plot, opts.points, &to_x, &to_y);
@@ -449,11 +451,11 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
         if let Some(x) = view.markers[k] {
             let px = to_x(x);
             if px >= plot.left() - 1.0 && px <= plot.right() + 1.0 {
-                let col = MARKER_COLORS[k];
+                let col = theme::p().markers[k];
                 clip.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(1.2, col));
                 let tag = Rect::from_min_size(pos2(px - 7.0, plot.top()), vec2(14.0, 15.0));
                 p.rect_filled(tag, CornerRadius::same(2), col);
-                p.text(tag.center(), Align2::CENTER_CENTER, ["A", "B"][k], FontId::new(10.5, theme::semibold()), theme::SCREEN_BG);
+                p.text(tag.center(), Align2::CENTER_CENTER, ["A", "B"][k], FontId::new(10.5, theme::semibold()), theme::p().screen);
             }
         }
     }
@@ -464,37 +466,37 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     // zoom box
     if let Some(Drag::Box { from, to }) = view.drag {
         let b = Rect::from_two_pos(from, to).intersect(plot);
-        p.rect(b, CornerRadius::ZERO, theme::INFO.gamma_multiply(0.08), Stroke::new(1.0, theme::INFO), StrokeKind::Inside);
+        p.rect(b, CornerRadius::ZERO, theme::p().info.gamma_multiply(0.08), Stroke::new(1.0, theme::p().info), StrokeKind::Inside);
     }
-    p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, if opts.focused { theme::dim(theme::INFO, 0.7) } else { theme::BORDER }), StrokeKind::Outside);
+    p.rect_stroke(plot, CornerRadius::ZERO, Stroke::new(1.0, if opts.focused { theme::dim(theme::p().info, 0.7) } else { theme::p().border }), StrokeKind::Outside);
 
     if !chart.has_data() {
-        p.text(plot.center(), Align2::CENTER_CENTER, &chart.empty, FontId::proportional(13.0), theme::MUTED);
+        p.text(plot.center(), Align2::CENTER_CENTER, &chart.empty, FontId::proportional(13.0), theme::p().muted);
     }
 
     // axes
     for (&v, label) in yt.major.iter().zip(yt.major.iter().map(|&v| chart::tick_label(v, &yt, &ya))) {
         let y = to_y(v);
         if y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0 {
-            p.text(pos2(plot.left() - 6.0, y), Align2::RIGHT_CENTER, label, mono.clone(), theme::MUTED);
+            p.text(pos2(plot.left() - 6.0, y), Align2::RIGHT_CENTER, label, mono.clone(), theme::p().muted);
         }
     }
     let mut last_right = f32::NEG_INFINITY;
     for &v in &xt.major {
         let x = to_x(v);
         let label = chart::tick_label(v, &xt, &xa);
-        let g = p.layout_no_wrap(label, mono.clone(), theme::MUTED);
+        let g = p.layout_no_wrap(label, mono.clone(), theme::p().muted);
         let r = Rect::from_center_size(pos2(x, plot.bottom() + 11.0), g.size());
         if r.left() > last_right + 6.0 && r.left() >= outer.left() && r.right() <= outer.right() {
             last_right = r.right();
-            p.galley(r.min, g, theme::MUTED);
+            p.galley(r.min, g, theme::p().muted);
         }
     }
     let title_font = FontId::new(11.0, theme::medium());
-    p.text(pos2(plot.center().x, outer.bottom() - 8.0), Align2::CENTER_BOTTOM, xa.title(), title_font.clone(), theme::MUTED);
-    let g = p.layout_no_wrap(ya.title(), title_font, theme::MUTED);
+    p.text(pos2(plot.center().x, outer.bottom() - 8.0), Align2::CENTER_BOTTOM, xa.title(), title_font.clone(), theme::p().muted);
+    let g = p.layout_no_wrap(ya.title(), title_font, theme::p().muted);
     let gw = g.size().x;
-    p.add(Shape::Text(TextShape::new(pos2(outer.left() + 2.0, plot.center().y + gw / 2.0), g, theme::MUTED).with_angle(-std::f32::consts::FRAC_PI_2)));
+    p.add(Shape::Text(TextShape::new(pos2(outer.left() + 2.0, plot.center().y + gw / 2.0), g, theme::p().muted).with_angle(-std::f32::consts::FRAC_PI_2)));
 
     if opts.legend {
         legend(&p, plot, &chart.series);
@@ -511,7 +513,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     // note editor
     if let Some(edit) = &mut view.edit {
         let at = pos2(to_x(edit.x), to_y(edit.y));
-        clip.circle_filled(at, 3.0, theme::INK);
+        clip.circle_filled(at, 3.0, theme::p().ink);
         let mut done = None;
         egui::Area::new(id.with("note_edit")).order(egui::Order::Foreground).fixed_pos(at + vec2(10.0, -36.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -621,16 +623,16 @@ fn draw_series(p: &egui::Painter, s: &Series, xa: &Axis, ya: &Axis, plot: Rect, 
 }
 
 fn note_rect(p: &egui::Painter, at: Pos2, text: &str) -> Rect {
-    let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.5), theme::INK);
+    let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.5), theme::p().ink);
     Rect::from_min_size(at + vec2(10.0, -30.0), g.size() + vec2(12.0, 6.0))
 }
 
 fn draw_note(p: &egui::Painter, at: Pos2, text: &str) {
     let r = note_rect(p, at, text);
-    p.line_segment([at, pos2(r.left(), r.bottom())], Stroke::new(1.0, theme::MUTED));
-    p.circle_filled(at, 3.0, theme::INK);
-    p.rect(r, CornerRadius::same(2), theme::FIELD, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
-    p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(11.5), theme::INK);
+    p.line_segment([at, pos2(r.left(), r.bottom())], Stroke::new(1.0, theme::p().muted));
+    p.circle_filled(at, 3.0, theme::p().ink);
+    p.rect(r, CornerRadius::same(2), theme::p().field, Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
+    p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(11.5), theme::p().ink);
 }
 
 fn legend(p: &egui::Painter, plot: Rect, series: &[Series]) {
@@ -639,10 +641,10 @@ fn legend(p: &egui::Painter, plot: Rect, series: &[Series]) {
         return;
     }
     let font = FontId::proportional(11.5);
-    let w = named.iter().map(|s| p.layout_no_wrap(s.name.clone(), font.clone(), theme::INK).size().x).fold(0.0, f32::max) + 38.0;
+    let w = named.iter().map(|s| p.layout_no_wrap(s.name.clone(), font.clone(), theme::p().ink).size().x).fold(0.0, f32::max) + 38.0;
     let h = 8.0 + 17.0 * named.len() as f32;
     let r = Rect::from_min_size(pos2(plot.right() - w - 8.0, plot.top() + 8.0), vec2(w, h));
-    p.rect(r, CornerRadius::same(2), theme::BG.gamma_multiply(0.92), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+    p.rect(r, CornerRadius::same(2), theme::p().bg.gamma_multiply(0.92), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     for (k, s) in named.iter().enumerate() {
         let y = r.top() + 12.5 + 17.0 * k as f32;
         let col = c32(s.color);
@@ -655,7 +657,7 @@ fn legend(p: &egui::Painter, plot: Rect, series: &[Series]) {
         } else {
             p.line_segment([a, b], Stroke::new(2.0, col));
         }
-        p.text(pos2(r.left() + 30.0, y), Align2::LEFT_CENTER, &s.name, font.clone(), theme::INK);
+        p.text(pos2(r.left() + 30.0, y), Align2::LEFT_CENTER, &s.name, font.clone(), theme::p().ink);
     }
 }
 
@@ -663,13 +665,13 @@ fn legend(p: &egui::Painter, plot: Rect, series: &[Series]) {
 fn readout(p: &egui::Painter, plot: Rect, q: Pos2, c: &Chart, xa: &Axis, ya: &Axis, to_x: &dyn Fn(f64) -> f32, to_y: &dyn Fn(f64) -> f32) {
     let x = xa.value(((q.x - plot.left()) / plot.width()) as f64);
     let y = ya.value(((plot.bottom() - q.y) / plot.height()) as f64);
-    let cross = Stroke::new(1.0, Color32::from_white_alpha(46));
+    let cross = Stroke::new(1.0, theme::p().grid_axis);
     p.line_segment([pos2(q.x, plot.top()), pos2(q.x, plot.bottom())], cross);
     p.line_segment([pos2(plot.left(), q.y), pos2(plot.right(), q.y)], cross);
     let mut rows: Vec<(String, Color32)> = Vec::new();
     let sorted = c.series.iter().all(|s| s.sorted);
     if sorted {
-        rows.push((format!("{} {}", xa.label, chart::fmt_value(x, &xa.unit, 5)), theme::INK));
+        rows.push((format!("{} {}", xa.label, chart::fmt_value(x, &xa.unit, 5)), theme::p().ink));
     }
     for s in &c.series {
         if s.sorted {
@@ -697,7 +699,7 @@ fn readout(p: &egui::Painter, plot: Rect, q: Pos2, c: &Chart, xa: &Axis, ya: &Ax
         }
     }
     if !sorted && rows.is_empty() {
-        rows.push((format!("x {}  y {}", chart::fmt_value(x, &xa.unit, 4), chart::fmt_value(y, &ya.unit, 4)), theme::MUTED));
+        rows.push((format!("x {}  y {}", chart::fmt_value(x, &xa.unit, 4), chart::fmt_value(y, &ya.unit, 4)), theme::p().muted));
     }
     if rows.is_empty() {
         return;
@@ -714,7 +716,7 @@ fn readout(p: &egui::Painter, plot: Rect, q: Pos2, c: &Chart, xa: &Axis, ya: &Ax
         at.y = q.y - 14.0 - h;
     }
     let r = Rect::from_min_size(at, vec2(w, h));
-    p.rect(r, CornerRadius::same(3), theme::BG.gamma_multiply(0.95), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+    p.rect(r, CornerRadius::same(3), theme::p().bg.gamma_multiply(0.95), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     let mut y0 = r.top() + 5.0;
     for (g, (_, col)) in galleys.into_iter().zip(&rows) {
         let gh = g.size().y;

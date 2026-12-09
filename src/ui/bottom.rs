@@ -11,6 +11,7 @@ use super::screen::text_panel;
 use super::{BottomTab, HusbbApp, dock, theme, widgets};
 
 pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
         widgets::tab_bar(ui, &mut app.prefs.bottom, &[(BottomTab::Measurements, "Measurements"), (BottomTab::Trend, "Trend"), (BottomTab::Decode, "Decode")]);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -28,9 +29,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
         });
     });
-    let r = ui.max_rect();
-    let y = ui.cursor().top();
-    ui.painter().line_segment([pos2(r.left() - 12.0, y), pos2(r.right() + 12.0, y)], Stroke::new(1.0, theme::LINE));
+    ui.add_space(4.0);
     match app.prefs.bottom {
         BottomTab::Measurements => table(app, ui, d),
         BottomTab::Trend => trend(app, ui),
@@ -49,7 +48,7 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let mut x = hr.left() + 8.0;
     for (i, (name, w)) in COLS.iter().enumerate() {
         let (pos, align) = if i < 2 { (pos2(x, hr.center().y), Align2::LEFT_CENTER) } else { (pos2(x + w - 10.0, hr.center().y), Align2::RIGHT_CENTER) };
-        ui.painter().text(pos, align, name.to_uppercase(), FontId::new(10.5, theme::semibold()), theme::FAINT);
+        ui.painter().text(pos, align, *name, FontId::new(11.5, theme::medium()), theme::p().muted);
         x += w;
     }
     if app.prefs.items.is_empty() {
@@ -64,11 +63,11 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             let p = ui.painter();
             let selected = app.selected == Some(*item);
             let fill = if selected {
-                theme::SELECTED
+                theme::p().selected
             } else if resp.hovered() {
-                theme::HOVER
+                theme::p().hover
             } else if k % 2 == 1 {
-                Color32::from_rgb(0x1b, 0x1a, 0x18)
+                theme::mix(theme::p().panel, theme::p().ink, 0.03)
             } else {
                 Color32::TRANSPARENT
             };
@@ -91,11 +90,11 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             let mut x = rr.left() + 8.0;
             for (i, ((_, w), text)) in COLS.iter().zip(cells).enumerate() {
                 let color = match i {
-                    0 => theme::INK,
+                    0 => theme::p().ink,
                     1 => item.color(),
-                    2 => theme::INK,
-                    7 => theme::FAINT,
-                    _ => theme::MUTED,
+                    2 => theme::p().ink,
+                    7 => theme::p().faint,
+                    _ => theme::p().muted,
                 };
                 let f = if i == 0 { FontId::proportional(12.5) } else if i == 2 { FontId::new(12.5, theme::mono_bold()) } else { font.clone() };
                 if i < 2 {
@@ -128,7 +127,7 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             if resp.hovered() {
                 let xr = Rect::from_center_size(pos2(rr.right() - 14.0, rr.center().y), vec2(18.0, 18.0));
                 let over = ui.rect_contains_pointer(xr);
-                super::icons::paint(p, xr.shrink(3.0), Icon::Close, if over { theme::INK } else { theme::MUTED });
+                super::icons::paint(p, xr.shrink(3.0), Icon::Close, if over { theme::p().ink } else { theme::p().muted });
                 if resp.clicked() && over {
                     remove = Some(k);
                     continue;
@@ -155,7 +154,7 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
         widgets::caption(ui, "Turn on serial decoding in Analysis > Serial decode.");
         return;
     };
-    ui.label(RichText::new(&d.decode_info).size(12.0).color(theme::MUTED));
+    ui.label(RichText::new(&d.decode_info).size(12.0).color(theme::p().muted));
     let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != husbb::decode::Kind::Ack).collect();
     if items.is_empty() {
         widgets::caption(ui, "Nothing decoded in this record.");
@@ -163,18 +162,18 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
     }
     // the bytes as text, then a row per item
     let text: String = d.decoded.iter().filter_map(|a| a.value).filter_map(char::from_u32).map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' }).collect();
-    ui.label(RichText::new(format!("ASCII: {text}")).font(theme::mono(12.0)).color(theme::INK));
+    ui.label(RichText::new(format!("ASCII: {text}")).font(theme::mono(12.0)).color(theme::p().ink));
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("decoded").num_columns(4).striped(true).spacing([18.0, 2.0]).show(ui, |ui| {
             for h in ["#", "Time", "Item", "Value"] {
-                ui.label(widgets::caps(h));
+                ui.label(widgets::small_label(h));
             }
             ui.end_row();
             for (n, a) in items.iter().enumerate() {
-                ui.label(RichText::new(format!("{}", n + 1)).font(theme::mono(11.5)).color(theme::FAINT));
+                ui.label(RichText::new(format!("{}", n + 1)).font(theme::mono(11.5)).color(theme::p().faint));
                 ui.label(RichText::new(husbb::measure::si(d.time(a.start), "s")).font(theme::mono(11.5)));
-                ui.label(RichText::new(format!("{:?}", a.kind)).size(12.0).color(theme::MUTED));
-                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, husbb::decode::Kind::Error | husbb::decode::Kind::Nack) { theme::STOP } else { theme::INK }));
+                ui.label(RichText::new(format!("{:?}", a.kind)).size(12.0).color(theme::p().muted));
+                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, husbb::decode::Kind::Error | husbb::decode::Kind::Nack) { theme::p().stop } else { theme::p().ink }));
                 ui.end_row();
             }
         });
@@ -193,13 +192,13 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
     });
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let plot = Rect::from_min_max(outer.min + vec2(70.0, 8.0), outer.max - vec2(12.0, 20.0));
-    p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
+    p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
     let empty = Vec::new();
     let pts = app.pipe.trend.series.get(&item).unwrap_or(&empty);
     if pts.len() < 2 {
-        p.text(plot.center(), Align2::CENTER_CENTER, "Waiting for records...", FontId::proportional(12.5), theme::MUTED);
+        p.text(plot.center(), Align2::CENTER_CENTER, "Waiting for records...", FontId::proportional(12.5), theme::p().muted);
         return;
     }
     let unit = app.pipe.live.as_ref().map_or_else(|| item.kind.unit("V"), |d| d.unit_of(&item));
@@ -219,27 +218,27 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
     let mut v = lo;
     while v <= hi + step * 0.5 {
         let yy = y(v);
-        p.extend(Shape::dotted_line(&[pos2(plot.left(), yy), pos2(plot.right(), yy)], theme::GRID_AXIS, 4.0, 0.6));
+        p.extend(Shape::dotted_line(&[pos2(plot.left(), yy), pos2(plot.right(), yy)], theme::p().grid_axis, 4.0, 0.6));
         let label = match unit {
             "%" | "°" | "V/V" => format_value(Some(v), unit),
             u => si_step(v, step, hi.abs().max(lo.abs()), u),
         };
-        p.text(pos2(plot.left() - 6.0, yy), Align2::RIGHT_CENTER, label, font.clone(), theme::FAINT);
+        p.text(pos2(plot.left() - 6.0, yy), Align2::RIGHT_CENTER, label, font.clone(), theme::p().faint);
         v += step;
     }
     let tstep = ceil_125((t1 - t0) / 8.0);
     let mut t = (t0 / tstep).ceil() * tstep;
     while t <= t1 {
-        p.text(pos2(x(t), plot.bottom() + 3.0), Align2::CENTER_TOP, elapsed(t), font.clone(), theme::FAINT);
+        p.text(pos2(x(t), plot.bottom() + 3.0), Align2::CENTER_TOP, elapsed(t), font.clone(), theme::p().faint);
         t += tstep;
     }
     let line: Vec<egui::Pos2> = pts.iter().map(|q| pos2(x(q[0]), y(q[1]))).collect();
     p.with_clip_rect(plot.expand(2.0)).line(line, Stroke::new(1.3, item.color()));
     if let Some(st) = app.pipe.stats.get(&item) {
         let lines = vec![
-            (format!("mean {}", format_value(Some(st.mean), unit)), theme::INK),
-            (format!("σ    {}", super::analysis::format_sig(Some(st.std_dev()), unit, 3)), theme::MUTED),
-            (format!("n    {}", st.count), theme::MUTED),
+            (format!("mean {}", format_value(Some(st.mean), unit)), theme::p().ink),
+            (format!("σ    {}", super::analysis::format_sig(Some(st.std_dev()), unit, 3)), theme::p().muted),
+            (format!("n    {}", st.count), theme::p().muted),
         ];
         text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &lines);
     }
@@ -247,7 +246,7 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
         let tt = t0 + ((pos.x - plot.left()) / plot.width()) as f64 * (t1 - t0);
         if let Some(q) = pts.iter().min_by(|a, b| (a[0] - tt).abs().total_cmp(&(b[0] - tt).abs())) {
             p.circle_filled(pos2(x(q[0]), y(q[1])), 3.5, item.color());
-            text_panel(&p, pos + vec2(12.0, -12.0), Align2::LEFT_BOTTOM, &[(format!("{}  {}", elapsed(q[0]), format_value(Some(q[1]), unit)), theme::INK)]);
+            text_panel(&p, pos + vec2(12.0, -12.0), Align2::LEFT_BOTTOM, &[(format!("{}  {}", elapsed(q[0]), format_value(Some(q[1]), unit)), theme::p().ink)]);
         }
     }
 }

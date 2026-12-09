@@ -64,6 +64,10 @@ DSO2D15 のファームウェアをリバースエンジニアリングした結
 
 **安全設計** - HUSBB は固定リストにあるコマンドだけを送ります。ファームウェアにある工場出荷用・EEPROM・校正コマンドはコードで拒否されます。**デモモード**はジェネレーターを含めて DSO2D15 を模擬します。
 
+設定で切り替えられる **3 つのテーマ**：**Bugra**（既定）- 暖かい黒と緑のアクセント 1 色、丸みのある
+コントロール。**Bugra light** - 印刷向きの白い画面と暖かい紙色。**Lab** - 濃紺の背景にスレート色の
+パネルとチャンネルカード。
+
 ![グラフ：マーカー A・B とメモ付きの波形、スペクトル、ヒストグラム、周波数トレンド。それぞれにスナップショットと統計（デモモード）](docs/screenshot-graphs.png)
 
 ![時間波形とスペクトル：ピーク、THD、演算と FFT の設定（デモモード）](docs/screenshot-fft.png)
@@ -136,6 +140,8 @@ target\release\HUSBB.exe
 --dock scope|analysis|measure|record
 --cursors track|voltage      カーソルを表示した状態で起動
 --screenshot <file.png>      --after 秒後（既定 8 秒）にウィンドウを保存して終了
+--set theme=bugra|bugra-light|lab
+                             このテーマで起動
 ```
 
 ハードウェアの確認（DSO2D15 接続時）：
@@ -174,6 +180,7 @@ cargo test
 | `src/chart.rs` | グラフモデル、軸と目盛り、統計、SVG / PNG / CSV 出力 |
 | `src/ui/` | ウィンドウ、画面（時間、FFT、XY）、パネル、測定表、トレンド |
 | `src/ui/graph.rs`、`plot.rs` | グラフワークスペースと対話型プロット |
+| `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | テーマ、アイコンセット、コントロール |
 | `installer/`、`tools/build_msi.ps1` | Windows インストーラーパッケージ（WiX） |
 | `docs/PROTOCOL.md` | ファームウェア解析の結果 |
 

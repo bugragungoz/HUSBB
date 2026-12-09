@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
@@ -488,7 +488,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
             if let Some(d) = d
                 && let (Some(a), Some(b)) = (d.trace(Source::Ch1), d.trace(Source::Ch2))
             {
-                c.series.push(Series::new("CH2 vs CH1", "V", rgb(theme::ACCENT), a.volts.clone(), b.volts.clone()));
+                c.series.push(Series::new("CH2 vs CH1", "V", rgb(theme::p().accent), a.volts.clone(), b.volts.clone()));
                 let mut tb = Table::default();
                 if let Some(ph) = d.pair.phase {
                     tb.header = format!("Phase CH1→CH2  {ph:.1}°");
@@ -688,8 +688,8 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
 
     // toolbar
     let bar = Rect::from_min_size(area.min, vec2(area.width(), TOOLBAR_H));
-    ui.painter().rect_filled(bar, CornerRadius::ZERO, theme::BG);
-    ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, theme::LINE));
+    ui.painter().rect_filled(bar, CornerRadius::ZERO, theme::p().bg);
+    ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, theme::p().line));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
     toolbar(app, &mut child, d, window, &mut snack);
 
@@ -705,10 +705,10 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
         let r = Rect::from_min_size(pos2(body.left() + (i % cols) as f32 * cw, body.top() + (i / cols) as f32 * ch), vec2(cw, ch));
         let r = r.shrink2(vec2(if cols > 1 { 0.5 } else { 0.0 }, if rows > 1 { 0.5 } else { 0.0 }));
         if cols > 1 && i % cols == 1 {
-            ui.painter().line_segment([r.left_top() - vec2(0.5, 0.0), r.left_bottom() - vec2(0.5, 0.0)], Stroke::new(1.0, theme::LINE));
+            ui.painter().line_segment([r.left_top() - vec2(0.5, 0.0), r.left_bottom() - vec2(0.5, 0.0)], Stroke::new(1.0, theme::p().line));
         }
         if rows > 1 && i / cols == 1 {
-            ui.painter().line_segment([r.left_top() - vec2(0.0, 0.5), r.right_top() - vec2(0.0, 0.5)], Stroke::new(1.0, theme::LINE));
+            ui.painter().line_segment([r.left_top() - vec2(0.0, 0.5), r.right_top() - vec2(0.0, 0.5)], Stroke::new(1.0, theme::p().line));
         }
         if panel(app, ui, i, r, d, hover, &mut snack) {
             x_changed = Some(i);
@@ -845,9 +845,9 @@ fn snapshot_menu(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: W
 fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>, hover: bool, snack: &mut Option<String>) -> bool {
     let header = Rect::from_min_size(r.min, vec2(r.width(), HEADER_H));
     let focused = app.graph.focus == i && app.prefs.graph.arrange.count() > 1;
-    ui.painter().rect_filled(header, CornerRadius::ZERO, theme::DOCK);
+    ui.painter().rect_filled(header, CornerRadius::ZERO, theme::p().panel);
     if focused {
-        ui.painter().rect_filled(Rect::from_min_size(header.min, vec2(header.width(), 2.0)), CornerRadius::ZERO, theme::dim(theme::INFO, 0.8));
+        ui.painter().rect_filled(Rect::from_min_size(header.min, vec2(header.width(), 2.0)), CornerRadius::ZERO, theme::dim(theme::p().info, 0.8));
     }
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(header.shrink2(vec2(10.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
     let mut action = panel_header(app, &mut child, i);
@@ -996,72 +996,109 @@ fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
             app.graph.views[i].y = None;
         }
     }
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if widgets::icon_button(ui, Icon::Export, "Export this graph...", 24.0).clicked() {
-            action = Some(Action::Export);
-        }
-        if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", 24.0).clicked() {
-            action = Some(Action::CopyImage);
-        }
-        if widgets::icon_button(ui, Icon::Fit, "Fit to data (double-click the graph)", 24.0).clicked() {
-            app.graph.views[i].fit();
-        }
+    let marked = {
         let v = &app.graph.views[i];
-        if (v.markers.iter().any(Option::is_some) || !v.notes.is_empty()) && widgets::icon_button(ui, Icon::Close, "Clear the markers and notes", 24.0).clicked() {
-            let v = &mut app.graph.views[i];
-            v.markers = [None, None];
-            v.notes.clear();
+        v.markers.iter().any(Option::is_some) || !v.notes.is_empty()
+    };
+    // the icons need about 100 px; in a narrow graph they fold into one menu
+    let roomy = ui.available_width() >= if marked { 124.0 } else { 96.0 };
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if roomy {
+            if widgets::icon_button(ui, Icon::Export, "Export this graph...", 24.0).clicked() {
+                action = Some(Action::Export);
+            }
+            if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", 24.0).clicked() {
+                action = Some(Action::CopyImage);
+            }
+            if widgets::icon_button(ui, Icon::Fit, "Fit to data (double-click the graph)", 24.0).clicked() {
+                app.graph.views[i].fit();
+            }
+            if marked && widgets::icon_button(ui, Icon::Close, "Clear the markers and notes", 24.0).clicked() {
+                let v = &mut app.graph.views[i];
+                v.markers = [None, None];
+                v.notes.clear();
+            }
+        } else {
+            let more = widgets::icon_button(ui, Icon::Caret, "Graph actions", 24.0);
+            egui::Popup::menu(&more).width(210.0).show(|ui| {
+                if ui.button("Export this graph...").clicked() {
+                    action = Some(Action::Export);
+                }
+                if ui.button("Copy as an image").clicked() {
+                    action = Some(Action::CopyImage);
+                }
+                if ui.button("Fit to data").clicked() {
+                    app.graph.views[i].fit();
+                }
+                if marked && ui.button("Clear the markers and notes").clicked() {
+                    let v = &mut app.graph.views[i];
+                    v.markers = [None, None];
+                    v.notes.clear();
+                }
+            });
         }
     });
     action
 }
 
-/// A small toggle with an optional colour square.
+/// An on/off chip, e.g. a source of the graph. On: filled with the source's dot; off: an outline
+/// with a hollow dot.
 fn chip(ui: &mut Ui, label: &str, color: Option<Color32>, on: &mut bool) -> egui::Response {
+    let t = theme::p();
     let font = FontId::new(11.5, theme::medium());
-    let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::INK);
-    let pad = if color.is_some() { 22.0 } else { 10.0 };
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(g.size().x + pad + 8.0, 22.0), Sense::click());
+    let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.ink);
+    let pad = if color.is_some() { 26.0 } else { 18.0 };
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(g.size().x + pad, 22.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
     let p = ui.painter();
-    let fill = if *on { theme::SELECTED } else if resp.hovered() { theme::HOVER } else { theme::FIELD };
-    p.rect(rect, CornerRadius::same(theme::RADIUS), fill, Stroke::new(1.0, if *on { theme::MUTED } else { theme::BORDER }), StrokeKind::Inside);
-    let mut x = rect.left() + 8.0;
+    let fill = if *on {
+        t.selected
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    p.rect(rect, theme::ctl_radius(22.0), fill, Stroke::new(1.0, if *on { t.line_strong } else { t.line }), StrokeKind::Inside);
+    let mut x = rect.left() + 9.0;
     if let Some(c) = color {
-        let sq = Rect::from_center_size(pos2(x + 4.0, rect.center().y), vec2(8.0, 8.0));
-        p.rect_filled(sq, CornerRadius::same(1), if *on { c } else { theme::dim(c, 0.35) });
-        x += 14.0;
+        let center = pos2(x + 3.5, rect.center().y);
+        if *on {
+            p.circle_filled(center, 3.5, c);
+        } else {
+            p.circle_stroke(center, 3.0, Stroke::new(1.2, c.gamma_multiply(0.7)));
+        }
+        x += 12.0;
     }
-    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, if *on { theme::INK } else { theme::MUTED });
+    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, if *on { t.ink } else { t.muted });
     resp
 }
 
 fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     let p = ui.painter_at(r);
-    p.rect_filled(r, CornerRadius::ZERO, theme::DOCK);
-    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::LINE));
+    p.rect_filled(r, CornerRadius::ZERO, theme::p().panel);
+    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::p().line));
     let inner = r.shrink2(vec2(14.0, 6.0));
     let mut y = inner.top();
     if !t.header.is_empty() {
-        p.text(pos2(inner.left(), y), Align2::LEFT_TOP, &t.header, theme::mono(11.0), theme::MUTED);
+        p.text(pos2(inner.left(), y), Align2::LEFT_TOP, &t.header, theme::mono(11.0), theme::p().muted);
         y += 17.0;
     }
     if t.cols.is_empty() {
         return;
     }
     let cell = theme::mono(11.5);
-    let head = FontId::new(9.5, theme::medium());
+    let head = FontId::new(11.0, theme::medium());
     let n = t.cols.len();
     let mut w = vec![0.0f32; n];
     for (k, c) in t.cols.iter().enumerate() {
-        w[k] = p.layout_no_wrap(c.to_ascii_uppercase(), head.clone(), theme::FAINT).size().x;
+        w[k] = p.layout_no_wrap(c.clone(), head.clone(), theme::p().muted).size().x;
     }
     for (_, row) in &t.rows {
         for (k, c) in row.iter().enumerate().take(n) {
-            w[k] = w[k].max(p.layout_no_wrap(c.clone(), cell.clone(), theme::INK).size().x);
+            w[k] = w[k].max(p.layout_no_wrap(c.clone(), cell.clone(), theme::p().ink).size().x);
         }
     }
     w[0] = w[0].min(220.0);
@@ -1076,22 +1113,22 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     let left0 = inner.left() + 10.0;
     for (k, c) in t.cols.iter().enumerate() {
         let (pos, align) = if k == 0 { (pos2(left0, y), Align2::LEFT_TOP) } else { (pos2(right[k], y), Align2::RIGHT_TOP) };
-        p.text(pos, align, c.to_ascii_uppercase(), head.clone(), theme::FAINT);
+        p.text(pos, align, c, head.clone(), theme::p().muted);
     }
     y += 15.0;
     for (color, row) in &t.rows {
         if y + 15.0 > inner.bottom() + 4.0 {
-            p.text(pos2(left0, y - 2.0), Align2::LEFT_TOP, "…", cell.clone(), theme::MUTED);
+            p.text(pos2(left0, y - 2.0), Align2::LEFT_TOP, "…", cell.clone(), theme::p().muted);
             break;
         }
         p.rect_filled(Rect::from_min_size(pos2(inner.left(), y + 2.0), vec2(3.0, 12.0)), CornerRadius::ZERO, *color);
         for (k, c) in row.iter().enumerate().take(n) {
             if k == 0 {
-                let g = p.layout_no_wrap(c.clone(), cell.clone(), theme::INK);
+                let g = p.layout_no_wrap(c.clone(), cell.clone(), theme::p().ink);
                 let clip = p.with_clip_rect(Rect::from_min_max(pos2(left0, y), pos2(right[0], y + 16.0)));
-                clip.galley(pos2(left0, y), g, theme::INK);
+                clip.galley(pos2(left0, y), g, theme::p().ink);
             } else {
-                p.text(pos2(right[k], y), Align2::RIGHT_TOP, c, cell.clone(), theme::INK);
+                p.text(pos2(right[k], y), Align2::RIGHT_TOP, c, cell.clone(), theme::p().ink);
             }
         }
         y += 17.0;
@@ -1190,7 +1227,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
     if !app.graph.export_open {
         return;
     }
-    let frame = egui::Frame::new().fill(theme::DOCK).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::same(20));
+    let frame = theme::dialog(22);
     let mut close = false;
     let mut save = false;
     let mut copy = false;

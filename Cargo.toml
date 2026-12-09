@@ -1,6 +1,6 @@
 [package]
 name = "husbb"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "HUSBB - Hantek DSO2D15 USB Bridge: live two-channel PC screen for the Hantek DSO2D15 oscilloscope"
 license = "MIT"

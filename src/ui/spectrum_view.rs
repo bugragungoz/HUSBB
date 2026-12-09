@@ -62,13 +62,13 @@ impl Axis {
 pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, left_tags: &[(String, Color32)], with_hover: bool) -> Rect {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let waterfall = cfg.waterfall && !cfg.log_freq && st.waterfall_tex.is_some();
     let wf_h = if waterfall { (outer.height() * 0.38).max(60.0) } else { 0.0 };
     let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
     let spectra: Vec<&(super::analysis::Source, Spectrum)> = d.spectra.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
     let Some(nyq) = d.spectra.first().map(|(_, s)| s.nyquist()) else {
-        p.text(plot.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::MUTED);
+        p.text(plot.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
         return outer;
     };
     let df = d.spectra[0].1.df;
@@ -131,9 +131,9 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         let r = Rect::from_min_max(pos2(plot.left(), plot.bottom() + BOTTOM), pos2(plot.right(), outer.bottom() - 6.0));
         let (u0, u1) = ((ax.f0 / nyq) as f32, (ax.f1 / nyq) as f32);
         p.image(tex.id(), r, Rect::from_min_max(pos2(u0, 0.0), pos2(u1, 1.0)), Color32::WHITE);
-        p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
-        p.text(pos2(r.left() - 6.0, r.top()), Align2::RIGHT_TOP, "old", theme::mono(10.0), theme::FAINT);
-        p.text(pos2(r.left() - 6.0, r.bottom()), Align2::RIGHT_BOTTOM, "new", theme::mono(10.0), theme::FAINT);
+        p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
+        p.text(pos2(r.left() - 6.0, r.top()), Align2::RIGHT_TOP, "old", theme::mono(10.0), theme::p().faint);
+        p.text(pos2(r.left() - 6.0, r.bottom()), Align2::RIGHT_BOTTOM, "new", theme::mono(10.0), theme::p().faint);
     }
     let clip = p.with_clip_rect(plot.expand(1.0));
     for (src, s) in &spectra {
@@ -157,23 +157,23 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                 let y = ax.y(db(pk.vrms));
                 clip.add(Shape::convex_polygon(
                     vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)],
-                    theme::INK,
+                    theme::p().ink,
                     Stroke::NONE,
                 ));
-                clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), theme::INK);
+                clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), theme::p().ink);
             }
-            lines.push((format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), theme::INK));
+            lines.push((format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), theme::p().ink));
         }
         if let Some(dist) = &d.distortion {
-            lines.push((String::new(), theme::INK));
-            lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::MUTED));
-            lines.push((format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), theme::INK));
+            lines.push((String::new(), theme::p().ink));
+            lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
+            lines.push((format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), theme::p().ink));
             if dist.thd < 0.1 {
-                lines.push((format!("SNR    {:.1} dB", dist.snr_db), theme::INK));
-                lines.push((format!("SINAD  {:.1} dB", dist.sinad_db), theme::INK));
-                lines.push((format!("ENOB   {:.2} bit", dist.enob), theme::INK));
+                lines.push((format!("SNR    {:.1} dB", dist.snr_db), theme::p().ink));
+                lines.push((format!("SINAD  {:.1} dB", dist.sinad_db), theme::p().ink));
+                lines.push((format!("ENOB   {:.2} bit", dist.enob), theme::p().ink));
             } else {
-                lines.push(("SNR, SINAD, ENOB: for sine waves".to_string(), theme::FAINT));
+                lines.push(("SNR, SINAD, ENOB: for sine waves".to_string(), theme::p().faint));
             }
         }
     }
@@ -186,19 +186,19 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let tag = |p: &egui::Painter, x: f32, text: &str, c: Color32| -> f32 {
         let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), c);
         let r = Align2::LEFT_CENTER.anchor_size(pos2(x, y), g.size() + vec2(12.0, 6.0));
-        p.rect_filled(r, CornerRadius::same(2), theme::FIELD);
+        p.rect_filled(r, CornerRadius::same(2), theme::p().field);
         p.galley(r.min + vec2(6.0, 3.0), g, c);
         r.right() + 6.0
     };
-    x = tag(&p, x, "FFT", theme::INK);
+    x = tag(&p, x, "FFT", theme::p().ink);
     for (s, c) in left_tags {
         x = tag(&p, x, s, *c);
     }
     let s0 = &d.spectra[0].1;
     let info = format!("{}  RBW {}  Δf {}", s0.window.label(), si(s0.rbw, "Hz"), si(s0.df, "Hz"));
-    let _ = tag(&p, x, &info, theme::MUTED);
+    let _ = tag(&p, x, &info, theme::p().muted);
     if d.spectra_averaged > 0 {
-        p.text(pos2(plot.right(), y), Align2::RIGHT_CENTER, format!("{} spectra", d.spectra_averaged), theme::mono(11.0), theme::MUTED);
+        p.text(pos2(plot.right(), y), Align2::RIGHT_CENTER, format!("{} spectra", d.spectra_averaged), theme::mono(11.0), theme::p().muted);
     }
     if with_hover {
         hover(&p, &ax, &spectra, resp.hover_pos());
@@ -232,13 +232,13 @@ fn grid(p: &egui::Painter, ax: &Axis) {
         let level = ax.top_db - j as f64 * DB_PER_DIV;
         let y = ax.y(level);
         if j > 0 && j < DB_DIVS as i32 {
-            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::GRID_AXIS, 4.0, 0.6));
+            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::p().grid_axis, 4.0, 0.6));
         }
         if j % every == 0 {
-            p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{level:.0}"), font.clone(), theme::FAINT);
+            p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{level:.0}"), font.clone(), theme::p().faint);
         }
     }
-    p.text(pos2(r.left() - 6.0, r.top() - 14.0), Align2::RIGHT_CENTER, "dBV", font.clone(), theme::FAINT);
+    p.text(pos2(r.left() - 6.0, r.top() - 14.0), Align2::RIGHT_CENTER, "dBV", font.clone(), theme::p().faint);
     if ax.log {
         let mut decade = 10f64.powf(ax.f0.log10().floor());
         while decade <= ax.f1 {
@@ -248,10 +248,10 @@ fn grid(p: &egui::Painter, ax: &Axis) {
                     continue;
                 }
                 let x = ax.x(f);
-                let color = if m == 1 { theme::GRID_AXIS } else { theme::GRID };
+                let color = if m == 1 { theme::p().grid_axis } else { theme::p().grid };
                 p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, color));
                 if m == 1 || ((m == 2 || m == 5) && r.width() > 500.0) {
-                    p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, si(f, "Hz"), font.clone(), theme::FAINT);
+                    p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, si(f, "Hz"), font.clone(), theme::p().faint);
                 }
             }
             decade *= 10.0;
@@ -262,25 +262,25 @@ fn grid(p: &egui::Painter, ax: &Axis) {
         while k as f64 * step <= ax.f1 + 1e-9 {
             let f = k as f64 * step;
             let x = ax.x(f);
-            p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::GRID_AXIS, 4.0, 0.6));
-            p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, if f == 0.0 { "0".into() } else { si(f, "Hz") }, font.clone(), theme::FAINT);
+            p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::p().grid_axis, 4.0, 0.6));
+            p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, if f == 0.0 { "0".into() } else { si(f, "Hz") }, font.clone(), theme::p().faint);
             k += 1;
         }
     }
-    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
 }
 
 fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spectrum)], at: Option<Pos2>) {
     let Some(pos) = at.filter(|pt| ax.plot.contains(*pt)) else { return };
     let f = ax.f(pos.x);
-    let mut lines = vec![(format!("f  {}", si(f, "Hz")), theme::INK)];
+    let mut lines = vec![(format!("f  {}", si(f, "Hz")), theme::p().ink)];
     for (src, s) in spectra {
         let i = (f / s.df).round() as usize;
         if let Some(&v) = s.vrms.get(i) {
             lines.push((format!("{:<4} {:>7.1} dBV  {}", src.label(), db(v), si(v, "V")), src.color()));
         }
     }
-    p.line_segment([pos2(pos.x, ax.plot.top()), pos2(pos.x, ax.plot.bottom())], Stroke::new(1.0, theme::BORDER));
+    p.line_segment([pos2(pos.x, ax.plot.top()), pos2(pos.x, ax.plot.bottom())], Stroke::new(1.0, theme::p().border));
     let right_side = pos.x + 220.0 < ax.plot.right();
     let below = pos.y < ax.plot.center().y;
     let anchor = pos + vec2(if right_side { 14.0 } else { -14.0 }, if below { 14.0 } else { -14.0 });

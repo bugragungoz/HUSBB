@@ -14,7 +14,7 @@ use husbb::record::Waveform;
 use husbb::scope::Slope;
 
 use super::analysis::{Derived, Source, TraceData};
-use super::theme;
+use super::{theme, widgets};
 
 pub const V_DIVS: f32 = 8.0;
 
@@ -142,21 +142,21 @@ pub fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(Stri
     let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let h: f32 = galleys.iter().map(|g| g.size().y).sum::<f32>() + 2.0 * galleys.len().saturating_sub(1) as f32;
     let rect = align.anchor_size(anchor, vec2(w + 16.0, h + 10.0));
-    p.rect(rect, CornerRadius::same(2), Color32::from_rgba_premultiplied(14, 14, 13, 235), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+    p.rect(rect, CornerRadius::same(theme::p().r_field.min(8)), theme::p().overlay, Stroke::new(1.0, theme::p().line_strong), StrokeKind::Inside);
     let mut y = rect.top() + 5.0;
     for g in galleys {
         let gh = g.size().y;
-        p.galley(pos2(rect.left() + 8.0, y), g, theme::INK);
+        p.galley(pos2(rect.left() + 8.0, y), g, theme::p().ink);
         y += gh + 2.0;
     }
     rect
 }
 
-/// A small filled tag with text, e.g. RUN / TRIG'D.
+/// A small filled tag with text, e.g. a cursor name.
 fn tag(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, fg: Color32, bg: Color32) -> Rect {
     let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), fg);
     let r = align.anchor_size(pos, g.size() + vec2(12.0, 6.0));
-    p.rect_filled(r, CornerRadius::same(2), bg);
+    p.rect_filled(r, CornerRadius::same(if theme::p().pill { (r.height() / 2.0) as u8 } else { 3 }), bg);
     p.galley(r.min + vec2(6.0, 3.0), g, fg);
     r
 }
@@ -258,7 +258,7 @@ const FOOTER: f32 = 26.0;
 pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> TimeOut {
     let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
-    painter.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    painter.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let footer_h = if input.footer { FOOTER } else { 0.0 };
     let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + footer_h + 4.0));
     let d = input.d;
@@ -323,7 +323,7 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
             .map(|(&t, &v)| pos2(g.x(t), g.y((v / r.vdiv + r.offset_div).clamp(-4.6, 4.6))))
             .collect();
         if pts.len() >= 2 {
-            clip.line(pts, Stroke::new(1.2, theme::REF[k].gamma_multiply(0.85)));
+            clip.line(pts, Stroke::new(1.2, theme::p().refs[k].gamma_multiply(0.85)));
         }
     }
     // traces: math under the channels, CH1 on top as on the scope
@@ -387,15 +387,15 @@ fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
         if k == 0 {
             continue;
         }
-        p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::GRID_AXIS, 4.0, 0.6));
+        p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::p().grid_axis, 4.0, 0.6));
     }
     for j in -3..=3 {
         if j != 0 {
             let y = g.y(j as f64);
-            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::GRID_AXIS, 4.0, 0.6));
+            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::p().grid_axis, 4.0, 0.6));
         }
     }
-    let axis = Stroke::new(1.0, theme::GRID_AXIS);
+    let axis = Stroke::new(1.0, theme::p().grid_axis);
     let cy = g.y(0.0);
     p.line_segment([pos2(r.left(), cy), pos2(r.right(), cy)], axis);
     // minor ticks on the centre line: five per grid step
@@ -416,7 +416,7 @@ fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
             y += 0.2;
         }
     }
-    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
 }
 
 fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source) {
@@ -431,7 +431,7 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source
             continue;
         }
         let t = k as f64 * step;
-        p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::FAINT);
+        p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::p().faint);
     }
     if let Some(t) = d.trace(axis) {
         let c = theme::dim(t.source.color(), 0.75);
@@ -444,24 +444,24 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source
 }
 
 fn flag_left(p: &egui::Painter, y: f32, x: f32, text: &str, color: Color32) {
-    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::p().screen);
     let w = g.size().x + 8.0;
     let h = 15.0;
     let tip = pos2(x, y);
     let body = Rect::from_min_size(pos2(x - 6.0 - w, y - h / 2.0), vec2(w, h));
     p.rect_filled(body, CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, color);
     p.add(Shape::convex_polygon(vec![body.right_top(), tip, body.right_bottom()], color, Stroke::NONE));
-    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::SCREEN_BG);
+    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::p().screen);
 }
 
 fn flag_right(p: &egui::Painter, y: f32, x: f32, text: &str, color: Color32) {
-    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::p().screen);
     let w = g.size().x + 8.0;
     let h = 15.0;
     let body = Rect::from_min_size(pos2(x + 6.0, y - h / 2.0), vec2(w, h));
     p.rect_filled(body, CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, color);
     p.add(Shape::convex_polygon(vec![body.left_top(), body.left_bottom(), pos2(x, y)], color, Stroke::NONE));
-    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::SCREEN_BG);
+    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::p().screen);
 }
 
 fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
@@ -478,13 +478,13 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
     let src = s.trigger_source;
     if let Some(t) = d.trace(if src == 2 { Source::Ch2 } else { Source::Ch1 }) {
         let y = g.y(t.y_div(s.trigger_level).clamp(-4.0, 4.0));
-        flag_right(p, y, r.right() + 1.0, "T", theme::TRIGGER);
+        flag_right(p, y, r.right() + 1.0, "T", theme::p().trigger);
     }
     if g.t0 <= 0.0 && g.t1 >= 0.0 {
         let x = g.x(0.0);
         p.add(Shape::convex_polygon(
             vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)],
-            theme::TRIGGER,
+            theme::p().trigger,
             Stroke::NONE,
         ));
     } else {
@@ -492,7 +492,7 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
         let (x, dir) = if g.t1 < 0.0 { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
         p.add(Shape::convex_polygon(
             vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())],
-            theme::TRIGGER,
+            theme::p().trigger,
             Stroke::NONE,
         ));
     }
@@ -501,16 +501,17 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
 fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
     let y = outer.top() + TOP / 2.0;
     let mut x = g.plot.left();
-    let (run_text, run_fg, run_bg) = match t.running {
-        Some(true) => ("RUN", theme::RUN, theme::dim(theme::RUN, 0.22)),
-        Some(false) => ("STOP", theme::STOP, theme::dim(theme::STOP, 0.25)),
-        None => ("----", theme::MUTED, theme::FIELD),
+    let pal = theme::p();
+    let (run_text, dot) = match t.running {
+        Some(true) => ("Running", pal.run),
+        Some(false) => ("Stopped", pal.stop),
+        None => ("No data", pal.faint),
     };
-    x = tag(p, pos2(x, y), Align2::LEFT_CENTER, run_text, run_fg, run_bg).right() + 6.0;
-    let (tr, trc) = if t.triggered { ("TRIG'D", theme::INK) } else { ("AUTO", theme::MUTED) };
-    x = tag(p, pos2(x, y), Align2::LEFT_CENTER, tr, trc, theme::FIELD).right() + 6.0;
+    x = widgets::status_chip(p, pos2(x, y), Align2::LEFT_CENTER, run_text, dot).right() + 6.0;
+    let (tr, trc) = if t.triggered { ("Triggered", pal.ink) } else { ("Not triggered", pal.muted) };
+    x = widgets::chip(p, pos2(x, y), Align2::LEFT_CENTER, tr, trc, pal.overlay, Some(pal.line_strong)).right() + 6.0;
     for (s, c) in &t.left {
-        x = tag(p, pos2(x, y), Align2::LEFT_CENTER, s, *c, theme::FIELD).right() + 6.0;
+        x = widgets::chip(p, pos2(x, y), Align2::LEFT_CENTER, s, *c, pal.overlay, Some(pal.line_strong)).right() + 6.0;
     }
     let mut xr = g.plot.right();
     for (s, c) in t.right.iter().rev() {
@@ -522,16 +523,16 @@ fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
 }
 
 fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
-    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::LINE));
+    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::p().line));
     let y = r.center().y;
     let mut x = r.left() + 10.0;
     let s = &d.frame.settings;
     let font = theme::mono(11.5);
     let badge = |p: &egui::Painter, x: f32, name: &str, text: String, c: Color32| -> f32 {
-        let g = p.layout_no_wrap(name.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+        let g = p.layout_no_wrap(name.to_string(), FontId::new(11.0, theme::mono_bold()), theme::p().screen);
         let b = Rect::from_min_size(pos2(x, y - 8.0), vec2(g.size().x + 8.0, 16.0));
-        p.rect_filled(b, CornerRadius::same(2), c);
-        p.galley(b.min + vec2(4.0, (16.0 - g.size().y) / 2.0), g, theme::SCREEN_BG);
+        p.rect_filled(b, CornerRadius::same(4), c);
+        p.galley(b.min + vec2(4.0, (16.0 - g.size().y) / 2.0), g, theme::p().screen);
         let t = p.layout_no_wrap(text, font.clone(), c);
         let w = t.size().x;
         p.galley(pos2(b.right() + 6.0, y - t.size().y / 2.0), t, c);
@@ -549,39 +550,39 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
         if probe > 0.0 {
             text += &format!(" {probe}x");
         }
-        let c = if show[src.index()] { src.color() } else { theme::FAINT };
+        let c = if show[src.index()] { src.color() } else { theme::p().faint };
         x = badge(p, x, name, text, c);
     }
     if let Some(t) = d.trace(Source::Math) {
-        let c = if show[2] { theme::MATH } else { theme::FAINT };
+        let c = if show[2] { theme::p().math } else { theme::p().faint };
         x = badge(p, x, "M", format!("{}  {}/", t.label, si(t.vdiv, t.unit)), c);
     }
     let tb = format!("{}/div  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"));
-    x = badge(p, x, "H", tb, theme::INK);
+    x = badge(p, x, "H", tb, theme::p().ink);
     let slope = match s.trigger_slope {
         Slope::Rising => "↑",
         Slope::Falling => "↓",
         Slope::Either => "↕",
     };
-    let _ = badge(p, x, "T", format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), theme::TRIGGER);
+    let _ = badge(p, x, "T", format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), theme::p().trigger);
 }
 
 /// Decoded bytes as boxes along the bottom of the screen.
 fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
     let y0 = g.plot.bottom() - 22.0;
     let lane = Rect::from_min_max(pos2(g.plot.left(), y0), pos2(g.plot.right(), g.plot.bottom() - 2.0));
-    p.rect_filled(lane, CornerRadius::ZERO, Color32::from_rgba_premultiplied(10, 10, 10, 200));
+    p.rect_filled(lane, CornerRadius::ZERO, theme::p().overlay);
     for a in items {
         let (x0, x1) = (g.x(d.time(a.start)), g.x(d.time(a.end)));
         if x1 < g.plot.left() || x0 > g.plot.right() {
             continue;
         }
         let color = match a.kind {
-            DecodeKind::Data => theme::INFO,
-            DecodeKind::Address => Color32::from_rgb(0xd0, 0x9c, 0xff),
-            DecodeKind::Start | DecodeKind::Stop => theme::RUN,
-            DecodeKind::Ack => theme::MUTED,
-            DecodeKind::Nack | DecodeKind::Error => theme::STOP,
+            DecodeKind::Data => theme::p().info,
+            DecodeKind::Address => theme::p().decode,
+            DecodeKind::Start | DecodeKind::Stop => theme::p().run,
+            DecodeKind::Ack => theme::p().muted,
+            DecodeKind::Nack | DecodeKind::Error => theme::p().stop,
         };
         if x1 - x0 < 3.0 {
             p.line_segment([pos2(x0, lane.top() + 2.0), pos2(x0, lane.bottom() - 2.0)], Stroke::new(1.5, color));
@@ -592,9 +593,9 @@ fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
         }
         let r = Rect::from_min_max(pos2(x0, lane.top() + 3.0), pos2(x1, lane.bottom() - 3.0));
         p.rect(r, CornerRadius::same(3), color.gamma_multiply(0.18), Stroke::new(1.0, color), StrokeKind::Inside);
-        let galley = p.layout_no_wrap(a.text.clone(), theme::mono(10.5), theme::INK);
+        let galley = p.layout_no_wrap(a.text.clone(), theme::mono(10.5), theme::p().ink);
         if galley.size().x + 6.0 < r.width() {
-            p.galley(r.center() - galley.size() / 2.0, galley, theme::INK);
+            p.galley(r.center() - galley.size() / 2.0, galley, theme::p().ink);
         }
     }
 }
@@ -636,7 +637,7 @@ fn histogram(p: &egui::Painter, d: &Derived, g: &Geom, show: [bool; 3]) {
 /// Returns true while a cursor is being dragged.
 fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], c: &mut Cursors) -> bool {
     let r = g.plot;
-    let stroke = Stroke::new(1.0, theme::CURSOR);
+    let stroke = Stroke::new(1.0, theme::p().cursor);
     let mut dragging = false;
     let n = d.points();
     if n == 0 {
@@ -666,13 +667,13 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
                 p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], stroke, 5.0, 3.0));
-                tag(p, pos2(x, r.top() + 1.0), Align2::CENTER_TOP, ["A", "B"][i], theme::SCREEN_BG, theme::CURSOR);
+                tag(p, pos2(x, r.top() + 1.0), Align2::CENTER_TOP, ["A", "B"][i], theme::p().screen, theme::p().cursor);
                 for t in &d.traces {
                     if show[t.source.index()]
                         && let Some(&v) = t.volts.get(idx as usize)
                         && v.is_finite()
                     {
-                        p.circle(pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0))), 3.5, t.source.color(), Stroke::new(1.5, theme::SCREEN_BG));
+                        p.circle(pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0))), 3.5, t.source.color(), Stroke::new(1.5, theme::p().screen));
                     }
                 }
             }
@@ -696,7 +697,7 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                 }
                 p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], stroke, 5.0, 3.0));
-                tag(p, pos2(r.left() + 1.0, y), Align2::LEFT_CENTER, ["A", "B"][i], theme::SCREEN_BG, theme::CURSOR);
+                tag(p, pos2(r.left() + 1.0, y), Align2::LEFT_CENTER, ["A", "B"][i], theme::p().screen, theme::p().cursor);
             }
         }
     }
@@ -749,10 +750,10 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
             continue;
         }
         let Some(t) = d.trace(m.source) else { continue };
-        p.circle(pt, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::INK));
+        p.circle(pt, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::p().ink));
         p.circle_filled(pt, 2.0, m.source.color());
         let v = t.volts[m.index];
-        tag(p, pt + vec2(7.0, -7.0), Align2::LEFT_BOTTOM, &format!("M{} {} {}", n + 1, si(d.time(m.index as f64), "s"), si(v, t.unit)), theme::INK, Color32::from_rgba_premultiplied(20, 20, 19, 230));
+        tag(p, pt + vec2(7.0, -7.0), Align2::LEFT_BOTTOM, &format!("M{} {} {}", n + 1, si(d.time(m.index as f64), "s"), si(v, t.unit)), theme::p().ink, theme::p().overlay);
     }
 }
 
@@ -763,7 +764,7 @@ fn hover(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], at: Option<P
         return;
     }
     let i = d.index_f(g.t(pos.x)).round().clamp(0.0, (n - 1) as f64) as usize;
-    let mut lines = vec![(format!("t  {}", si(d.time(i as f64), "s")), theme::INK)];
+    let mut lines = vec![(format!("t  {}", si(d.time(i as f64), "s")), theme::p().ink)];
     for t in &d.traces {
         if show[t.source.index()]
             && let Some(&v) = t.volts.get(i)
@@ -772,7 +773,7 @@ fn hover(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], at: Option<P
         }
     }
     let x = g.x(d.time(i as f64));
-    p.line_segment([pos2(x, g.plot.top()), pos2(x, g.plot.bottom())], Stroke::new(1.0, theme::BORDER));
+    p.line_segment([pos2(x, g.plot.top()), pos2(x, g.plot.bottom())], Stroke::new(1.0, theme::p().border));
     let right_side = pos.x + 150.0 < g.plot.right();
     let below = pos.y < g.plot.center().y;
     let anchor = pos + vec2(if right_side { 14.0 } else { -14.0 }, if below { 14.0 } else { -14.0 });
@@ -809,7 +810,7 @@ pub fn track_readout(d: &Derived, c: &Cursors, show: [bool; 3]) -> Option<TrackR
 pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String, Color32)]) -> Rect {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let side = (outer.height() - TOP - 30.0).min(outer.width() - 120.0).max(50.0);
     let plot = Rect::from_center_size(pos2(outer.center().x, outer.top() + TOP + side / 2.0 + 4.0), Vec2::splat(side));
     let g = Geom { plot, t0: 0.0, t1: 1.0 };
@@ -818,14 +819,14 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
         let x = plot.center().x + j as f32 * k;
         let y = plot.center().y + j as f32 * k;
         if j == 0 {
-            p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::GRID_AXIS));
-            p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, theme::GRID_AXIS));
+            p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::p().grid_axis));
+            p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, theme::p().grid_axis));
         } else if j.abs() < 4 {
-            p.extend(Shape::dotted_line(&[pos2(x, plot.top()), pos2(x, plot.bottom())], theme::GRID_AXIS, 4.0, 0.6));
-            p.extend(Shape::dotted_line(&[pos2(plot.left(), y), pos2(plot.right(), y)], theme::GRID_AXIS, 4.0, 0.6));
+            p.extend(Shape::dotted_line(&[pos2(x, plot.top()), pos2(x, plot.bottom())], theme::p().grid_axis, 4.0, 0.6));
+            p.extend(Shape::dotted_line(&[pos2(plot.left(), y), pos2(plot.right(), y)], theme::p().grid_axis, 4.0, 0.6));
         }
     }
-    p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
+    p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
     tags(&p, outer, &g, &tags_in);
     match (d.trace(Source::Ch1), d.trace(Source::Ch2)) {
         (Some(a), Some(b)) => {
@@ -841,17 +842,17 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
                     )
                 })
                 .collect();
-            let c = Color32::from_rgb(0xb8, 0xff, 0x40);
+            let c = theme::mix(theme::p().ch1, theme::p().ch2, 0.5);
             p.with_clip_rect(plot.expand(1.0)).line(pts, Stroke::new(1.1, c.gamma_multiply(0.85)));
-            p.text(pos2(plot.right() + 8.0, plot.center().y), Align2::LEFT_CENTER, format!("X: CH1 {}/", si(a.vdiv, "V")), theme::mono(11.0), theme::CH1);
-            p.text(pos2(plot.center().x, plot.top() - 4.0), Align2::CENTER_BOTTOM, format!("Y: CH2 {}/", si(b.vdiv, "V")), theme::mono(11.0), theme::CH2);
+            p.text(pos2(plot.right() + 8.0, plot.center().y), Align2::LEFT_CENTER, format!("X: CH1 {}/", si(a.vdiv, "V")), theme::mono(11.0), theme::p().ch1);
+            p.text(pos2(plot.center().x, plot.top() - 4.0), Align2::CENTER_BOTTOM, format!("Y: CH2 {}/", si(b.vdiv, "V")), theme::mono(11.0), theme::p().ch2);
             if !readout.is_empty() {
                 let anchor = if plot.left() - outer.left() > 230.0 { (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP) } else { (plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM) };
                 text_panel(&p, anchor.0, anchor.1, readout);
             }
         }
         _ => {
-            p.text(plot.center(), Align2::CENTER_CENTER, "XY needs CH1 and CH2 on", FontId::new(14.0, theme::medium()), theme::MUTED);
+            p.text(plot.center(), Align2::CENTER_CENTER, "XY needs CH1 and CH2 on", FontId::new(14.0, theme::medium()), theme::p().muted);
         }
     }
     outer
@@ -861,13 +862,13 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
 pub fn show_empty(ui: &mut egui::Ui, title: &str, detail: &str) -> Rect {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + FOOTER + 4.0));
     let g = Geom { plot, t0: -7.0, t1: 7.0 };
     graticule(&p, &g, 1.0);
     let bg = Rect::from_center_size(plot.center(), vec2(420.0, 64.0));
-    p.rect_filled(bg, CornerRadius::same(2), theme::SCREEN_BG);
-    p.text(plot.center() - vec2(0.0, 11.0), Align2::CENTER_CENTER, title, FontId::new(14.0, theme::semibold()), theme::INK);
-    p.text(plot.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), theme::MUTED);
+    p.rect_filled(bg, CornerRadius::same(2), theme::p().screen);
+    p.text(plot.center() - vec2(0.0, 11.0), Align2::CENTER_CENTER, title, FontId::new(14.0, theme::semibold()), theme::p().ink);
+    p.text(plot.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), theme::p().muted);
     outer
 }

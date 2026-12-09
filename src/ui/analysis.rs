@@ -40,9 +40,9 @@ impl Source {
 
     pub fn color(self) -> Color32 {
         match self {
-            Source::Ch1 => theme::CH1,
-            Source::Ch2 => theme::CH2,
-            Source::Math => theme::MATH,
+            Source::Ch1 => theme::p().ch1,
+            Source::Ch2 => theme::p().ch2,
+            Source::Math => theme::p().math,
         }
     }
 
@@ -341,7 +341,7 @@ impl MeasItem {
     }
 
     pub fn color(&self) -> Color32 {
-        if self.kind.is_pair() { theme::INFO } else { self.source.color() }
+        if self.kind.is_pair() { theme::p().info } else { self.source.color() }
     }
 
     pub fn defaults() -> Vec<MeasItem> {
@@ -559,7 +559,7 @@ impl Persistence {
 
     pub fn image(&mut self) -> ColorImage {
         self.dirty = false;
-        let colors = [theme::CH1, theme::CH2, theme::MATH];
+        let colors = [theme::p().ch1, theme::p().ch2, theme::p().math];
         let mut px = vec![Color32::TRANSPARENT; PERSIST_W * PERSIST_H];
         for (i, p) in px.iter_mut().enumerate() {
             let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);

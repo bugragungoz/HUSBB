@@ -94,6 +94,7 @@ pub struct Prefs {
     pub dock_visible: bool,
     pub bottom_visible: bool,
     pub graph_bottom: bool,
+    pub theme: theme::ThemeId,
 }
 
 impl Default for Prefs {
@@ -124,6 +125,7 @@ impl Default for Prefs {
             dock_visible: true,
             bottom_visible: true,
             graph_bottom: false,
+            theme: theme::ThemeId::default(),
         }
     }
 }
@@ -187,7 +189,6 @@ pub struct HusbbApp {
 
 impl HusbbApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
-        theme::install(&cc.egui_ctx);
         let mut prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         let ctx = cc.egui_ctx.clone();
         let notify = move || ctx.request_repaint();
@@ -208,6 +209,7 @@ impl HusbbApp {
         for s in &opts.setup {
             apply_setup(&mut prefs, s);
         }
+        theme::apply(&cc.egui_ctx, prefs.theme);
         // automation: scope commands from --set (sent through the same validation as the UI)
         for kv in &opts.setup {
             use husbb::props::{Prop, Value};
@@ -264,6 +266,7 @@ impl HusbbApp {
         for s in &opts.setup {
             match s.as_str() {
                 "open=help" => app.help_open = true,
+                "open=settings" => app.settings_open = true,
                 "open=export" => app.graph.open_export(),
                 _ => {}
             }
@@ -662,36 +665,55 @@ impl eframe::App for HusbbApp {
         let scope_ready = linked && connected;
         self.keyboard(&ctx, d.as_ref(), scope_ready);
 
-        egui::Panel::top("toolbar").exact_size(44.0).frame(bar_frame(Margin::symmetric(12, 0))).show(ui, |ui| {
-            self.toolbar(ui, &ctx, &shared, d.as_ref(), scope_ready);
-        });
-        egui::Panel::bottom("status").exact_size(24.0).frame(bar_frame(Margin::symmetric(12, 0))).show(ui, |ui| {
-            self.status_bar(ui, &shared);
-        });
+        theme::paint_backdrop(&ctx);
+        let t = theme::p();
+        let floating = theme::is_floating();
+        let gap: i8 = if floating { 8 } else { 0 };
+        let show_bottom = if self.prefs.view == ViewMode::Graphs { self.prefs.graph_bottom } else { self.prefs.bottom_visible };
+        let right_gap = if self.prefs.dock_visible { 0 } else { gap };
+        egui::Panel::top("toolbar")
+            .exact_size(if floating { 60.0 } else { 52.0 })
+            .show_separator_line(!floating)
+            .frame(theme::pane(if floating { t.panel } else { t.bg }, Margin::symmetric(14, 0), Margin { left: gap, right: gap, top: gap, bottom: 0 }))
+            .show(ui, |ui| {
+                self.toolbar(ui, &ctx, &shared, d.as_ref(), scope_ready);
+            });
+        egui::Panel::bottom("status")
+            .exact_size(if floating { 30.0 } else { 26.0 })
+            .show_separator_line(!floating)
+            .frame(egui::Frame::new().fill(if floating { Color32::TRANSPARENT } else { t.bg }).inner_margin(Margin::symmetric(if floating { 18 } else { 14 }, 0)))
+            .show(ui, |ui| {
+                self.status_bar(ui, &shared);
+            });
         if self.prefs.dock_visible {
+            let inner = if floating { Margin { left: 10, right: 8, top: 10, bottom: 8 } } else { Margin { left: 16, right: 12, top: 12, bottom: 8 } };
             egui::Panel::right("dock")
-                .default_size(318.0)
-                .size_range(286.0..=460.0)
+                .default_size(340.0)
+                .size_range(300.0..=480.0)
                 .resizable(true)
-                .frame(egui::Frame::new().fill(theme::DOCK).inner_margin(Margin { left: 12, right: 10, top: 0, bottom: 8 }))
+                .show_separator_line(!floating)
+                .frame(theme::pane(t.panel, inner, Margin { left: gap, right: gap, top: gap, bottom: 0 }))
                 .show(ui, |ui| {
                     dock::show(self, ui, &ctx, &shared, d.as_ref(), scope_ready);
                 });
         }
-        let show_bottom = if self.prefs.view == ViewMode::Graphs { self.prefs.graph_bottom } else { self.prefs.bottom_visible };
         if show_bottom {
+            let inner = if floating { Margin { left: 12, right: 12, top: 4, bottom: 6 } } else { Margin { left: 14, right: 14, top: 4, bottom: 6 } };
             egui::Panel::bottom("measurements")
-                .default_size(196.0)
+                .default_size(200.0)
                 .size_range(110.0..=420.0)
                 .resizable(true)
-                .frame(egui::Frame::new().fill(theme::DOCK).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 }))
+                .show_separator_line(!floating)
+                .frame(theme::pane(t.panel, inner, Margin { left: gap, right: right_gap, top: gap, bottom: 0 }))
                 .show(ui, |ui| {
                     bottom::show(self, ui, d.as_ref());
                 });
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::SCREEN_BG)).show(ui, |ui| {
-            self.central(ui, &shared, d.as_ref());
-        });
+        egui::CentralPanel::default()
+            .frame(theme::pane(t.screen, Margin::ZERO, Margin { left: gap, right: right_gap, top: gap, bottom: if show_bottom { 0 } else { gap } }))
+            .show(ui, |ui| {
+                self.central(ui, &shared, d.as_ref());
+            });
 
         self.settings_dialog(&ctx);
         self.scope_shot_window(&ctx);
@@ -730,39 +752,29 @@ impl eframe::App for HusbbApp {
     }
 }
 
-fn bar_frame(margin: Margin) -> egui::Frame {
-    egui::Frame::new().fill(theme::BG).inner_margin(margin)
-}
-
-/// Icon button that shows whether a panel is open.
-fn panel_toggle(ui: &mut Ui, icon: Icon, on: bool, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::click());
-    let p = ui.painter();
-    if on {
-        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::SELECTED);
-    } else if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::HOVER);
-    }
-    icons::paint(p, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, if on || resp.hovered() { theme::INK } else { theme::MUTED });
-    resp.on_hover_text(tip)
-}
-
 // --- toolbar -------------------------------------------------------------------------------------
 
 impl HusbbApp {
+    /// Left: the app and the instrument, then acquisition (run / stop, single, auto) and what to
+    /// look at (view, hold). Right: the link, export, panels, help and settings.
     fn toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Shared, d: Option<&Derived>, scope_ready: bool) {
-        let r = ui.max_rect();
-        ui.painter().line_segment([pos2(r.left() - 12.0, r.bottom()), pos2(r.right() + 12.0, r.bottom())], Stroke::new(1.0, theme::LINE));
+        let t = theme::p();
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let (lr, _) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::hover());
+            let (lr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
             icons::paint_logo(ui.painter(), lr);
-            ui.label(RichText::new(APP_NAME).font(FontId::new(14.0, theme::semibold())));
-            ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(theme::MUTED));
-            widgets::divider(ui, 22.0);
+            ui.add_space(2.0);
+            ui.label(RichText::new(APP_NAME).font(FontId::new(15.0, theme::semibold())).color(t.ink));
+            ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(t.muted));
+            widgets::divider(ui, 24.0);
 
             let running = d.map(|d| d.frame.acq.header.running);
-            if widgets::run_stop(ui, running, scope_ready).on_hover_text("Run / Stop on the scope (Space)").clicked() {
+            let tip = match running {
+                Some(true) => "Running - click to stop the DSO2D15 (Space)",
+                Some(false) => "Stopped - click to run the DSO2D15 (Space)",
+                None => "Run or stop the DSO2D15 (Space)",
+            };
+            if widgets::run_stop(ui, running, scope_ready).on_hover_text(tip).clicked() {
                 self.acq.send(if running.unwrap_or(true) { Command::Stop } else { Command::Run });
             }
             if widgets::button_ex(ui, Some(Icon::Single), "Single", scope_ready, false).on_hover_text("One acquisition, then stop (S)").clicked() {
@@ -774,16 +786,15 @@ impl HusbbApp {
             {
                 self.acq.send(Command::AutoSetup);
             }
-            widgets::divider(ui, 22.0);
+            widgets::divider(ui, 24.0);
             widgets::segmented(
                 ui,
                 &mut self.prefs.view,
                 &[(ViewMode::Time, "Time"), (ViewMode::Split, "Time + FFT"), (ViewMode::Fft, "FFT"), (ViewMode::Xy, "XY"), (ViewMode::Graphs, "Graphs")],
             );
-            widgets::divider(ui, 22.0);
+            ui.add_space(2.0);
             let holding = self.hold.is_some();
-            let label = if holding { "Holding" } else { "Hold" };
-            if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), label, true, holding)
+            if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), if holding { "Resume" } else { "Hold" }, true, holding)
                 .on_hover_text("Freeze the screen and browse the last records (H, arrow keys); the scope keeps running")
                 .clicked()
             {
@@ -791,34 +802,36 @@ impl HusbbApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::Settings, "Settings", 26.0).clicked() {
+                if widgets::icon_button(ui, Icon::Settings, "Settings", t.control_h).clicked() {
                     self.settings_open = true;
                 }
-                if widgets::icon_button(ui, Icon::Help, "Keys and mouse (F1)", 26.0).clicked() {
+                if widgets::icon_button(ui, Icon::Help, "Keys and mouse (F1)", t.control_h).clicked() {
                     self.help_open = true;
                 }
+                widgets::divider(ui, 24.0);
                 let graphs = self.prefs.view == ViewMode::Graphs;
                 let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
-                if panel_toggle(ui, Icon::BottomPanel, *bottom, "Show or hide the measurement table").clicked() {
+                if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, "Show or hide the measurement table").clicked() {
                     *bottom = !*bottom;
                 }
-                if panel_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
+                if widgets::icon_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
                     self.prefs.dock_visible = !self.prefs.dock_visible;
                 }
-                widgets::divider(ui, 22.0);
+                widgets::divider(ui, 24.0);
                 // export: one click to the folder from Settings; the caret opens Save as
-                let caret = widgets::button(ui, Some(Icon::Caret), "");
-                egui::Popup::menu(&caret).width(210.0).show(|ui| {
+                let (export, caret) = widgets::split_button(ui, Icon::Export, "Export");
+                egui::Popup::menu(&caret).width(220.0).show(|ui| {
                     self.save_as_menu(ui, ctx, d);
                 });
-                let export = widgets::button(ui, Some(Icon::Export), "Export").on_hover_text(match &self.prefs.export_dir {
+                let export = export.on_hover_text(match &self.prefs.export_dir {
                     Some(dir) => format!("Save the current view to {} (E)", dir.display()),
                     None => "Choose an export folder in Settings first".to_string(),
                 });
                 if export.clicked() {
                     self.export_now(ctx, d);
                 }
-                widgets::divider(ui, 22.0);
+                caret.on_hover_text("Save as, copy, report");
+                widgets::divider(ui, 24.0);
                 let mut link = self.acq.link();
                 if widgets::toggle(ui, &mut link)
                     .on_hover_text("On: read the DSO2D15 continuously (its keys are locked).\nOff: send nothing; the keys unlock after about 5 s.")
@@ -828,12 +841,12 @@ impl HusbbApp {
                     self.snack(if link { "Live link on" } else { "Live link off - the DSO2D15 keys unlock in about 5 s" });
                 }
                 let (dot, text) = match &shared.status {
-                    Status::Manual { .. } => (theme::FAINT, "Link off"),
-                    _ if !self.acq.link() => (theme::FAINT, "Link off"),
-                    Status::Connected { .. } | Status::Demo => (theme::RUN, "Live link"),
-                    _ => (theme::WARN, "Live link"),
+                    Status::Manual { .. } => (t.faint, "Link off"),
+                    _ if !self.acq.link() => (t.faint, "Link off"),
+                    Status::Connected { .. } | Status::Demo => (t.run, "Live link"),
+                    _ => (t.warn, "Live link"),
                 };
-                ui.label(RichText::new(text).size(12.5).color(theme::MUTED));
+                ui.label(RichText::new(text).size(12.5).color(t.muted));
                 let (lr, _) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
                 widgets::led(ui.painter(), lr.center(), dot, 3.5);
             });
@@ -942,40 +955,50 @@ impl HusbbApp {
     }
 
     fn status_bar(&mut self, ui: &mut Ui, shared: &Shared) {
-        let r = ui.max_rect();
-        ui.painter().line_segment([pos2(r.left() - 12.0, r.top()), pos2(r.right() + 12.0, r.top())], Stroke::new(1.0, theme::LINE));
+        let t = theme::p();
+        // on the floating backdrop the text sits on blue: keep it light
+        let (ink, muted) = if theme::is_floating() { (t.ink, t.ink.gamma_multiply(0.62)) } else { (t.ink, t.muted) };
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            let small = |t: String, c: Color32| RichText::new(t).font(theme::mono(11.0)).color(c);
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let small = |s: String, c: Color32| RichText::new(s).font(theme::mono(11.0)).color(c);
             let (dot, text) = status_text(&shared.status);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 7.0;
                 let (lr, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
                 widgets::led(ui.painter(), lr.center(), dot, 3.0);
-                ui.label(RichText::new(text).size(11.5).color(theme::INK));
+                ui.label(RichText::new(text).size(11.5).color(ink));
             });
             if matches!(shared.status, Status::Connected { .. } | Status::Demo) {
-                ui.label(small(format!("{:.1} records/s", shared.records_per_s), theme::MUTED));
+                ui.label(small(format!("{:.1} records/s", shared.records_per_s), muted));
                 if let Some(f) = &shared.frame {
-                    ui.label(small(format!("last change {:.1} s ago", f.changed_at.elapsed().as_secs_f32()), theme::MUTED));
+                    ui.label(small(format!("last change {:.1} s ago", f.changed_at.elapsed().as_secs_f32()), muted));
                 }
             }
-            ui.label(small(format!("history {}", self.pipe.history.len()), theme::MUTED));
+            ui.label(small(format!("history {}", self.pipe.history.len()), muted));
+            let busy = |ui: &mut Ui, s: String| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (lr, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+                    widgets::led(ui.painter(), lr.center(), t.stop, 3.0);
+                    ui.label(RichText::new(s).font(theme::mono(11.0)).color(t.stop));
+                });
+            };
             if let Some(rec) = &self.wave_rec {
-                ui.label(small(format!("● REC {} records", rec.count), theme::STOP));
+                busy(ui, format!("Recording, {} records", rec.count));
             }
             if let Some(log) = &self.log {
-                ui.label(small(format!("● LOG {} rows", log.rows), theme::STOP));
+                busy(ui, format!("Logging, {} rows", log.rows));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(small(format!("v{}", env!("CARGO_PKG_VERSION")), theme::FAINT));
+                ui.label(small(format!("{}  v{}", t.id.label(), env!("CARGO_PKG_VERSION")), muted));
                 if let Some(e) = &shared.last_error {
-                    ui.label(small(e.clone(), theme::WARN));
+                    ui.label(small(e.clone(), t.warn));
                 }
             });
         });
     }
 
+    /// A short confirmation over the bottom of the screen, gone after 5 s.
     fn paint_snack(&mut self, ui: &mut Ui) {
         let Some((msg, at)) = &self.snack else { return };
         let age = at.elapsed().as_secs_f32();
@@ -983,32 +1006,35 @@ impl HusbbApp {
             self.snack = None;
             return;
         }
+        let t = theme::p();
         let alpha = (5.0 - age).clamp(0.0, 0.3) / 0.3;
-        let p = ui.painter();
-        let g = p.layout_no_wrap(msg.clone(), FontId::proportional(12.5), theme::INK.gamma_multiply(alpha));
-        let r = Rect::from_center_size(self.screen_rect.center_bottom() - vec2(0.0, 64.0), g.size() + vec2(28.0, 16.0));
-        p.rect(r, CornerRadius::same(3), theme::FIELD.gamma_multiply(alpha), Stroke::new(1.0, theme::BORDER.gamma_multiply(alpha)), egui::StrokeKind::Inside);
-        p.galley(r.min + vec2(14.0, 8.0), g, theme::INK);
+        let pa = ui.painter();
+        let g = pa.layout_no_wrap(msg.clone(), FontId::proportional(12.5), t.ink.gamma_multiply(alpha));
+        let r = Rect::from_center_size(self.screen_rect.center_bottom() - vec2(0.0, 64.0), g.size() + vec2(32.0, 20.0));
+        let shadow = egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha((110.0 * alpha) as u8) };
+        pa.add(shadow.as_shape(r, CornerRadius::same(t.r_field)));
+        pa.rect(r, CornerRadius::same(t.r_field), t.hover.gamma_multiply(alpha), Stroke::new(1.0, t.line_strong.gamma_multiply(alpha)), egui::StrokeKind::Inside);
+        pa.galley(r.min + vec2(16.0, 10.0), g, t.ink);
     }
 }
 
 fn status_text(status: &Status) -> (Color32, String) {
     match status {
-        Status::Starting => (theme::MUTED, "Starting...".into()),
-        Status::NoVisa(e) => (theme::STOP, format!("Error: no VISA library ({e})")),
-        Status::Searching => (theme::WARN, format!("Searching for the {MODEL}...")),
-        Status::Connecting => (theme::WARN, format!("Connecting to the {MODEL}...")),
+        Status::Starting => (theme::p().muted, "Starting...".into()),
+        Status::NoVisa(e) => (theme::p().stop, format!("Error: no VISA library ({e})")),
+        Status::Searching => (theme::p().warn, format!("Searching for the {MODEL}...")),
+        Status::Connecting => (theme::p().warn, format!("Connecting to the {MODEL}...")),
         Status::Connected { idn, resource } => {
             let fw = idn.split(',').nth(3).unwrap_or("").trim().to_string();
             let short = resource.split("::").next().unwrap_or("USB");
-            (theme::RUN, format!("{MODEL}  fw {fw}  {short}"))
+            (theme::p().run, format!("{MODEL}  fw {fw}  {short}"))
         }
-        Status::Lost(_) => (theme::STOP, "Error: disconnected - re-plug the USB cable".into()),
+        Status::Lost(_) => (theme::p().stop, "Error: disconnected - re-plug the USB cable".into()),
         Status::Manual { .. } => match status.panel_unlock_in() {
-            Some(left) if !left.is_zero() => (theme::INFO, format!("Link off - scope keys free in {} s", left.as_secs() + 1)),
-            _ => (theme::INFO, "Link off - scope keys free".into()),
+            Some(left) if !left.is_zero() => (theme::p().info, format!("Link off - scope keys free in {} s", left.as_secs() + 1)),
+            _ => (theme::p().info, "Link off - scope keys free".into()),
         },
-        Status::Demo => (theme::INFO, format!("Demo - simulated {MODEL}")),
+        Status::Demo => (theme::p().info, format!("Demo - simulated {MODEL}")),
     }
 }
 
@@ -1034,26 +1060,26 @@ impl HusbbApp {
         };
         let mut left_tags: Vec<(String, Color32)> = Vec::new();
         if d.averaged > 0 {
-            left_tags.push((format!("AVG {}/{}", d.averaged, self.prefs.avg_n), theme::INK));
+            left_tags.push((format!("Average {}/{}", d.averaged, self.prefs.avg_n), theme::p().ink));
         }
         if self.prefs.mode == AcqMode::Envelope && !d.raw {
-            left_tags.push(("ENVELOPE".into(), theme::INK));
+            left_tags.push(("Envelope".into(), theme::p().ink));
         }
         if self.prefs.persist != Persist::Off {
-            left_tags.push((format!("PERSIST {}", self.prefs.persist.label()), theme::INK));
+            left_tags.push((format!("Persistence {}", self.prefs.persist.label()), theme::p().ink));
         }
         if let Some(pos) = self.history_position() {
-            left_tags.push((format!("HOLD {}/{}", pos + 1, self.pipe.history.len()), theme::INFO));
+            left_tags.push((format!("Held {}/{}", pos + 1, self.pipe.history.len()), theme::p().info));
         } else if self.hold.is_some() {
-            left_tags.push(("HOLD".into(), theme::INFO));
+            left_tags.push(("Held".into(), theme::p().info));
         }
         if self.acq.is_demo() {
-            left_tags.push(("DEMO".into(), theme::INFO));
+            left_tags.push(("Demo".into(), theme::p().info));
         }
-        let mut right_tags = vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::MUTED)];
+        let mut right_tags = vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)];
         if let Some((a, b)) = self.time.zoom.window {
             let full_span = d.dt * d.points().saturating_sub(1) as f64;
-            right_tags.insert(0, (format!("ZOOM {:.1}x", full_span / (b - a)), theme::INFO));
+            right_tags.insert(0, (format!("Zoom {:.1}x", full_span / (b - a)), theme::p().info));
         }
         let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
         let overlay: Vec<(String, String, Color32)> = if self.prefs.overlay {
@@ -1092,7 +1118,7 @@ impl HusbbApp {
                 let input = time_input(true);
                 let out = screen::show_time(&mut c1, &input, &mut self.time);
                 self.view_divs = out.view_divs;
-                ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::LINE));
+                ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
                 let r2 = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
                 self.screen_rect = out.rect.union(r2);
@@ -1113,10 +1139,10 @@ impl HusbbApp {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
                 let mut readout = Vec::new();
                 if let Some(ph) = d.pair.phase {
-                    readout.push((format!("Phase CH1→CH2  {ph:.1}°"), theme::INK));
+                    readout.push((format!("Phase CH1→CH2  {ph:.1}°"), theme::p().ink));
                 }
                 if let (Some(a), Some(b)) = (d.meas.get(&Source::Ch1).and_then(|m| m.freq), d.meas.get(&Source::Ch2).and_then(|m| m.freq)) {
-                    readout.push((format!("f CH1 {}   f CH2 {}", si(a, "Hz"), si(b, "Hz")), theme::MUTED));
+                    readout.push((format!("f CH1 {}   f CH2 {}", si(a, "Hz"), si(b, "Hz")), theme::p().muted));
                 }
                 self.screen_rect = screen::show_xy(&mut child, d, tags(), &readout);
             }
@@ -1130,8 +1156,8 @@ impl HusbbApp {
     }
 
     fn history_bar(&mut self, ui: &mut Ui, bar: Rect) {
-        ui.painter().rect_filled(bar, CornerRadius::ZERO, theme::BG);
-        ui.painter().line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, theme::LINE));
+        ui.painter().rect_filled(bar, CornerRadius::ZERO, theme::p().bg);
+        ui.painter().line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, theme::p().line));
         let n = self.pipe.history.len();
         if widgets::icon_button(ui, Icon::Left, "Older record (Left arrow)", 24.0).clicked() {
             self.browse(-1);
@@ -1154,7 +1180,7 @@ impl HusbbApp {
             }
             None => "held view".into(),
         };
-        ui.label(RichText::new(text).font(theme::mono(11.5)).color(theme::INK));
+        ui.label(RichText::new(text).font(theme::mono(11.5)).color(theme::p().ink));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if widgets::button(ui, Some(Icon::Play), "Back to live").on_hover_text("Esc").clicked() {
                 self.hold = None;
@@ -1167,20 +1193,24 @@ impl HusbbApp {
         if !self.settings_open {
             return;
         }
-        let frame = egui::Frame::new()
-            .fill(theme::DOCK)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::same(20));
+        let frame = theme::dialog(22);
         let mut done = false;
         let resp = egui::Modal::new(egui::Id::unique("husbb_settings")).frame(frame).show(ctx, |ui| {
-            ui.set_width(460.0);
+            ui.set_width(480.0);
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            ui.label(RichText::new("Settings").font(FontId::new(15.0, theme::semibold())));
-            ui.label(widgets::caps("Export folder"));
+            ui.label(RichText::new("Settings").font(FontId::new(17.0, theme::semibold())));
+            ui.add_space(2.0);
+            ui.label(widgets::small_label("Theme"));
+            if widgets::theme_picker(ui, &mut self.prefs.theme) {
+                theme::apply(ctx, self.prefs.theme);
+            }
+            ui.add_space(4.0);
+            ui.label(widgets::small_label("Export folder"));
             ui.horizontal(|ui| {
                 let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
-                ui.add_sized([340.0, 24.0], egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::MUTED)).truncate());
+                ui.allocate_ui_with_layout(vec2(340.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::p().muted)).truncate());
+                });
                 if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
@@ -1194,14 +1224,14 @@ impl HusbbApp {
                 widgets::check(ui, &mut self.prefs.export_wav, "Data as WAV");
             });
             ui.add_space(4.0);
-            ui.label(widgets::caps("History"));
+            ui.label(widgets::small_label("History"));
             ui.horizontal(|ui| {
                 let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
                 widgets::combo(ui, "hist_cap", &mut self.prefs.history_cap, 140.0, &items);
                 widgets::caption(ui, "kept in memory for browsing on hold");
             });
             ui.add_space(4.0);
-            ui.label(widgets::caps("Source"));
+            ui.label(widgets::small_label("Source"));
             ui.horizontal(|ui| {
                 let demo = self.acq.is_demo();
                 if demo {
@@ -1217,13 +1247,13 @@ impl HusbbApp {
                 }
             });
             ui.add_space(4.0);
-            ui.label(widgets::caps("Keys"));
+            ui.label(widgets::small_label("Keys"));
             widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 widgets::caption(ui, format!("HUSBB {} - MIT - github.com/bugragungoz/HUSBB", env!("CARGO_PKG_VERSION")));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::button(ui, None, "Done").clicked() {
+                    if widgets::primary(ui, None, "Done", true).clicked() {
                         done = true;
                     }
                 });
@@ -1293,7 +1323,7 @@ impl HusbbApp {
         if !self.help_open {
             return;
         }
-        let frame = egui::Frame::new().fill(theme::DOCK).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::same(20));
+        let frame = theme::dialog(22);
         let mut done = false;
         let resp = egui::Modal::new(egui::Id::unique("husbb_help")).frame(frame).show(ctx, |ui| {
             ui.set_width(880.0);
@@ -1337,11 +1367,11 @@ impl HusbbApp {
             ui.columns(2, |cols| {
                 for (col, part) in cols.iter_mut().zip([left, right]) {
                     for (title, rows) in part {
-                        col.label(widgets::caps(title));
+                        col.label(widgets::small_label(title));
                         egui::Grid::new(("help_grid", *title)).num_columns(2).min_row_height(18.0).spacing(vec2(14.0, 3.0)).show(col, |ui| {
                             for (key, what) in rows.iter() {
-                                ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::INK));
-                                ui.label(RichText::new(*what).size(12.0).color(theme::MUTED));
+                                ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::p().ink));
+                                ui.label(RichText::new(*what).size(12.0).color(theme::p().muted));
                                 ui.end_row();
                             }
                         });
@@ -1423,7 +1453,7 @@ impl HusbbApp {
         let Some((tex, pixels, size)) = &self.scope_shot else { return };
         let mut close = false;
         let mut save = false;
-        let frame = egui::Frame::new().fill(theme::DOCK).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::same(14));
+        let frame = theme::dialog(16);
         egui::Modal::new(egui::Id::unique("scope_shot")).frame(frame).show(ctx, |ui| {
             ui.label(RichText::new(format!("The {MODEL}'s screen  ({}x{})", size[0], size[1])).font(FontId::new(14.0, theme::semibold())));
             let max_w = (ctx.content_rect().width() * 0.75).min(size[0] as f32 * 1.5);
@@ -1557,6 +1587,11 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
+        ("theme", v) => {
+            if let Some(t) = theme::ThemeId::from_key(v) {
+                p.theme = t;
+            }
+        }
         ("persist", "on") => p.persist = Persist::Medium,
         ("persist", "inf") => p.persist = Persist::Infinite,
         ("mode", "avg") => p.mode = AcqMode::Average,

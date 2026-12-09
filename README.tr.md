@@ -106,6 +106,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
 simüle eder.
 
+Ayarlar'dan değiştirilen **üç tema**: **Bugra** (varsayılan) - sıcak siyah, tek yeşil vurgu,
+yuvarlak kontroller; **Bugra light** - baskıya uygun beyaz ekranlı sıcak kâğıt tonu; **Lab** - koyu
+mavi zemin üzerinde arduvaz paneller ve kanal kartları.
+
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
 ![Zaman ve spektrum: tepeler, THD, math ve FFT ayarları (demo modu)](docs/screenshot-fft.png)
@@ -189,6 +193,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --dock scope|analysis|measure|record
 --cursors track|voltage      imleçler açık başla
 --screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
+--set theme=bugra|bugra-light|lab
+                             bu temayla başla
 ```
 
 Donanım testleri (DSO2D15 bağlıyken):
@@ -227,6 +233,7 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
+| `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |
 

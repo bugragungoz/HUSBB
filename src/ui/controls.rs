@@ -161,7 +161,7 @@ pub fn prop_control(ui: &mut Ui, p: Prop, props: &BTreeMap<Prop, String>, acq: &
                 Some(true) => "on",
                 Some(false) => "off",
                 None => "--",
-            }).size(12.0).color(theme::MUTED));
+            }).size(12.0).color(theme::p().muted));
         }
         Kind::Number(unit) => {
             if let Some(v) = num_entry(ui, format!("{p:?}"), reply_num(reply), unit, 120.0, enabled) {

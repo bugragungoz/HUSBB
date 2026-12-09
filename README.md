@@ -101,6 +101,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
 
+**Three themes**, switched in Settings: **Bugra** (default) - warm black, one green accent, rounded
+controls; **Bugra light** - warm paper with a white screen that prints well; **Lab** - slate panes on
+deep blue with channel cards.
+
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
 ![Time and spectrum: peaks, THD, math and FFT settings (demo mode)](docs/screenshot-fft.png)
@@ -183,6 +187,8 @@ Command-line options, mainly for automation:
 --dock scope|analysis|measure|record
 --cursors track|voltage      start with cursors shown
 --screenshot <file.png>      save the window after --after seconds (default 8) and quit
+--set theme=bugra|bugra-light|lab
+                             start with this theme
 ```
 
 Hardware checks (with the DSO2D15 connected):
@@ -221,6 +227,7 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
+| `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |
 

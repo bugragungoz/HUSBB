@@ -64,6 +64,9 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 
 **安全设计** - HUSBB 只发送固定列表中的命令；固件中的出厂、EEPROM 和校准命令在代码中被拒绝。**演示模式**可模拟一台 DSO2D15（包括信号发生器）。
 
+可在设置中切换的 **三种主题**：**Bugra**（默认）- 暖黑底色、唯一的绿色强调色、圆角控件；
+**Bugra light** - 暖白纸色，白色屏幕便于打印；**Lab** - 深蓝背景上的石板色面板与通道卡片。
+
 ![图表：带标记 A、B 和注释的波形、频谱、直方图和频率趋势，各带一个快照及其统计（演示模式）](docs/screenshot-graphs.png)
 
 ![时域与频谱：峰值、THD、数学通道和 FFT 设置（演示模式）](docs/screenshot-fft.png)
@@ -136,6 +139,8 @@ target\release\HUSBB.exe
 --dock scope|analysis|measure|record
 --cursors track|voltage      启动时显示光标
 --screenshot <文件.png>      在 --after 秒后（默认 8 秒）保存窗口截图并退出
+--set theme=bugra|bugra-light|lab
+                             以此主题启动
 ```
 
 硬件检查（连接 DSO2D15 时）：
@@ -174,6 +179,7 @@ cargo test
 | `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
 | `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
 | `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
+| `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | 主题、图标集与控件 |
 | `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |
 

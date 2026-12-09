@@ -21,16 +21,14 @@ use super::widgets::{self, Seg};
 use super::{APP_NAME, DockTab, HusbbApp, MODEL, theme};
 
 pub fn show(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shared, d: Option<&Derived>, scope_ready: bool) {
-    widgets::tab_bar(
+    widgets::tab_bar_full(
         ui,
         &mut app.prefs.dock,
         &[(DockTab::Scope, "Scope"), (DockTab::Analysis, "Analysis"), (DockTab::Measure, "Measure"), (DockTab::Generator, "Generator"), (DockTab::Record, "Record")],
     );
-    let r = ui.max_rect();
-    let y = ui.cursor().top();
-    ui.painter().line_segment([egui::pos2(r.left() - 12.0, y), egui::pos2(r.right() + 10.0, y)], egui::Stroke::new(1.0, theme::LINE));
+    ui.add_space(if theme::is_floating() { 6.0 } else { 4.0 });
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         ui.set_width(ui.available_width() - 4.0);
         match app.prefs.dock {
             DockTab::Scope => scope_tab(app, ui, ctx, shared, d, scope_ready),
@@ -81,7 +79,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         let vdiv = h.volts_per_div[ch - 1];
         let summary = if on { format!("{}/div", si(vdiv, "V")) } else { "off".into() };
         let src = if ch == 1 { Source::Ch1 } else { Source::Ch2 };
-        widgets::section(ui, &format!("ch{ch}"), &format!("Channel {ch}"), Some(&summary), true, |ui| {
+        widgets::group(ui, &format!("ch{ch}"), &format!("Channel {ch}"), Some(&summary), Some(theme::channel(ch)), true, |ui| {
             widgets::row(ui, "Channel", |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 2, theme::channel(ch));
@@ -91,7 +89,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                         app.acq.send(Command::ChannelDisplay(ch, v));
                     }
                 });
-                ui.label(RichText::new(if on { "on" } else { "off" }).size(12.5).color(theme::MUTED));
+                ui.label(RichText::new(if on { "on" } else { "off" }).size(12.5).color(theme::p().muted));
                 ui.add_space(10.0);
                 let shown = app.prefs.show[src.index()];
                 if widgets::icon_button(ui, if shown { Icon::Eye } else { Icon::EyeOff }, "Show or hide this trace in HUSBB only", 24.0).clicked() {
@@ -135,7 +133,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             widgets::row(ui, "20 MHz limit", |ui| {
                 controls::prop_control(ui, Prop::BwLimit(chn), &view, &app.acq, editable);
                 ui.add_space(8.0);
-                ui.label(RichText::new("Invert").size(12.5).color(theme::MUTED));
+                ui.label(RichText::new("Invert").size(12.5).color(theme::p().muted));
                 controls::prop_control(ui, Prop::Invert(chn), &view, &app.acq, editable);
             });
         });
@@ -162,8 +160,8 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             }
         });
         controls::prop_row(ui, "Mode", Prop::TbMode, &shared.props, &app.acq, editable);
-        widgets::value_row(ui, "Sampling", &format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::INK);
-        widgets::value_row(ui, "Record", &si(d.dt * d.points() as f64, "s"), theme::INK);
+        widgets::value_row(ui, "Sampling", &format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().ink);
+        widgets::value_row(ui, "Record", &si(d.dt * d.points() as f64, "s"), theme::p().ink);
         widgets::row(ui, "PC zoom", |ui| {
             let z = app.time.zoom.window.map(|(a, b)| d.dt * d.points().saturating_sub(1) as f64 / (b - a));
             ui.label(RichText::new(z.map_or("1.0x".into(), |z| format!("{z:.1}x"))).font(theme::mono(12.5)));
@@ -191,7 +189,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
     let summary = format!("CH{} {slope_sym} {}", s.trigger_source, si(s.trigger_level, "V"));
     let mode = current_word(Prop::TrigMode, &shared.props).unwrap_or("EDGE");
     let summary = if mode == "EDGE" { summary } else { controls::word_label(mode) };
-    widgets::section(ui, "trigger", "Trigger", Some(&summary), true, |ui| {
+    widgets::group(ui, "trigger", "Trigger", Some(&summary), Some(theme::p().trigger), true, |ui| {
         controls::prop_row(ui, "Type", Prop::TrigMode, &shared.props, &app.acq, editable);
         if mode != "EDGE" {
             for q in Prop::for_trigger(mode) {
@@ -202,7 +200,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             if mode == "EDGE" {
             widgets::row(ui, "Source", |ui| {
                 let mut src = s.trigger_source;
-                if widgets::segmented_with(ui, &mut src, &[(1, Seg::Colored("CH1", theme::CH1)), (2, Seg::Colored("CH2", theme::CH2))], None) {
+                if widgets::segmented_with(ui, &mut src, &[(1, Seg::Colored("CH1", theme::p().ch1)), (2, Seg::Colored("CH2", theme::p().ch2))], None) {
                     app.acq.send(Command::TriggerSource(src));
                 }
             });
@@ -311,7 +309,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::segmented_with(
                 ui,
                 &mut p.axis,
-                &[(Source::Ch1, Seg::Colored("CH1", theme::CH1)), (Source::Ch2, Seg::Colored("CH2", theme::CH2)), (Source::Math, Seg::Colored("M", theme::MATH))],
+                &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
                 None,
             );
         });
@@ -326,14 +324,14 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     });
 
     let math_summary = if p.math.op == MathOp::Off { "off".to_string() } else { p.math.op.label(p.math.src) };
-    widgets::section(ui, "math", "Math", Some(&math_summary), p.math.op != MathOp::Off, |ui| {
+    widgets::group(ui, "math", "Math", Some(&math_summary), Some(theme::p().math), p.math.op != MathOp::Off, |ui| {
         widgets::row(ui, "Function", |ui| {
             let items: Vec<(MathOp, String)> = MathOp::ALL.iter().map(|&o| (o, o.name().to_string())).collect();
             widgets::combo(ui, "math_op", &mut p.math.op, 168.0, &items);
         });
         if p.math.op.is_unary() {
             widgets::row(ui, "Input", |ui| {
-                widgets::segmented_with(ui, &mut p.math.src, &[(1, Seg::Colored("CH1", theme::CH1)), (2, Seg::Colored("CH2", theme::CH2))], None);
+                widgets::segmented_with(ui, &mut p.math.src, &[(1, Seg::Colored("CH1", theme::p().ch1)), (2, Seg::Colored("CH2", theme::p().ch2))], None);
             });
         }
         if p.math.op == MathOp::LowPass {
@@ -399,7 +397,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::segmented_with(
                 ui,
                 &mut p.fft.main,
-                &[(Source::Ch1, Seg::Colored("CH1", theme::CH1)), (Source::Ch2, Seg::Colored("CH2", theme::CH2)), (Source::Math, Seg::Colored("M", theme::MATH))],
+                &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
                 None,
             );
         });
@@ -445,7 +443,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::row(ui, "Protocol", |ui| {
             widgets::segmented(ui, &mut dc.protocol, &[(Protocol::Off, "Off"), (Protocol::Uart, "UART"), (Protocol::I2c, "I2C"), (Protocol::Spi, "SPI")]);
         });
-        let chans = [(1usize, Seg::Colored("CH1", theme::CH1)), (2usize, Seg::Colored("CH2", theme::CH2))];
+        let chans = [(1usize, Seg::Colored("CH1", theme::p().ch1)), (2usize, Seg::Colored("CH2", theme::p().ch2))];
         match dc.protocol {
             Protocol::Off => widgets::caption(ui, "Decodes UART, I2C or SPI from the two channels on the PC; the bytes appear under the trace and in the Decode tab below."),
             Protocol::Uart => {
@@ -477,13 +475,13 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             Protocol::I2c => {
                 widgets::row(ui, "SDA", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
-                    ui.label(RichText::new(if dc.channel == 1 { "SCL on CH2" } else { "SCL on CH1" }).size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new(if dc.channel == 1 { "SCL on CH2" } else { "SCL on CH1" }).size(12.0).color(theme::p().muted));
                 });
             }
             Protocol::Spi => {
                 widgets::row(ui, "Clock", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
-                    ui.label(RichText::new(if dc.channel == 1 { "data on CH2" } else { "data on CH1" }).size(12.0).color(theme::MUTED));
+                    ui.label(RichText::new(if dc.channel == 1 { "data on CH2" } else { "data on CH1" }).size(12.0).color(theme::p().muted));
                 });
                 widgets::row(ui, "Mode", |ui| {
                     let mut mode = u8::from(dc.spi.cpol) * 2 + u8::from(dc.spi.cpha);
@@ -503,7 +501,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         if let Some(d) = d
             && !d.decode_info.is_empty()
         {
-            widgets::value_row(ui, "Result", &format!("{}  ({} items)", d.decode_info, d.decoded.len()), theme::INK);
+            widgets::value_row(ui, "Result", &format!("{}  ({} items)", d.decode_info, d.decoded.len()), theme::p().ink);
         }
     });
 
@@ -511,12 +509,12 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         for k in 0..2 {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, 2, theme::REF[k]);
+                ui.painter().rect_filled(r, 2, theme::p().refs[k]);
                 ui.label(RichText::new(format!("R{}", k + 1)).font(theme::mono(12.5)));
                 let mut clear = false;
                 match &mut app.refs[k] {
                     Some(r) => {
-                        ui.label(RichText::new(&r.label).size(12.0).color(theme::MUTED));
+                        ui.label(RichText::new(&r.label).size(12.0).color(theme::p().muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::icon_button(ui, Icon::Trash, "Clear", 22.0).clicked() {
                                 clear = true;
@@ -532,7 +530,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                         });
                     }
                     None => {
-                        ui.label(RichText::new("empty").size(12.0).color(theme::FAINT));
+                        ui.label(RichText::new("empty").size(12.0).color(theme::p().faint));
                     }
                 }
                 if clear {
@@ -597,14 +595,14 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     let dt = tb - ta;
                     egui::Grid::new("track").num_columns(4).spacing([10.0, 3.0]).show(ui, |ui| {
                         for h in ["", "A", "B", "B-A"] {
-                            ui.label(widgets::caps(h));
+                            ui.label(widgets::small_label(h));
                         }
                         ui.end_row();
-                        cell_row(ui, "Time", [si(ta, "s"), si(tb, "s"), si(dt, "s")], theme::CURSOR);
+                        cell_row(ui, "Time", [si(ta, "s"), si(tb, "s"), si(dt, "s")], theme::p().cursor);
                         for (src, [va, vb], unit) in &vals {
                             cell_row(ui, src.label(), [si(*va, unit), si(*vb, unit), si(vb - va, unit)], src.color());
                         }
-                        cell_row(ui, "1/Δt", [String::new(), String::new(), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }], theme::CURSOR);
+                        cell_row(ui, "1/Δt", [String::new(), String::new(), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }], theme::p().cursor);
                     });
                 }
             }
@@ -613,7 +611,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     widgets::segmented_with(
                         ui,
                         &mut c.source,
-                        &[(Source::Ch1, Seg::Colored("CH1", theme::CH1)), (Source::Ch2, Seg::Colored("CH2", theme::CH2)), (Source::Math, Seg::Colored("M", theme::MATH))],
+                        &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
                         None,
                     );
                 });
@@ -621,7 +619,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     let unit = d.and_then(|d| d.trace(c.source)).map_or("V", |t| t.unit);
                     egui::Grid::new("vcur").num_columns(4).spacing([10.0, 3.0]).show(ui, |ui| {
                         for h in ["", "A", "B", "B-A"] {
-                            ui.label(widgets::caps(h));
+                            ui.label(widgets::small_label(h));
                         }
                         ui.end_row();
                         cell_row(ui, c.source.label(), [si(c.v[0], unit), si(c.v[1], unit), si(c.v[1] - c.v[0], unit)], c.source.color());
@@ -655,7 +653,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             if app.time.markers.len() >= 2 {
                 let (a, b) = (app.time.markers[0], app.time.markers[1]);
                 let dt = d.time(b.index as f64) - d.time(a.index as f64);
-                widgets::value_row(ui, "M2 - M1", &format!("Δt {}  1/Δt {}", si(dt, "s"), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }), theme::INK);
+                widgets::value_row(ui, "M2 - M1", &format!("Δt {}  1/Δt {}", si(dt, "s"), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }), theme::p().ink);
             }
         }
         if let Some(n) = remove {
@@ -680,7 +678,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
 }
 
 fn cell_row(ui: &mut Ui, name: &str, cells: [String; 3], color: egui::Color32) {
-    ui.label(RichText::new(name).size(12.0).color(theme::MUTED));
+    ui.label(RichText::new(name).size(12.0).color(theme::p().muted));
     for c in cells {
         ui.label(RichText::new(c).font(theme::mono(12.0)).color(color));
     }
@@ -703,7 +701,7 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
         }
         ui.end_row();
         for kind in MeasKind::TIME.iter().chain(MeasKind::VOLTAGE.iter()) {
-            ui.label(RichText::new(kind.name()).size(12.0).color(theme::INK));
+            ui.label(RichText::new(kind.name()).size(12.0).color(theme::p().ink));
             for s in Source::ALL {
                 let it = MeasItem::new(*kind, s);
                 let mut on = items.contains(&it);
@@ -714,7 +712,7 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
             ui.end_row();
         }
         for kind in MeasKind::PAIR {
-            ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::INK));
+            ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::p().ink));
             let it = MeasItem::new(kind, Source::Ch1);
             let mut on = items.contains(&it);
             if widgets::check(ui, &mut on, "").changed() {
@@ -749,11 +747,11 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
 
     let dir = app.prefs.export_dir.clone();
     widgets::section(ui, "rec", "Waveform recording", Some(if app.wave_rec.is_some() { "recording" } else { "off" }), true, |ui| {
-        widgets::value_row(ui, "Folder", &dir.as_ref().map_or("set one in Settings".into(), |p| p.display().to_string()), theme::MUTED);
+        widgets::value_row(ui, "Folder", &dir.as_ref().map_or("set one in Settings".into(), |p| p.display().to_string()), theme::p().muted);
         match &app.wave_rec {
             Some(rec) => {
-                widgets::value_row(ui, "Saved", &format!("{} records", rec.count), theme::STOP);
-                widgets::value_row(ui, "Into", &rec.dir.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::INK);
+                widgets::value_row(ui, "Saved", &format!("{} records", rec.count), theme::p().stop);
+                widgets::value_row(ui, "Into", &rec.dir.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::p().ink);
                 if widgets::button(ui, Some(Icon::Stop), "Stop recording").clicked() {
                     let count = rec.count;
                     app.wave_rec = None;
@@ -777,8 +775,8 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     widgets::section(ui, "log", "Measurement log", Some(if app.log.is_some() { "logging" } else { "off" }), true, |ui| {
         match &app.log {
             Some(log) => {
-                widgets::value_row(ui, "Rows", &log.rows.to_string(), theme::STOP);
-                widgets::value_row(ui, "File", &log.path.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::INK);
+                widgets::value_row(ui, "Rows", &log.rows.to_string(), theme::p().stop);
+                widgets::value_row(ui, "File", &log.path.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::p().ink);
                 if widgets::button(ui, Some(Icon::Stop), "Stop log").clicked() {
                     app.log = None;
                 }
@@ -808,7 +806,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             && !app.prefs.items.is_empty()
         {
             let it = &app.prefs.items[0];
-            widgets::value_row(ui, "Now", &format!("{} {}", it.label(), format_value(d.value(it), d.unit_of(it))), theme::MUTED);
+            widgets::value_row(ui, "Now", &format!("{} {}", it.label(), format_value(d.value(it), d.unit_of(it))), theme::p().muted);
         }
     });
 }

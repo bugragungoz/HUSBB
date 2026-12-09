@@ -112,6 +112,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 y calibración del firmware se rechazan en el código. El **modo demo** simula un DSO2D15, generador
 incluido.
 
+**Tres temas**, se cambian en Ajustes: **Bugra** (predeterminado) - negro cálido, un solo acento verde,
+controles redondeados; **Bugra light** - papel cálido con pantalla blanca, ideal para imprimir;
+**Lab** - paneles pizarra sobre azul profundo con tarjetas de canal.
+
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
 ![Tiempo y espectro: picos, THD, ajustes de matemáticas y FFT (modo demo)](docs/screenshot-fft.png)
@@ -195,6 +199,8 @@ Opciones de línea de comandos, sobre todo para automatización:
 --dock scope|analysis|measure|record
 --cursors track|voltage      empezar con los cursores visibles
 --screenshot <archivo.png>   guardar la ventana tras --after segundos (8 por defecto) y salir
+--set theme=bugra|bugra-light|lab
+                             empezar con este tema
 ```
 
 Pruebas de hardware (con el DSO2D15 conectado):
@@ -233,6 +239,7 @@ cargo test
 | `src/chart.rs` | modelo de gráfica, ejes y marcas, estadísticas, exportación SVG / PNG / CSV |
 | `src/ui/` | ventana, pantallas (tiempo, FFT, XY), paneles, tabla de mediciones, tendencia |
 | `src/ui/graph.rs`, `plot.rs` | el espacio de gráficas y su gráfica interactiva |
+| `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | los temas, el conjunto de iconos y los controles |
 | `installer/`, `tools/build_msi.ps1` | paquete de Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | lo que encontró el análisis del firmware |
 

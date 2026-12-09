@@ -1,7 +1,7 @@
 //! The generator (DDS) of the DSO2D15: the dock tab with its settings, and the wave editor for
 //! the four arbitrary slots (ARB1..ARB4).
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use husbb::acquire::{Command, Shared};
 use husbb::awg::{self, POINTS, Shape as WaveShape};
@@ -78,7 +78,7 @@ pub fn dock_tab(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
     }), true, |ui| {
         widgets::row(ui, "Output", |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
-            widgets::led(ui.painter(), r.center(), if output == Some(true) { theme::RUN } else { theme::FAINT }, 3.5);
+            widgets::led(ui.painter(), r.center(), if output == Some(true) { theme::p().run } else { theme::p().faint }, 3.5);
             controls::prop_control(ui, Prop::DdsOutput, props, acq, ready);
         });
         widgets::caption(ui, "Switches the generator output of the DSO2D15. Check what is connected to it before turning it on.");
@@ -168,8 +168,8 @@ fn upload_row(app: &mut HusbbApp, ui: &mut Ui, ready: bool) {
 }
 
 fn mini_plot(p: &egui::Painter, r: Rect, v: &[f64]) {
-    p.rect(r, CornerRadius::same(2), theme::SCREEN_BG, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
-    p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0, theme::GRID));
+    p.rect(r, CornerRadius::same(2), theme::p().screen, Stroke::new(1.0, theme::p().line), StrokeKind::Inside);
+    p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0, theme::p().grid));
     let n = v.len().max(2);
     let pts: Vec<Pos2> = v
         .iter()
@@ -177,14 +177,14 @@ fn mini_plot(p: &egui::Painter, r: Rect, v: &[f64]) {
         .step_by((n / 600).max(1))
         .map(|(i, &y)| pos2(r.left() + 3.0 + (r.width() - 6.0) * i as f32 / (n - 1) as f32, r.center().y - (r.height() / 2.0 - 4.0) * y as f32))
         .collect();
-    p.line(pts, Stroke::new(1.2, theme::INFO));
+    p.line(pts, Stroke::new(1.2, theme::p().info));
 }
 
 // --- the editor view ---------------------------------------------------------------------------
 
 pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: bool) -> Rect {
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, CornerRadius::ZERO, theme::BG);
+    ui.painter().rect_filled(full, CornerRadius::ZERO, theme::p().bg);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink2(vec2(14.0, 10.0))));
     let ui = &mut child;
     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -200,17 +200,17 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     let ed = &mut app.editor;
     // shapes
     ui.horizontal_wrapped(|ui| {
-        ui.label(widgets::caps("Shape"));
+        ui.label(widgets::small_label("Shape"));
         let items: Vec<(WaveShape, String)> = WaveShape::ALL.iter().map(|s| (*s, s.label().to_string())).collect();
         if widgets::combo(ui, "awg_shape", &mut ed.shape, 190.0, &items) {
             ed.param = ed.shape.parameter().map_or(0.5, |p| p.1);
         }
-        ui.label(RichText::new("Cycles").size(12.5).color(theme::MUTED));
+        ui.label(RichText::new("Cycles").size(12.5).color(theme::p().muted));
         if let Some(v) = controls::num_entry(ui, "awg_cycles", Some(ed.cycles), "", 60.0, true) {
             ed.cycles = v.clamp(0.01, 512.0);
         }
         if let Some((name, _)) = ed.shape.parameter() {
-            ui.label(RichText::new(name).size(12.5).color(theme::MUTED));
+            ui.label(RichText::new(name).size(12.5).color(theme::p().muted));
             if let Some(v) = controls::num_entry(ui, "awg_param", Some(ed.param), "", 60.0, true) {
                 ed.param = v;
             }
@@ -223,7 +223,7 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     });
     // formula
     ui.horizontal(|ui| {
-        ui.label(widgets::caps("Formula"));
+        ui.label(widgets::small_label("Formula"));
         let resp = ui.add(
             egui::TextEdit::singleline(&mut ed.formula)
                 .desired_width(420.0)
@@ -241,7 +241,7 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
             }
         }
         if let Some(e) = &ed.error {
-            ui.label(RichText::new(e).size(12.0).color(theme::STOP));
+            ui.label(RichText::new(e).size(12.0).color(theme::p().stop));
         }
     });
     widgets::caption(ui, "Functions: sin cos tan exp ln sqrt abs sign min max pow, sq(x) tri(x) saw(x) with period 1, pi and e.");
@@ -314,18 +314,18 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     // the drawing canvas
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::same(2), theme::SCREEN_BG);
+    p.rect_filled(outer, CornerRadius::same(2), theme::p().screen);
     let plot = outer.shrink2(vec2(44.0, 18.0));
     for j in -4..=4 {
         let y = plot.center().y - plot.height() / 8.0 * j as f32;
-        let c = if j == 0 { theme::GRID_AXIS } else { theme::GRID };
+        let c = if j == 0 { theme::p().grid_axis } else { theme::p().grid };
         p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, c));
-        p.text(pos2(plot.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{:+.2}", j as f64 / 4.0), theme::mono(10.0), theme::FAINT);
+        p.text(pos2(plot.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{:+.2}", j as f64 / 4.0), theme::mono(10.0), theme::p().faint);
     }
     for k in 0..=8 {
         let x = plot.left() + plot.width() * k as f32 / 8.0;
-        p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::GRID));
-        p.text(pos2(x, plot.bottom() + 3.0), Align2::CENTER_TOP, format!("{}", k * POINTS / 8), theme::mono(10.0), theme::FAINT);
+        p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::p().grid));
+        p.text(pos2(x, plot.bottom() + 3.0), Align2::CENTER_TOP, format!("{}", k * POINTS / 8), theme::mono(10.0), theme::p().faint);
     }
     let ed = &mut app.editor;
     let to_screen = |i: usize, v: f64| pos2(plot.left() + plot.width() * i as f32 / (POINTS - 1) as f32, plot.center().y - plot.height() / 2.0 * v as f32);
@@ -352,14 +352,14 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     }
     let step = (POINTS / (plot.width() as usize * 2).max(1)).max(1);
     let pts: Vec<Pos2> = (0..POINTS).step_by(step).map(|i| to_screen(i, ed.points[i])).collect();
-    p.with_clip_rect(plot.expand(2.0)).line(pts, Stroke::new(1.6, theme::INFO));
+    p.with_clip_rect(plot.expand(2.0)).line(pts, Stroke::new(1.6, theme::p().info));
     if let Some(pos) = resp.hover_pos().filter(|q| plot.contains(*q)) {
         let i = (((pos.x - plot.left()) / plot.width()) * (POINTS - 1) as f32).round() as usize;
         let i = i.min(POINTS - 1);
         let pt = to_screen(i, ed.points[i]);
-        p.circle_filled(pt, 3.0, theme::INFO);
-        p.text(pt + vec2(8.0, -8.0), Align2::LEFT_BOTTOM, format!("#{i}  {:+.4}", ed.points[i]), theme::mono(11.0), theme::INK);
+        p.circle_filled(pt, 3.0, theme::p().info);
+        p.text(pt + vec2(8.0, -8.0), Align2::LEFT_BOTTOM, format!("#{i}  {:+.4}", ed.points[i]), theme::mono(11.0), theme::p().ink);
     }
-    p.text(plot.right_top() + vec2(0.0, -2.0), Align2::RIGHT_BOTTOM, "drag to draw", FontId::proportional(11.0), Color32::from_gray(110));
+    p.text(plot.right_top() + vec2(0.0, -2.0), Align2::RIGHT_BOTTOM, "drag to draw", FontId::proportional(11.0), theme::p().faint);
     full
 }
