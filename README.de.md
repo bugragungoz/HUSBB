@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">HUSBB</h1>
-<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - der Bildschirm des DSO2D15 auf dem PC, beide Kanäle, live.</p>
+<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - das DSO2D15 auf dem PC: beide Kanäle live, ausgewertet mit der Rechenleistung des Laptops.</p>
 
 <p align="center">
   <a href="README.md">English</a> |
@@ -15,15 +15,15 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB.exe herunterladen</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB herunterladen</b></a></p>
 
-![HUSBB zeigt CH1 und CH2 eines Hantek DSO2D15](docs/screenshot-scope.png)
+![HUSBB: CH1 und CH2, Zeitcursor, Messtabelle mit Statistik (Demo-Modus)](docs/screenshot-scope.png)
 
 HUSBB ist eine native Windows-App (Rust, egui auf wgpu) für das Oszilloskop **Hantek DSO2D15**.
-Sie liest beide Kanäle aus derselben Erfassung über USB und zeichnet sie wie das Oszilloskop
-selbst, mit Messungen, Cursorn auf echten Abtastwerten, Markern, Hold, Export per Klick und den
-Bedienelementen des Oszilloskops - ganz ohne Hantek-PC-Software. Geschrieben für und getestet nur mit
-dem DSO2D15.
+Sie liest beide Kanäle aus derselben Erfassung über USB, zeichnet sie wie das Oszilloskop selbst
+und kann dann, was das Oszilloskop nicht kann: Spektralanalyse, einen Mathe-Kanal, Statistik und
+Trends der Messungen, Nachleuchten, einen durchblätterbaren Verlauf der Datensätze und
+Daueraufzeichnung - ganz ohne Hantek-PC-Software. Geschrieben für und getestet nur mit dem DSO2D15.
 
 ## Warum es das gibt
 
@@ -36,39 +36,99 @@ Das Reverse Engineering der DSO2D15-Firmware brachte `:WAVeform:DATA:DISP?` zuta
 eingeschaltete Kanal, jeweils aus seinem eigenen Puffer derselben Erfassung - genau der Datensatz,
 den das Oszilloskop gerade zeichnet. HUSBB nutzt diesen Befehl, deshalb gibt es kein Umschalten
 zwischen Kanälen, keine verlorenen Abtastwerte (alle 3850 Bildschirmpunkte pro Kanal) und ein echtes
-Zeitverhältnis zwischen CH1 und CH2. Die Firmware zeigte außerdem, warum die Frontplatte gesperrt
-ist, solange ein PC verbunden ist, und wie man sie wieder freigibt. Details:
-[docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
+Zeitverhältnis zwischen CH1 und CH2. Sobald beide Kanäle auf dem PC sind, wird alles Weitere dort
+berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 
 ## Funktionen
 
-- **Beide Kanäle, live**, in den Farben des Oszilloskops (CH1 gelb, CH2 grün), etwa 1,5 neue
+**Oszilloskop**
+- Beide Kanäle live in den Farben des Oszilloskops (CH1 gelb, CH2 grün), etwa 1,5 neue
   Datensätze pro Sekunde - das eigene USB-Limit des DSO2D15.
-- **Live-link-Schalter.** Aus: HUSBB sendet nichts, und das DSO2D15 entsperrt seine Frontplatte nach
-  etwa 5 s, sodass die Tasten wieder benutzbar sind. Ein: HUSBB übernimmt wieder.
-- **Bedienung:** Run / Stop, Single, Auto Setup, Kanal ein/aus, V/div, Position, Time/div,
-  Triggerquelle, Flanke, Modus und Pegel. Jede Änderung wird vom Oszilloskop zurückgelesen.
-- **View** pro Kanal: eine Kurve nur in HUSBB ein- oder ausblenden.
-- **Messungen** pro Kanal: Frequenz, Periode, Tastgrad, Vpp, Vmax, Vmin, Vavg, Vrms, auf Wunsch
-  auch direkt im Bild.
-- **Track-Cursor**, die auf echten Abtastwerten einrasten und beide Kanäle an A und B ablesen (dt,
-  1/dt, dV), sowie Spannungscursor.
-- **Marker:** Doppelklick auf eine Kurve markiert einen Abtastwert (Zeit und Spannung);
-  Rechtsklick entfernt ihn.
-- **Hold** friert das Bild ein, während das Oszilloskop weiterläuft.
-- **Export** per Klick in einen in den Einstellungen gewählten Ordner (PNG des Bildschirms und/oder
-  CSV der Daten) oder **Save as...** an einen beliebigen Ort.
-- Zeit- und Spannungsanzeige unter dem Mauszeiger, automatische Wiederverbindung, gespeicherte
-  Einstellungen.
+- **Live-link-Schalter.** Aus: HUSBB sendet nichts, und das DSO2D15 entsperrt seine Tasten nach
+  etwa 5 s. Ein: HUSBB übernimmt wieder.
+- Alles, was das Oszilloskop über USB anbietet, nach jeder Änderung zurückgelesen: Run / Stop,
+  Single, Auto Setup; Kanal ein/aus, V/div, Position, **Kopplung (DC/AC/GND), Tastkopf (1x-1000x),
+  20-MHz-Begrenzung, Invertierung**; Time/div, **horizontale Position, YT / XY / Roll**; die eigene
+  **Erfassungsart (Normal, Mittelung, Peak Detect, High Resolution) und Speichertiefe**.
+- **Acht Triggerarten:** Flanke, Pulsbreite, Steilheit, Timeout, Fenster, Intervall, Runt und
+  Video, mit Holdoff, Rauschunterdrückung und Force; eine 50-%-Pegeltaste aus dem Signal.
+- **Der Bildschirm des Oszilloskops** als Bild (`:DISPlay:DATA?`).
 
-![Measure-Reiter: Messtabelle und Track-Cursor auf echten Abtastwerten](docs/screenshot-measure.png)
+**Generator (das "D" im DSO2D15)**
+- Ausgang ein/aus; Sinus, Rechteck, Rampe, Exponential, Rauschen, DC und die vier freien Speicher;
+  Frequenz, Amplitude, Offset und Tastgrad; **AM-/FM-Modulation** und **Burst**.
+- **Kurveneditor:** Formen (Sinc, Gauß, gedämpfter Sinus, EKG, Treppe, ...), eine **Formel**
+  (`sin(2*pi*3*x) * exp(-2*x)`), **Freihandzeichnen**, Import aus CSV / TXT / WAV / `.arb` oder aus
+  einer erfassten Kurve, Export als `.arb` (das eigene Format des Oszilloskops) oder CSV und
+  **Laden nach ARB1-ARB4** - dasselbe Protokoll wie der WaveEditor von Hantek, aus diesem und der
+  Firmware ermittelt.
+
+**Auswertung auf dem PC**
+- **Spektrum (FFT)** von CH1, CH2 und Mathe-Kanal: Rechteck-, Hann-, Hamming-, Blackman-Harris- und
+  Flattop-Fenster, dBV-Skala, lineare oder logarithmische Frequenzachse, Mittelung oder Peak-Hold,
+  Peak-Liste, **THD, SNR, SINAD und ENOB** sowie ein **Spektrogramm**.
+- **Mathe-Kanal:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, Invertieren, Betrag,
+  Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil.
+- **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C** und **SPI**, unter der Kurve und
+  als Liste.
+- **XY-Modus** mit der Phase CH1 → CH2; **Mittelung** (2-256 Datensätze) und **Hüllkurve**,
+  **Nachleuchten**, **Spannungshistogramm**, **Zoomen und Verschieben**, **sin(x)/x**, zwei
+  **Referenzkurven**.
+
+**Messungen**
+- 25 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
+  Maximum, Minimum, Dach, Basis, Mitte, Amplitude, Mittelwert, RMS, AC-RMS, Mittelwert und RMS einer
+  Periode, Überschwingen, Vorschwingen, RMS in dBV / dBu, Leistung in dBm an 50 Ω - dazu CH1 → CH2
+  **Verzögerung und Phase**.
+- Eine Tabelle mit **Statistik** (Wert, Mittel, Min, Max, σ, Anzahl) und Mini-Kurve pro Zeile; ein
+  **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
+
+**Grafiken** - ein Arbeitsbereich, um Aufzeichnungen am PC genau anzusehen
+- Eine, zwei oder vier Grafiken nebeneinander: **Kurvenform, Spektrum, XY, Histogramm, Messtrend
+  und Verteilung** einer Messung, jede mit eigenen Quellen und Einstellungen.
+- **Werkzeuge:** Zoom mit dem Mausrad (x; Umschalt: y; Strg: beide), **Rechteck-Zoom**, Verschieben,
+  Zoom rückgängig, Einpassen; lineare oder **logarithmische Achsen**; Zeit- oder Frequenzachsen
+  über die Grafiken hinweg **gekoppelt**.
+- **Marker A und B** mit einer Live-Tabelle dazwischen: Wert bei A und B, B - A, Min, Max,
+  Mittelwert, RMS, Spitze-Spitze, σ, Δt und 1/Δt; an die Grafik geheftete **Notizen**; Werte unter
+  dem Mauszeiger auf jeder Kurve.
+- **Schnappschüsse:** Kurven auf dem Bildschirm behalten und spätere Aufzeichnungen damit
+  vergleichen (gestrichelt), oder eine CSV als Kurve importieren.
+- Die gewählte Grafik oder alle als eine Abbildung **exportieren**: **PNG** (bis 4K), **SVG**
+  (Vektor), **PDF** oder **CSV**, dunkel oder hell (für den Druck), mit Titel, Datum und
+  Statistiktabelle - wie auf dem Bildschirm, mit Markern, Notizen und Zoom. **Als Bild kopieren**
+  in die Zwischenablage.
+
+**Aufzeichnung und Export**
+- **Verlauf** der letzten 100-5000 Datensätze: Bild anhalten und mit den Pfeiltasten zurückblättern.
+- **Jeden Datensatz** als CSV aufzeichnen oder ein **Messprotokoll** für lange Messungen.
+- **Export** per Klick (PNG, CSV, WAV, Spektrum-CSV), Speichern unter als **TXT (Excel), JSON,
+  NumPy**, einseitiger **PDF-Bericht** oder **Bildschirm kopieren** (auch invertiert für den Druck).
+
+**Sicher gebaut** - HUSBB sendet nur Befehle aus einer festen Liste; die Werks-, EEPROM- und
+Kalibrierbefehle der Firmware werden im Code abgewiesen. Der **Demo-Modus** simuliert ein DSO2D15
+samt Generator.
+
+![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
+
+![Zeit und Spektrum: Peaks, THD, Mathe- und FFT-Einstellungen (Demo-Modus)](docs/screenshot-fft.png)
+
+![Hüllkurve, Nachleuchten, Histogramm und der Trend einer Messung (Demo-Modus)](docs/screenshot-analysis.png)
+
+![Generator: eine freie Kurvenform in ARB2, auf CH1 angezeigt, mit Spektrum und Spektrogramm (Demo-Modus)](docs/screenshot-generator.png)
 
 ## Download
 
-[**HUSBB.exe**](https://github.com/bugragungoz/HUSBB/releases/latest) unter Releases: eine Datei,
-kein Installer. Zusätzlich wird nur ein VISA benötigt (siehe unten). Die exe ist nicht signiert,
-deshalb fragt Windows SmartScreen eventuell einmal nach: *Weitere Informationen* -> *Trotzdem
-ausführen*.
+Unter [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
+- **`HUSBB-<Version>-x64.msi`** - Installer: HUSBB kommt nach *Program Files*, mit Verknüpfung im
+  Startmenü und auf dem Desktop; entfernen unter *Einstellungen -> Apps*. Die Einstellungen bleiben
+  bei Updates erhalten.
+- **`HUSBB-<Version>.exe`** - dasselbe Programm als eine portable Datei, ohne Installation.
+
+Damit Windows mit dem Oszilloskop sprechen kann, braucht es nur ein VISA - genau wie die Software
+von Hantek; auf der CD von Hantek liegt sogar der Installer der Keysight IO Libraries
+(`Driver/IOLibSuite_*.exe`). Fehlt es, zeigt HUSBB einen Link. HUSBB ist nicht signiert, deshalb
+fragt Windows SmartScreen eventuell einmal nach: *Weitere Informationen* -> *Trotzdem ausführen*.
 
 ## Voraussetzungen
 
@@ -77,6 +137,8 @@ ausführen*.
   Measurement Devices* erscheint: Keysight IO Libraries oder R&S VISA (getestet mit R&S VISA 7.2
   und dem IVI-Treiber `ausbtmc`). HUSBB lädt `visa64.dll` zur Laufzeit.
 - Der **hintere** USB-B-Anschluss des Oszilloskops.
+- Grafik über Direct3D 12, wo das scheitert über Vulkan (OpenGL wird nicht benutzt: manche
+  AMD-OpenGL-Treiber stürzen beim Start ab). `WGPU_BACKEND=vulkan` erzwingt Vulkan.
 
 ### Wenn das DSO2D15 immer wieder die Verbindung verliert
 
@@ -84,6 +146,23 @@ An einem Laptop, dessen Anschlüsse alle USB 3.x sind, fiel das DSO2D15 nach 30 
 ganz ohne Datenverkehr und auch im Akkubetrieb (Windows protokolliert Kernel-PnP-Ereignis 1010,
 *"surprise removed as it is reported as missing on the bus"*). **Ein einfacher USB-2.0-Hub zwischen
 Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert den Test.
+
+## Tasten und Maus
+
+| | |
+|---|---|
+| Leertaste / S | Run-Stop / Single (am Oszilloskop) |
+| H, ← / → | anhalten, im Verlauf blättern |
+| E | exportieren (Grafiken: die gewählte Grafik als PNG) |
+| F11 | Vollbild |
+| F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken) |
+| Esc | zurück zu live, Zoom zurücksetzen |
+| F1 | alle Tasten und Mausaktionen |
+| Mausrad, Ziehen | Zeitachse zoomen und verschieben (Spektrum: Frequenz; Umschalt+Mausrad: dB-Skala) |
+| Doppelklick / Rechtsklick | Marker setzen / entfernen |
+| Grafiken: V Z M N | Ansehen, Rechteck-Zoom, Marker A/B, Notiz |
+| Grafiken: A, Rücktaste, Entf, C | alle einpassen, Zoom rückgängig, Marker und Notizen löschen, Schnappschuss |
+| Grafiken: Mausrad, Umschalt / Strg + Mausrad | Zoom x, y, beide; Rechtsklick für das Grafikmenü |
 
 ## Bauen und starten
 
@@ -93,6 +172,12 @@ Mit [Rust](https://rustup.rs) (stable, MSVC-Toolchain):
 cargo build --release
 ```
 
+Installer und portable exe in `dist\` (braucht WiX Toolset 5; die zwei Einrichtungsbefehle stehen oben im Skript):
+
+```powershell
+tools\build_msi.ps1
+```
+
 ```bash
 target\release\HUSBB.exe
 ```
@@ -100,10 +185,13 @@ target\release\HUSBB.exe
 Kommandozeilenoptionen, vor allem für Automatisierung:
 
 ```
---resource <VISA-Name>     dieses Oszilloskop statt des ersten gefundenen verwenden
---screenshot <datei.png>   Fenster nach --after Sekunden (Standard 8) speichern und beenden
---cursors track|voltage    mit eingeblendeten Cursorn starten
---tab measure              im Measure-Reiter starten
+--demo                       simuliertes Oszilloskop, nichts wird über USB gesendet
+--resource <VISA-Name>       dieses Oszilloskop statt des ersten gefundenen verwenden
+--view time|split|fft|xy|graphs|editor
+                             in dieser Ansicht starten
+--dock scope|analysis|measure|record
+--cursors track|voltage      mit eingeblendeten Cursorn starten
+--screenshot <datei.png>     Fenster nach --after Sekunden (Standard 8) speichern und beenden
 ```
 
 Hardwaretests (mit angeschlossenem DSO2D15):
@@ -116,7 +204,8 @@ cargo run --example probe
 cargo run --example link
 ```
 
-Die Unit-Tests laufen mit Paketen, die von einem echten DSO2D15 aufgezeichnet wurden (`tests/data`):
+Unit-Tests (Signalverarbeitung und Pakete, die von einem echten DSO2D15 in `tests/data`
+aufgezeichnet wurden):
 
 ```bash
 cargo test
@@ -129,21 +218,39 @@ cargo test
 | `src/visa.rs` | VISA-Anbindung, zur Laufzeit geladen |
 | `src/protocol.rs` | Parser für den `:WAVeform:DATA:DISP?`-Datenstrom |
 | `src/scope.rs` | DSO2D15-Befehle und -Einstellungen |
-| `src/acquire.rs` | Erfassungs-Thread, Live link, Wiederverbindung |
-| `src/measure.rs` | Messungen, SI-Formatierung |
-| `src/ui/` | Fenster, Oszilloskopbild, Cursor, Marker, Bedienelemente ("Bugra"-Designsystem) |
+| `src/acquire.rs` | Erfassungs-Thread, Live link, Wiederverbindung, Demo-Quelle |
+| `src/demo.rs` | das simulierte DSO2D15 |
+| `src/props.rs` | Oszilloskop- und Generatoreinstellungen, die Befehlsliste |
+| `src/awg.rs` | freie Kurvenformen: Formen, Formel, Dateien, Ladeformat |
+| `src/decode.rs` | UART-, I2C- und SPI-Dekoder |
+| `src/formats.rs` | TXT-, JSON-, NumPy- und PDF-Ausgabe |
+| `src/measure.rs` | Messungen, Verzögerung und Phase, Zahlenformat |
+| `src/spectrum.rs` | FFT, Fenster, Peaks, THD / SNR / SINAD / ENOB |
+| `src/dsp.rs` | Mathe-Kanal, Tiefpass, sin(x)/x, Statistik |
+| `src/record.rs` | Aufzeichnung, Messprotokoll, WAV, Referenzdateien |
+| `src/chart.rs` | Grafikmodell, Achsen und Teilung, Statistik, SVG- / PNG- / CSV-Export |
+| `src/ui/` | Fenster, Bildschirme (Zeit, FFT, XY), Seitenleisten, Messtabelle, Trend |
+| `src/ui/graph.rs`, `plot.rs` | der Grafik-Arbeitsbereich und sein interaktiver Plot |
+| `installer/`, `tools/build_msi.ps1` | Windows-Installer-Paket (WiX) |
 | `docs/PROTOCOL.md` | Ergebnisse der Firmware-Analyse |
 
 ## Wie es entstanden ist
 
 HUSBB wurde mit **Claude Opus 5.5** gebaut. Das Protokoll des DSO2D15 wurde durch Reverse
 Engineering des originalen Firmware-Updates und der Hantek-PC-Software ermittelt - ausschließlich
-statische Analyse der Dateien; auf das Oszilloskop wurde nichts geschrieben oder geflasht.
+statische Analyse der Dateien; auf das Oszilloskop wurde nichts geschrieben oder geflasht. HUSBB
+sendet nur, was auch die Frontplatte kann.
 
 ## Danksagung
 
 Frühere Protokollarbeit: [phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) und der
 [EEVblog-Thread zur DSO2000-Serie](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/).
+Ideen für Funktionen stammen aus anderen offenen Hantek-Projekten (Code wurde daraus nicht übernommen):
+[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022),
+[OpenHantek](https://github.com/OpenHantek/openhantek),
+[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
+[hantek1008py](https://github.com/mfg92/hantek1008py) und
+[hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
 Schriften: [Geist](https://github.com/vercel/geist-font) und
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), beide unter der SIL Open Font License
 1.1 (`assets/fonts/OFL-*.txt`). Keine Verbindung zu Hantek; dieses Repository enthält keine Software

@@ -1,11 +1,18 @@
-//! HUSBB - Hantek DSO2D15 USB Bridge: protocol, VISA session and acquisition for the DSO2D15.
-//!
-//! Both channels are read from one acquisition through `:WAVeform:DATA:DISP?`, a command found in
-//! the DSO2D15's firmware; see [`protocol`] and `docs/PROTOCOL.md`.
+//! HUSBB - Hantek DSO2D15 USB Bridge: reads both channels of a Hantek DSO2D15 over USBTMC
+//! (`:WAVeform:DATA:DISP?`, found by analysing the scope's firmware) and analyses them on the PC.
 
 pub mod acquire;
+pub mod awg;
+pub mod chart;
+pub mod decode;
+pub mod demo;
+pub mod dsp;
 pub mod export;
+pub mod formats;
 pub mod measure;
+pub mod props;
 pub mod protocol;
+pub mod record;
 pub mod scope;
+pub mod spectrum;
 pub mod visa;

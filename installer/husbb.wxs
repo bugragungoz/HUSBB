@@ -1,0 +1,65 @@
+<!--
+  Windows Installer package for HUSBB (WiX Toolset 5).
+  Build with tools/build_msi.ps1, which passes the version from Cargo.toml.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="HUSBB - Hantek DSO2D15 USB Bridge"
+           Manufacturer="bugragungoz"
+           Version="$(var.Version)"
+           UpgradeCode="4341ab37-df42-4f58-a099-1a2b13138ca2"
+           Scope="perMachine"
+           Compressed="yes">
+    <SummaryInformation Description="HUSBB - live two-channel PC screen for the Hantek DSO2D15" />
+
+    <!-- installing a newer version replaces the older one; settings in %APPDATA%\HUSBB stay -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of HUSBB is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="HusbbIcon" SourceFile="assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="HusbbIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bugragungoz/HUSBB" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/bugragungoz/HUSBB#readme" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/bugragungoz/HUSBB/releases" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="HUSBB" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="HusbbExe" Bitness="always64">
+        <File Id="HusbbExeFile" Source="target\release\HUSBB.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="HusbbLicense" Bitness="always64">
+        <File Id="HusbbLicenseFile" Source="LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Bitness="always64">
+      <Shortcut Id="HusbbStartMenu" Name="HUSBB" Description="Hantek DSO2D15 USB Bridge"
+                Target="[INSTALLFOLDER]HUSBB.exe" WorkingDirectory="INSTALLFOLDER" Icon="HusbbIcon" />
+      <RegistryValue Root="HKCU" Key="Software\HUSBB" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Bitness="always64">
+      <Shortcut Id="HusbbDesktop" Name="HUSBB" Description="Hantek DSO2D15 USB Bridge"
+                Target="[INSTALLFOLDER]HUSBB.exe" WorkingDirectory="INSTALLFOLDER" Icon="HusbbIcon" />
+      <RegistryValue Root="HKCU" Key="Software\HUSBB" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="HUSBB" Description="The HUSBB program and a Start menu shortcut." Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <Feature Id="Desktop" Title="Desktop shortcut" Description="A HUSBB shortcut on the desktop." Level="1">
+        <ComponentRef Id="DesktopShortcut" />
+      </Feature>
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="installer\License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="installer\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="installer\dialog.bmp" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+  </Package>
+</Wix>

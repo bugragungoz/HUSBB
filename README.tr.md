@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">HUSBB</h1>
-<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - DSO2D15'in ekranı bilgisayarınızda, iki kanal birlikte, canlı.</p>
+<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - DSO2D15 bilgisayarınızda: iki kanal canlı, laptopun gücüyle analiz edilmiş.</p>
 
 <p align="center">
   <a href="README.md">English</a> |
@@ -15,15 +15,15 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB.exe'yi indir</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB'yi indir</b></a></p>
 
-![Hantek DSO2D15'in CH1 ve CH2 kanallarını gösteren HUSBB](docs/screenshot-scope.png)
+![HUSBB: CH1 ve CH2, zaman imleçleri, istatistikli ölçüm tablosu (demo modu)](docs/screenshot-scope.png)
 
 HUSBB, **Hantek DSO2D15** osiloskobu için yazılmış yerel bir Windows uygulamasıdır (Rust, wgpu
-üzerinde egui). İki kanalı USB üzerinden aynı edinimden okur ve osiloskobun çizdiği gibi çizer;
-ölçümler, gerçek örnekleri okuyan imleçler, işaretçiler, ekranı dondurma, tek tıkla dışa aktarma ve
-osiloskobun kontrolleriyle birlikte - Hantek'in PC yazılımına gerek kalmadan. Yalnızca DSO2D15 için
-yazıldı ve yalnızca DSO2D15 üzerinde denendi.
+üzerinde egui). İki kanalı USB üzerinden aynı edinimden okur, osiloskobun çizdiği gibi çizer ve
+osiloskobun yapamadıklarını da yapar: spektrum analizi, math kanalı, ölçüm istatistikleri ve
+trendleri, persistence, geriye doğru gezilebilen kayıt geçmişi ve sürekli kayıt - Hantek'in PC
+yazılımına gerek kalmadan. Yalnızca DSO2D15 için yazıldı ve yalnızca DSO2D15 üzerinde denendi.
 
 ## Neden var
 
@@ -35,36 +35,96 @@ kez gönderiyor.
 DSO2D15'in firmware'i tersine mühendislikle incelenince `:WAVeform:DATA:DISP?` komutu ortaya çıktı:
 açık olan her kanalı, aynı edinimin kendi tamponundan veriyor - tam olarak osiloskobun o an çizdiği
 kayıt. HUSBB bunu kullanıyor; bu yüzden kanal açıp kapatma yok, kayıp örnek yok (kanal başına
-ekrandaki 3850 noktanın hepsi) ve CH1 ile CH2 arasındaki zamanlama gerçek. Firmware ayrıca PC bağlıyken
-ön panelin neden kilitlendiğini ve kilidin nasıl geri verileceğini de gösterdi. Ayrıntılar:
-[docs/PROTOCOL.md](docs/PROTOCOL.md) (İngilizce).
+ekrandaki 3850 noktanın hepsi) ve CH1 ile CH2 arasındaki zamanlama gerçek. İki kanal bilgisayara
+geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PROTOCOL.md](docs/PROTOCOL.md)
+(İngilizce).
 
 ## Özellikler
 
-- **İki kanal birlikte, canlı**, osiloskobun kendi renkleriyle (CH1 sarı, CH2 yeşil); saniyede
-  yaklaşık 1,5 yeni kayıt - DSO2D15'in USB üzerindeki kendi sınırı.
-- **Live link anahtarı.** Kapalı: HUSBB hiçbir şey göndermez, DSO2D15 yaklaşık 5 saniye sonra ön
-  panel kilidini açar ve tuşlarını kullanabilirsiniz. Açık: HUSBB kontrolü yeniden alır.
-- **Kontroller:** run / stop, single, auto setup, kanal açma/kapama, V/div, konum, time/div, tetik
-  kaynağı, kenar, mod ve seviye. Her değişiklik osiloskoptan geri okunur.
-- Kanal başına **View**: bir izi yalnızca HUSBB'de göster veya gizle.
-- Kanal başına **ölçümler**: frekans, periyot, doluluk oranı, Vpp, Vmax, Vmin, Vavg, Vrms; istenirse
-  ekranın üzerine de yazılır.
-- Gerçek örneklere oturan ve iki kanalı A ile B noktalarında okuyan **Track imleçleri** (dt, 1/dt,
-  dV) ve gerilim imleçleri.
-- **İşaretçiler:** bir örneği işaretlemek için ize çift tıklayın (zaman ve gerilim); silmek için sağ
-  tıklayın.
-- **Hold**, osiloskop çalışmaya devam ederken ekranı dondurur.
-- Ayarlarda seçilen klasöre tek tıkla **Export** (ekranın PNG'si ve/veya verinin CSV'si) ya da
-  istediğiniz yere **Save as...**.
-- Fareyle zaman ve gerilim okuma, kendiliğinden yeniden bağlanma, ayarlarınızı hatırlama.
+**Osiloskop**
+- İki kanal canlı, osiloskobun kendi renkleriyle (CH1 sarı, CH2 yeşil); saniyede yaklaşık 1,5 yeni
+  kayıt - DSO2D15'in USB üzerindeki kendi sınırı.
+- **Live link anahtarı.** Kapalı: HUSBB hiçbir şey göndermez, DSO2D15 yaklaşık 5 saniye sonra tuş
+  kilidini açar. Açık: HUSBB kontrolü yeniden alır.
+- Osiloskobun USB üzerinden sunduğu her şey, her değişiklikten sonra geri okunarak: run / stop,
+  single, auto setup; kanal açma/kapama, V/div, konum, **kuplaj (DC/AC/GND), prob (1x-1000x),
+  20 MHz bant sınırı, ters çevirme**; time/div, **yatay konum, YT / XY / roll**; osiloskobun kendi
+  **edinim tipi (normal, ortalama, tepe algılama, yüksek çözünürlük) ve bellek derinliği**.
+- **Sekiz tetik tipi:** kenar, darbe genişliği, eğim, zaman aşımı, pencere, aralık, runt ve video;
+  holdoff, gürültü bastırma ve zorla tetikleme; sinyalden hesaplanan %50 seviye düğmesi.
+- **Osiloskobun kendi ekranı** görüntü olarak (`:DISPlay:DATA?`).
 
-![Measure sekmesi: ölçüm tablosu ve gerçek örneklere oturan Track imleçleri](docs/screenshot-measure.png)
+**Jeneratör (DSO2D15'teki "D")**
+- Çıkış açma/kapama; sinüs, kare, rampa, üstel, gürültü, DC ve dört keyfi dalga yuvası; frekans,
+  genlik, ofset ve doluluk; **AM / FM modülasyon** ve **burst**.
+- **Dalga editörü:** hazır şekiller (sinc, Gauss, sönümlü sinüs, kardiyak, merdiven, ...), **formül**
+  (`sin(2*pi*3*x) * exp(-2*x)`), **serbest çizim**, CSV / TXT / WAV / `.arb` dosyasından ya da
+  yakalanan bir izden içe aktarma, `.arb` (osiloskobun kendi formatı) veya CSV olarak dışa aktarma ve
+  **ARB1-ARB4'e yükleme** - Hantek'in WaveEditor'ü ile aynı protokol; o programdan ve firmware'den
+  çıkarıldı.
+
+**Bilgisayarda analiz**
+- CH1, CH2 ve math için **spektrum (FFT)**: dikdörtgen, Hann, Hamming, Blackman-Harris ve flat-top
+  pencereler, dBV ölçeği, doğrusal veya logaritmik frekans, ortalama veya tepe tutma, tepe listesi,
+  **THD, SNR, SINAD ve ENOB** ve **spektrogram**.
+- **Math kanalı:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, ters çevirme, mutlak değer,
+  türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen.
+- **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C** ve **SPI**; izin altında ve liste
+  halinde.
+- CH1 → CH2 fazıyla **XY modu**; **ortalama** (2-256 kayıt) ve **zarf**, **persistence**, **gerilim
+  histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
+
+**Ölçümler**
+- İz başına 25 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, tepe-tepe,
+  maks, min, üst, taban, orta, genlik, ortalama, RMS, AC RMS, periyot ortalaması ve RMS'i, aşım,
+  ön aşım, dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
+- **İstatistikli** tablo (değer, ortalama, min, maks, σ, sayı) ve her satırda küçük trend çizgisi;
+  herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
+  işaretçiler.
+
+**Grafikler** - kayıtları PC'de yakından incelemek için bir çalışma alanı
+- Yan yana bir, iki veya dört grafik: **dalga şekli, spektrum, XY, histogram, ölçüm trendi ve
+  bir ölçümün dağılımı**; her birinin kendi kaynakları ve ayarları var.
+- **Araçlar:** tekerlekle zoom (x; Shift: y; Ctrl: ikisi), **kutu zoom**, kaydırma, zoom'u geri
+  alma, sığdırma; doğrusal veya **logaritmik eksenler**; zaman veya frekans eksenleri grafikler
+  arasında **bağlı**.
+- **A ve B işaretçileri** ve aralarındaki canlı tablo: A ve B'deki değer, B - A, min, maks,
+  ortalama, RMS, tepe-tepe, σ, Δt ve 1/Δt; grafiğe iğnelenen **notlar**; her izde imleç okuması.
+- **Anlık görüntüler:** ekrandaki izleri saklayıp sonraki kayıtları onlarla (kesikli) karşılaştırma
+  ya da bir CSV'yi iz olarak içe aktarma.
+- Seçili grafiği ya da hepsini tek figür olarak **dışa aktarma**: **PNG** (4K'ya kadar), **SVG**
+  (vektör), **PDF** veya **CSV**; koyu ya da açık (baskı için), başlık, tarih ve istatistik
+  tablosuyla - işaretçiler, notlar ve zoom dahil ekrandaki gibi. Panoya **resim olarak kopyalama**.
+
+**Kayıt ve dışa aktarma**
+- Son 100-5000 kaydın **geçmişi**: ekranı dondurup ok tuşlarıyla geriye gidin.
+- **Her kaydı** CSV'ye kaydetme veya uzun ölçümler için **ölçüm logu**.
+- Tek tıkla **dışa aktarma** (PNG, CSV, WAV, spektrum CSV); Save as ile **TXT (Excel), JSON, NumPy**,
+  tek sayfalık **PDF rapor** veya **ekranı panoya kopyalama** (yazdırmak için ters renkli de).
+
+**Güvenli tasarım** - HUSBB yalnızca sabit bir listedeki komutları gönderir; firmware'deki fabrika,
+EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
+simüle eder.
+
+![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
+
+![Zaman ve spektrum: tepeler, THD, math ve FFT ayarları (demo modu)](docs/screenshot-fft.png)
+
+![Zarf, persistence, histogram ve bir ölçümün trendi (demo modu)](docs/screenshot-analysis.png)
+
+![Jeneratör: ARB2'ye yüklenen keyfi dalga CH1'de, spektrumu ve spektrogramıyla (demo modu)](docs/screenshot-generator.png)
 
 ## İndirme
 
-Releases'ten [**HUSBB.exe**](https://github.com/bugragungoz/HUSBB/releases/latest): tek dosya,
-kurulum yok. Yanında yalnızca bir VISA gerekir (aşağıya bakın). Exe kod imzalı olmadığı için
+[Releases](https://github.com/bugragungoz/HUSBB/releases/latest) sayfasından:
+- **`HUSBB-<sürüm>-x64.msi`** - kurulum paketi: HUSBB *Program Files*'a kurulur, Başlat menüsü ve
+  masaüstü kısayolu eklenir; *Ayarlar -> Uygulamalar*'dan kaldırılır. Ayarlar güncellemelerde
+  korunur.
+- **`HUSBB-<sürüm>.exe`** - aynı program tek taşınabilir dosya olarak, kurulum gerekmez.
+
+Windows'un osiloskopla konuşması için gereken tek şey bir VISA'dır - tıpkı Hantek'in kendi
+yazılımında olduğu gibi; Hantek'in CD'sinde Keysight IO Libraries kurulumu bile var
+(`Driver/IOLibSuite_*.exe`). Eksikse HUSBB bağlantısını gösterir. HUSBB kod imzalı olmadığı için
 Windows SmartScreen bir kez sorabilir: *Ek bilgi* -> *Yine de çalıştır*.
 
 ## Gereksinimler
@@ -74,6 +134,8 @@ Windows SmartScreen bir kez sorabilir: *Ek bilgi* -> *Yine de çalıştır*.
   USBTMC destekli bir VISA: Keysight IO Libraries veya R&S VISA (R&S VISA 7.2 ve IVI `ausbtmc`
   sürücüsüyle denendi). HUSBB `visa64.dll` dosyasını çalışma anında yükler.
 - Osiloskobun **arka** USB-B portu.
+- Grafik Direct3D 12 ile, olmazsa Vulkan ile çizilir (OpenGL kullanılmaz: bazı AMD OpenGL
+  sürücüleri açılışta çöküyor). `WGPU_BACKEND=vulkan` Vulkan'ı zorlar.
 
 ### DSO2D15'in bağlantısı kopuyorsa
 
@@ -81,6 +143,23 @@ Bütün portları USB 3.x olan bir laptopta DSO2D15, 30 saniye ile 5 dakika aras
 USB'den düştü - hiç veri trafiği yokken ve pil gücündeyken bile (Windows, Kernel-PnP 1010 olayını
 kaydeder: *"surprise removed as it is reported as missing on the bus"*). **Laptop ile osiloskop
 arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` bu testi tekrarlar.
+
+## Tuşlar ve fare
+
+| | |
+|---|---|
+| Space / S | run-stop / single (osiloskopta) |
+| H, ← / → | dondur, geçmişte gez |
+| E | dışa aktar (Grafikler: seçili grafik PNG olarak) |
+| F11 | tam ekran |
+| F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler) |
+| Esc | canlıya dön, zoom'u sıfırla |
+| F1 | tüm tuşlar ve fare işlemleri |
+| Tekerlek, sürükleme | zamanda zoom ve kaydırma (spektrumda frekans; Shift+tekerlek: dB ölçeği) |
+| Çift tık / sağ tık | işaretçi ekle / sil |
+| Grafikler: V Z M N | inceleme, kutu zoom, A/B işaretçileri, not |
+| Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
+| Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
 
 ## Derleme ve çalıştırma
 
@@ -90,6 +169,12 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 cargo build --release
 ```
 
+`dist\` içine kurulum paketi ve taşınabilir exe (WiX Toolset 5 gerekir; iki hazırlık komutu betiğin başında):
+
+```powershell
+tools\build_msi.ps1
+```
+
 ```bash
 target\release\HUSBB.exe
 ```
@@ -97,10 +182,13 @@ target\release\HUSBB.exe
 Komut satırı seçenekleri, çoğunlukla otomasyon için:
 
 ```
---resource <VISA adı>      ilk bulunan yerine bu osiloskobu kullan
---screenshot <dosya.png>   --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
---cursors track|voltage    imleçler açık başla
---tab measure              Measure sekmesinde başla
+--demo                       simüle osiloskop, USB'ye hiçbir şey gönderilmez
+--resource <VISA adı>        ilk bulunan yerine bu osiloskobu kullan
+--view time|split|fft|xy|graphs|editor
+                             bu görünümle başla
+--dock scope|analysis|measure|record
+--cursors track|voltage      imleçler açık başla
+--screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
 ```
 
 Donanım testleri (DSO2D15 bağlıyken):
@@ -113,7 +201,7 @@ cargo run --example probe
 cargo run --example link
 ```
 
-Birim testleri gerçek bir DSO2D15'ten kaydedilmiş paketlerle çalışır (`tests/data`):
+Birim testleri (sinyal işleme ve gerçek bir DSO2D15'ten `tests/data` içine kaydedilmiş paketler):
 
 ```bash
 cargo test
@@ -126,21 +214,39 @@ cargo test
 | `src/visa.rs` | çalışma anında yüklenen VISA bağlantısı |
 | `src/protocol.rs` | `:WAVeform:DATA:DISP?` akış ayrıştırıcısı |
 | `src/scope.rs` | DSO2D15 komutları ve ayarları |
-| `src/acquire.rs` | edinim iş parçacığı, live link, yeniden bağlanma |
-| `src/measure.rs` | ölçümler, SI biçimlendirme |
-| `src/ui/` | pencere, osiloskop ekranı, imleçler, işaretçiler, kontroller ("Bugra" tasarım sistemi) |
+| `src/acquire.rs` | edinim iş parçacığı, live link, yeniden bağlanma, demo kaynağı |
+| `src/demo.rs` | simüle DSO2D15 |
+| `src/props.rs` | osiloskop ve jeneratör ayarları, komut izin listesi |
+| `src/awg.rs` | keyfi dalgalar: şekiller, formül, dosyalar, yükleme formatı |
+| `src/decode.rs` | UART, I2C ve SPI çözücüler |
+| `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
+| `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
+| `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
+| `src/dsp.rs` | math kanalı, alçak geçiren filtre, sin(x)/x, istatistik |
+| `src/record.rs` | kayıt, ölçüm logu, WAV, referans dosyaları |
+| `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
+| `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
+| `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
+| `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |
 
 ## Nasıl yapıldı
 
 HUSBB **Claude Opus 5.5** ile geliştirildi. DSO2D15'in protokolü, osiloskobun orijinal firmware
 güncellemesi ve Hantek'in PC yazılımı tersine mühendislikle analiz edilerek çıkarıldı - yalnızca
-dosyalar üzerinde statik analiz; osiloskoba hiçbir şey yazılmadı veya yüklenmedi.
+dosyalar üzerinde statik analiz; osiloskoba hiçbir şey yazılmadı veya yüklenmedi. HUSBB yalnızca ön
+panelin de yapabildiği komutları gönderir.
 
 ## Teşekkürler
 
 Önceki protokol çalışmaları: [phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) ve
 [EEVblog DSO2000 başlığı](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/).
+Özellik fikirleri diğer açık kaynak Hantek projelerinden geldi (bunlardan kod alınmadı):
+[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022),
+[OpenHantek](https://github.com/OpenHantek/openhantek),
+[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
+[hantek1008py](https://github.com/mfg92/hantek1008py) ve
+[hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
 Yazı tipleri: [Geist](https://github.com/vercel/geist-font) ve
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), ikisi de SIL Open Font License 1.1
 altında (`assets/fonts/OFL-*.txt`). Hantek ile bir bağı yoktur; bu depoda Hantek'e ait hiçbir yazılım

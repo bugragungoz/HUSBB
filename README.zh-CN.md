@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">HUSBB</h1>
-<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - 在电脑上实时显示 DSO2D15 的屏幕，双通道同时显示。</p>
+<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - 在电脑上使用 DSO2D15：双通道实时显示，借助笔记本电脑的算力进行分析。</p>
 
 <p align="center">
   <a href="README.md">English</a> |
@@ -15,46 +15,98 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>下载 HUSBB.exe</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>下载 HUSBB</b></a></p>
 
-![HUSBB 显示 Hantek DSO2D15 的 CH1 和 CH2](docs/screenshot-scope.png)
+![HUSBB：CH1 和 CH2、时间光标、带统计的测量表（演示模式）](docs/screenshot-scope.png)
 
-HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows 应用（Rust，基于 wgpu 的 egui）。它通过 USB 从同一次采集中读取两个通道，并按示波器自身的方式绘制波形，同时提供测量、读取真实采样点的光标、标记、画面冻结、一键导出以及示波器的各项控制 - 无需 Hantek 的 PC 软件。本软件专为 DSO2D15 编写，也只在 DSO2D15 上测试过。
+HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows 应用（Rust，基于 wgpu 的 egui）。它通过 USB 从同一次采集中读取两个通道，按示波器自身的方式绘制波形，并完成示波器本身做不到的事情：频谱分析、数学通道、测量统计与趋势、余辉、可回看的记录历史以及连续记录 - 无需 Hantek 的 PC 软件。本软件专为 DSO2D15 编写，也只在 DSO2D15 上测试过。
 
 ## 为什么要做它
 
 在 **3.0.1（2025-04-18）** 固件上，Hantek 为 DSO2D15 提供的 PC 软件什么也显示不出来：它发送 `PRIVate:WAVeform:DATA:ALL?`，而该固件已不再响应这条命令。文档中的 `:WAVeform:DATA:ALL?` 虽然有响应，但两个通道都打开时，它会把同一个通道的数据发送两次。
 
-通过对 DSO2D15 固件进行逆向工程，找到了 `:WAVeform:DATA:DISP?`：它返回所有已打开的通道，每个通道都来自同一次采集中各自的缓冲区 - 正是示波器当前正在绘制的那条记录。HUSBB 使用的就是这条命令，因此无需来回切换通道、不丢失采样点（每个通道屏幕上的全部 3850 个点），CH1 与 CH2 之间的时间关系也是真实的。固件分析还揭示了电脑连接时前面板按键为何会被锁定，以及如何把控制权交还给前面板。详情见 [docs/PROTOCOL.md](docs/PROTOCOL.md)（英文）。
+通过对 DSO2D15 固件进行逆向工程，找到了 `:WAVeform:DATA:DISP?`：它返回所有已打开的通道，每个通道都来自同一次采集中各自的缓冲区 - 正是示波器当前正在绘制的那条记录。HUSBB 使用的就是这条命令，因此无需来回切换通道、不丢失采样点（每个通道屏幕上的全部 3850 个点），CH1 与 CH2 之间的时间关系也是真实的。两个通道的数据一旦到达电脑，其余的一切都在电脑上计算。详情见 [docs/PROTOCOL.md](docs/PROTOCOL.md)（英文）。
 
 ## 功能
 
-- **双通道实时显示**，使用示波器自身的颜色（CH1 黄色，CH2 绿色），每秒约 1.5 条新记录 -这是 DSO2D15 在 USB 上的自身上限。
-- **Live link 开关。** 关闭时 HUSBB 不发送任何命令，约 5 秒后 DSO2D15 会解锁前面板，可以直接使用示波器按键；打开后 HUSBB 重新接管。
-- **控制：** 运行 / 停止、单次、自动设置、通道开关、V/div、垂直位置、时基（time/div）、触发源、触发沿、触发方式和触发电平。每次修改后都会从示波器回读确认。
-- 每个通道的 **View**：仅在 HUSBB 中显示或隐藏某条波形。
-- 每个通道的 **测量**：频率、周期、占空比、Vpp、Vmax、Vmin、Vavg、Vrms，也可以叠加显示在屏幕上。
-- **跟踪光标（Track）** 吸附到真实采样点，在 A、B 两处同时读取两个通道（dt、1/dt、dV）；另有电压光标。
-- **标记：** 双击波形可标记一个采样点（时间和电压）；右键删除。
-- **Hold** 冻结画面，示波器本身继续运行。
-- **Export** 一键导出到设置中选定的文件夹（屏幕 PNG 和/或数据 CSV），或用 **Save as...** 保存到任意位置。
-- 鼠标悬停读取时间和电压，自动重连，记住你的设置。
+**示波器**
+- 双通道实时显示，使用示波器自身的颜色（CH1 黄色，CH2 绿色），每秒约 1.5 条新记录 - 这是 DSO2D15 在 USB 上的自身上限。
+- **Live link 开关。** 关闭时 HUSBB 不发送任何命令，约 5 秒后 DSO2D15 解锁按键；打开后 HUSBB 重新接管。
+- 示波器通过 USB 提供的全部设置，每次修改后都会回读：运行 / 停止、单次、自动设置；通道开关、V/div、垂直位置、**耦合（DC/AC/GND）、探头（1x-1000x）、20 MHz 带宽限制、反相**；时基、**水平位置、YT / XY / 滚动**；示波器自身的**采集方式（普通、平均、峰值检测、高分辨率）和存储深度**。
+- **八种触发类型：** 边沿、脉宽、斜率、超时、窗口、间隔、欠幅（runt）和视频，并支持释抑、噪声抑制和强制触发；可根据信号计算 50% 电平。
+- **示波器自身的屏幕**截图（`:DISPlay:DATA?`）。
 
-![Measure 选项卡：测量表格与吸附到真实采样点的跟踪光标](docs/screenshot-measure.png)
+**信号发生器（DSO2D15 中的 "D"）**
+- 输出开关；正弦、方波、锯齿、指数、噪声、直流和四个任意波形槽位；频率、幅度、偏置和占空比；**AM / FM 调制**和**脉冲串（Burst）**。
+- **波形编辑器：** 预设形状（sinc、高斯、阻尼正弦、心电、阶梯……）、**公式**（`sin(2*pi*3*x) * exp(-2*x)`）、**手绘**、从 CSV / TXT / WAV / `.arb` 文件或已采集的波形导入，导出为 `.arb`（示波器自身格式）或 CSV，并**下载到 ARB1-ARB4** - 与 Hantek WaveEditor 相同的协议，从该软件和固件中分析得到。
+
+**在电脑上分析**
+- CH1、CH2 和数学通道的**频谱（FFT）**：矩形、Hann、Hamming、Blackman-Harris 和平顶窗，dBV 刻度，线性或对数频率轴，平均或峰值保持，峰值列表，**THD、SNR、SINAD 和 ENOB**，以及**频谱瀑布图**。
+- **数学通道：** CH1 + CH2、CH1 - CH2、CH2 - CH1、CH1 × CH2、CH1 / CH2、反相、绝对值、微分、积分、零相位低通滤波、交流分量。
+- **串行协议解码：UART**（自动识别波特率）、**I2C** 和 **SPI**，显示在波形下方并以列表列出。
+- 带 CH1 → CH2 相位的 **XY 模式**；**平均**（2-256 条记录）和**包络**、**余辉**、**电压直方图**、**缩放和平移**、**sin(x)/x**、两条**参考波形**。
+
+**测量**
+- 每条波形 25 项 - 频率、周期、±占空比、±脉宽、上升和下降时间、峰峰值、最大值、最小值、顶值、底值、中间值、幅度、平均值、RMS、交流 RMS、周期平均和周期 RMS、过冲、预冲、以 dBV / dBu 表示的 RMS、50 Ω 下的 dBm 功率 - 以及 CH1 → CH2 的**延迟和相位**。
+- 带**统计**的测量表（当前值、平均、最小、最大、σ、次数），每行附迷你趋势线；任意测量的**趋势**图；吸附到真实采样点的**时间和电压光标**；标记。
+
+**图表** - 在电脑上细看记录的工作区
+- 一、二或四个图表并排：**波形、频谱、XY、直方图、测量趋势和测量值分布**，每个图表有自己的信号源和设置。
+- **工具：** 滚轮缩放（x；Shift：y；Ctrl：两者）、**框选缩放**、平移、撤销缩放、适应数据；线性或**对数坐标轴**；时间轴或频率轴可在图表间**联动**。
+- **标记 A 和 B** 及其间的实时表格：A、B 处的值，B - A，最小、最大、平均、RMS、峰峰值、σ、Δt 和 1/Δt；固定在图上的**注释**；每条曲线的指针读数。
+- **快照：** 保留屏幕上的曲线，与之后的记录（虚线）对比，或将 CSV 导入为曲线。
+- 将选中的图表或全部图表合成一张图**导出**：**PNG**（最高 4K）、**SVG**（矢量）、**PDF** 或 **CSV**，深色或浅色（用于打印），带标题、日期和统计表——与屏幕一致，包括标记、注释和缩放。可**复制为图片**到剪贴板。
+
+**记录与导出**
+- 最近 100-5000 条记录的**历史**：冻结画面后用方向键往回翻。
+- 将**每一条记录**保存为 CSV，或为长时间测试**记录测量日志**。
+- 一键**导出**（PNG、CSV、WAV、频谱 CSV），另存为 **TXT（Excel）、JSON、NumPy**、单页 **PDF 报告**，或**复制屏幕**（也可反色以便打印）。
+
+**安全设计** - HUSBB 只发送固定列表中的命令；固件中的出厂、EEPROM 和校准命令在代码中被拒绝。**演示模式**可模拟一台 DSO2D15（包括信号发生器）。
+
+![图表：带标记 A、B 和注释的波形、频谱、直方图和频率趋势，各带一个快照及其统计（演示模式）](docs/screenshot-graphs.png)
+
+![时域与频谱：峰值、THD、数学通道和 FFT 设置（演示模式）](docs/screenshot-fft.png)
+
+![包络、余辉、直方图和测量趋势（演示模式）](docs/screenshot-analysis.png)
+
+![信号发生器：载入 ARB2 的任意波形显示在 CH1 上，并附频谱和瀑布图（演示模式）](docs/screenshot-generator.png)
 
 ## 下载
 
-从 Releases 下载 [**HUSBB.exe**](https://github.com/bugragungoz/HUSBB/releases/latest)：单个文件，无需安装。除此之外只需要一个 VISA（见下文）。该 exe 没有代码签名，Windows SmartScreen 可能会提示一次：点击 *更多信息* -> *仍要运行*。
+从 [Releases](https://github.com/bugragungoz/HUSBB/releases/latest) 下载：
+- **`HUSBB-<版本>-x64.msi`** - 安装包：HUSBB 安装到 *Program Files*，并在开始菜单和桌面创建快捷方式；可在 *设置 -> 应用* 中卸载。更新时保留设置。
+- **`HUSBB-<版本>.exe`** - 同一程序的便携版，单个文件，无需安装。
+
+Windows 与示波器通信唯一需要的是 VISA - 与 Hantek 自己的软件完全一样；Hantek 的光盘中甚至附带了 Keysight IO Libraries 安装程序（`Driver/IOLibSuite_*.exe`）。缺少时 HUSBB 会给出下载链接。HUSBB 没有代码签名，Windows SmartScreen 可能会提示一次：点击 *更多信息* -> *仍要运行*。
 
 ## 运行要求
 
 - Windows 10 或 11（64 位），以及一台 Hantek DSO2D15（已在固件 3.0.1(250418.00) 上测试）。
 - 支持 USBTMC 的 VISA，使示波器出现在设备管理器的 *USB Test and Measurement Devices* 下：Keysight IO Libraries 或 R&S VISA（已用 R&S VISA 7.2 和 IVI `ausbtmc` 驱动测试）。HUSBB 在运行时加载 `visa64.dll`。
-- 使用示波器 **背面** 的 USB-B 接口。
+- 使用示波器**背面**的 USB-B 接口。
+- 图形使用 Direct3D 12，失败时使用 Vulkan（不使用 OpenGL：部分 AMD OpenGL 驱动会在启动时崩溃）。`WGPU_BACKEND=vulkan` 强制使用 Vulkan。
 
 ### 如果 DSO2D15 频繁断开连接
 
 在所有端口都是 USB 3.x 的笔记本电脑上，DSO2D15 会在 30 秒到 5 分钟之间从总线上掉线 - 即使完全没有数据传输、使用电池供电时也一样（Windows 会记录 Kernel-PnP 事件 1010：*"surprise removed as it is reported as missing on the bus"*）。**在笔记本和示波器之间加一个普通的 USB 2.0 集线器（Hub）即可解决。** `tools/idle_watch.ps1` 可以复现这个测试。
+
+## 按键与鼠标
+
+| | |
+|---|---|
+| Space / S | 运行-停止 / 单次（作用于示波器） |
+| H、← / → | 冻结画面，在历史中前后翻看 |
+| E | 导出（图表：选中的图表导出为 PNG） |
+| F11 | 全屏 |
+| F | 下一个视图（时域、时域 + FFT、FFT、XY、图表） |
+| Esc | 返回实时，重置缩放 |
+| F1 | 所有按键和鼠标操作 |
+| 滚轮、拖动 | 缩放和平移时间轴（频谱：频率；Shift+滚轮：dB 刻度） |
+| 双击 / 右键 | 添加 / 删除标记 |
+| 图表：V Z M N | 查看、框选缩放、标记 A/B、注释 |
+| 图表：A、Backspace、Delete、C | 全部适应、撤销缩放、清除标记和注释、快照 |
+| 图表：滚轮、Shift / Ctrl + 滚轮 | 缩放 x、y、两者；右键打开图表菜单 |
 
 ## 编译与运行
 
@@ -64,6 +116,12 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 cargo build --release
 ```
 
+在 `dist\` 中生成安装包和便携 exe（需要 WiX Toolset 5；两条准备命令见脚本开头）：
+
+```powershell
+tools\build_msi.ps1
+```
+
 ```bash
 target\release\HUSBB.exe
 ```
@@ -71,10 +129,13 @@ target\release\HUSBB.exe
 命令行参数，主要用于自动化：
 
 ```
---resource <VISA 名称>     使用指定的示波器，而不是找到的第一台
---screenshot <文件.png>    在 --after 秒后（默认 8 秒）保存窗口截图并退出
---cursors track|voltage    启动时显示光标
---tab measure              启动时打开 Measure 选项卡
+--demo                       模拟示波器，不通过 USB 发送任何内容
+--resource <VISA 名称>       使用指定的示波器，而不是找到的第一台
+--view time|split|fft|xy|graphs|editor
+                             以该视图启动
+--dock scope|analysis|measure|record
+--cursors track|voltage      启动时显示光标
+--screenshot <文件.png>      在 --after 秒后（默认 8 秒）保存窗口截图并退出
 ```
 
 硬件检查（连接 DSO2D15 时）：
@@ -87,7 +148,7 @@ cargo run --example probe
 cargo run --example link
 ```
 
-单元测试使用从真实 DSO2D15 录制的数据包（`tests/data`）：
+单元测试（信号处理，以及从真实 DSO2D15 录制到 `tests/data` 的数据包）：
 
 ```bash
 cargo test
@@ -100,18 +161,29 @@ cargo test
 | `src/visa.rs` | VISA 绑定，运行时加载 |
 | `src/protocol.rs` | `:WAVeform:DATA:DISP?` 数据流解析 |
 | `src/scope.rs` | DSO2D15 命令与设置 |
-| `src/acquire.rs` | 采集线程、live link、自动重连 |
-| `src/measure.rs` | 测量与 SI 单位格式化 |
-| `src/ui/` | 窗口、示波器屏幕、光标、标记、控件（"Bugra" 设计系统） |
+| `src/acquire.rs` | 采集线程、live link、自动重连、演示数据源 |
+| `src/demo.rs` | 模拟的 DSO2D15 |
+| `src/props.rs` | 示波器与信号发生器设置、命令白名单 |
+| `src/awg.rs` | 任意波形：形状、公式、文件、下载格式 |
+| `src/decode.rs` | UART、I2C 和 SPI 解码 |
+| `src/formats.rs` | TXT、JSON、NumPy 和 PDF 输出 |
+| `src/measure.rs` | 测量、延迟与相位、数值格式化 |
+| `src/spectrum.rs` | FFT、窗函数、峰值、THD / SNR / SINAD / ENOB |
+| `src/dsp.rs` | 数学通道、低通滤波、sin(x)/x、统计 |
+| `src/record.rs` | 记录、测量日志、WAV、参考波形文件 |
+| `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
+| `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
+| `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
+| `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |
 
 ## 如何做出来的
 
-HUSBB 由 **Claude Opus 5.5** 构建。DSO2D15 的通信协议是通过对示波器的原始固件升级包和 Hantek 的 PC 软件进行逆向工程得到的 - 仅对文件做静态分析；没有向示波器写入或刷写任何内容。
+HUSBB 由 **Claude Opus 5.5** 构建。DSO2D15 的通信协议是通过对示波器的原始固件升级包和 Hantek 的 PC 软件进行逆向工程得到的 - 仅对文件做静态分析；没有向示波器写入或刷写任何内容。HUSBB 只发送前面板本身也能完成的操作。
 
 ## 致谢
 
-此前的协议研究：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) 以及 [EEVblog DSO2000 讨论帖](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。字体：[Geist](https://github.com/vercel/geist-font) 和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)，均采用 SIL Open Font License 1.1（`assets/fonts/OFL-*.txt`）。本项目与 Hantek 无关；本仓库不包含任何 Hantek 的软件或固件。
+此前的协议研究：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) 以及 [EEVblog DSO2000 讨论帖](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。功能灵感来自其他开源 Hantek 项目（未使用其代码）：[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022)、[OpenHantek](https://github.com/OpenHantek/openhantek)、[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope)、[hantek1008py](https://github.com/mfg92/hantek1008py) 和 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch)。字体：[Geist](https://github.com/vercel/geist-font) 和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)，均采用 SIL Open Font License 1.1（`assets/fonts/OFL-*.txt`）。本项目与 Hantek 无关；本仓库不包含任何 Hantek 的软件或固件。
 
 ## 许可证
 

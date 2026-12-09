@@ -1,0 +1,977 @@
+//! What HUSBB computes from the records on the PC: averaging and envelope, the math channel,
+//! measurements with statistics and trend, spectra, persistence, and the record history.
+//!
+//! Live records advance the accumulators; history records (when browsing on hold) are shown raw.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
+
+use eframe::egui::{Color32, ColorImage};
+use serde::{Deserialize, Serialize};
+
+use husbb::acquire::Frame;
+use husbb::decode::{self, Annotation, SpiCfg, UartCfg};
+use husbb::dsp::{self, MathOp, Stats};
+use husbb::measure::{self, Measurements, PairMeasurements, ceil_125};
+use husbb::protocol::COUNTS_PER_DIV;
+use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window};
+
+use super::theme;
+
+// --- configuration ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Source {
+    Ch1,
+    Ch2,
+    Math,
+}
+
+impl Source {
+    pub const ALL: [Source; 3] = [Source::Ch1, Source::Ch2, Source::Math];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Ch1 => "CH1",
+            Source::Ch2 => "CH2",
+            Source::Math => "MATH",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            Source::Ch1 => theme::CH1,
+            Source::Ch2 => theme::CH2,
+            Source::Math => theme::MATH,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn channel(self) -> Option<usize> {
+        match self {
+            Source::Ch1 => Some(1),
+            Source::Ch2 => Some(2),
+            Source::Math => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AcqMode {
+    Normal,
+    Average,
+    Envelope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Persist {
+    Off,
+    Short,
+    Medium,
+    Long,
+    Infinite,
+}
+
+impl Persist {
+    pub const ALL: [Persist; 5] = [Persist::Off, Persist::Short, Persist::Medium, Persist::Long, Persist::Infinite];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Persist::Off => "Off",
+            Persist::Short => "1 s",
+            Persist::Medium => "5 s",
+            Persist::Long => "30 s",
+            Persist::Infinite => "Infinite",
+        }
+    }
+
+    fn tau(self) -> Option<f64> {
+        match self {
+            Persist::Off => Some(0.0),
+            Persist::Short => Some(1.0),
+            Persist::Medium => Some(5.0),
+            Persist::Long => Some(30.0),
+            Persist::Infinite => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MathCfg {
+    pub op: MathOp,
+    /// Input of one-input functions (1 or 2).
+    pub src: usize,
+    /// Low-pass corner, Hz.
+    pub cutoff: f64,
+}
+
+impl Default for MathCfg {
+    fn default() -> Self {
+        Self { op: MathOp::Off, src: 1, cutoff: 10e3 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FftCfg {
+    pub window: Window,
+    pub combine: Combine,
+    /// Spectra shown, by source (CH1, CH2, MATH).
+    pub show: [bool; 3],
+    pub log_freq: bool,
+    pub peaks: usize,
+    /// Source of the peak table and distortion figures.
+    pub main: Source,
+    /// Top of the dB scale, dBV.
+    pub ref_db: f64,
+    /// Spectrogram of the main source under the spectrum.
+    pub waterfall: bool,
+}
+
+impl Default for FftCfg {
+    fn default() -> Self {
+        Self { window: Window::Hann, combine: Combine::Off, show: [true, true, false], log_freq: false, peaks: 5, main: Source::Ch1, ref_db: 20.0, waterfall: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Protocol {
+    Off,
+    Uart,
+    I2c,
+    Spi,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DecodeCfg {
+    pub protocol: Protocol,
+    /// UART line, I2C SDA, or SPI clock (the other channel is SCL / data).
+    pub channel: usize,
+    pub uart: UartCfg,
+    pub spi: SpiCfg,
+}
+
+impl Default for DecodeCfg {
+    fn default() -> Self {
+        Self { protocol: Protocol::Off, channel: 1, uart: UartCfg::default(), spi: SpiCfg::default() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProcCfg {
+    pub mode: AcqMode,
+    pub avg_n: usize,
+    pub math: MathCfg,
+    pub fft: FftCfg,
+    pub need_fft: bool,
+    pub decode: DecodeCfg,
+}
+
+// --- measurements ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MeasKind {
+    Freq,
+    Period,
+    Vpp,
+    Vmax,
+    Vmin,
+    Vtop,
+    Vbase,
+    Vamp,
+    Vavg,
+    Vrms,
+    Vac,
+    Duty,
+    NegDuty,
+    PosWidth,
+    NegWidth,
+    Rise,
+    Fall,
+    Overshoot,
+    Preshoot,
+    Delay,
+    Phase,
+    Middle,
+    CycleMean,
+    CycleRms,
+    Dbv,
+    Dbu,
+    Dbm,
+}
+
+impl MeasKind {
+    pub const VOLTAGE: [MeasKind; 17] = [
+        MeasKind::Vpp,
+        MeasKind::Vmax,
+        MeasKind::Vmin,
+        MeasKind::Vtop,
+        MeasKind::Vbase,
+        MeasKind::Vamp,
+        MeasKind::Vavg,
+        MeasKind::Vrms,
+        MeasKind::Vac,
+        MeasKind::Overshoot,
+        MeasKind::Preshoot,
+        MeasKind::Middle,
+        MeasKind::CycleMean,
+        MeasKind::CycleRms,
+        MeasKind::Dbv,
+        MeasKind::Dbu,
+        MeasKind::Dbm,
+    ];
+    pub const TIME: [MeasKind; 8] = [
+        MeasKind::Freq,
+        MeasKind::Period,
+        MeasKind::Duty,
+        MeasKind::NegDuty,
+        MeasKind::PosWidth,
+        MeasKind::NegWidth,
+        MeasKind::Rise,
+        MeasKind::Fall,
+    ];
+    pub const PAIR: [MeasKind; 2] = [MeasKind::Delay, MeasKind::Phase];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MeasKind::Freq => "Frequency",
+            MeasKind::Period => "Period",
+            MeasKind::Vpp => "Peak-peak",
+            MeasKind::Vmax => "Maximum",
+            MeasKind::Vmin => "Minimum",
+            MeasKind::Vtop => "Top",
+            MeasKind::Vbase => "Base",
+            MeasKind::Vamp => "Amplitude",
+            MeasKind::Vavg => "Mean",
+            MeasKind::Vrms => "RMS",
+            MeasKind::Vac => "AC RMS",
+            MeasKind::Duty => "+Duty",
+            MeasKind::NegDuty => "-Duty",
+            MeasKind::PosWidth => "+Width",
+            MeasKind::NegWidth => "-Width",
+            MeasKind::Rise => "Rise time",
+            MeasKind::Fall => "Fall time",
+            MeasKind::Overshoot => "Overshoot",
+            MeasKind::Preshoot => "Preshoot",
+            MeasKind::Delay => "Delay",
+            MeasKind::Phase => "Phase",
+            MeasKind::Middle => "Middle",
+            MeasKind::CycleMean => "Cycle mean",
+            MeasKind::CycleRms => "Cycle RMS",
+            MeasKind::Dbv => "RMS in dBV",
+            MeasKind::Dbu => "RMS in dBu",
+            MeasKind::Dbm => "Power, dBm at 50 Ω",
+        }
+    }
+
+    pub fn is_pair(self) -> bool {
+        matches!(self, MeasKind::Delay | MeasKind::Phase)
+    }
+
+    /// Unit for a source whose vertical unit is `vunit`.
+    pub fn unit(self, vunit: &'static str) -> &'static str {
+        match self {
+            MeasKind::Freq => "Hz",
+            MeasKind::Period | MeasKind::PosWidth | MeasKind::NegWidth | MeasKind::Rise | MeasKind::Fall | MeasKind::Delay => "s",
+            MeasKind::Duty | MeasKind::NegDuty | MeasKind::Overshoot | MeasKind::Preshoot => "%",
+            MeasKind::Phase => "°",
+            MeasKind::Dbv => "dBV",
+            MeasKind::Dbu => "dBu",
+            MeasKind::Dbm => "dBm",
+            _ => vunit,
+        }
+    }
+
+    pub fn of(self, m: &Measurements) -> Option<f64> {
+        match self {
+            MeasKind::Freq => m.freq,
+            MeasKind::Period => m.period,
+            MeasKind::Vpp => Some(m.vpp),
+            MeasKind::Vmax => Some(m.vmax),
+            MeasKind::Vmin => Some(m.vmin),
+            MeasKind::Vtop => Some(m.vtop),
+            MeasKind::Vbase => Some(m.vbase),
+            MeasKind::Vamp => Some(m.vamp),
+            MeasKind::Vavg => Some(m.vavg),
+            MeasKind::Vrms => Some(m.vrms),
+            MeasKind::Vac => Some(m.vac),
+            MeasKind::Duty => m.duty,
+            MeasKind::NegDuty => m.neg_duty,
+            MeasKind::PosWidth => m.pos_width,
+            MeasKind::NegWidth => m.neg_width,
+            MeasKind::Rise => m.rise,
+            MeasKind::Fall => m.fall,
+            MeasKind::Overshoot => m.overshoot,
+            MeasKind::Preshoot => m.preshoot,
+            MeasKind::Middle => Some(m.vmid),
+            MeasKind::CycleMean => m.cycle_mean,
+            MeasKind::CycleRms => m.cycle_rms,
+            // 0 dBV = 1 V rms, 0 dBu = 0.7746 V rms (1 mW in 600 ohm), dBm into 50 ohm
+            MeasKind::Dbv => (m.vrms > 0.0).then(|| 20.0 * m.vrms.log10()),
+            MeasKind::Dbu => (m.vrms > 0.0).then(|| 20.0 * (m.vrms / 0.774_596_669).log10()),
+            MeasKind::Dbm => (m.vrms > 0.0).then(|| 10.0 * (m.vrms * m.vrms / 50.0 / 1e-3).log10()),
+            MeasKind::Delay | MeasKind::Phase => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MeasItem {
+    pub kind: MeasKind,
+    /// Ignored for two-channel kinds (always CH1 -> CH2).
+    pub source: Source,
+}
+
+impl MeasItem {
+    pub fn new(kind: MeasKind, source: Source) -> Self {
+        Self { kind, source: if kind.is_pair() { Source::Ch1 } else { source } }
+    }
+
+    pub fn source_label(&self) -> &'static str {
+        if self.kind.is_pair() { "CH1→CH2" } else { self.source.label() }
+    }
+
+    pub fn label(&self) -> String {
+        format!("{} {}", self.kind.name(), self.source_label())
+    }
+
+    pub fn color(&self) -> Color32 {
+        if self.kind.is_pair() { theme::INFO } else { self.source.color() }
+    }
+
+    pub fn defaults() -> Vec<MeasItem> {
+        use MeasKind::*;
+        vec![
+            MeasItem::new(Freq, Source::Ch1),
+            MeasItem::new(Vpp, Source::Ch1),
+            MeasItem::new(Vrms, Source::Ch1),
+            MeasItem::new(Rise, Source::Ch1),
+            MeasItem::new(Freq, Source::Ch2),
+            MeasItem::new(Vpp, Source::Ch2),
+            MeasItem::new(Duty, Source::Ch2),
+            MeasItem::new(Phase, Source::Ch1),
+        ]
+    }
+}
+
+/// Formats a measurement value with its unit, 4 significant digits.
+pub fn format_value(v: Option<f64>, unit: &str) -> String {
+    format_sig(v, unit, 4)
+}
+
+pub fn format_sig(v: Option<f64>, unit: &str, sig: usize) -> String {
+    match v {
+        None => "--".into(),
+        Some(x) if !x.is_finite() => "--".into(),
+        Some(x) => match unit {
+            u if u.starts_with("dB") => format!("{x:.2} {u}"),
+            "%" => format!("{x:.2}%"),
+            "°" => format!("{x:.2}°"),
+            "V/V" => format!("{x:.4}"),
+            u => measure::si_sig(x, u, sig, false),
+        },
+    }
+}
+
+// --- derived data for one record ---------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct TraceData {
+    pub source: Source,
+    pub volts: Vec<f64>,
+    /// Vertical scale as drawn: volts (or the math unit) per division, and position in divisions.
+    pub vdiv: f64,
+    pub offset_div: f64,
+    pub unit: &'static str,
+    pub label: String,
+    /// Volts per ADC count (resolution), for flat-trace detection.
+    pub lsb: f64,
+    pub envelope: Option<(Vec<f64>, Vec<f64>)>,
+}
+
+impl TraceData {
+    /// Vertical screen position (divisions) of a value.
+    pub fn y_div(&self, v: f64) -> f64 {
+        v / self.vdiv + self.offset_div
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Derived {
+    pub frame: Frame,
+    /// Sample interval and time of sample 0 (relative to the trigger).
+    pub dt: f64,
+    pub t0: f64,
+    pub traces: Vec<TraceData>,
+    pub meas: HashMap<Source, Measurements>,
+    pub pair: PairMeasurements,
+    pub spectra: Vec<(Source, Spectrum)>,
+    pub distortion: Option<Distortion>,
+    /// Records combined into the traces (averaging) or the spectra.
+    pub averaged: usize,
+    pub spectra_averaged: usize,
+    /// True for a history record shown as captured.
+    pub raw: bool,
+    /// Serial decoding of this record, and a line about it (protocol, baud rate).
+    pub decoded: Vec<Annotation>,
+    pub decode_info: String,
+}
+
+impl Derived {
+    pub fn trace(&self, s: Source) -> Option<&TraceData> {
+        self.traces.iter().find(|t| t.source == s)
+    }
+
+    pub fn time(&self, i: f64) -> f64 {
+        self.t0 + i * self.dt
+    }
+
+    /// Fractional sample index at time `t`.
+    pub fn index_f(&self, t: f64) -> f64 {
+        (t - self.t0) / self.dt
+    }
+
+    pub fn points(&self) -> usize {
+        self.traces.first().map_or(0, |t| t.volts.len())
+    }
+
+    pub fn value(&self, item: &MeasItem) -> Option<f64> {
+        match item.kind {
+            MeasKind::Delay => self.pair.delay,
+            MeasKind::Phase => self.pair.phase,
+            k => k.of(self.meas.get(&item.source)?),
+        }
+    }
+
+    pub fn unit_of(&self, item: &MeasItem) -> &'static str {
+        let vunit = self.trace(item.source).map_or("V", |t| t.unit);
+        item.kind.unit(vunit)
+    }
+}
+
+/// Time axis of a frame: sample interval and time of sample 0.
+pub fn time_base(f: &Frame) -> (f64, f64) {
+    if f.settings.x_increment > 0.0 {
+        (f.settings.x_increment, -f.settings.x_origin)
+    } else {
+        let dx = 1.0 / f.acq.header.sample_rate.max(1e-12);
+        (dx, -(f.acq.points() as f64) / 2.0 * dx)
+    }
+}
+
+/// Settings whose change invalidates averages, envelopes and persistence.
+#[derive(Debug, Clone, PartialEq)]
+struct Key {
+    vdiv: [f64; 2],
+    offsets: [i32; 2],
+    enabled: [bool; 2],
+    sample_rate: f64,
+    points: usize,
+    dt: f64,
+}
+
+impl Key {
+    fn of(f: &Frame) -> Self {
+        let h = &f.acq.header;
+        Self {
+            vdiv: [h.volts_per_div[0], h.volts_per_div[1]],
+            offsets: [h.offsets[0], h.offsets[1]],
+            enabled: [h.enabled[0], h.enabled[1]],
+            sample_rate: h.sample_rate,
+            points: f.acq.points(),
+            dt: time_base(f).0,
+        }
+    }
+}
+
+// --- persistence ---------------------------------------------------------------------------------
+
+pub const PERSIST_W: usize = 900;
+pub const PERSIST_H: usize = 400;
+
+/// Hit counts on a grid over the visible part of the screen, decaying with time.
+pub struct Persistence {
+    grid: [Vec<f32>; 3],
+    /// Visible window it was drawn for: x from..to in divisions, and the settings key.
+    view: Option<(f32, f32)>,
+    key: Option<Key>,
+    last: Option<Instant>,
+    pub dirty: bool,
+}
+
+impl Default for Persistence {
+    fn default() -> Self {
+        Self { grid: std::array::from_fn(|_| vec![0.0; PERSIST_W * PERSIST_H]), view: None, key: None, last: None, dirty: true }
+    }
+}
+
+impl Persistence {
+    pub fn clear(&mut self) {
+        for g in &mut self.grid {
+            g.iter_mut().for_each(|v| *v = 0.0);
+        }
+        self.last = None;
+        self.dirty = true;
+    }
+
+    /// Adds the traces of `d` for the visible window `x_from..x_to` (divisions of `timebase`).
+    fn add(&mut self, d: &Derived, timebase: f64, view: (f32, f32), mode: Persist) {
+        let key = Key::of(&d.frame);
+        if self.view != Some(view) || self.key.as_ref() != Some(&key) {
+            self.clear();
+            self.view = Some(view);
+            self.key = Some(key);
+        }
+        let now = Instant::now();
+        if let (Some(last), Some(tau)) = (self.last, mode.tau()) {
+            let k = if tau > 0.0 { (-(now - last).as_secs_f64() / tau).exp() as f32 } else { 0.0 };
+            for g in &mut self.grid {
+                g.iter_mut().for_each(|v| *v *= k);
+            }
+        }
+        self.last = Some(now);
+        let (x0, x1) = view;
+        let span = (x1 - x0).max(1e-6) as f64;
+        for t in &d.traces {
+            let g = &mut self.grid[t.source.index()];
+            let mut prev: Option<(f64, f64)> = None;
+            for (i, &v) in t.volts.iter().enumerate() {
+                if !v.is_finite() {
+                    prev = None;
+                    continue;
+                }
+                let xd = d.time(i as f64) / timebase;
+                let cx = (xd - x0 as f64) / span * PERSIST_W as f64;
+                let cy = (4.0 - t.y_div(v)) / 8.0 * PERSIST_H as f64;
+                if let Some((px, py)) = prev {
+                    stroke(g, px, py, cx, cy);
+                }
+                prev = Some((cx, cy));
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn image(&mut self) -> ColorImage {
+        self.dirty = false;
+        let colors = [theme::CH1, theme::CH2, theme::MATH];
+        let mut px = vec![Color32::TRANSPARENT; PERSIST_W * PERSIST_H];
+        for (i, p) in px.iter_mut().enumerate() {
+            let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for (s, c) in colors.iter().enumerate() {
+                let hits = self.grid[s][i];
+                if hits > 0.0 {
+                    let k = 1.0 - (-hits * 0.5).exp();
+                    let k = 0.15 + 0.85 * k;
+                    r += c.r() as f32 * k;
+                    g += c.g() as f32 * k;
+                    b += c.b() as f32 * k;
+                    a = a.max(k);
+                }
+            }
+            if a > 0.0 {
+                let alpha = 0.75 * a;
+                *p = Color32::from_rgba_premultiplied(
+                    (r * 0.75).min(255.0 * alpha) as u8,
+                    (g * 0.75).min(255.0 * alpha) as u8,
+                    (b * 0.75).min(255.0 * alpha) as u8,
+                    (alpha * 255.0) as u8,
+                );
+            }
+        }
+        ColorImage::new([PERSIST_W, PERSIST_H], px)
+    }
+}
+
+/// Adds one hit per cell along a line (cells already hit by this segment are not counted twice).
+fn stroke(g: &mut [f32], x0: f64, y0: f64, x1: f64, y1: f64) {
+    let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil().max(1.0) as usize;
+    let mut last = usize::MAX;
+    for s in 0..=steps {
+        let t = s as f64 / steps as f64;
+        let x = x0 + (x1 - x0) * t;
+        let y = y0 + (y1 - y0) * t;
+        if x < 0.0 || y < 0.0 || x >= PERSIST_W as f64 || y >= PERSIST_H as f64 {
+            continue;
+        }
+        let idx = y as usize * PERSIST_W + x as usize;
+        if idx != last {
+            g[idx] += 1.0;
+            last = idx;
+        }
+    }
+}
+
+// --- the pipeline --------------------------------------------------------------------------------
+
+#[derive(Default)]
+pub struct Trend {
+    pub start: Option<Instant>,
+    pub series: HashMap<MeasItem, Vec<[f64; 2]>>,
+}
+
+impl Trend {
+    pub fn clear(&mut self) {
+        self.start = None;
+        self.series.clear();
+    }
+}
+
+/// A record kept for browsing, with the wall-clock time it arrived.
+pub struct Stored {
+    pub frame: Frame,
+    pub at: chrono::DateTime<chrono::Local>,
+}
+
+pub struct Pipeline {
+    pub history: VecDeque<Stored>,
+    pub history_cap: usize,
+    last_change: Option<Instant>,
+    key: Option<Key>,
+    cfg: Option<ProcCfg>,
+    avg: [Vec<f64>; 2],
+    avg_count: usize,
+    env: [Option<(Vec<f64>, Vec<f64>)>; 3],
+    spec_avg: [Averager; 3],
+    spec_last: [Option<Spectrum>; 3],
+    /// Math channel scale (per division, position) and whether it follows the signal.
+    pub math_scale: Option<(f64, f64)>,
+    pub math_auto: bool,
+    pub persistence: Persistence,
+    pub stats: HashMap<MeasItem, Stats>,
+    pub trend: Trend,
+    pub live: Option<Derived>,
+    /// Live records ingested so far.
+    pub records: u64,
+    /// Spectrogram rows (dBV per bin, newest last) and the bin spacing they were made with.
+    pub waterfall: VecDeque<Vec<f32>>,
+    pub waterfall_df: f64,
+    pub waterfall_dirty: bool,
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Self {
+            history: VecDeque::new(),
+            history_cap: 500,
+            last_change: None,
+            key: None,
+            cfg: None,
+            avg: [Vec::new(), Vec::new()],
+            avg_count: 0,
+            env: [None, None, None],
+            spec_avg: Default::default(),
+            spec_last: Default::default(),
+            math_scale: None,
+            math_auto: true,
+            persistence: Persistence::default(),
+            stats: HashMap::new(),
+            trend: Trend::default(),
+            live: None,
+            records: 0,
+            waterfall: VecDeque::new(),
+            waterfall_df: 0.0,
+            waterfall_dirty: false,
+        }
+    }
+}
+
+/// What a new live record brought, for the caller to record or log.
+pub struct Ingest {
+    pub derived: Derived,
+}
+
+impl Pipeline {
+    pub fn reset_accumulators(&mut self) {
+        self.avg = [Vec::new(), Vec::new()];
+        self.avg_count = 0;
+        self.env = [None, None, None];
+        for a in &mut self.spec_avg {
+            a.reset();
+        }
+        self.spec_last = Default::default();
+        self.persistence.clear();
+    }
+
+    pub fn reset_stats(&mut self) {
+        self.stats.clear();
+    }
+
+    /// Feeds the latest frame. Returns the new derived record when it is a new acquisition.
+    pub fn update(&mut self, frame: Option<&Frame>, cfg: &ProcCfg, items: &[MeasItem]) -> Option<Ingest> {
+        let cfg_changed = self.cfg.as_ref() != Some(cfg);
+        if cfg_changed {
+            let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math);
+            let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || c.fft != cfg.fft);
+            if math_changed {
+                self.math_scale = None;
+                self.math_auto = true;
+            }
+            if mode_changed {
+                self.reset_accumulators();
+            }
+            self.cfg = Some(*cfg);
+        }
+        let f = frame?;
+        let key = Key::of(f);
+        if self.key.as_ref() != Some(&key) {
+            self.reset_accumulators();
+            self.key = Some(key);
+        }
+        let fresh = self.last_change != Some(f.changed_at);
+        if fresh {
+            self.last_change = Some(f.changed_at);
+            self.history.push_back(Stored { frame: f.clone(), at: chrono::Local::now() });
+            while self.history.len() > self.history_cap.max(1) {
+                self.history.pop_front();
+            }
+            self.records += 1;
+            let d = self.process(f, cfg, true);
+            let t = self.trend.start.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
+            for item in items {
+                if let Some(v) = d.value(item).filter(|v| v.is_finite()) {
+                    self.stats.entry(*item).or_default().push(v);
+                    let s = self.trend.series.entry(*item).or_default();
+                    if s.len() >= 200_000 {
+                        s.drain(..50_000);
+                    }
+                    s.push([t, v]);
+                }
+            }
+            self.live = Some(d.clone());
+            return Some(Ingest { derived: d });
+        }
+        if cfg_changed || self.live.as_ref().is_none_or(|l| l.frame.seq != f.seq) {
+            // same acquisition, new settings: recompute without counting it again
+            let d = self.process(f, cfg, false);
+            self.live = Some(d);
+        }
+        None
+    }
+
+    /// Feeds the visible live traces into the persistence grid.
+    pub fn persist(&mut self, timebase: f64, view: (f32, f32), mode: Persist) {
+        if mode == Persist::Off {
+            return;
+        }
+        if let Some(d) = self.live.clone() {
+            self.persistence.add(&d, timebase, view, mode);
+        }
+    }
+
+    /// A history record as captured (no averaging), for browsing on hold.
+    pub fn derive_raw(&mut self, f: &Frame, cfg: &ProcCfg) -> Derived {
+        let mut d = self.build(f, cfg, None);
+        d.raw = true;
+        d
+    }
+
+    #[allow(clippy::needless_range_loop)]
+    fn process(&mut self, f: &Frame, cfg: &ProcCfg, advance: bool) -> Derived {
+        // averaging and envelope on the channel volts
+        let mut chans: [Option<Vec<f64>>; 2] = [f.acq.volts(1), f.acq.volts(2)];
+        let mut averaged = 0;
+        if advance {
+            for c in 0..2 {
+                let Some(v) = &chans[c] else { continue };
+                if let Some((lo, hi)) = &mut self.env[c]
+                    && lo.len() == v.len()
+                {
+                    for (i, &x) in v.iter().enumerate() {
+                        lo[i] = lo[i].min(x);
+                        hi[i] = hi[i].max(x);
+                    }
+                } else {
+                    self.env[c] = Some((v.clone(), v.clone()));
+                }
+            }
+        }
+        if cfg.mode == AcqMode::Average {
+            if advance {
+                self.avg_count += 1;
+            }
+            let k = 1.0 / self.avg_count.clamp(1, cfg.avg_n.max(1)) as f64;
+            for c in 0..2 {
+                let Some(v) = &chans[c] else { continue };
+                if self.avg[c].len() != v.len() {
+                    self.avg[c] = v.clone();
+                } else if advance {
+                    for (a, &x) in self.avg[c].iter_mut().zip(v) {
+                        *a += (x - *a) * k;
+                    }
+                }
+                chans[c] = Some(self.avg[c].clone());
+            }
+            averaged = self.avg_count.min(cfg.avg_n);
+        }
+        let env = if cfg.mode == AcqMode::Envelope { Some([self.env[0].clone(), self.env[1].clone()]) } else { None };
+        let mut d = self.build(f, cfg, Some((chans, env)));
+        d.averaged = averaged;
+        // spectra, combined over records
+        if cfg.need_fft && cfg.fft.combine != Combine::Off {
+            let mut count = 0;
+            for (s, spec) in &mut d.spectra {
+                let i = s.index();
+                if advance {
+                    *spec = self.spec_avg[i].push(spec, cfg.fft.combine);
+                    self.spec_last[i] = Some(spec.clone());
+                } else if let Some(last) = self.spec_last[i].as_ref().filter(|l| l.len() == spec.len()) {
+                    // same record again: show the combination as it stands, add nothing
+                    *spec = last.clone();
+                }
+                count = count.max(self.spec_avg[i].count());
+            }
+            d.spectra_averaged = count;
+            if let Some((_, s)) = d.spectra.iter().find(|(s, _)| *s == cfg.fft.main) {
+                d.distortion = s.distortion();
+            }
+        }
+        if advance
+            && cfg.need_fft
+            && cfg.fft.waterfall
+            && let Some((_, s)) = d.spectra.iter().find(|(s, _)| *s == cfg.fft.main)
+        {
+            if (self.waterfall_df - s.df).abs() > 1e-9 * s.df.max(1.0) || self.waterfall.front().is_some_and(|r| r.len() != s.len()) {
+                self.waterfall.clear();
+                self.waterfall_df = s.df;
+            }
+            self.waterfall.push_back(s.vrms.iter().map(|v| husbb::spectrum::db(*v) as f32).collect());
+            while self.waterfall.len() > 240 {
+                self.waterfall.pop_front();
+            }
+            self.waterfall_dirty = true;
+        }
+        d
+    }
+
+    /// Builds the derived record. `processed` carries averaged channel volts and envelopes;
+    /// `None` means the raw record.
+    #[allow(clippy::type_complexity)]
+    fn build(&mut self, f: &Frame, cfg: &ProcCfg, processed: Option<([Option<Vec<f64>>; 2], Option<[Option<(Vec<f64>, Vec<f64>)>; 2]>)>) -> Derived {
+        let h = &f.acq.header;
+        let (dt, t0) = time_base(f);
+        let rate = 1.0 / dt;
+        let (chans, env) = match processed {
+            Some((c, e)) => (c, e),
+            None => ([f.acq.volts(1), f.acq.volts(2)], None),
+        };
+        let mut traces = Vec::new();
+        for (c, v) in chans.iter().enumerate() {
+            let Some(v) = v else { continue };
+            let ch = c + 1;
+            traces.push(TraceData {
+                source: if ch == 1 { Source::Ch1 } else { Source::Ch2 },
+                volts: v.clone(),
+                vdiv: h.volts_per_div[c],
+                offset_div: h.offsets[c] as f64 / COUNTS_PER_DIV,
+                unit: "V",
+                label: format!("CH{ch}"),
+                lsb: f.acq.volts_per_count(ch),
+                envelope: env.as_ref().and_then(|e| e[c].clone()),
+            });
+        }
+        let m = cfg.math;
+        if m.op != MathOp::Off
+            && let Some(v) = dsp::math(m.op, chans[0].as_deref(), chans[1].as_deref(), m.src, dt, m.cutoff)
+        {
+            let (vdiv, off) = self.math_scale_for(&v);
+            traces.push(TraceData {
+                source: Source::Math,
+                volts: v,
+                vdiv,
+                offset_div: off,
+                unit: m.op.unit(),
+                label: m.op.label(m.src),
+                lsb: vdiv / COUNTS_PER_DIV,
+                envelope: None,
+            });
+        }
+        let mut meas = HashMap::new();
+        for t in &traces {
+            let finite: Vec<f64> = if t.volts.iter().all(|v| v.is_finite()) {
+                t.volts.clone()
+            } else {
+                t.volts.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect()
+            };
+            if let Some(mm) = measure::measure(&finite, rate, t.lsb) {
+                meas.insert(t.source, mm);
+            }
+        }
+        let pair = match (traces.iter().find(|t| t.source == Source::Ch1), traces.iter().find(|t| t.source == Source::Ch2)) {
+            (Some(a), Some(b)) => measure::pair(&a.volts, &b.volts, rate, a.lsb, b.lsb),
+            _ => PairMeasurements::default(),
+        };
+        let mut spectra = Vec::new();
+        if cfg.need_fft {
+            for t in &traces {
+                if cfg.fft.show[t.source.index()] || t.source == cfg.fft.main {
+                    let clean: Vec<f64> = t.volts.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
+                    if let Some(s) = Spectrum::compute(&clean, rate, cfg.fft.window) {
+                        spectra.push((t.source, s));
+                    }
+                }
+            }
+        }
+        let distortion = spectra.iter().find(|(s, _)| *s == cfg.fft.main).and_then(|(_, s)| s.distortion());
+        let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
+        Derived { frame: f.clone(), dt, t0, traces, meas, pair, spectra, distortion, averaged: 0, spectra_averaged: 0, raw: false, decoded, decode_info }
+    }
+
+    /// The math trace's scale: kept while the trace fits, refitted when it leaves the screen or
+    /// shrinks to under a division.
+    fn math_scale_for(&mut self, v: &[f64]) -> (f64, f64) {
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &x in v.iter().filter(|x| x.is_finite()) {
+            lo = lo.min(x);
+            hi = hi.max(x);
+        }
+        if !lo.is_finite() {
+            return self.math_scale.unwrap_or((1.0, 0.0));
+        }
+        let fits = |(vdiv, off): (f64, f64)| {
+            let (a, b) = (lo / vdiv + off, hi / vdiv + off);
+            a >= -4.2 && b <= 4.2 && (hi - lo) / vdiv >= 1.0
+        };
+        match self.math_scale {
+            Some(s) if !self.math_auto || fits(s) => s,
+            _ => {
+                let vdiv = ceil_125(((hi - lo) / 6.0).max(1e-9));
+                let off = (-(hi + lo) / 2.0 / vdiv * 5.0).round() / 5.0;
+                self.math_scale = Some((vdiv, off));
+                (vdiv, off)
+            }
+        }
+    }
+}
+
+/// Runs the configured serial decoder on CH1/CH2 volts.
+fn decode_record(cfg: &DecodeCfg, ch1: Option<&[f64]>, ch2: Option<&[f64]>, rate: f64) -> (Vec<Annotation>, String) {
+    let (a, b) = if cfg.channel == 2 { (ch2, ch1) } else { (ch1, ch2) };
+    let other = if cfg.channel == 2 { 1 } else { 2 };
+    let ch = cfg.channel;
+    match cfg.protocol {
+        Protocol::Off => (Vec::new(), String::new()),
+        Protocol::Uart => {
+            let Some(line) = a else { return (Vec::new(), format!("UART: CH{ch} is off")) };
+            let (items, baud) = decode::uart(line, rate, &cfg.uart);
+            let info = match baud {
+                Some(b) => format!("UART on CH{ch}, {} baud{}", b.round(), if cfg.uart.baud.is_none() { " (detected)" } else { "" }),
+                None => format!("UART on CH{ch}: no data"),
+            };
+            (items, info)
+        }
+        Protocol::I2c => match (a, b) {
+            (Some(sda), Some(scl)) => (decode::i2c(sda, scl), format!("I2C: SDA CH{ch}, SCL CH{other}")),
+            _ => (Vec::new(), "I2C needs both channels on".into()),
+        },
+        Protocol::Spi => match (a, b) {
+            (Some(clk), Some(data)) => (decode::spi(clk, data, &cfg.spi), format!("SPI: clock CH{ch}, data CH{other}")),
+            _ => (Vec::new(), "SPI needs both channels on".into()),
+        },
+    }
+}

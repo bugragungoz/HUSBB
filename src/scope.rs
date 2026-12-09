@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 
+use crate::props::{self, Prop, Value};
 use crate::protocol::{Acquisition, Assembler, Feed, ProtocolError};
 use crate::visa::{ResourceManager, Session, VisaError};
 
@@ -24,6 +25,11 @@ pub enum ScopeError {
     Protocol(#[from] ProtocolError),
     #[error("unexpected reply to {cmd}: {reply:?}")]
     BadReply { cmd: String, reply: String },
+    /// HUSBB never sends this command (not on its list, or a factory/calibration command).
+    #[error("refused to send {0:?}")]
+    Refused(String),
+    #[error("{0}")]
+    Invalid(String),
 }
 
 pub type Result<T> = std::result::Result<T, ScopeError>;
@@ -208,7 +214,12 @@ impl Scope {
         }
     }
 
+    /// Sends one command. Only commands on HUSBB's list get through (`props::allowed`).
     pub fn write(&mut self, cmd: &str) -> Result<()> {
+        if !props::allowed(cmd) {
+            log::warn!("refused to send {cmd:?}");
+            return Err(ScopeError::Refused(cmd.to_string()));
+        }
         let r = self.session()?.write(format!("{cmd}\n").as_bytes());
         r.map_err(|e| self.fail(e))
     }
@@ -304,8 +315,78 @@ impl Scope {
         self.write(":TRIGger:SWEep SINGle")
     }
 
+    /// `:AUToset`, the name in the firmware's command table.
     pub fn auto_setup(&mut self) -> Result<()> {
-        self.write(":AUToscale")
+        self.write(":AUToset")
+    }
+
+    pub fn force_trigger(&mut self) -> Result<()> {
+        self.write(":TRIGger:FORCe")
+    }
+
+    /// Current value of a property, as the scope prints it.
+    pub fn read_prop(&mut self, p: Prop) -> Result<String> {
+        self.query(&format!("{}?", p.scpi()))
+    }
+
+    /// Sets a property (only to a value it accepts) and reads it back.
+    pub fn set_prop(&mut self, p: Prop, v: &Value) -> Result<String> {
+        let cmd = p.command(v).ok_or_else(|| ScopeError::Invalid(format!("{} does not take {v:?}", p.scpi())))?;
+        self.write(&cmd)?;
+        self.read_prop(p)
+    }
+
+    /// All generator settings in one query.
+    pub fn dds_setup(&mut self) -> Result<Vec<(Prop, String)>> {
+        let reply = self.query(":DDS:SETUp:ALL?")?;
+        let fields = props::parse_dds_setup(&reply);
+        if fields.is_empty() {
+            return Err(ScopeError::BadReply { cmd: ":DDS:SETUp:ALL?".into(), reply });
+        }
+        Ok(fields)
+    }
+
+    /// Loads 4096 points (-1..1) into generator slot ARB1..ARB4, as Hantek's WaveEditor does:
+    /// select the slot, then send the 12-bit codes as one 8192-byte block.
+    ///
+    /// The firmware copies the block into the slot of the waveform that is selected at that
+    /// moment (and into a neighbouring state byte if a standard waveform is selected), so the
+    /// slot is selected first and checked before any data goes out.
+    pub fn upload_arb(&mut self, slot: u8, points: &[f64]) -> Result<()> {
+        if !(1..=4).contains(&slot) {
+            return Err(ScopeError::Invalid(format!("no generator slot ARB{slot}")));
+        }
+        self.write(&format!(":DDS:TYPE ARB{slot}"))?;
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let now = self.query(":DDS:TYPE?")?;
+        if !now.trim().eq_ignore_ascii_case(&format!("ARB{slot}")) {
+            return Err(ScopeError::BadReply { cmd: ":DDS:TYPE?".into(), reply: now });
+        }
+        let msg = crate::awg::upload_message(&crate::awg::resample(points));
+        if msg.len() != crate::awg::UPLOAD_HEADER.len() + 2 * crate::awg::POINTS || !props::allowed("DDS:ARB:DAC16:BIN") {
+            return Err(ScopeError::Invalid("waveform block has the wrong size".into()));
+        }
+        // binary: one write with explicit length and no terminator, like WaveEditor's viWrite
+        let r = self.session()?.write(&msg);
+        r.map_err(|e| self.fail(e))?;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(())
+    }
+
+    /// The scope's own screen as a BMP (`:DISPlay:DATA?`: the firmware snapshots the LCD to
+    /// /tmp/pc_tmp_snap.bmp and sends the file).
+    pub fn screenshot(&mut self) -> Result<Vec<u8>> {
+        self.session()?.set_timeout(15_000).map_err(|e| ScopeError::Disconnected(e.to_string()))?;
+        let r = (|| {
+            self.write(":DISPlay:DATA?")?;
+            self.read()
+        })();
+        let _ = self.session().map(|s| s.set_timeout(TIMEOUT_MS));
+        let raw = r?;
+        block_payload(&raw).map(<[u8]>::to_vec).ok_or_else(|| ScopeError::BadReply {
+            cmd: ":DISPlay:DATA?".into(),
+            reply: String::from_utf8_lossy(&raw[..raw.len().min(32)]).into(),
+        })
     }
 
     pub fn set_channel_display(&mut self, ch: usize, on: bool) -> Result<()> {
@@ -348,8 +429,27 @@ impl Scope {
     }
 }
 
+/// The data of an IEEE 488.2 definite-length block (`#<n><len><data>`), or the whole reply if it
+/// is not one.
+pub fn block_payload(raw: &[u8]) -> Option<&[u8]> {
+    if raw.len() >= 2 && raw[0] == b'#' {
+        let nd = (raw[1] as char).to_digit(10)? as usize;
+        let len: usize = std::str::from_utf8(raw.get(2..2 + nd)?).ok()?.parse().ok()?;
+        let start = 2 + nd;
+        return raw.get(start..(start + len).min(raw.len()));
+    }
+    (!raw.is_empty()).then_some(raw)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blocks() {
+        assert_eq!(super::block_payload(b"#15hello\n"), Some(&b"hello"[..]));
+        assert_eq!(super::block_payload(b"#9000000003abc"), Some(&b"abc"[..]));
+        assert_eq!(super::block_payload(b"BM.."), Some(&b"BM.."[..]));
+    }
+
     #[test]
     fn sci_matches_c() {
         assert_eq!(super::sci(5e-4), "5.000000e-04");

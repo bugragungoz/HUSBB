@@ -6,6 +6,7 @@
 //! has arrived for about 5 s (firmware `phoenix`, check at 0x9428c: 4999 ms), so switching the
 //! link off hands the scope back to its own keys.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 
+use crate::demo::{DemoEvent, DemoScope};
+use crate::props::{Prop, Value};
 use crate::protocol::Acquisition;
 use crate::scope::{Scope, ScopeError, Setting, Settings, Slope, Sweep};
 use crate::visa::ResourceManager;
@@ -34,6 +37,17 @@ pub enum Command {
     TriggerLevel(f64),
     TriggerSlope(Slope),
     TriggerSweep(Sweep),
+    /// Sets a property (only to a value it accepts) and reads it back.
+    Set(Prop, Value),
+    /// Reads these properties now.
+    Refresh(Vec<Prop>),
+    /// Reads all generator settings.
+    RefreshGenerator,
+    ForceTrigger,
+    /// Loads 4096 points (-1..1) into generator slot ARB1..ARB4.
+    UploadArb(u8, Vec<f64>),
+    /// Fetches the scope's own screen (BMP).
+    Screenshot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +61,8 @@ pub enum Status {
     Lost(String),
     /// Link switched off: nothing is sent; `since` is when the last command went out.
     Manual { since: Instant },
+    /// Simulated scope (demo mode), no hardware involved.
+    Demo,
 }
 
 impl Status {
@@ -74,6 +90,12 @@ pub struct Shared {
     pub status: Status,
     pub records_per_s: f64,
     pub last_error: Option<String>,
+    /// Latest known value of each property, as the scope printed it.
+    pub props: BTreeMap<Prop, String>,
+    /// One-off message for the user, numbered so it is shown once.
+    pub notice: Option<(u64, String)>,
+    /// The scope's own screen (BMP), numbered.
+    pub screenshot: Option<(u64, Arc<Vec<u8>>)>,
 }
 
 pub struct Acquirer {
@@ -82,20 +104,40 @@ pub struct Acquirer {
     stop: Arc<AtomicBool>,
     link: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
+    demo: bool,
 }
 
 impl Acquirer {
+    /// Reads the given scope, or the first DSO2D15 found.
     pub fn spawn(resource: Option<String>, notify: impl Fn() + Send + 'static) -> Self {
+        Self::start(resource, false, notify)
+    }
+
+    /// Simulated scope; nothing is sent over USB.
+    pub fn spawn_demo(notify: impl Fn() + Send + 'static) -> Self {
+        Self::start(None, true, notify)
+    }
+
+    fn start(resource: Option<String>, demo: bool, notify: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let shared = Arc::new(Mutex::new(Shared { frame: None, status: Status::Starting, records_per_s: 0.0, last_error: None }));
+        let status = if demo { Status::Demo } else { Status::Starting };
+        let shared = Arc::new(Mutex::new(Shared {
+            frame: None,
+            status,
+            records_per_s: 0.0,
+            last_error: None,
+            props: BTreeMap::new(),
+            notice: None,
+            screenshot: None,
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let link = Arc::new(AtomicBool::new(true));
-        let worker = Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), resource, notify: Box::new(notify) };
+        let worker = Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), resource, demo, notify: Box::new(notify) };
         let handle = std::thread::Builder::new()
-            .name("acquisition".into())
+            .name(if demo { "acquisition-demo" } else { "acquisition" }.into())
             .spawn(move || worker.run())
             .expect("spawn acquisition thread");
-        Self { tx, shared, stop, link, handle: Some(handle) }
+        Self { tx, shared, stop, link, handle: Some(handle), demo }
     }
 
     pub fn send(&self, cmd: Command) {
@@ -114,6 +156,10 @@ impl Acquirer {
     pub fn link(&self) -> bool {
         self.link.load(Ordering::Relaxed)
     }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
+    }
 }
 
 impl Drop for Acquirer {
@@ -131,7 +177,44 @@ struct Worker {
     stop: Arc<AtomicBool>,
     link: Arc<AtomicBool>,
     resource: Option<String>,
+    demo: bool,
     notify: Box<dyn Fn() + Send>,
+}
+
+/// Turns records into published frames: sequence numbers, change times, record rate.
+struct Publisher {
+    seq: u64,
+    prev: Option<Arc<Acquisition>>,
+    changed_at: Instant,
+    window_start: Instant,
+    window_records: u32,
+}
+
+impl Publisher {
+    fn new() -> Self {
+        Self { seq: 0, prev: None, changed_at: Instant::now(), window_start: Instant::now(), window_records: 0 }
+    }
+
+    fn publish(&mut self, worker: &Worker, acq: Arc<Acquisition>, settings: &Settings) {
+        if self.prev.as_deref().is_none_or(|p| p.traces != acq.traces) {
+            self.changed_at = Instant::now();
+        }
+        self.prev = Some(acq.clone());
+        self.seq += 1;
+        self.window_records += 1;
+        let elapsed = self.window_start.elapsed().as_secs_f64();
+        let rate = (elapsed >= 2.0).then(|| self.window_records as f64 / elapsed);
+        if rate.is_some() {
+            (self.window_start, self.window_records) = (Instant::now(), 0);
+        }
+        let frame = Frame { acq, settings: settings.clone(), changed_at: self.changed_at, seq: self.seq };
+        worker.set(|s| {
+            s.frame = Some(frame);
+            if let Some(r) = rate {
+                s.records_per_s = r;
+            }
+        });
+    }
 }
 
 enum End {
@@ -140,10 +223,39 @@ enum End {
     Stopped,
 }
 
+/// One item of the background refresh, one per record.
+#[derive(Debug, Clone, Copy)]
+enum Poll {
+    Setting(Setting),
+    Prop(Prop),
+    Generator,
+}
+
+/// The refresh cycle: basic settings, then the scope properties, the current trigger type's
+/// properties, and the generator.
+fn cycle(trigger_mode: &str) -> Vec<Poll> {
+    let mut v: Vec<Poll> = Setting::ALL.iter().map(|s| Poll::Setting(*s)).collect();
+    v.extend(Prop::SCOPE.iter().map(|p| Poll::Prop(*p)));
+    v.extend(Prop::for_trigger(trigger_mode).iter().map(|p| Poll::Prop(*p)));
+    v.push(Poll::Generator);
+    v
+}
+
 impl Worker {
     fn set(&self, f: impl FnOnce(&mut Shared)) {
         f(&mut self.shared.lock().expect("acquisition state"));
         (self.notify)();
+    }
+
+    fn store(&self, values: impl IntoIterator<Item = (Prop, String)>) {
+        self.set(|s| s.props.extend(values));
+    }
+
+    fn notice(&self, msg: String) {
+        self.set(|s| {
+            let id = s.notice.as_ref().map_or(1, |n| n.0 + 1);
+            s.notice = Some((id, msg));
+        });
     }
 
     fn stopped(&self) -> bool {
@@ -176,6 +288,9 @@ impl Worker {
     }
 
     fn run(self) {
+        if self.demo {
+            return self.run_demo();
+        }
         while !self.stopped() {
             if !self.linked() {
                 self.manual();
@@ -217,23 +332,58 @@ impl Worker {
         }
     }
 
+    fn run_demo(&self) {
+        let mut sim = DemoScope::default();
+        let mut publisher = Publisher::new();
+        self.store(sim.props().clone());
+        while !self.stopped() {
+            if !self.linked() {
+                self.manual();
+                self.set(|s| s.status = Status::Demo);
+                continue;
+            }
+            let mut changed = false;
+            while let Ok(cmd) = self.rx.try_recv() {
+                changed = true;
+                match sim.apply(&cmd) {
+                    Some(DemoEvent::Notice(msg)) => self.notice(msg),
+                    Some(DemoEvent::Screenshot(bmp)) => self.set(|s| {
+                        let id = s.screenshot.as_ref().map_or(1, |x| x.0 + 1);
+                        s.screenshot = Some((id, Arc::new(bmp)));
+                    }),
+                    Some(DemoEvent::Refused(msg)) => self.set(|s| s.last_error = Some(msg)),
+                    None => {}
+                }
+            }
+            if changed {
+                self.store(sim.props().clone());
+            }
+            let (acq, settings) = sim.acquire();
+            publisher.publish(self, Arc::new(acq), &settings);
+            // about the real DSO2D15's pace
+            self.sleep(Duration::from_millis(550));
+        }
+    }
+
     /// Runs until the connection is lost, the link is switched off, or the app stops. The scope
     /// session is dropped (closed) on return.
     fn session(&self, mut scope: Scope) -> End {
         // Each query costs ~200 ms on the DSO2D15: read only what the first record needs, the rest
-        // is refreshed round-robin, one setting per record.
+        // is refreshed round-robin, one item per record.
         let mut settings = Settings::default();
         for s in [Setting::Timebase, Setting::XIncrement, Setting::XOrigin, Setting::TriggerSource, Setting::TriggerLevel] {
             if let Err(e) = scope.poll(s, &mut settings) {
                 return End::Lost(e.to_string());
             }
         }
+        if let Ok(fields) = scope.dds_setup() {
+            self.store(fields);
+        }
+        let mut polls = cycle("EDGE");
         // round-robin starts with what the startup poll above skipped
-        let (mut seq, mut poll_i) = (0u64, 5usize);
+        let mut poll_i = 5usize;
         let mut last_rate = 0.0;
-        let mut prev: Option<Arc<Acquisition>> = None;
-        let mut changed_at = Instant::now();
-        let (mut window_start, mut window_records) = (Instant::now(), 0u32);
+        let mut publisher = Publisher::new();
 
         loop {
             if self.stopped() {
@@ -244,9 +394,13 @@ impl Worker {
             }
             let mut refresh: Vec<Setting> = Vec::new();
             while let Ok(cmd) = self.rx.try_recv() {
-                match execute(&mut scope, &cmd) {
-                    Ok(()) => refresh.extend(affected(&cmd)),
-                    Err(e) => self.set(|s| s.last_error = Some(format!("{cmd:?}: {e}"))),
+                if let Err(e) = self.execute(&mut scope, &cmd, &mut refresh) {
+                    let what = match &cmd {
+                        Command::UploadArb(slot, _) => format!("loading ARB{slot}"),
+                        Command::Screenshot => "the scope screen".to_string(),
+                        other => format!("{other:?}"),
+                    };
+                    self.set(|s| s.last_error = Some(format!("{what}: {e}")));
                 }
             }
             refresh.dedup();
@@ -262,36 +416,95 @@ impl Worker {
                         scope.poll(s, &mut settings)?;
                     }
                 } else {
-                    scope.poll(Setting::ALL[poll_i % Setting::ALL.len()], &mut settings)?;
+                    if poll_i >= polls.len() {
+                        let mode = self.shared.lock().expect("acquisition state").props.get(&Prop::TrigMode).cloned().unwrap_or_default();
+                        polls = cycle(&mode);
+                        poll_i = 0;
+                    }
+                    match polls[poll_i] {
+                        Poll::Setting(s) => scope.poll(s, &mut settings)?,
+                        Poll::Prop(p) => {
+                            let v = scope.read_prop(p)?;
+                            self.store([(p, v)]);
+                        }
+                        Poll::Generator => {
+                            // older firmware may not answer; that is not a lost connection
+                            if let Ok(fields) = scope.dds_setup() {
+                                self.store(fields);
+                            }
+                        }
+                    }
                     poll_i += 1;
                 }
                 Ok(Some(Arc::new(acq)))
             })();
             match step {
-                Ok(Some(acq)) => {
-                    if prev.as_deref().is_none_or(|p| p.traces != acq.traces) {
-                        changed_at = Instant::now();
-                    }
-                    prev = Some(acq.clone());
-                    seq += 1;
-                    window_records += 1;
-                    let elapsed = window_start.elapsed().as_secs_f64();
-                    let rate = (elapsed >= 2.0).then(|| window_records as f64 / elapsed);
-                    if rate.is_some() {
-                        (window_start, window_records) = (Instant::now(), 0);
-                    }
-                    let frame = Frame { acq, settings: settings.clone(), changed_at, seq };
-                    self.set(|s| {
-                        s.frame = Some(frame);
-                        if let Some(r) = rate {
-                            s.records_per_s = r;
-                        }
-                    });
-                }
+                Ok(Some(acq)) => publisher.publish(self, acq, &settings),
                 Ok(None) => self.sleep(Duration::from_millis(100)), // no display record yet
                 Err(ScopeError::Timeout) => self.set(|s| s.last_error = Some("the scope did not answer; retrying".into())),
                 Err(ScopeError::Protocol(e)) => self.set(|s| s.last_error = Some(e.to_string())),
+                Err(e @ (ScopeError::BadReply { .. } | ScopeError::Refused(_) | ScopeError::Invalid(_))) => {
+                    self.set(|s| s.last_error = Some(e.to_string()))
+                }
                 Err(e) => return End::Lost(e.to_string()),
+            }
+        }
+    }
+
+    fn execute(&self, scope: &mut Scope, cmd: &Command, refresh: &mut Vec<Setting>) -> Result<(), ScopeError> {
+        match cmd {
+            Command::Set(p, v) => {
+                let reply = scope.set_prop(*p, v)?;
+                self.store([(*p, reply.clone())]);
+                if *p == Prop::TrigMode {
+                    let list = Prop::for_trigger(&reply);
+                    let mut values = Vec::new();
+                    for q in list {
+                        values.push((*q, scope.read_prop(*q)?));
+                    }
+                    self.store(values);
+                }
+                if p.is_dds()
+                    && let Ok(fields) = scope.dds_setup()
+                {
+                    self.store(fields);
+                }
+                Ok(())
+            }
+            Command::Refresh(list) => {
+                let mut values = Vec::new();
+                for p in list {
+                    values.push((*p, scope.read_prop(*p)?));
+                }
+                self.store(values);
+                Ok(())
+            }
+            Command::RefreshGenerator => {
+                let fields = scope.dds_setup()?;
+                self.store(fields);
+                Ok(())
+            }
+            Command::ForceTrigger => scope.force_trigger(),
+            Command::UploadArb(slot, points) => {
+                scope.upload_arb(*slot, points)?;
+                self.notice(format!("Loaded the waveform into ARB{slot} of the DSO2D15"));
+                if let Ok(fields) = scope.dds_setup() {
+                    self.store(fields);
+                }
+                Ok(())
+            }
+            Command::Screenshot => {
+                let bmp = scope.screenshot()?;
+                self.set(|s| {
+                    let id = s.screenshot.as_ref().map_or(1, |x| x.0 + 1);
+                    s.screenshot = Some((id, Arc::new(bmp)));
+                });
+                Ok(())
+            }
+            basic => {
+                execute_basic(scope, basic)?;
+                refresh.extend(affected(basic));
+                Ok(())
             }
         }
     }
@@ -307,11 +520,11 @@ fn affected(cmd: &Command) -> Vec<Setting> {
         Command::TriggerLevel(_) => vec![Setting::TriggerLevel],
         Command::TriggerSlope(_) => vec![Setting::TriggerSlope],
         Command::TriggerSweep(_) | Command::Single => vec![Setting::TriggerSweep],
-        Command::Run | Command::Stop | Command::ChannelDisplay(..) | Command::ChannelScale(..) | Command::ChannelOffset(..) => Vec::new(),
+        _ => Vec::new(),
     }
 }
 
-fn execute(scope: &mut Scope, cmd: &Command) -> Result<(), ScopeError> {
+fn execute_basic(scope: &mut Scope, cmd: &Command) -> Result<(), ScopeError> {
     match *cmd {
         Command::Run => scope.run(),
         Command::Stop => scope.stop(),
@@ -325,5 +538,6 @@ fn execute(scope: &mut Scope, cmd: &Command) -> Result<(), ScopeError> {
         Command::TriggerLevel(v) => scope.set_trigger_level(v),
         Command::TriggerSlope(s) => scope.set_trigger_slope(s),
         Command::TriggerSweep(s) => scope.set_trigger_sweep(s),
+        _ => Ok(()),
     }
 }

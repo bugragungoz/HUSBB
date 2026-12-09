@@ -1,23 +1,155 @@
 //! Automatic measurements on one channel record, computed on the PC.
+//!
+//! Definitions follow common scope practice: edges are mid-level crossings with hysteresis,
+//! interpolated between samples; rise and fall are 10-90 % of the top-base amplitude; top and
+//! base are the histogram modes of a pulse, or the extremes of any other shape.
+
+use crate::spectrum;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measurements {
     pub vmax: f64,
     pub vmin: f64,
     pub vpp: f64,
+    /// Flat top of a pulse (upper histogram mode), Vmax for other shapes.
+    pub vtop: f64,
+    /// Flat base of a pulse (lower histogram mode), Vmin for other shapes.
+    pub vbase: f64,
+    pub vamp: f64,
+    /// 50 % level between base and top.
+    pub vmid: f64,
     pub vavg: f64,
     pub vrms: f64,
-    /// `None` when fewer than two full periods are in the record, or the trace is flat.
+    /// Mean and RMS over the first whole period.
+    pub cycle_mean: Option<f64>,
+    pub cycle_rms: Option<f64>,
+    /// RMS with the mean removed.
+    pub vac: f64,
+    /// Percent of Vamp above Vtop; only for pulses.
+    pub overshoot: Option<f64>,
+    /// Percent of Vamp below Vbase; only for pulses.
+    pub preshoot: Option<f64>,
+    /// `None` when fewer than two rising edges are in the record, or the trace is flat.
     pub freq: Option<f64>,
     pub period: Option<f64>,
     /// Positive duty cycle in percent.
     pub duty: Option<f64>,
+    pub neg_duty: Option<f64>,
+    pub pos_width: Option<f64>,
+    pub neg_width: Option<f64>,
+    /// 10-90 % rise time.
+    pub rise: Option<f64>,
+    /// 90-10 % fall time.
+    pub fall: Option<f64>,
+    pub rising_edges: usize,
+    pub falling_edges: usize,
+    /// Sample interval. Times shorter than about two samples are at the resolution limit.
+    pub dt: f64,
+}
+
+/// Mid-level crossings, as fractional sample indices.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Edges {
+    pub rising: Vec<f64>,
+    pub falling: Vec<f64>,
+}
+
+/// Crossings of `mid` with hysteresis `hyst`, so noise near the level is not counted. Only
+/// complete transitions count: the first state reached in the record is not an edge.
+pub fn edges(v: &[f64], mid: f64, hyst: f64) -> Edges {
+    let mut out = Edges::default();
+    let mut high: Option<bool> = None;
+    for (i, &x) in v.iter().enumerate() {
+        if x > mid + hyst && high != Some(true) {
+            if high == Some(false) {
+                out.rising.push(crossing_before(v, i, mid, true));
+            }
+            high = Some(true);
+        } else if x < mid - hyst && high != Some(false) {
+            if high == Some(true) {
+                out.falling.push(crossing_before(v, i, mid, false));
+            }
+            high = Some(false);
+        }
+    }
+    out
+}
+
+/// Last crossing of `level` at or before sample `i`, interpolated.
+fn crossing_before(v: &[f64], i: usize, level: f64, rising: bool) -> f64 {
+    let past = |x: f64| if rising { x > level } else { x < level };
+    let mut j = i;
+    while j > 0 && past(v[j - 1]) {
+        j -= 1;
+    }
+    if j == 0 {
+        return 0.0;
+    }
+    let (a, b) = (v[j - 1], v[j]);
+    let frac = if b != a { ((level - a) / (b - a)).clamp(0.0, 1.0) } else { 0.5 };
+    (j - 1) as f64 + frac
+}
+
+/// Interpolated crossing of `level` searching from `from` in `step` direction (+1 or -1), at most
+/// `limit` samples. Returns the fractional index.
+fn crossing_from(v: &[f64], from: f64, level: f64, rising: bool, step: isize, limit: usize) -> Option<f64> {
+    let n = v.len() as isize;
+    // Walking back on a rising edge we look for the last sample below the level; walking forward
+    // for the first sample above it (and the mirror image for a falling edge).
+    let reached = |x: f64| if (step > 0) == rising { x >= level } else { x <= level };
+    let mut k = if step > 0 { from.ceil() as isize } else { from.floor() as isize };
+    for _ in 0..limit {
+        if k < 0 || k >= n {
+            return None;
+        }
+        if reached(v[k as usize]) {
+            let prev = k - step;
+            if prev < 0 || prev >= n {
+                return None;
+            }
+            let (a, b) = (v[prev as usize], v[k as usize]);
+            let frac = if b != a { ((level - a) / (b - a)).clamp(0.0, 1.0) } else { 0.5 };
+            return Some(prev as f64 + frac * step as f64);
+        }
+        k += step;
+    }
+    None
+}
+
+/// Top and base levels from the histogram: the modes of the upper and lower half when they stand
+/// out (a pulse with flat levels), otherwise the extremes.
+fn top_base(v: &[f64], vmin: f64, vmax: f64, lsb: f64) -> (f64, f64, bool) {
+    let vpp = vmax - vmin;
+    let bin = if lsb > 0.0 { lsb } else { vpp / 256.0 };
+    if vpp <= 0.0 || bin <= 0.0 {
+        return (vmax, vmin, false);
+    }
+    let nbins = ((vpp / bin).round() as usize + 1).min(4096);
+    let scale = (nbins - 1) as f64 / vpp;
+    let mut hist = vec![0u32; nbins];
+    for &x in v {
+        hist[(((x - vmin) * scale).round() as usize).min(nbins - 1)] += 1;
+    }
+    let half = nbins / 2;
+    // A flat level holds a large share of its half within a couple of counts of the mode; the
+    // crests of a sine or triangle do not.
+    let mode = |range: std::ops::Range<usize>| -> Option<usize> {
+        let total: u32 = hist[range.clone()].iter().sum();
+        let (i, _) = hist[range.clone()].iter().enumerate().max_by_key(|(_, c)| **c)?;
+        let i = range.start + i;
+        let near: u32 = hist[i.saturating_sub(2).max(range.start)..(i + 3).min(range.end)].iter().sum();
+        (total >= 10 && near as f64 >= 0.3 * total as f64).then_some(i)
+    };
+    match (mode(half..nbins), mode(0..half.max(1))) {
+        (Some(t), Some(b)) if t > b => (vmin + t as f64 / scale, vmin + b as f64 / scale, true),
+        _ => (vmax, vmin, false),
+    }
 }
 
 /// `lsb` is the voltage of one ADC count: a trace swinging less than 5 counts is treated as flat,
 /// since ADC noise alone spans 2-3 counts.
 pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements> {
-    if volts.is_empty() {
+    if volts.is_empty() || sample_rate.is_nan() || sample_rate <= 0.0 {
         return None;
     }
     let (mut vmax, mut vmin, mut sum, mut sq) = (f64::MIN, f64::MAX, 0.0, 0.0);
@@ -28,67 +160,219 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         sq += v * v;
     }
     let n = volts.len() as f64;
+    let vavg = sum / n;
+    let vrms = (sq / n).sqrt();
+    let vac = (sq / n - vavg * vavg).max(0.0).sqrt();
     let vpp = vmax - vmin;
-    let (mut freq, mut period, mut duty) = (None, None, None);
-    if vpp > 0.0 && vpp >= 5.0 * lsb {
-        // Edges through the mid level with hysteresis, so noise near the level is not counted.
-        let mid = (vmax + vmin) / 2.0;
-        let hyst = (0.1 * vpp).max(1.5 * lsb);
-        let (mut high, mut rising, mut falling) = (None::<bool>, Vec::new(), Vec::new());
-        for (i, &v) in volts.iter().enumerate() {
-            if v > mid + hyst && high != Some(true) {
-                if high == Some(false) {
-                    rising.push(i);
-                }
-                high = Some(true);
-            } else if v < mid - hyst && high != Some(false) {
-                if high == Some(true) {
-                    falling.push(i);
-                }
-                high = Some(false);
-            }
-        }
-        if rising.len() >= 2 {
-            let span = (rising[rising.len() - 1] - rising[0]) as f64;
-            let p = span / (rising.len() - 1) as f64 / sample_rate;
-            period = Some(p);
-            freq = Some(1.0 / p);
-            // high time: from each rising edge to the next falling edge
-            let highs: Vec<f64> = rising
-                .iter()
-                .filter_map(|&r| falling.iter().find(|&&f| f > r).map(|&f| (f - r) as f64))
-                .take(rising.len() - 1)
-                .collect();
-            if !highs.is_empty() {
-                let mean_high = highs.iter().sum::<f64>() / highs.len() as f64 / sample_rate;
-                duty = Some(100.0 * mean_high / p);
-            }
+    let dt = 1.0 / sample_rate;
+    let (vtop, vbase, pulse) = top_base(volts, vmin, vmax, lsb);
+    let vamp = vtop - vbase;
+    let mut m = Measurements {
+        vmax,
+        vmin,
+        vpp,
+        vtop,
+        vbase,
+        vamp,
+        vmid: (vtop + vbase) / 2.0,
+        vavg,
+        vrms,
+        cycle_mean: None,
+        cycle_rms: None,
+        vac,
+        overshoot: (pulse && vamp > 0.0).then(|| 100.0 * (vmax - vtop) / vamp),
+        preshoot: (pulse && vamp > 0.0).then(|| 100.0 * (vbase - vmin) / vamp),
+        freq: None,
+        period: None,
+        duty: None,
+        neg_duty: None,
+        pos_width: None,
+        neg_width: None,
+        rise: None,
+        fall: None,
+        rising_edges: 0,
+        falling_edges: 0,
+        dt,
+    };
+    if !(vpp > 0.0 && vpp >= 5.0 * lsb) {
+        return Some(m);
+    }
+    let mid = (vtop + vbase) / 2.0;
+    let hyst = (0.1 * vpp).max(1.5 * lsb);
+    let e = edges(volts, mid, hyst);
+    m.rising_edges = e.rising.len();
+    m.falling_edges = e.falling.len();
+    let mean = |xs: &[f64]| (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64);
+
+    let period_samples = if e.rising.len() >= 2 {
+        Some((e.rising[e.rising.len() - 1] - e.rising[0]) / (e.rising.len() - 1) as f64)
+    } else if e.falling.len() >= 2 {
+        Some((e.falling[e.falling.len() - 1] - e.falling[0]) / (e.falling.len() - 1) as f64)
+    } else {
+        None
+    };
+    if let Some(p) = period_samples.filter(|p| *p > 0.0) {
+        m.period = Some(p * dt);
+        m.freq = Some(1.0 / (p * dt));
+    }
+    // first whole period, between the first two rising (or falling) edges
+    let span = if e.rising.len() >= 2 { Some((e.rising[0], e.rising[1])) } else if e.falling.len() >= 2 { Some((e.falling[0], e.falling[1])) } else { None };
+    if let Some((a, b)) = span {
+        let (a, b) = (a.ceil() as usize, (b.floor() as usize).min(volts.len()));
+        if b > a + 1 {
+            let c = &volts[a..b];
+            let k = c.len() as f64;
+            m.cycle_mean = Some(c.iter().sum::<f64>() / k);
+            m.cycle_rms = Some((c.iter().map(|v| v * v).sum::<f64>() / k).sqrt());
         }
     }
-    Some(Measurements { vmax, vmin, vpp, vavg: sum / n, vrms: (sq / n).sqrt(), freq, period, duty })
+    let highs: Vec<f64> = e.rising.iter().filter_map(|&r| e.falling.iter().find(|&&f| f > r).map(|&f| f - r)).collect();
+    let lows: Vec<f64> = e.falling.iter().filter_map(|&f| e.rising.iter().find(|&&r| r > f).map(|&r| r - f)).collect();
+    m.pos_width = mean(&highs).map(|w| w * dt);
+    m.neg_width = mean(&lows).map(|w| w * dt);
+    if let Some(p) = m.period {
+        m.duty = m.pos_width.map(|w| 100.0 * w / p);
+        m.neg_duty = m.neg_width.map(|w| 100.0 * w / p);
+    }
+
+    // 10-90 % transition times, searching at most half a period around each mid crossing
+    let limit = period_samples.map_or(volts.len(), |p| (p / 2.0).ceil() as usize + 2);
+    let (lo, hi) = (vbase + 0.1 * vamp, vbase + 0.9 * vamp);
+    let rises: Vec<f64> = e
+        .rising
+        .iter()
+        .filter_map(|&t| Some(crossing_from(volts, t, hi, true, 1, limit)? - crossing_from(volts, t, lo, true, -1, limit)?))
+        .collect();
+    let falls: Vec<f64> = e
+        .falling
+        .iter()
+        .filter_map(|&t| Some(crossing_from(volts, t, lo, false, 1, limit)? - crossing_from(volts, t, hi, false, -1, limit)?))
+        .collect();
+    m.rise = mean(&rises).map(|r| r.max(0.0) * dt);
+    m.fall = mean(&falls).map(|f| f.max(0.0) * dt);
+    Some(m)
+}
+
+/// Two-channel timing, B relative to A.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PairMeasurements {
+    /// Mean time from each rising edge of A to the nearest rising edge of B (positive: B later).
+    pub delay: Option<f64>,
+    /// Phase of B behind A at A's frequency, degrees in (-180, 180] (positive: B lags).
+    pub phase: Option<f64>,
+}
+
+pub fn pair(a: &[f64], b: &[f64], sample_rate: f64, lsb_a: f64, lsb_b: f64) -> PairMeasurements {
+    let mut out = PairMeasurements::default();
+    let (Some(ma), Some(mb)) = (measure(a, sample_rate, lsb_a), measure(b, sample_rate, lsb_b)) else { return out };
+    let (Some(fa), Some(period)) = (ma.freq, ma.period) else { return out };
+    if mb.vpp < 5.0 * lsb_b {
+        return out;
+    }
+    if let Some(fb) = mb.freq
+        && (fb / fa - 1.0).abs() > 0.02
+    {
+        return out; // different frequencies: no fixed phase relation
+    }
+    let ea = edges(a, (ma.vtop + ma.vbase) / 2.0, (0.1 * ma.vpp).max(1.5 * lsb_a));
+    let eb = edges(b, (mb.vtop + mb.vbase) / 2.0, (0.1 * mb.vpp).max(1.5 * lsb_b));
+    let half = period * sample_rate / 2.0;
+    let delays: Vec<f64> = ea
+        .rising
+        .iter()
+        .filter_map(|&ta| {
+            let tb = eb.rising.iter().min_by(|x, y| (*x - ta).abs().total_cmp(&(*y - ta).abs()))?;
+            ((tb - ta).abs() <= half).then_some(tb - ta)
+        })
+        .collect();
+    if !delays.is_empty() {
+        out.delay = Some(delays.iter().sum::<f64>() / delays.len() as f64 / sample_rate);
+    }
+    let pa = spectrum::tone_phasor(a, sample_rate, fa);
+    let pb = spectrum::tone_phasor(b, sample_rate, fa);
+    if pa.norm() > 0.0 && pb.norm() > 0.0 {
+        let mut d = (pa.arg() - pb.arg()).to_degrees();
+        while d > 180.0 {
+            d -= 360.0;
+        }
+        while d <= -180.0 {
+            d += 360.0;
+        }
+        out.phase = Some(d);
+    }
+    out
 }
 
 const PREFIXES: [(f64, &str); 7] =
     [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
 
+/// Prefix for a magnitude; `round` (just under 1) moves values that would round up to 1000 into
+/// the next prefix.
+fn prefix_for(magnitude: f64, round: f64) -> (f64, &'static str) {
+    PREFIXES.iter().copied().find(|(s, _)| magnitude >= s * round).unwrap_or(PREFIXES[PREFIXES.len() - 1])
+}
+
 /// Format with an SI prefix and 3 significant digits, e.g. `si(0.0002, "V") == "200mV"`.
 pub fn si(value: f64, unit: &str) -> String {
+    si_sig(value, unit, 3, true)
+}
+
+/// Format with an SI prefix and `sig` significant digits; `trim` drops trailing zeros.
+pub fn si_sig(value: f64, unit: &str, sig: usize, trim: bool) -> String {
     if value == 0.0 {
         return format!("0{unit}");
     }
     if !value.is_finite() {
         return format!("--{unit}");
     }
-    let (scale, prefix) = PREFIXES
-        .iter()
-        .copied()
-        .find(|(s, _)| value.abs() >= s * 0.9995)
-        .unwrap_or(PREFIXES[PREFIXES.len() - 1]);
+    let round = 1.0 - 0.5 * 10f64.powi(-(sig as i32));
+    let (scale, prefix) = prefix_for(value.abs(), round);
     let x = value / scale;
-    let digits = if x.abs() >= 99.95 { 0 } else if x.abs() >= 9.995 { 1 } else { 2 };
+    // digits after the point so that `sig` digits show (x is in 1..1000)
+    let int_digits = if x.abs() >= 100.0 * round { 3 } else if x.abs() >= 10.0 * round { 2 } else { 1 };
+    let digits = sig.saturating_sub(int_digits);
     let s = format!("{x:.digits$}");
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    let s = if trim && s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     format!("{s}{prefix}{unit}")
+}
+
+/// Axis label: the prefix follows `magnitude`, and the digits resolve `step`.
+pub fn si_step(value: f64, step: f64, magnitude: f64, unit: &str) -> String {
+    if !value.is_finite() {
+        return format!("--{unit}");
+    }
+    let (scale, prefix) = prefix_for(magnitude.abs().max(step.abs()), 1.0);
+    let digits = if step > 0.0 { (-(step / scale).log10() + 1e-9).ceil().max(0.0) as usize } else { 0 };
+    let x = value / scale;
+    let x = if x.abs() < 0.5 * 10f64.powi(-(digits as i32)) { 0.0 } else { x };
+    format!("{x:.digits$}{prefix}{unit}")
+}
+
+/// Parses a number with an optional SI prefix and unit, e.g. `1.5k`, `250 mV`, `2e-3`, `10µs`.
+pub fn parse_si(text: &str, unit: &str) -> Option<f64> {
+    let mut s = text.trim().replace(',', ".").replace(' ', "");
+    if !unit.is_empty() && s.to_lowercase().ends_with(&unit.to_lowercase()) {
+        s.truncate(s.len() - unit.len());
+    }
+    if let Ok(v) = s.parse::<f64>() {
+        return v.is_finite().then_some(v);
+    }
+    let last = s.chars().last()?;
+    let exp = match last {
+        'p' => -12,
+        'n' => -9,
+        'u' | 'µ' | 'μ' => -6,
+        'm' => -3,
+        'k' | 'K' => 3,
+        'M' => 6,
+        'G' => 9,
+        _ => return None,
+    };
+    let mantissa = &s[..s.len() - last.len_utf8()];
+    mantissa.parse::<f64>().ok()?;
+    // parse "10e-6" rather than multiply, so 10µ is exactly 1e-5
+    let v: f64 = format!("{mantissa}e{exp}").parse().ok()?;
+    v.is_finite().then_some(v)
 }
 
 pub fn si_opt(value: Option<f64>, unit: &str) -> String {
@@ -97,7 +381,7 @@ pub fn si_opt(value: Option<f64>, unit: &str) -> String {
 
 /// Next value up (+1) or down (-1) in the 1-2-5 sequence the scope's knobs use.
 pub fn step_125(value: f64, direction: i32) -> f64 {
-    let ladder: Vec<f64> = (-9..4).flat_map(|e| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(e))).collect();
+    let ladder = ladder_125();
     let nearest = ladder
         .iter()
         .enumerate()
@@ -109,6 +393,20 @@ pub fn step_125(value: f64, direction: i32) -> f64 {
         .map(|(i, _)| i)
         .unwrap_or(0) as i32;
     ladder[(nearest + direction).clamp(0, ladder.len() as i32 - 1) as usize]
+}
+
+/// 1-2-5 values from 1 p to 5 G.
+pub fn ladder_125() -> Vec<f64> {
+    (-12..10).flat_map(|e| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(e))).collect()
+}
+
+/// Smallest 1-2-5 value that is at least `x`.
+pub fn ceil_125(x: f64) -> f64 {
+    if x.is_nan() || x <= 0.0 || x.is_infinite() {
+        return 1.0;
+    }
+    let base = 10f64.powf(x.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * base).find(|&v| v >= x * 0.999).unwrap_or(10.0 * base)
 }
 
 #[cfg(test)]
@@ -125,18 +423,65 @@ mod tests {
         assert!((m.freq.unwrap() - 1000.0).abs() < 1.0);
         assert!((m.vpp - 3.0).abs() < 1e-9);
         assert!((m.duty.unwrap() - 50.0).abs() < 0.5);
+        assert!((m.vtop - 2.5).abs() < 0.02 && (m.vbase + 0.5).abs() < 0.02, "{m:?}");
+        assert!(m.overshoot.unwrap().abs() < 1.0);
+        assert!((m.vmid - 1.0).abs() < 0.02);
+        assert!((m.cycle_mean.unwrap() - 1.0).abs() < 0.02, "{:?}", m.cycle_mean);
     }
 
     #[test]
     fn duty_cycle() {
         let m = measure(&square(1000.0, 1e6, 5000, 1.0, 0.0, 0.25), 1e6, 0.01).unwrap();
         assert!((m.duty.unwrap() - 25.0).abs() < 0.5, "{:?}", m.duty);
+        assert!((m.pos_width.unwrap() - 250e-6).abs() < 2e-6);
+        assert!((m.neg_width.unwrap() - 750e-6).abs() < 2e-6);
+    }
+
+    #[test]
+    fn rise_time_of_a_ramp() {
+        // 0 -> 1 V edges that take 100 samples (10-90 %: 80 samples = 80 µs at 1 MSa/s)
+        let v: Vec<f64> = (0..6000)
+            .map(|i| {
+                let ph = i % 2000;
+                match ph {
+                    0..=99 => ph as f64 / 100.0,
+                    100..=999 => 1.0,
+                    1000..=1099 => 1.0 - (ph - 1000) as f64 / 100.0,
+                    _ => 0.0,
+                }
+            })
+            .collect();
+        let m = measure(&v, 1e6, 0.004).unwrap();
+        assert!((m.rise.unwrap() - 80e-6).abs() < 2e-6, "{:?}", m.rise);
+        assert!((m.fall.unwrap() - 80e-6).abs() < 2e-6, "{:?}", m.fall);
+        assert!((m.freq.unwrap() - 500.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn sine_levels_and_ac() {
+        let v: Vec<f64> = (0..10000).map(|i| 1.0 + 2.0 * (i as f64 * 0.01).sin()).collect();
+        let m = measure(&v, 1e6, 0.001).unwrap();
+        assert!((m.vac - 2.0 / 2f64.sqrt()).abs() < 0.02, "{}", m.vac);
+        assert!((m.vavg - 1.0).abs() < 0.05);
+        assert_eq!(m.overshoot, None);
     }
 
     #[test]
     fn noise_has_no_frequency() {
         let noise: Vec<f64> = (0..4000).map(|i| [0.0, 0.02, -0.02, 0.0][i % 4]).collect();
         assert_eq!(measure(&noise, 1e6, 0.02).unwrap().freq, None);
+    }
+
+    #[test]
+    fn delay_and_phase() {
+        let rate = 1e6;
+        let f = 1000.0;
+        // B lags A by 100 µs = 36 degrees
+        let a: Vec<f64> = (0..4000).map(|i| (std::f64::consts::TAU * f * i as f64 / rate).sin()).collect();
+        let b: Vec<f64> = (0..4000).map(|i| (std::f64::consts::TAU * f * (i as f64 / rate - 100e-6)).sin()).collect();
+        let p = pair(&a, &b, rate, 0.01, 0.01);
+        assert!((p.delay.unwrap() - 100e-6).abs() < 2e-6, "{:?}", p.delay);
+        assert!((p.phase.unwrap() - 36.0).abs() < 1.0, "{:?}", p.phase);
     }
 
     #[test]
@@ -148,6 +493,21 @@ mod tests {
         assert_eq!(si(0.0, "V"), "0V");
         assert_eq!(si(-0.0125, "V"), "-12.5mV");
         assert_eq!(si_opt(None, "Hz"), "--");
+        assert_eq!(si_sig(999.62, "Hz", 4, false), "999.6Hz");
+        assert_eq!(si_sig(1000.4, "Hz", 4, false), "1.000kHz");
+        assert_eq!(si_step(999.5, 0.5, 1000.0, "Hz"), "0.9995kHz");
+        assert_eq!(si_step(999.5, 0.5, 999.9, "Hz"), "999.5Hz");
+        assert_eq!(si_step(1200.0, 200.0, 1200.0, "Hz"), "1.2kHz");
+    }
+
+    #[test]
+    fn parsing() {
+        assert_eq!(parse_si("1.5k", "Hz"), Some(1500.0));
+        assert_eq!(parse_si("250 mV", "V"), Some(0.25));
+        assert_eq!(parse_si("10µs", "s"), Some(1e-5));
+        assert_eq!(parse_si("2e-3", ""), Some(2e-3));
+        assert_eq!(parse_si("3M", "Hz"), Some(3e6));
+        assert_eq!(parse_si("abc", "V"), None);
     }
 
     #[test]
@@ -156,5 +516,9 @@ mod tests {
         assert_eq!(step_125(2.0, -1), 1.0);
         assert!((step_125(200e-6, -1) - 100e-6).abs() < 1e-15);
         assert!((step_125(199.9e-6, 1) - 500e-6).abs() < 1e-15);
+        assert_eq!(ceil_125(0.3), 0.5);
+        assert_eq!(ceil_125(2.0), 2.0);
+        assert_eq!(ceil_125(62_500.0), 100_000.0);
+        assert!((ceil_125(1.9e-7) - 2e-7).abs() < 1e-20);
     }
 }

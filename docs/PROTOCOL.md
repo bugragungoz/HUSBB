@@ -86,6 +86,62 @@ also contains a bare `#9000000000` between header and data.
   0xcb1e8: red, orange, yellow `#FFFF00` (CH1), green `#00FF00` (CH2), cyan, blue, magenta, pink,
   grey, white. HUSBB uses the same yellow and green.
 * Each SCPI query takes about 200 ms to answer, so settings are refreshed one per record.
+* `:AUToset` is the auto setup command in the firmware's table (there is no `:AUToscale`).
+
+## Generator (DDS)
+
+The DSO2D15's generator is driven by the `DDS:` commands (handlers 0x81010-0x8de10). Hantek's
+`DigitalScope.exe` uses `DDS:TYPE`, `DDS:FREQ`, `DDS:AMP`, `DDS:OFFSet`, `DDS:SWITch` and
+`DDS:SETUp:ALL?`. Values the firmware accepts (string tables at 0xcc238-0xcc2b4):
+
+| Command | Values |
+|---|---|
+| `DDS:TYPE` | `SINE SQUAre RAMP EXP NOISe DC ARB1 ARB2 ARB3 ARB4` |
+| `DDS:SWITch`, `DDS:WAVE:MODE` (modulation), `DDS:BURSt:SWITch` | `ON OFF` |
+| `DDS:MODE:TYPE` / `DDS:MODE:WAVE:TYPE` | `AM FM` / `SINE SQUAre RAMP` |
+| `DDS:BURSt:TYPE`, `:SRC`, `:SLOPE`, `:GATE:POLArity` | `N_CYCLE INFInit`, `EXT MANU`, `RAISING FALLING`, `POSITIVE NEGATIVE` |
+| `DDS:FREQ`, `:AMP`, `:OFFSet`, `:DUTY`, `:MODE:FREQ`, `:MODE:DEPThordeviation`, `:BURSt:CNT` | numbers |
+
+`DDS:SETUp:ALL?` answers everything at once (format string at 0xce500):
+`switch;type;freq;amp;offset;duty;mod on;mod type;mod wave;mod freq;depth;burst;burst type;count;burst source;slope;gate;`.
+
+### Arbitrary waveforms
+
+Hantek's `WaveEditor.exe` (function at 0x40f570) loads a slot like this, and HUSBB does the same:
+
+1. `DDS:TYPE ARB<n>` (selects the slot), wait 100 ms;
+2. one binary write, no terminator: `DDS:ARB:DAC16:BIN #508192` followed by 4096 little-endian
+   unsigned 12-bit codes, `code = 2048 - trunc(v * -4095 / 2 + 0.5)` for `v` in -1..1 (so -1 -> 0,
+   +1 -> 4095; WaveEditor masks the high byte with 0x0F).
+
+On the scope side (handler 0x8c668) the bytes are appended to an 8192-byte buffer until 8192 have
+arrived, then converted to 16-bit words and passed to 0x78518, which copies them into the slot of
+the waveform selected at that moment (`type - 6`) and saves it as `home/wave/<n>.arb`: the magic
+`arb\0`, the word 0x1100, then the 4096 codes. Two things follow, and HUSBB guards against both:
+the buffer has no room for more than 8192 bytes, so exactly that many are sent; and with a standard
+waveform selected the copy is skipped but a flag byte is still written next to the slot table, so
+HUSBB checks `DDS:TYPE?` reads back `ARB<n>` before sending any data.
+
+## Other commands HUSBB uses
+
+* `:CHANnel<n>:COUPling DC|AC|GND`, `:BWLimit ON|OFF`, `:INVert ON|OFF`, `:PROBe 1|10|100|1000`.
+* `:ACQuire:TYPE NORMal|AVERage|PEAK|HRESolution`, `:ACQuire:COUNt`, `:ACQuire:POINts` (only depths
+  the scope lists are accepted; others are ignored).
+* `:TIMebase:MODE MAIN|XY|ROLL`, `:TIMebase:POSition <s>`.
+* `:TRIGger:MODE EDGE|PULSe|TV|SLOPe|TIMeout|WINdow|PATTern|INTerval|UNDerthrow|UART|LIN|CAN|SPI|IIC`,
+  with per-type `SOURce`, `POLarity` (`POSItive NEGAtive`; the runt trigger's table is
+  `POSItive FALLing DOUBle`), `WHEN` (`EQUAl NEQUal GREAt LESS`), widths, times and levels;
+  `:TRIGger:HOLDoff`, `:TRIGger:NREJect ON|OFF`, `:TRIGger:FORCe`. HUSBB offers the types up to
+  video; the serial trigger conditions could not be read reliably from the firmware, so HUSBB
+  decodes serial buses on the PC instead.
+* `:DISPlay:DATA?` makes the firmware save its LCD to `/tmp/pc_tmp_snap.bmp` and send the file.
+
+## Commands HUSBB never sends
+
+The table also holds factory and service commands: `PRIVate:SET:SERIal|MODEl1|MODEl2|VENDor|PCB|BOARD|CODE`,
+`PRIVate:WRITE:EEPROM`, `PRIVate:CLEAr:EE`, `PRIVate:FACTORY:RESET`, `CALibrate:*`, `DDS:CAL:*`
+and more. HUSBB only sends commands on an allowlist (`src/props.rs`, `allowed`), which refuses
+these whatever the caller asks for.
 * On a laptop whose ports are all USB 3.x (AMD xHCI), the scope dropped off the bus after 30 s to
   5 min — even with no traffic and on battery power (Windows: Kernel-PnP event 1010 "surprise
   removed … missing on the bus"); only a re-plug brought it back. A plain USB 2.0 hub in between

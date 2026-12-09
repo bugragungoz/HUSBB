@@ -9,3 +9,7 @@ DSO2D15/
 *.png
 !docs/*.png
 !assets/*.png
+
+# installer output
+/dist/
+*.wixpdb

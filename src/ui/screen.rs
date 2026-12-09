@@ -1,15 +1,19 @@
-//! The scope screen: graticule, traces, markers, cursors that read the real samples, hover readout.
+//! The time-domain screen and the XY screen: graticule with axis labels, traces (CH1, CH2, math,
+//! references), envelope and persistence, histogram, cursors on real samples, markers, zoom and
+//! pan, hover readout, and the scope-style status line.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2,
 };
 use serde::{Deserialize, Serialize};
 
-use husbb::acquire::Frame;
-use husbb::export::time_axis;
-use husbb::measure::{Measurements, si, si_opt};
-use husbb::protocol::COUNTS_PER_DIV;
+use husbb::decode::{Annotation, Kind as DecodeKind};
+use husbb::dsp;
+use husbb::measure::{ceil_125, si};
+use husbb::record::Waveform;
+use husbb::scope::Slope;
 
+use super::analysis::{Derived, Source, TraceData};
 use super::theme;
 
 pub const V_DIVS: f32 = 8.0;
@@ -17,449 +21,711 @@ pub const V_DIVS: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CursorMode {
     Off,
-    /// Two vertical cursors snapped to samples; reads every visible channel at each.
+    /// Two vertical cursors snapped to samples; reads every visible trace at each.
     Track,
-    /// Two horizontal cursors on one channel.
+    /// Two horizontal cursors on one trace.
     Voltage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Interp {
+    Linear,
+    Sinc,
+    Step,
 }
 
 #[derive(Debug, Clone)]
 pub struct Cursors {
     pub mode: CursorMode,
-    /// Horizontal positions in divisions from the trigger point.
-    pub x: [f32; 2],
-    /// Vertical positions in divisions from mid-screen.
-    pub y: [f32; 2],
-    pub channel: usize,
+    /// Times of the track cursors, seconds from the trigger.
+    pub t: [f64; 2],
+    /// Voltage cursor levels (in the source's unit).
+    pub v: [f64; 2],
+    pub source: Source,
 }
 
 impl Default for Cursors {
     fn default() -> Self {
-        Self { mode: CursorMode::Off, x: [-2.5, 2.5], y: [-1.0, 1.0], channel: 1 }
+        Self { mode: CursorMode::Off, t: [f64::NAN; 2], v: [f64::NAN; 2], source: Source::Ch1 }
     }
 }
 
-/// A marker on one channel's sample.
+/// A marker on one trace's sample.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Marker {
-    pub channel: usize,
+    pub source: Source,
     pub index: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LiveState {
-    Offline,
-    Waiting,
-    Manual,
-    Hold,
-    Live(f32),
+/// A stored waveform drawn for comparison.
+#[derive(Debug, Clone)]
+pub struct RefTrace {
+    pub wave: Waveform,
+    pub vdiv: f64,
+    pub offset_div: f64,
+    pub label: String,
+    pub unit: &'static str,
+    pub visible: bool,
 }
 
-pub struct ScreenInput<'a> {
-    pub frame: Option<&'a Frame>,
-    pub view: [bool; 2],
-    pub measurements: &'a [(usize, Measurements)],
-    pub live: LiveState,
-    pub overlay: bool,
+/// Horizontal view: centre and span in seconds; `None` shows the whole record.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Zoom {
+    pub window: Option<(f64, f64)>,
 }
 
 #[derive(Default)]
-pub struct ScreenState {
+pub struct TimeView {
     pub cursors: Cursors,
     pub markers: Vec<Marker>,
+    pub zoom: Zoom,
+    pub persist_tex: Option<TextureHandle>,
 }
 
-// --- sample lookup, shared with the side panel --------------------------------------------------
-
-fn dx_x0(f: &Frame) -> (f64, f64) {
-    if f.settings.x_increment > 0.0 {
-        (f.settings.x_increment, f.settings.x_origin)
-    } else {
-        let dx = 1.0 / f.acq.header.sample_rate;
-        (dx, f.acq.points() as f64 / 2.0 * dx)
-    }
+/// Status shown on the screen's top line.
+pub struct Tags {
+    pub running: Option<bool>,
+    pub triggered: bool,
+    pub left: Vec<(String, Color32)>,
+    pub right: Vec<(String, Color32)>,
 }
 
-/// Index of the sample nearest to a horizontal position in divisions.
-pub fn index_at(f: &Frame, x_div: f32) -> Option<usize> {
-    let n = f.acq.points();
-    if n == 0 || f.settings.timebase <= 0.0 {
-        return None;
-    }
-    let (dx, x0) = dx_x0(f);
-    let i = ((x_div as f64 * f.settings.timebase + x0) / dx).round();
-    Some(i.clamp(0.0, (n - 1) as f64) as usize)
+pub struct TimeInput<'a> {
+    pub d: &'a Derived,
+    pub show: [bool; 3],
+    pub refs: &'a [Option<RefTrace>; 2],
+    pub tags: Tags,
+    pub overlay: &'a [(String, String, Color32)],
+    pub interp: Interp,
+    pub dots: bool,
+    pub histogram: bool,
+    pub persistence: bool,
+    pub axis: Source,
+    pub footer: bool,
+    /// Hover readout (off for automated screenshots).
+    pub hover: bool,
+    /// Serial decoding to draw under the traces.
+    pub decoded: &'a [Annotation],
 }
 
-pub fn time_of(f: &Frame, i: usize) -> f64 {
-    let (dx, x0) = dx_x0(f);
-    i as f64 * dx - x0
+pub struct TimeOut {
+    /// Whole screen including labels and footer (exports crop to this).
+    pub rect: Rect,
+    /// Visible window in divisions of the timebase, for persistence.
+    pub view_divs: (f32, f32),
 }
 
-pub fn volts_at(f: &Frame, ch: usize, i: usize) -> Option<f64> {
-    let t = f.acq.trace(ch)?;
-    let s = *t.samples.get(i)? as f64;
-    Some((s - f.acq.header.offsets[ch - 1] as f64) * f.acq.volts_per_count(ch))
-}
-
-fn x_div_of(f: &Frame, i: usize) -> f32 {
-    (time_of(f, i) / f.settings.timebase.max(1e-15)) as f32
-}
-
-fn y_div_of(f: &Frame, ch: usize, i: usize) -> Option<f32> {
-    let s = *f.acq.trace(ch)?.samples.get(i)? as f64;
-    Some((s / COUNTS_PER_DIV) as f32)
-}
-
-/// Track cursor readout: (time A, time B), and per visible channel (V at A, V at B).
-pub type TrackReadout = ([f64; 2], Vec<(usize, [f64; 2])>);
-
-pub fn track_readout(f: &Frame, c: &Cursors, view: [bool; 2]) -> Option<TrackReadout> {
-    let ia = index_at(f, c.x[0])?;
-    let ib = index_at(f, c.x[1])?;
-    let chans = (1..=2usize)
-        .filter(|&ch| view[ch - 1])
-        .filter_map(|ch| Some((ch, [volts_at(f, ch, ia)?, volts_at(f, ch, ib)?])))
-        .collect();
-    Some(([time_of(f, ia), time_of(f, ib)], chans))
-}
-
-// --- geometry -------------------------------------------------------------------------------------
+// --- geometry -------------------------------------------------------------------------------
 
 struct Geom {
-    rect: Rect,
-    hdivs: f32,
+    plot: Rect,
+    /// Visible time window, seconds.
+    t0: f64,
+    t1: f64,
 }
 
 impl Geom {
-    fn k(&self) -> Vec2 {
-        vec2(self.rect.width() / self.hdivs, self.rect.height() / V_DIVS)
+    fn x(&self, t: f64) -> f32 {
+        self.plot.left() + ((t - self.t0) / (self.t1 - self.t0)) as f32 * self.plot.width()
     }
-    fn to_screen(&self, x_div: f32, y_div: f32) -> Pos2 {
-        let k = self.k();
-        pos2(self.rect.center().x + x_div * k.x, self.rect.center().y - y_div * k.y)
+    fn t(&self, x: f32) -> f64 {
+        self.t0 + ((x - self.plot.left()) / self.plot.width()) as f64 * (self.t1 - self.t0)
     }
-    fn to_div(&self, p: Pos2) -> (f32, f32) {
-        let k = self.k();
-        ((p.x - self.rect.center().x) / k.x, (self.rect.center().y - p.y) / k.y)
+    fn y(&self, div: f64) -> f32 {
+        self.plot.center().y - (div as f32) * self.plot.height() / V_DIVS
     }
 }
 
-fn mono(size: f32) -> FontId {
-    FontId::new(size, egui::FontFamily::Monospace)
-}
-
-/// A translucent rounded panel with lines of text.
-fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, Color32)]) -> Rect {
-    let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout_no_wrap(t.clone(), mono(12.5), *c)).collect();
+/// A translucent panel with lines of text, anchored by `align` at `anchor`.
+pub fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, Color32)]) -> Rect {
+    let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout_no_wrap(t.clone(), theme::mono(12.0), *c)).collect();
     let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let h: f32 = galleys.iter().map(|g| g.size().y).sum::<f32>() + 2.0 * galleys.len().saturating_sub(1) as f32;
-    let rect = align.anchor_size(anchor, vec2(w + 20.0, h + 14.0));
-    p.rect(
-        rect,
-        CornerRadius::same(theme::RADIUS_SM),
-        Color32::from_rgba_premultiplied(15, 14, 13, 225),
-        Stroke::new(1.0, theme::LINE_STRONG),
-        StrokeKind::Inside,
-    );
-    let mut y = rect.top() + 7.0;
+    let rect = align.anchor_size(anchor, vec2(w + 16.0, h + 10.0));
+    p.rect(rect, CornerRadius::same(2), Color32::from_rgba_premultiplied(14, 14, 13, 235), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+    let mut y = rect.top() + 5.0;
     for g in galleys {
         let gh = g.size().y;
-        p.galley(pos2(rect.left() + 10.0, y), g, theme::INK);
+        p.galley(pos2(rect.left() + 8.0, y), g, theme::INK);
         y += gh + 2.0;
     }
     rect
 }
 
-fn pill(p: &egui::Painter, anchor: Pos2, align: Align2, dot: Color32, text: &str) {
-    let g = p.layout_no_wrap(text.to_string(), FontId::new(12.5, theme::medium()), theme::INK);
-    let rect = align.anchor_size(anchor, vec2(g.size().x + 30.0, 24.0));
-    p.rect(
-        rect,
-        CornerRadius::same(12),
-        Color32::from_rgba_premultiplied(30, 28, 26, 230),
-        Stroke::new(1.0, theme::LINE_STRONG),
-        StrokeKind::Inside,
-    );
-    p.circle_filled(pos2(rect.left() + 12.0, rect.center().y), 3.5, dot);
-    p.galley(pos2(rect.left() + 21.0, rect.center().y - g.size().y / 2.0), g, theme::INK);
+/// A small filled tag with text, e.g. RUN / TRIG'D.
+fn tag(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, fg: Color32, bg: Color32) -> Rect {
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), fg);
+    let r = align.anchor_size(pos, g.size() + vec2(12.0, 6.0));
+    p.rect_filled(r, CornerRadius::same(2), bg);
+    p.galley(r.min + vec2(6.0, 3.0), g, fg);
+    r
 }
 
-// --- painting ----------------------------------------------------------------------------------------
+fn nice_step(span: f64, target: f64) -> f64 {
+    ceil_125((span / target).max(1e-15))
+}
 
-/// Paints the screen into all of `ui`'s available space; returns the screen rectangle.
-pub fn show(ui: &mut egui::Ui, input: &ScreenInput, st: &mut ScreenState) -> Rect {
-    let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click());
-    let outer = resp.rect;
-    painter.rect(outer, CornerRadius::same(theme::RADIUS), theme::SCREEN_BG, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
-    let rect = Rect::from_min_max(outer.min + vec2(34.0, 42.0), outer.max - vec2(34.0, 16.0));
-
-    let frame = input.frame;
-    let hdivs = frame
-        .and_then(|f| {
-            let tb = f.settings.timebase;
-            let (dx, _) = dx_x0(f);
-            (tb > 0.0).then(|| (f.acq.points() as f64 * dx / tb) as f32)
-        })
-        .filter(|h| (4.0..=40.0).contains(h))
-        .unwrap_or(16.0);
-    let g = Geom { rect, hdivs };
-    graticule(&painter, &g);
-    let clip = painter.with_clip_rect(rect.expand(1.0));
-    if let Some(f) = frame {
-        traces(&clip, &g, f, input.view);
-        level_markers(&painter, &g, f, input.view);
+/// Time labels with a sensible number of digits for the step.
+fn time_label(t: f64, step: f64) -> String {
+    if t.abs() < step * 1e-6 {
+        return "0".into();
     }
-    status(&painter, outer, &g, input);
-    match frame {
-        Some(f) => {
-            let dragging = cursors(ui, &painter, &g, f, input.view, &mut st.cursors);
-            markers(&resp, &painter, &g, f, input.view, &mut st.markers);
-            if input.overlay {
-                overlay(&painter, &g, input.measurements);
-            }
-            if !dragging {
-                hover(&painter, &g, f, input.view, resp.hover_pos());
-            }
-        }
+    si(t, "s")
+}
+
+/// Points of a trace for drawing between sample indices `i0..=i1`.
+fn trace_points(d: &Derived, t: &TraceData, g: &Geom, i0: usize, i1: usize, interp: Interp) -> Vec<Vec<Pos2>> {
+    let n = t.volts.len();
+    if n == 0 || i0 > i1 {
+        return Vec::new();
+    }
+    let px_per_sample = (g.x(d.time(1.0)) - g.x(d.time(0.0))).abs();
+    let clamp = |div: f64| div.clamp(-4.6, 4.6);
+    let mut runs: Vec<Vec<Pos2>> = vec![Vec::new()];
+    let push = |p: Option<Pos2>, runs: &mut Vec<Vec<Pos2>>| match p {
+        Some(p) => runs.last_mut().expect("one run").push(p),
         None => {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "Waiting for the DSO2D15...", FontId::new(15.0, theme::medium()), theme::MUTED);
+            if !runs.last().expect("one run").is_empty() {
+                runs.push(Vec::new());
+            }
+        }
+    };
+    match interp {
+        Interp::Sinc if px_per_sample > 3.0 => {
+            let steps = ((px_per_sample / 2.0).ceil() as usize).clamp(2, 64);
+            for i in i0..i1 {
+                for k in 0..steps {
+                    let fi = i as f64 + k as f64 / steps as f64;
+                    let v = dsp::sinc_at(&t.volts, fi);
+                    push(v.is_finite().then(|| pos2(g.x(d.time(fi)), g.y(clamp(t.y_div(v))))), &mut runs);
+                }
+            }
+            let v = t.volts[i1];
+            push(v.is_finite().then(|| pos2(g.x(d.time(i1 as f64)), g.y(clamp(t.y_div(v))))), &mut runs);
+        }
+        Interp::Step => {
+            for i in i0..=i1 {
+                let v = t.volts[i];
+                if !v.is_finite() {
+                    push(None, &mut runs);
+                    continue;
+                }
+                let y = g.y(clamp(t.y_div(v)));
+                push(Some(pos2(g.x(d.time(i as f64)), y)), &mut runs);
+                if i < i1 {
+                    push(Some(pos2(g.x(d.time(i as f64 + 1.0)), y)), &mut runs);
+                }
+            }
+        }
+        _ => {
+            for i in i0..=i1 {
+                let v = t.volts[i];
+                push(v.is_finite().then(|| pos2(g.x(d.time(i as f64)), g.y(clamp(t.y_div(v))))), &mut runs);
+            }
         }
     }
-    outer
+    runs.retain(|r| r.len() >= 2);
+    runs
 }
 
-fn graticule(p: &egui::Painter, g: &Geom) {
-    let r = g.rect;
-    let half = (g.hdivs / 2.0).floor() as i32;
-    for i in -half..=half {
-        if i != 0 {
-            let x = g.to_screen(i as f32, 0.0).x;
-            p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::GRID, 5.0, 0.75));
+#[allow(clippy::too_many_arguments)]
+fn band(p: &egui::Painter, d: &Derived, t: &TraceData, g: &Geom, lo: &[f64], hi: &[f64], i0: usize, i1: usize) {
+    let mut mesh = Mesh::default();
+    let c = t.source.color().gamma_multiply(0.28);
+    for i in i0..=i1.min(lo.len().saturating_sub(1)) {
+        let x = g.x(d.time(i as f64));
+        let a = pos2(x, g.y(t.y_div(lo[i]).clamp(-4.6, 4.6)));
+        let b = pos2(x, g.y(t.y_div(hi[i]).clamp(-4.6, 4.6)));
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(a, c);
+        mesh.colored_vertex(b + vec2(0.0, if (a.y - b.y).abs() < 1.0 { -1.0 } else { 0.0 }), c);
+        if i > i0 {
+            mesh.add_triangle(base - 2, base - 1, base);
+            mesh.add_triangle(base - 1, base, base + 1);
         }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+// --- the time screen --------------------------------------------------------------------------
+
+const LEFT: f32 = 70.0;
+const RIGHT: f32 = 44.0;
+const TOP: f32 = 30.0;
+const BOTTOM_LABELS: f32 = 20.0;
+const FOOTER: f32 = 26.0;
+
+pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> TimeOut {
+    let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let outer = resp.rect;
+    painter.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    let footer_h = if input.footer { FOOTER } else { 0.0 };
+    let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + footer_h + 4.0));
+    let d = input.d;
+    let tb = d.frame.settings.timebase.max(d.dt);
+    let n = d.points();
+    let (full0, full1) = (d.time(0.0), d.time(n.saturating_sub(1) as f64));
+    // zoom window, kept inside the record
+    let (mut t0, mut t1) = st.zoom.window.unwrap_or((full0, full1));
+    // a window from before a time/div change may lie outside the new record
+    let eps = (full1 - full0) * 1e-6;
+    if t1.is_nan() || t1 <= t0 || (t1 - t0) >= (full1 - full0) * 0.999 || t0 < full0 - eps || t1 > full1 + eps {
+        (t0, t1) = (full0, full1);
+        st.zoom.window = None;
+    }
+    let g = Geom { plot, t0, t1 };
+
+    // zoom with the wheel, pan by dragging the background
+    if let Some(ptr) = resp.hover_pos().filter(|p| plot.contains(*p)) {
+        let scroll = super::widgets::wheel(ui);
+        if scroll.abs() > 0.5 && n > 8 {
+            let k = (1.0 - scroll as f64 * 0.0015).clamp(0.5, 2.0);
+            let at = g.t(ptr.x);
+            let min_span = d.dt * 8.0;
+            let span = ((t1 - t0) * k).clamp(min_span, full1 - full0);
+            let a = at - (at - t0) * span / (t1 - t0);
+            let a = a.clamp(full0, full1 - span);
+            st.zoom.window = Some((a, a + span));
+        }
+    }
+    if resp.dragged_by(egui::PointerButton::Primary)
+        && let Some((a, b)) = st.zoom.window
+    {
+        let dt = -(resp.drag_delta().x / plot.width()) as f64 * (b - a);
+        let span = b - a;
+        let a2 = (a + dt).clamp(full0, full1 - span);
+        st.zoom.window = Some((a2, a2 + span));
+    }
+    let g = Geom { plot, t0: st.zoom.window.map_or(full0, |w| w.0), t1: st.zoom.window.map_or(full1, |w| w.1) };
+    let i0 = d.index_f(g.t0).floor().max(0.0) as usize;
+    let i1 = (d.index_f(g.t1).ceil().max(0.0) as usize).min(n.saturating_sub(1));
+
+    // persistence below everything else
+    if input.persistence
+        && let Some(tex) = &st.persist_tex
+    {
+        painter.image(tex.id(), plot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    let step = nice_step(g.t1 - g.t0, 14.0);
+    graticule(&painter, &g, step);
+    axis_labels(&painter, &g, step, d, input.axis);
+
+    let clip = painter.with_clip_rect(plot.expand(1.0));
+    // references
+    for (k, r) in input.refs.iter().enumerate() {
+        let Some(r) = r.as_ref().filter(|r| r.visible) else { continue };
+        let pts: Vec<Pos2> = r
+            .wave
+            .time
+            .iter()
+            .zip(&r.wave.values)
+            .filter(|(t, _)| **t >= g.t0 - (g.t1 - g.t0) * 0.01 && **t <= g.t1 + (g.t1 - g.t0) * 0.01)
+            .map(|(&t, &v)| pos2(g.x(t), g.y((v / r.vdiv + r.offset_div).clamp(-4.6, 4.6))))
+            .collect();
+        if pts.len() >= 2 {
+            clip.line(pts, Stroke::new(1.2, theme::REF[k].gamma_multiply(0.85)));
+        }
+    }
+    // traces: math under the channels, CH1 on top as on the scope
+    let order = [Source::Math, Source::Ch2, Source::Ch1];
+    for src in order {
+        if !input.show[src.index()] {
+            continue;
+        }
+        let Some(t) = d.trace(src) else { continue };
+        if let Some((lo, hi)) = &t.envelope {
+            band(&clip, d, t, &g, lo, hi, i0, i1);
+        }
+        let width = if input.persistence { 1.1 } else { 1.4 };
+        for run in trace_points(d, t, &g, i0, i1, input.interp) {
+            clip.line(run, Stroke::new(width, src.color()));
+        }
+        let px_per_sample = (g.x(d.time(1.0)) - g.x(d.time(0.0))).abs();
+        if input.dots || px_per_sample > 7.0 {
+            for i in i0..=i1 {
+                let v = t.volts[i];
+                if v.is_finite() {
+                    clip.circle_filled(pos2(g.x(d.time(i as f64)), g.y(t.y_div(v).clamp(-4.6, 4.6))), 2.0, src.color());
+                }
+            }
+        }
+    }
+    if input.histogram {
+        histogram(&clip, d, &g, input.show);
+    }
+    if !input.decoded.is_empty() {
+        decode_lane(&clip, d, &g, input.decoded);
+    }
+    level_markers(&painter, &g, d, input.show);
+    tags(&painter, outer, &g, &input.tags);
+    if input.footer {
+        footer(&painter, Rect::from_min_max(pos2(outer.left(), outer.bottom() - FOOTER), outer.max), d, input.show);
+    }
+
+    let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors);
+    markers(&resp, &painter, &g, d, input.show, &mut st.markers);
+    if !input.overlay.is_empty() {
+        let lines: Vec<(String, Color32)> = input.overlay.iter().map(|(k, v, c)| (format!("{k:<18}{v:>10}"), *c)).collect();
+        text_panel(&painter, plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &lines);
+    }
+    if input.hover && !dragging && !resp.dragged() {
+        hover(&painter, &g, d, input.show, resp.hover_pos());
+    }
+    if resp.double_clicked() && !plot.contains(resp.interact_pointer_pos().unwrap_or_default()) {
+        st.zoom.window = None;
+    }
+    let view_divs = ((g.t0 / tb) as f32, (g.t1 / tb) as f32);
+    TimeOut { rect: outer, view_divs }
+}
+
+fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
+    let r = g.plot;
+    let first = (g.t0 / step).ceil() as i64;
+    let last = (g.t1 / step).floor() as i64;
+    for k in first..=last {
+        let x = g.x(k as f64 * step);
+        if k == 0 {
+            continue;
+        }
+        p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::GRID_AXIS, 4.0, 0.6));
     }
     for j in -3..=3 {
         if j != 0 {
-            let y = g.to_screen(0.0, j as f32).y;
-            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::GRID, 5.0, 0.75));
+            let y = g.y(j as f64);
+            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], theme::GRID_AXIS, 4.0, 0.6));
         }
     }
     let axis = Stroke::new(1.0, theme::GRID_AXIS);
-    let c = r.center();
-    p.line_segment([pos2(r.left(), c.y), pos2(r.right(), c.y)], axis);
-    p.line_segment([pos2(c.x, r.top()), pos2(c.x, r.bottom())], axis);
-    let k = g.k();
-    let mut x = 0.2;
-    while x <= g.hdivs / 2.0 + 1e-3 {
-        for s in [-1.0, 1.0] {
-            let px = c.x + s * x * k.x;
-            p.line_segment([pos2(px, c.y - 3.0), pos2(px, c.y + 3.0)], axis);
-        }
-        x += 0.2;
+    let cy = g.y(0.0);
+    p.line_segment([pos2(r.left(), cy), pos2(r.right(), cy)], axis);
+    // minor ticks on the centre line: five per grid step
+    let minor = step / 5.0;
+    let mut k = (g.t0 / minor).ceil() as i64;
+    while (k as f64) * minor <= g.t1 {
+        let x = g.x(k as f64 * minor);
+        p.line_segment([pos2(x, cy - 3.0), pos2(x, cy + 3.0)], axis);
+        k += 1;
     }
-    let mut y = 0.2;
-    while y <= V_DIVS / 2.0 + 1e-3 {
-        for s in [-1.0, 1.0] {
-            let py = c.y - s * y * k.y;
-            p.line_segment([pos2(c.x - 3.0, py), pos2(c.x + 3.0, py)], axis);
+    if g.t0 <= 0.0 && g.t1 >= 0.0 {
+        let x0 = g.x(0.0);
+        p.line_segment([pos2(x0, r.top()), pos2(x0, r.bottom())], axis);
+        let mut y = -4.0;
+        while y <= 4.0 {
+            let py = g.y(y);
+            p.line_segment([pos2(x0 - 3.0, py), pos2(x0 + 3.0, py)], axis);
+            y += 0.2;
         }
-        y += 0.2;
     }
-    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Middle);
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
 }
 
-fn traces(p: &egui::Painter, g: &Geom, f: &Frame, view: [bool; 2]) {
-    let tb = f.settings.timebase.max(1e-15);
-    let t = time_axis(&f.acq, &f.settings);
-    for trace in &f.acq.traces {
-        let ch = trace.channel;
-        if ch > 2 || !view[ch - 1] {
+fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source) {
+    let r = g.plot;
+    let font = theme::mono(10.5);
+    let first = (g.t0 / step).ceil() as i64;
+    let last = (g.t1 / step).floor() as i64;
+    let count = (last - first + 1).max(1) as f32;
+    let every = if r.width() / count < 54.0 { 2 } else { 1 };
+    for k in first..=last {
+        if k % every != 0 {
             continue;
         }
-        let pts: Vec<Pos2> = trace
-            .samples
-            .iter()
-            .zip(&t)
-            .map(|(&s, &ti)| g.to_screen((ti / tb) as f32, (s as f64 / COUNTS_PER_DIV).clamp(-4.3, 4.3) as f32))
-            .collect();
-        p.line(pts, Stroke::new(1.4, theme::channel(ch)));
+        let t = k as f64 * step;
+        p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::FAINT);
+    }
+    if let Some(t) = d.trace(axis) {
+        let c = theme::dim(t.source.color(), 0.75);
+        for j in -4..=4 {
+            let v = (j as f64 - t.offset_div) * t.vdiv;
+            let v = if v.abs() < t.vdiv * 1e-6 { 0.0 } else { v };
+            p.text(pos2(r.left() - 27.0, g.y(j as f64)), Align2::RIGHT_CENTER, si(v, t.unit), font.clone(), c);
+        }
     }
 }
 
-fn triangle(p: &egui::Painter, tip: Pos2, dir: Vec2, size: f32, color: Color32) {
-    let n = vec2(-dir.y, dir.x);
-    let base = tip - dir * size;
-    p.add(Shape::convex_polygon(vec![tip, base + n * size * 0.6, base - n * size * 0.6], color, Stroke::NONE));
+fn flag_left(p: &egui::Painter, y: f32, x: f32, text: &str, color: Color32) {
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+    let w = g.size().x + 8.0;
+    let h = 15.0;
+    let tip = pos2(x, y);
+    let body = Rect::from_min_size(pos2(x - 6.0 - w, y - h / 2.0), vec2(w, h));
+    p.rect_filled(body, CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, color);
+    p.add(Shape::convex_polygon(vec![body.right_top(), tip, body.right_bottom()], color, Stroke::NONE));
+    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::SCREEN_BG);
 }
 
-fn level_markers(p: &egui::Painter, g: &Geom, f: &Frame, view: [bool; 2]) {
-    let r = g.rect;
-    for ch in 1..=2usize {
-        if !view[ch - 1] || f.acq.trace(ch).is_none() {
+fn flag_right(p: &egui::Painter, y: f32, x: f32, text: &str, color: Color32) {
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+    let w = g.size().x + 8.0;
+    let h = 15.0;
+    let body = Rect::from_min_size(pos2(x + 6.0, y - h / 2.0), vec2(w, h));
+    p.rect_filled(body, CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, color);
+    p.add(Shape::convex_polygon(vec![body.left_top(), body.left_bottom(), pos2(x, y)], color, Stroke::NONE));
+    p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::SCREEN_BG);
+}
+
+fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
+    let r = g.plot;
+    for (src, name) in [(Source::Math, "M"), (Source::Ch2, "2"), (Source::Ch1, "1")] {
+        if !show[src.index()] {
             continue;
         }
-        let y = (f.acq.header.offsets[ch - 1] as f64 / COUNTS_PER_DIV).clamp(-4.0, 4.0) as f32;
-        let tip = pos2(r.left() - 3.0, g.to_screen(0.0, y).y);
-        triangle(p, tip, vec2(1.0, 0.0), 12.0, theme::channel(ch));
-        p.text(tip - vec2(17.0, 0.0), Align2::RIGHT_CENTER, ch.to_string(), FontId::new(12.0, theme::mono_bold()), theme::channel(ch));
+        let Some(t) = d.trace(src) else { continue };
+        let y = g.y(t.offset_div.clamp(-4.0, 4.0));
+        flag_left(p, y, r.left() - 1.0, name, src.color());
     }
-    let src = f.settings.trigger_source;
-    if (1..=2).contains(&src) && f.acq.trace(src).is_some() {
-        let vdiv = f.acq.header.volts_per_div[src - 1];
-        if vdiv > 0.0 {
-            let y = (f.acq.header.offsets[src - 1] as f64 / COUNTS_PER_DIV + f.settings.trigger_level / vdiv).clamp(-4.0, 4.0) as f32;
-            let tip = pos2(r.right() + 3.0, g.to_screen(0.0, y).y);
-            triangle(p, tip, vec2(-1.0, 0.0), 12.0, theme::TRIGGER);
-            p.text(tip + vec2(15.0, 0.0), Align2::LEFT_CENTER, "T", FontId::new(12.0, theme::mono_bold()), theme::TRIGGER);
-        }
+    let s = &d.frame.settings;
+    let src = s.trigger_source;
+    if let Some(t) = d.trace(if src == 2 { Source::Ch2 } else { Source::Ch1 }) {
+        let y = g.y(t.y_div(s.trigger_level).clamp(-4.0, 4.0));
+        flag_right(p, y, r.right() + 1.0, "T", theme::TRIGGER);
     }
-    triangle(p, pos2(r.center().x, r.top() - 3.0), vec2(0.0, 1.0), 11.0, theme::TRIGGER);
+    if g.t0 <= 0.0 && g.t1 >= 0.0 {
+        let x = g.x(0.0);
+        p.add(Shape::convex_polygon(
+            vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)],
+            theme::TRIGGER,
+            Stroke::NONE,
+        ));
+    } else {
+        // trigger point outside the zoomed window: an arrow on that side
+        let (x, dir) = if g.t1 < 0.0 { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
+        p.add(Shape::convex_polygon(
+            vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())],
+            theme::TRIGGER,
+            Stroke::NONE,
+        ));
+    }
 }
 
-fn status(p: &egui::Painter, outer: Rect, g: &Geom, input: &ScreenInput) {
-    let y = outer.top() + 21.0;
-    if let Some(f) = input.frame {
-        let h = &f.acq.header;
-        let (dot, text) = if h.running { (theme::OK, "Run") } else { (theme::WARN, "Stop") };
-        let text = format!("{text}  -  {}", if h.triggered { "Triggered" } else { "Auto" });
-        pill(p, pos2(g.rect.left(), y), Align2::LEFT_CENTER, dot, &text);
-    }
-    let (dot, text) = match input.live {
-        LiveState::Offline => (theme::WARN, "Offline".to_string()),
-        LiveState::Waiting => (theme::MUTED, "Waiting".to_string()),
-        LiveState::Manual => (theme::INFO, "Link off".to_string()),
-        LiveState::Hold => (theme::INFO, "Hold".to_string()),
-        LiveState::Live(age) => {
-            let fresh = (1.0 - age).clamp(0.0, 1.0);
-            let c = if age < 3.0 { theme::ACCENT.gamma_multiply(0.55 + 0.45 * fresh) } else { theme::WARN };
-            (c, format!("Live  {age:.1} s"))
-        }
+fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
+    let y = outer.top() + TOP / 2.0;
+    let mut x = g.plot.left();
+    let (run_text, run_fg, run_bg) = match t.running {
+        Some(true) => ("RUN", theme::RUN, theme::dim(theme::RUN, 0.22)),
+        Some(false) => ("STOP", theme::STOP, theme::dim(theme::STOP, 0.25)),
+        None => ("----", theme::MUTED, theme::FIELD),
     };
-    pill(p, pos2(g.rect.right(), y), Align2::RIGHT_CENTER, dot, &text);
+    x = tag(p, pos2(x, y), Align2::LEFT_CENTER, run_text, run_fg, run_bg).right() + 6.0;
+    let (tr, trc) = if t.triggered { ("TRIG'D", theme::INK) } else { ("AUTO", theme::MUTED) };
+    x = tag(p, pos2(x, y), Align2::LEFT_CENTER, tr, trc, theme::FIELD).right() + 6.0;
+    for (s, c) in &t.left {
+        x = tag(p, pos2(x, y), Align2::LEFT_CENTER, s, *c, theme::FIELD).right() + 6.0;
+    }
+    let mut xr = g.plot.right();
+    for (s, c) in t.right.iter().rev() {
+        let g = p.layout_no_wrap(s.clone(), theme::mono(11.0), *c);
+        let w = g.size().x;
+        p.galley(pos2(xr - w, y - g.size().y / 2.0), g, *c);
+        xr -= w + 14.0;
+    }
 }
 
-fn overlay(p: &egui::Painter, g: &Geom, meas: &[(usize, Measurements)]) {
-    if meas.is_empty() {
+fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
+    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::LINE));
+    let y = r.center().y;
+    let mut x = r.left() + 10.0;
+    let s = &d.frame.settings;
+    let font = theme::mono(11.5);
+    let badge = |p: &egui::Painter, x: f32, name: &str, text: String, c: Color32| -> f32 {
+        let g = p.layout_no_wrap(name.to_string(), FontId::new(11.0, theme::mono_bold()), theme::SCREEN_BG);
+        let b = Rect::from_min_size(pos2(x, y - 8.0), vec2(g.size().x + 8.0, 16.0));
+        p.rect_filled(b, CornerRadius::same(2), c);
+        p.galley(b.min + vec2(4.0, (16.0 - g.size().y) / 2.0), g, theme::SCREEN_BG);
+        let t = p.layout_no_wrap(text, font.clone(), c);
+        let w = t.size().x;
+        p.galley(pos2(b.right() + 6.0, y - t.size().y / 2.0), t, c);
+        b.right() + 6.0 + w + 16.0
+    };
+    for (src, name) in [(Source::Ch1, "1"), (Source::Ch2, "2")] {
+        let Some(t) = d.trace(src) else { continue };
+        let ch = src.channel().unwrap_or(1);
+        let coupling = &s.coupling[ch - 1];
+        let probe = s.probe[ch - 1];
+        let mut text = format!("{}/", si(t.vdiv, "V"));
+        if !coupling.is_empty() {
+            text += &format!(" {coupling}");
+        }
+        if probe > 0.0 {
+            text += &format!(" {probe}x");
+        }
+        let c = if show[src.index()] { src.color() } else { theme::FAINT };
+        x = badge(p, x, name, text, c);
+    }
+    if let Some(t) = d.trace(Source::Math) {
+        let c = if show[2] { theme::MATH } else { theme::FAINT };
+        x = badge(p, x, "M", format!("{}  {}/", t.label, si(t.vdiv, t.unit)), c);
+    }
+    let tb = format!("{}/div  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"));
+    x = badge(p, x, "H", tb, theme::INK);
+    let slope = match s.trigger_slope {
+        Slope::Rising => "↑",
+        Slope::Falling => "↓",
+        Slope::Either => "↕",
+    };
+    let _ = badge(p, x, "T", format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), theme::TRIGGER);
+}
+
+/// Decoded bytes as boxes along the bottom of the screen.
+fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
+    let y0 = g.plot.bottom() - 22.0;
+    let lane = Rect::from_min_max(pos2(g.plot.left(), y0), pos2(g.plot.right(), g.plot.bottom() - 2.0));
+    p.rect_filled(lane, CornerRadius::ZERO, Color32::from_rgba_premultiplied(10, 10, 10, 200));
+    for a in items {
+        let (x0, x1) = (g.x(d.time(a.start)), g.x(d.time(a.end)));
+        if x1 < g.plot.left() || x0 > g.plot.right() {
+            continue;
+        }
+        let color = match a.kind {
+            DecodeKind::Data => theme::INFO,
+            DecodeKind::Address => Color32::from_rgb(0xd0, 0x9c, 0xff),
+            DecodeKind::Start | DecodeKind::Stop => theme::RUN,
+            DecodeKind::Ack => theme::MUTED,
+            DecodeKind::Nack | DecodeKind::Error => theme::STOP,
+        };
+        if x1 - x0 < 3.0 {
+            p.line_segment([pos2(x0, lane.top() + 2.0), pos2(x0, lane.bottom() - 2.0)], Stroke::new(1.5, color));
+            if a.kind != DecodeKind::Ack {
+                p.text(pos2(x0 + 2.0, lane.top() + 1.0), Align2::LEFT_TOP, &a.text, theme::mono(9.5), color);
+            }
+            continue;
+        }
+        let r = Rect::from_min_max(pos2(x0, lane.top() + 3.0), pos2(x1, lane.bottom() - 3.0));
+        p.rect(r, CornerRadius::same(3), color.gamma_multiply(0.18), Stroke::new(1.0, color), StrokeKind::Inside);
+        let galley = p.layout_no_wrap(a.text.clone(), theme::mono(10.5), theme::INK);
+        if galley.size().x + 6.0 < r.width() {
+            p.galley(r.center() - galley.size() / 2.0, galley, theme::INK);
+        }
+    }
+}
+
+fn histogram(p: &egui::Painter, d: &Derived, g: &Geom, show: [bool; 3]) {
+    let rows = (g.plot.height() / 3.0) as usize;
+    if rows < 8 {
         return;
     }
-    let lines: Vec<(String, Color32)> = meas
-        .iter()
-        .map(|(ch, m)| {
-            let mut s = format!(
-                "CH{ch}  f {}   Vpp {}   Vrms {}   Vavg {}",
-                si_opt(m.freq, "Hz"),
-                si(m.vpp, "V"),
-                si(m.vrms, "V"),
-                si(m.vavg, "V")
-            );
-            if let Some(d) = m.duty {
-                s += &format!("   duty {d:.1}%");
+    for t in &d.traces {
+        if !show[t.source.index()] {
+            continue;
+        }
+        let mut counts = vec![0u32; rows];
+        for &v in t.volts.iter().filter(|v| v.is_finite()) {
+            let div = t.y_div(v);
+            let k = ((4.0 - div) / 8.0 * rows as f64).floor();
+            if k >= 0.0 && (k as usize) < rows {
+                counts[k as usize] += 1;
             }
-            (s, theme::channel(*ch))
-        })
-        .collect();
-    text_panel(p, g.rect.left_bottom() + vec2(8.0, -8.0), Align2::LEFT_BOTTOM, &lines);
+        }
+        let max = *counts.iter().max().unwrap_or(&1) as f32;
+        if max <= 0.0 {
+            continue;
+        }
+        let c = t.source.color().gamma_multiply(0.35);
+        let h = g.plot.height() / rows as f32;
+        for (k, &cnt) in counts.iter().enumerate() {
+            if cnt == 0 {
+                continue;
+            }
+            let w = 70.0 * cnt as f32 / max;
+            let y = g.plot.top() + k as f32 * h;
+            p.rect_filled(Rect::from_min_max(pos2(g.plot.right() - w, y), pos2(g.plot.right(), y + h)), CornerRadius::ZERO, c);
+        }
+    }
 }
 
 /// Returns true while a cursor is being dragged.
-fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, f: &Frame, view: [bool; 2], c: &mut Cursors) -> bool {
-    let r = g.rect;
-    let k = g.k();
-    let stroke = Stroke::new(1.2, theme::CURSOR);
+fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], c: &mut Cursors) -> bool {
+    let r = g.plot;
+    let stroke = Stroke::new(1.0, theme::CURSOR);
     let mut dragging = false;
+    let n = d.points();
+    if n == 0 {
+        return false;
+    }
     match c.mode {
         CursorMode::Off => {}
         CursorMode::Track => {
+            let span = g.t1 - g.t0;
             for i in 0..2 {
-                // snap to the sample under the cursor so every reading is a real sample
-                let idx = index_at(f, c.x[i]).unwrap_or(0);
-                let x_div = x_div_of(f, idx);
-                let x = g.to_screen(x_div, 0.0).x;
-                let band = Rect::from_min_max(pos2(x - 6.0, r.top()), pos2(x + 6.0, r.bottom()));
-                let resp = ui.interact(band, egui::Id::unique(("husbb_track", i)), Sense::drag());
+                if !c.t[i].is_finite() || c.t[i] < g.t0 || c.t[i] > g.t1 {
+                    c.t[i] = g.t0 + span * [0.3, 0.7][i];
+                }
+                // snap to the nearest sample, so every reading is a real sample
+                let idx = d.index_f(c.t[i]).round().clamp(0.0, (n - 1) as f64);
+                let ts = d.time(idx);
+                let x = g.x(ts);
+                let hit = Rect::from_min_max(pos2(x - 5.0, r.top()), pos2(x + 5.0, r.bottom()));
+                let resp = ui.interact(hit, ui.scope_id().with(("husbb_track", i)), Sense::drag());
                 if resp.dragged() {
                     dragging = true;
-                    c.x[i] = (c.x[i] + resp.drag_delta().x / k.x).clamp(-g.hdivs / 2.0, g.hdivs / 2.0);
+                    c.t[i] = (c.t[i] + (resp.drag_delta().x / r.width()) as f64 * span).clamp(g.t0, g.t1);
                 } else {
-                    c.x[i] = x_div;
+                    c.t[i] = ts;
                 }
                 if resp.hovered() || resp.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
-                p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], stroke, 6.0, 4.0));
-                p.text(pos2(x + 4.0, r.top() + 4.0), Align2::LEFT_TOP, ["A", "B"][i], FontId::new(12.0, theme::mono_bold()), theme::CURSOR);
-                for ch in 1..=2usize {
-                    if view[ch - 1]
-                        && let Some(y) = y_div_of(f, ch, idx)
+                p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], stroke, 5.0, 3.0));
+                tag(p, pos2(x, r.top() + 1.0), Align2::CENTER_TOP, ["A", "B"][i], theme::SCREEN_BG, theme::CURSOR);
+                for t in &d.traces {
+                    if show[t.source.index()]
+                        && let Some(&v) = t.volts.get(idx as usize)
+                        && v.is_finite()
                     {
-                        let pt = g.to_screen(x_div, y.clamp(-4.0, 4.0));
-                        p.circle(pt, 4.0, theme::channel(ch), Stroke::new(1.5, theme::SCREEN_BG));
+                        p.circle(pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0))), 3.5, t.source.color(), Stroke::new(1.5, theme::SCREEN_BG));
                     }
                 }
             }
-            if let Some(([ta, tb], chans)) = track_readout(f, c, view) {
-                let dt = (tb - ta).abs();
-                let mut lines = vec![(
-                    format!(
-                        "A {}   B {}   dt {}   1/dt {}",
-                        si(ta, "s"),
-                        si(tb, "s"),
-                        si(dt, "s"),
-                        if dt > 0.0 { si(1.0 / dt, "Hz") } else { "--".into() }
-                    ),
-                    theme::CURSOR,
-                )];
-                for (ch, [va, vb]) in chans {
-                    lines.push((format!("CH{ch}  A {}   B {}   dV {}", si(va, "V"), si(vb, "V"), si(vb - va, "V")), theme::channel(ch)));
-                }
-                text_panel(p, r.right_top() + vec2(-8.0, 8.0), Align2::RIGHT_TOP, &lines);
-            }
         }
         CursorMode::Voltage => {
-            let ch = c.channel;
+            let Some(t) = d.trace(c.source).or_else(|| d.traces.first()) else { return false };
             for i in 0..2 {
-                let y = g.to_screen(0.0, c.y[i]).y;
-                let band = Rect::from_min_max(pos2(r.left(), y - 6.0), pos2(r.right(), y + 6.0));
-                let resp = ui.interact(band, egui::Id::unique(("husbb_volt", i)), Sense::drag());
+                let lim = (-4.0 - t.offset_div) * t.vdiv..=(4.0 - t.offset_div) * t.vdiv;
+                if !c.v[i].is_finite() || !lim.contains(&c.v[i]) {
+                    c.v[i] = ([1.5, -1.5][i] - t.offset_div) * t.vdiv;
+                }
+                let y = g.y(t.y_div(c.v[i]));
+                let hit = Rect::from_min_max(pos2(r.left(), y - 5.0), pos2(r.right(), y + 5.0));
+                let resp = ui.interact(hit, ui.scope_id().with(("husbb_volt", i)), Sense::drag());
                 if resp.dragged() {
                     dragging = true;
-                    c.y[i] = (c.y[i] - resp.drag_delta().y / k.y).clamp(-V_DIVS / 2.0, V_DIVS / 2.0);
+                    let nv = c.v[i] - (resp.drag_delta().y / (r.height() / V_DIVS)) as f64 * t.vdiv;
+                    c.v[i] = nv.clamp(*lim.start(), *lim.end());
                 }
                 if resp.hovered() || resp.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                 }
-                p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], stroke, 6.0, 4.0));
-                p.text(pos2(r.left() + 4.0, y - 2.0), Align2::LEFT_BOTTOM, ["A", "B"][i], FontId::new(12.0, theme::mono_bold()), theme::CURSOR);
+                p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], stroke, 5.0, 3.0));
+                tag(p, pos2(r.left() + 1.0, y), Align2::LEFT_CENTER, ["A", "B"][i], theme::SCREEN_BG, theme::CURSOR);
             }
-            let vdiv = f.acq.header.volts_per_div[ch - 1];
-            let off = f.acq.header.offsets[ch - 1] as f64 / COUNTS_PER_DIV;
-            let v = |y: f32| (y as f64 - off) * vdiv;
-            let lines = vec![(
-                format!("CH{ch}  A {}   B {}   dV {}", si(v(c.y[0]), "V"), si(v(c.y[1]), "V"), si(v(c.y[1]) - v(c.y[0]), "V")),
-                theme::channel(ch),
-            )];
-            text_panel(p, r.right_top() + vec2(-8.0, 8.0), Align2::RIGHT_TOP, &lines);
         }
     }
     dragging
 }
 
 /// Double-click drops a marker on the nearest visible trace; right-click removes the nearest one.
-fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, f: &Frame, view: [bool; 2], list: &mut Vec<Marker>) {
+fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], list: &mut Vec<Marker>) {
     let pos_of = |m: &Marker| -> Option<Pos2> {
-        let y = y_div_of(f, m.channel, m.index)?;
-        Some(g.to_screen(x_div_of(f, m.index), y.clamp(-4.0, 4.0)))
+        let t = d.trace(m.source)?;
+        let v = *t.volts.get(m.index)?;
+        v.is_finite().then(|| pos2(g.x(d.time(m.index as f64)), g.y(t.y_div(v).clamp(-4.0, 4.0))))
     };
     if let Some(pt) = resp.interact_pointer_pos() {
-        if resp.double_clicked() && g.rect.contains(pt) {
-            let (x_div, _) = g.to_div(pt);
-            if let Some(idx) = index_at(f, x_div) {
-                let best = (1..=2usize)
-                    .filter(|&ch| view[ch - 1])
-                    .filter_map(|ch| Some((ch, (g.to_screen(0.0, y_div_of(f, ch, idx)?).y - pt.y).abs())))
+        if resp.double_clicked() && g.plot.contains(pt) {
+            let idx = d.index_f(g.t(pt.x)).round();
+            if idx >= 0.0 && (idx as usize) < d.points() {
+                let idx = idx as usize;
+                let best = d
+                    .traces
+                    .iter()
+                    .filter(|t| show[t.source.index()])
+                    .filter_map(|t| {
+                        let v = *t.volts.get(idx)?;
+                        v.is_finite().then(|| (t.source, (g.y(t.y_div(v)) - pt.y).abs()))
+                    })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((ch, _)) = best {
-                    list.push(Marker { channel: ch, index: idx });
+                if let Some((source, _)) = best {
+                    list.push(Marker { source, index: idx });
                 }
             }
         }
@@ -468,44 +734,140 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, f: &Frame, view: 
                 .iter()
                 .enumerate()
                 .filter_map(|(i, m)| Some((i, pos_of(m)?.distance(pt))))
-                .filter(|(_, d)| *d < 14.0)
+                .filter(|(_, dd)| *dd < 14.0)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
         {
             list.remove(i);
         }
     }
     for (n, m) in list.iter().enumerate() {
-        if !view[m.channel - 1] {
+        if !show[m.source.index()] {
             continue;
         }
         let Some(pt) = pos_of(m) else { continue };
-        p.circle(pt, 5.0, theme::channel(m.channel), Stroke::new(1.5, theme::INK));
-        let value = volts_at(f, m.channel, m.index).map(|v| si(v, "V")).unwrap_or_default();
-        p.text(
-            pt + vec2(8.0, -8.0),
-            Align2::LEFT_BOTTOM,
-            format!("M{}  {}  {value}", n + 1, si(time_of(f, m.index), "s")),
-            mono(12.0),
-            theme::INK,
-        );
+        if !g.plot.contains(pt) {
+            continue;
+        }
+        let Some(t) = d.trace(m.source) else { continue };
+        p.circle(pt, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::INK));
+        p.circle_filled(pt, 2.0, m.source.color());
+        let v = t.volts[m.index];
+        tag(p, pt + vec2(7.0, -7.0), Align2::LEFT_BOTTOM, &format!("M{} {} {}", n + 1, si(d.time(m.index as f64), "s"), si(v, t.unit)), theme::INK, Color32::from_rgba_premultiplied(20, 20, 19, 230));
     }
 }
 
-fn hover(p: &egui::Painter, g: &Geom, f: &Frame, view: [bool; 2], at: Option<Pos2>) {
-    let Some(pos) = at.filter(|pt| g.rect.contains(*pt)) else { return };
-    let (x_div, _) = g.to_div(pos);
-    let Some(i) = index_at(f, x_div) else { return };
-    let mut lines = vec![(format!("t {}", si(time_of(f, i), "s")), theme::INK)];
-    for ch in 1..=2usize {
-        if view[ch - 1]
-            && let Some(v) = volts_at(f, ch, i)
+fn hover(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], at: Option<Pos2>) {
+    let Some(pos) = at.filter(|pt| g.plot.contains(*pt)) else { return };
+    let n = d.points();
+    if n == 0 {
+        return;
+    }
+    let i = d.index_f(g.t(pos.x)).round().clamp(0.0, (n - 1) as f64) as usize;
+    let mut lines = vec![(format!("t  {}", si(d.time(i as f64), "s")), theme::INK)];
+    for t in &d.traces {
+        if show[t.source.index()]
+            && let Some(&v) = t.volts.get(i)
         {
-            lines.push((format!("CH{ch} {}", si(v, "V")), theme::channel(ch)));
+            lines.push((format!("{:<4} {}", t.source.label(), si(v, t.unit)), t.source.color()));
         }
     }
-    let x = g.to_screen(x_div_of(f, i), 0.0).x;
-    p.line_segment([pos2(x, g.rect.top()), pos2(x, g.rect.bottom())], Stroke::new(1.0, theme::LINE_STRONG));
-    let right_side = pos.x + 160.0 < g.rect.right();
-    let anchor = if right_side { pos + vec2(14.0, 14.0) } else { pos + vec2(-14.0, 14.0) };
-    text_panel(p, anchor, if right_side { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, &lines);
+    let x = g.x(d.time(i as f64));
+    p.line_segment([pos2(x, g.plot.top()), pos2(x, g.plot.bottom())], Stroke::new(1.0, theme::BORDER));
+    let right_side = pos.x + 150.0 < g.plot.right();
+    let below = pos.y < g.plot.center().y;
+    let anchor = pos + vec2(if right_side { 14.0 } else { -14.0 }, if below { 14.0 } else { -14.0 });
+    let align = match (right_side, below) {
+        (true, true) => Align2::LEFT_TOP,
+        (false, true) => Align2::RIGHT_TOP,
+        (true, false) => Align2::LEFT_BOTTOM,
+        (false, false) => Align2::RIGHT_BOTTOM,
+    };
+    text_panel(p, anchor, align, &lines);
+}
+
+/// Track cursor readings: (time A, time B), and per visible trace (value at A, at B, unit).
+pub type TrackReadout = ([f64; 2], Vec<(Source, [f64; 2], &'static str)>);
+
+pub fn track_readout(d: &Derived, c: &Cursors, show: [bool; 3]) -> Option<TrackReadout> {
+    let n = d.points();
+    if n == 0 || !c.t[0].is_finite() || !c.t[1].is_finite() {
+        return None;
+    }
+    let ia = d.index_f(c.t[0]).round().clamp(0.0, (n - 1) as f64) as usize;
+    let ib = d.index_f(c.t[1]).round().clamp(0.0, (n - 1) as f64) as usize;
+    let vals = d
+        .traces
+        .iter()
+        .filter(|t| show[t.source.index()])
+        .filter_map(|t| Some((t.source, [*t.volts.get(ia)?, *t.volts.get(ib)?], t.unit)))
+        .collect();
+    Some(([d.time(ia as f64), d.time(ib as f64)], vals))
+}
+
+// --- XY ---------------------------------------------------------------------------------------
+
+pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String, Color32)]) -> Rect {
+    let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
+    let outer = resp.rect;
+    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    let side = (outer.height() - TOP - 30.0).min(outer.width() - 120.0).max(50.0);
+    let plot = Rect::from_center_size(pos2(outer.center().x, outer.top() + TOP + side / 2.0 + 4.0), Vec2::splat(side));
+    let g = Geom { plot, t0: 0.0, t1: 1.0 };
+    for j in -4i32..=4 {
+        let k = plot.width() / 8.0;
+        let x = plot.center().x + j as f32 * k;
+        let y = plot.center().y + j as f32 * k;
+        if j == 0 {
+            p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::GRID_AXIS));
+            p.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, theme::GRID_AXIS));
+        } else if j.abs() < 4 {
+            p.extend(Shape::dotted_line(&[pos2(x, plot.top()), pos2(x, plot.bottom())], theme::GRID_AXIS, 4.0, 0.6));
+            p.extend(Shape::dotted_line(&[pos2(plot.left(), y), pos2(plot.right(), y)], theme::GRID_AXIS, 4.0, 0.6));
+        }
+    }
+    p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::GRID_AXIS), StrokeKind::Outside);
+    tags(&p, outer, &g, &tags_in);
+    match (d.trace(Source::Ch1), d.trace(Source::Ch2)) {
+        (Some(a), Some(b)) => {
+            let k = plot.width() / 8.0;
+            let pts: Vec<Pos2> = a
+                .volts
+                .iter()
+                .zip(&b.volts)
+                .map(|(&x, &y)| {
+                    pos2(
+                        plot.center().x + (a.y_div(x).clamp(-4.2, 4.2) as f32) * k,
+                        plot.center().y - (b.y_div(y).clamp(-4.2, 4.2) as f32) * k,
+                    )
+                })
+                .collect();
+            let c = Color32::from_rgb(0xb8, 0xff, 0x40);
+            p.with_clip_rect(plot.expand(1.0)).line(pts, Stroke::new(1.1, c.gamma_multiply(0.85)));
+            p.text(pos2(plot.right() + 8.0, plot.center().y), Align2::LEFT_CENTER, format!("X: CH1 {}/", si(a.vdiv, "V")), theme::mono(11.0), theme::CH1);
+            p.text(pos2(plot.center().x, plot.top() - 4.0), Align2::CENTER_BOTTOM, format!("Y: CH2 {}/", si(b.vdiv, "V")), theme::mono(11.0), theme::CH2);
+            if !readout.is_empty() {
+                let anchor = if plot.left() - outer.left() > 230.0 { (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP) } else { (plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM) };
+                text_panel(&p, anchor.0, anchor.1, readout);
+            }
+        }
+        _ => {
+            p.text(plot.center(), Align2::CENTER_CENTER, "XY needs CH1 and CH2 on", FontId::new(14.0, theme::medium()), theme::MUTED);
+        }
+    }
+    outer
+}
+
+/// The empty screen while there is no record.
+pub fn show_empty(ui: &mut egui::Ui, title: &str, detail: &str) -> Rect {
+    let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
+    let outer = resp.rect;
+    p.rect_filled(outer, CornerRadius::ZERO, theme::SCREEN_BG);
+    let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + FOOTER + 4.0));
+    let g = Geom { plot, t0: -7.0, t1: 7.0 };
+    graticule(&p, &g, 1.0);
+    let bg = Rect::from_center_size(plot.center(), vec2(420.0, 64.0));
+    p.rect_filled(bg, CornerRadius::same(2), theme::SCREEN_BG);
+    p.text(plot.center() - vec2(0.0, 11.0), Align2::CENTER_CENTER, title, FontId::new(14.0, theme::semibold()), theme::INK);
+    p.text(plot.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), theme::MUTED);
+    outer
 }

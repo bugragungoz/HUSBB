@@ -1,28 +1,67 @@
-//! HUSBB window: top bar, scope screen, side panel (Scope / Measure), status bar, settings.
+//! HUSBB window: toolbar, scope screen (time, spectrum, XY), the graph workspace, right dock
+//! (Scope / Analysis / Measure / Generator / Record), measurement table and trend, status bar.
 
+mod analysis;
+mod bottom;
+mod controls;
+mod dock;
+mod generator;
+mod graph;
 mod icons;
+mod plot;
 mod screen;
+mod spectrum_view;
 pub mod theme;
 mod widgets;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Ui, vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Key, Layout, Margin, Rect, RichText, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
-use husbb::acquire::{Acquirer, Command, Frame, Shared, Status};
-use husbb::export::write_csv;
-use husbb::measure::{Measurements, measure, si, si_opt, step_125};
-use husbb::protocol::COUNTS_PER_DIV;
-use husbb::scope::{Slope, Sweep};
+use husbb::acquire::{Acquirer, Command, Shared, Status};
+use husbb::measure::si;
+use husbb::formats::{Table, write_pdf};
+use husbb::record::{MeasureLog, WaveRecorder, write_wav};
+use husbb::spectrum::db;
 
+use analysis::{AcqMode, DecodeCfg, Derived, FftCfg, MathCfg, MeasItem, Persist, Pipeline, ProcCfg, Source, format_value};
 use icons::Icon;
-use screen::{CursorMode, LiveState, ScreenInput, ScreenState};
-use widgets::Kind;
+use screen::{CursorMode, Interp, RefTrace, Tags, TimeInput, TimeView};
+use spectrum_view::SpecView;
 
 pub const APP_NAME: &str = "HUSBB";
 pub const MODEL: &str = "DSO2D15";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewMode {
+    Time,
+    Split,
+    Fft,
+    Xy,
+    /// The graph workspace: several graphs, graph tools, export.
+    Graphs,
+    /// The arbitrary waveform editor.
+    Editor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockTab {
+    Scope,
+    Analysis,
+    Measure,
+    Generator,
+    Record,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BottomTab {
+    Measurements,
+    Trend,
+    Decode,
+}
 
 /// Remembered between runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,71 +70,242 @@ pub struct Prefs {
     pub export_dir: Option<PathBuf>,
     pub export_png: bool,
     pub export_csv: bool,
+    pub export_wav: bool,
     pub overlay: bool,
-    pub view: [bool; 2],
+    /// Shown in HUSBB: CH1, CH2, MATH.
+    pub show: [bool; 3],
+    pub view: ViewMode,
+    pub mode: AcqMode,
+    pub avg_n: usize,
+    pub persist: Persist,
+    pub interp: Interp,
+    pub dots: bool,
+    pub histogram: bool,
+    pub math: MathCfg,
+    pub fft: FftCfg,
+    pub decode: DecodeCfg,
+    pub items: Vec<MeasItem>,
+    pub history_cap: usize,
+    pub dock: DockTab,
+    pub bottom: BottomTab,
+    pub axis: Source,
+    pub graph: graph::GraphPrefs,
+    /// The right dock and the bottom table; the graph view has its own bottom switch.
+    pub dock_visible: bool,
+    pub bottom_visible: bool,
+    pub graph_bottom: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { export_dir: None, export_png: true, export_csv: true, overlay: true, view: [true, true] }
+        Self {
+            export_dir: None,
+            export_png: true,
+            export_csv: true,
+            export_wav: false,
+            overlay: false,
+            show: [true, true, true],
+            view: ViewMode::Time,
+            mode: AcqMode::Normal,
+            avg_n: 16,
+            persist: Persist::Off,
+            interp: Interp::Linear,
+            dots: false,
+            histogram: false,
+            math: MathCfg::default(),
+            fft: FftCfg::default(),
+            decode: DecodeCfg::default(),
+            items: MeasItem::defaults(),
+            history_cap: 500,
+            dock: DockTab::Scope,
+            bottom: BottomTab::Measurements,
+            axis: Source::Ch1,
+            graph: graph::GraphPrefs::default(),
+            dock_visible: true,
+            bottom_visible: true,
+            graph_bottom: false,
+        }
     }
 }
 
 pub struct Options {
     pub resource: Option<String>,
+    pub demo: bool,
     /// Save a screenshot of the window to this file after `screenshot_after`, then quit.
     pub screenshot: Option<PathBuf>,
     pub screenshot_after: Duration,
     pub cursors: Option<CursorMode>,
-    pub tab: Tab,
+    pub view: Option<ViewMode>,
+    pub dock: Option<DockTab>,
+    pub bottom: Option<BottomTab>,
+    pub setup: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Scope,
-    Measure,
+/// What the screen shows while on hold.
+enum Held {
+    /// The live view as it was when Hold was pressed (averages and all).
+    Snapshot(Box<Derived>),
+    /// A record from the history, as captured; by sequence number.
+    History(u64),
 }
 
 pub struct HusbbApp {
     acq: Acquirer,
+    resource: Option<String>,
     prefs: Prefs,
-    tab: Tab,
-    screen: ScreenState,
-    hold: Option<Frame>,
-    screen_rect: egui::Rect,
+    pipe: Pipeline,
+    time: TimeView,
+    spec: SpecView,
+    hold: Option<Held>,
+    held_cache: Option<(u64, Derived)>,
+    refs: [Option<RefTrace>; 2],
+    wave_rec: Option<WaveRecorder>,
+    log: Option<MeasureLog>,
+    screen_rect: Rect,
+    view_divs: (f32, f32),
     settings_open: bool,
     snack: Option<(String, Instant)>,
     auto_shot: Option<(PathBuf, Instant)>,
+    selected: Option<MeasItem>,
+    /// Automated runs (screenshots) do not save their settings over the user's.
+    ephemeral: bool,
+    /// Automation: hold and step back this many records once enough have arrived.
+    auto_hold: Option<i64>,
+    editor: generator::WaveEditor,
+    last_notice: u64,
+    last_shot: u64,
+    /// The scope's own screen, as fetched: texture, pixels (RGBA) and size.
+    scope_shot: Option<(egui::TextureHandle, Vec<u8>, [usize; 2])>,
+    fullscreen: bool,
+    /// Automation: also write a PDF report when the screenshot is taken.
+    auto_pdf: Option<PathBuf>,
+    graph: graph::Workspace,
+    help_open: bool,
+    /// Automation of the graph view (see `apply_graph_auto`).
+    graph_auto: Vec<String>,
 }
 
 impl HusbbApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         theme::install(&cc.egui_ctx);
-        let prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        let mut prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         let ctx = cc.egui_ctx.clone();
-        let acq = Acquirer::spawn(opts.resource, move || ctx.request_repaint());
-        let mut screen = ScreenState::default();
+        let notify = move || ctx.request_repaint();
+        let acq = if opts.demo { Acquirer::spawn_demo(notify) } else { Acquirer::spawn(opts.resource.clone(), notify) };
+        let mut time = TimeView::default();
         if let Some(mode) = opts.cursors {
-            screen.cursors.mode = mode;
+            time.cursors.mode = mode;
         }
-        Self {
+        if let Some(v) = opts.view {
+            prefs.view = v;
+        }
+        if let Some(d) = opts.dock {
+            prefs.dock = d;
+        }
+        if let Some(b) = opts.bottom {
+            prefs.bottom = b;
+        }
+        for s in &opts.setup {
+            apply_setup(&mut prefs, s);
+        }
+        // automation: scope commands from --set (sent through the same validation as the UI)
+        for kv in &opts.setup {
+            use husbb::props::{Prop, Value};
+            let Some((k, v)) = kv.split_once('=') else { continue };
+            let cmd = match k {
+                "gen" => Some(Command::Set(Prop::DdsOutput, Value::On(v == "on"))),
+                "gentype" => Some(Command::Set(Prop::DdsType, Value::Word(v.to_string()))),
+                "genfreq" => v.parse().ok().map(|f| Command::Set(Prop::DdsFreq, Value::Num(f))),
+                "trig" => Some(Command::Set(Prop::TrigMode, Value::Word(v.to_string()))),
+                "coupling1" => Some(Command::Set(Prop::Coupling(1), Value::Word(v.to_string()))),
+                "upload" => v.parse().ok().map(|slot| Command::UploadArb(slot, husbb::awg::generate(husbb::awg::Shape::Cardiac, 1.0, 0.5, 1))),
+                "scopeshot" => Some(Command::Screenshot),
+                _ => None,
+            };
+            if let Some(c) = cmd {
+                acq.send(c);
+            }
+        }
+        let mut pipe = Pipeline::default();
+        pipe.history_cap = prefs.history_cap;
+        // the first exported graph would otherwise wait for the system fonts to load
+        std::thread::spawn(husbb::chart::warm_up);
+        let mut app = Self {
             acq,
+            resource: opts.resource,
             prefs,
-            tab: opts.tab,
-            screen,
+            pipe,
+            time,
+            spec: SpecView::default(),
             hold: None,
-            screen_rect: egui::Rect::NOTHING,
+            held_cache: None,
+            refs: [None, None],
+            wave_rec: None,
+            log: None,
+            screen_rect: Rect::NOTHING,
+            view_divs: (0.0, 0.0),
             settings_open: false,
             snack: None,
+            ephemeral: opts.screenshot.is_some(),
+            auto_hold: opts.setup.iter().find_map(|s| s.strip_prefix("hold=").and_then(|n| n.parse().ok())),
+            editor: generator::WaveEditor::default(),
+            last_notice: 0,
+            last_shot: 0,
+            scope_shot: None,
+            fullscreen: false,
+            auto_pdf: opts.setup.iter().find_map(|s| s.strip_prefix("pdf=").map(PathBuf::from)),
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
+            selected: None,
+            graph: graph::Workspace::default(),
+            help_open: false,
+            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall="].iter().any(|k| s.starts_with(k))).cloned().collect(),
+        };
+        // automation: open a dialog for its screenshot
+        for s in &opts.setup {
+            match s.as_str() {
+                "open=help" => app.help_open = true,
+                "open=export" => app.graph.open_export(),
+                _ => {}
+            }
         }
+        app
     }
 
     fn snack(&mut self, msg: impl Into<String>) {
         self.snack = Some((msg.into(), Instant::now()));
     }
 
-    fn save_png(&self, ctx: &egui::Context, path: PathBuf, crop: Option<egui::Rect>, then_quit: bool) {
+    /// Switches between the real scope and the simulated one. The old reader is closed in the
+    /// background, so a USB timeout cannot freeze the window.
+    fn set_demo(&mut self, ctx: &egui::Context, demo: bool) {
+        let c = ctx.clone();
+        let notify = move || c.request_repaint();
+        let new = if demo { Acquirer::spawn_demo(notify) } else { Acquirer::spawn(self.resource.clone(), notify) };
+        let old = std::mem::replace(&mut self.acq, new);
+        std::thread::spawn(move || drop(old));
+        self.pipe = Pipeline::default();
+        self.pipe.history_cap = self.prefs.history_cap;
+        self.hold = None;
+        self.held_cache = None;
+        self.time.markers.clear();
+        self.snack(if demo { "Demo mode: a simulated DSO2D15 (nothing is sent over USB)" } else { "Looking for the DSO2D15..." });
+    }
+
+    fn proc_cfg(&self) -> ProcCfg {
+        let mut fft = self.prefs.fft;
+        let mut need_fft = matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft);
+        if self.prefs.view == ViewMode::Graphs
+            && let Some(need) = self.prefs.graph.spectra()
+        {
+            need_fft = true;
+            for (s, n) in fft.show.iter_mut().zip(need) {
+                *s |= n;
+            }
+        }
+        ProcCfg { mode: self.prefs.mode, avg_n: self.prefs.avg_n, math: self.prefs.math, fft, need_fft, decode: self.prefs.decode }
+    }
+
+    fn save_png(&self, ctx: &egui::Context, path: PathBuf, crop: Option<Rect>, then_quit: bool) {
         let ppp = ctx.pixels_per_point();
         let quit_ctx = ctx.clone();
         ctx.request_screenshot(move |img| {
@@ -109,51 +319,259 @@ impl HusbbApp {
         });
     }
 
-    fn export_now(&mut self, ctx: &egui::Context, frame: Option<&Frame>) {
+    fn export_now(&mut self, ctx: &egui::Context, d: Option<&Derived>) {
         let Some(dir) = self.prefs.export_dir.clone() else {
             self.settings_open = true;
             self.snack("Choose an export folder first.");
             return;
         };
-        let Some(f) = frame else {
+        let Some(d) = d else {
             self.snack("Error: there is no record to export yet.");
             return;
         };
-        if !self.prefs.export_png && !self.prefs.export_csv {
+        if !self.prefs.export_png && !self.prefs.export_csv && !self.prefs.export_wav {
             self.settings_open = true;
-            self.snack("Turn on PNG or CSV export in Settings.");
+            self.snack("Turn on PNG, CSV or WAV export in Settings.");
             return;
         }
-        let base = dir.join(format!("{APP_NAME}_{MODEL}_{}", chrono::Local::now().format("%Y%m%d_%H%M%S")));
+        let base = dir.join(file_stem());
         let mut saved = Vec::new();
-        if self.prefs.export_csv {
-            let chans: Vec<usize> = (1..=2).filter(|&c| self.prefs.view[c - 1]).collect();
-            match write_csv(&base.with_extension("csv"), &f.acq, &f.settings, &chans) {
-                Ok(()) => saved.push("CSV"),
-                Err(e) => {
-                    self.snack(format!("Error: CSV export failed: {e}"));
-                    return;
+        let result = (|| -> std::io::Result<()> {
+            if self.prefs.export_csv {
+                write_derived_csv(&base.with_extension("csv"), d, self.prefs.show)?;
+                saved.push("CSV");
+                if !d.spectra.is_empty() && matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft) {
+                    write_spectrum_csv(&dir.join(format!("{}_fft.csv", file_stem())), d)?;
+                    saved.push("spectrum CSV");
                 }
             }
+            if self.prefs.export_wav {
+                write_wav(&base.with_extension("wav"), &d.frame.acq, &d.frame.settings, &visible_channels(d, self.prefs.show))?;
+                saved.push("WAV");
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.snack(format!("Error: export failed: {e}"));
+            return;
         }
         if self.prefs.export_png {
             self.save_png(ctx, base.with_extension("png"), Some(self.screen_rect), false);
             saved.push("PNG");
         }
-        self.snack(format!("Exported {} to {}", saved.join(" and "), dir.display()));
+        self.snack(format!("Exported {} to {}", saved.join(", "), dir.display()));
+    }
+
+    /// The record on screen: the held one, or the live one.
+    fn displayed(&mut self) -> Option<Derived> {
+        match &self.hold {
+            None => self.pipe.live.clone(),
+            Some(Held::Snapshot(d)) => Some((**d).clone()),
+            Some(Held::History(seq)) => {
+                let seq = *seq;
+                if let Some((s, d)) = &self.held_cache
+                    && *s == seq
+                {
+                    return Some(d.clone());
+                }
+                let cfg = self.proc_cfg();
+                let f = self.pipe.history.iter().find(|s| s.frame.seq == seq).or_else(|| self.pipe.history.front())?.frame.clone();
+                let d = self.pipe.derive_raw(&f, &cfg);
+                self.held_cache = Some((seq, d.clone()));
+                Some(d)
+            }
+        }
+    }
+
+    fn toggle_hold(&mut self) {
+        if self.hold.is_some() {
+            self.hold = None;
+            self.held_cache = None;
+        } else if let Some(d) = self.pipe.live.clone() {
+            self.hold = Some(Held::Snapshot(Box::new(d)));
+        }
+    }
+
+    /// Steps through the history while on hold (negative: older).
+    fn browse(&mut self, step: i64) {
+        let n = self.pipe.history.len();
+        if n == 0 {
+            return;
+        }
+        let cur = match &self.hold {
+            Some(Held::History(seq)) => self.pipe.history.iter().position(|s| s.frame.seq == *seq).unwrap_or(n - 1),
+            Some(Held::Snapshot(d)) => self.pipe.history.iter().position(|s| s.frame.seq == d.frame.seq).unwrap_or(n - 1),
+            None => n - 1,
+        } as i64;
+        let next = (cur + step).clamp(0, n as i64 - 1) as usize;
+        self.hold = Some(Held::History(self.pipe.history[next].frame.seq));
+    }
+
+    fn history_position(&self) -> Option<usize> {
+        let seq = match &self.hold {
+            Some(Held::History(seq)) => *seq,
+            Some(Held::Snapshot(d)) => d.frame.seq,
+            None => return None,
+        };
+        self.pipe.history.iter().position(|s| s.frame.seq == seq)
+    }
+
+    fn keyboard(&mut self, ctx: &egui::Context, d: Option<&Derived>, scope_ready: bool) {
+        if ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::F11)) {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        let (space, s, h, e, f, left, right, esc) = ctx.input(|i| {
+            (
+                i.key_pressed(Key::Space),
+                i.key_pressed(Key::S),
+                i.key_pressed(Key::H),
+                i.key_pressed(Key::E),
+                i.key_pressed(Key::F),
+                i.key_pressed(Key::ArrowLeft),
+                i.key_pressed(Key::ArrowRight),
+                i.key_pressed(Key::Escape),
+            )
+        });
+        if space && scope_ready {
+            let running = d.is_none_or(|d| d.frame.acq.header.running);
+            self.acq.send(if running { Command::Stop } else { Command::Run });
+        }
+        if s && scope_ready {
+            self.acq.send(Command::Single);
+        }
+        if h {
+            self.toggle_hold();
+        }
+        if ctx.input(|i| i.key_pressed(Key::F1)) {
+            self.help_open = !self.help_open;
+        }
+        let graphs = self.prefs.view == ViewMode::Graphs;
+        if e && graphs {
+            self.export_graph_now(d);
+        } else if e {
+            self.export_now(ctx, d);
+        }
+        if f {
+            self.prefs.view = match self.prefs.view {
+                ViewMode::Time => ViewMode::Split,
+                ViewMode::Split => ViewMode::Fft,
+                ViewMode::Fft => ViewMode::Xy,
+                ViewMode::Xy => ViewMode::Graphs,
+                ViewMode::Graphs | ViewMode::Editor => ViewMode::Time,
+            };
+        }
+        if graphs {
+            use plot::Tool;
+            let keys = ctx.input(|i| {
+                [Key::V, Key::Z, Key::M, Key::N, Key::A, Key::Backspace, Key::Delete, Key::C].map(|k| i.key_pressed(k) && i.modifiers.is_none())
+            });
+            for (k, tool) in [Tool::Pointer, Tool::Zoom, Tool::Markers, Tool::Note].into_iter().enumerate() {
+                if keys[k] {
+                    self.prefs.graph.tool = tool;
+                }
+            }
+            if keys[4] {
+                self.graph.fit_all();
+            }
+            if keys[5] {
+                self.graph.focused().undo();
+            }
+            if keys[6] {
+                let v = self.graph.focused();
+                v.markers = [None, None];
+                v.notes.clear();
+            }
+            if keys[7]
+                && let Some(d) = d
+            {
+                let n = self.graph.capture(d, self.prefs.fft.window);
+                self.snack(format!("Stored {n} trace(s) as a snapshot"));
+            }
+        }
+        if left || right {
+            self.browse(if left { -1 } else { 1 });
+        }
+        if esc {
+            if self.hold.is_some() {
+                self.hold = None;
+                self.held_cache = None;
+            } else if graphs {
+                self.graph.fit_all();
+            } else {
+                self.time.zoom.window = None;
+                self.spec.window = None;
+            }
+        }
     }
 }
 
-fn save_color_image(img: &egui::ColorImage, crop: Option<egui::Rect>, ppp: f32, path: &Path) -> Result<(), String> {
+fn file_stem() -> String {
+    format!("{APP_NAME}_{MODEL}_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
+}
+
+fn file_name(ext: &str) -> String {
+    format!("{}.{ext}", file_stem())
+}
+
+fn visible_channels(d: &Derived, show: [bool; 3]) -> Vec<usize> {
+    (1..=2).filter(|&c| show[c - 1] && d.frame.acq.trace(c).is_some()).collect()
+}
+
+/// CSV of what is on screen: time, the visible channels (averaged if averaging is on) and math.
+fn write_derived_csv(path: &Path, d: &Derived, show: [bool; 3]) -> std::io::Result<()> {
+    let cols: Vec<&analysis::TraceData> = d.traces.iter().filter(|t| show[t.source.index()]).collect();
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    write!(f, "time_s")?;
+    for t in &cols {
+        let unit = t.unit.replace('²', "2");
+        write!(f, ",{}_{unit}", t.source.label().to_lowercase())?;
+    }
+    writeln!(f)?;
+    for i in 0..d.points() {
+        write!(f, "{:.9e}", d.time(i as f64))?;
+        for t in &cols {
+            match t.volts.get(i) {
+                Some(v) if v.is_finite() => write!(f, ",{v:.6e}")?,
+                _ => write!(f, ",")?,
+            }
+        }
+        writeln!(f)?;
+    }
+    f.flush()
+}
+
+fn write_spectrum_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    write!(f, "freq_Hz")?;
+    for (s, _) in &d.spectra {
+        write!(f, ",{}_dBV", s.label().to_lowercase())?;
+    }
+    writeln!(f)?;
+    let (_, first) = &d.spectra[0];
+    for i in 0..first.len() {
+        write!(f, "{:.6e}", i as f64 * first.df)?;
+        for (_, s) in &d.spectra {
+            write!(f, ",{:.3}", s.vrms.get(i).map_or(f64::NAN, |v| db(*v)))?;
+        }
+        writeln!(f)?;
+    }
+    f.flush()
+}
+
+fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, path: &Path) -> Result<(), String> {
     let [w, h] = img.size;
     let (x0, y0, x1, y1) = match crop {
-        Some(r) => (
+        Some(r) if r.is_positive() => (
             ((r.min.x * ppp) as usize).min(w),
             ((r.min.y * ppp) as usize).min(h),
             ((r.max.x * ppp).ceil() as usize).min(w),
             ((r.max.y * ppp).ceil() as usize).min(h),
         ),
-        None => (0, 0, w, h),
+        _ => (0, 0, w, h),
     };
     let mut out = image::RgbaImage::new((x1 - x0) as u32, (y1 - y0) as u32);
     for y in y0..y1 {
@@ -165,156 +583,395 @@ fn save_color_image(img: &egui::ColorImage, crop: Option<egui::Rect>, ppp: f32, 
     out.save(path).map_err(|e| e.to_string())
 }
 
-fn channel_measurements(frame: &Frame, view: [bool; 2]) -> Vec<(usize, Measurements)> {
-    (1..=2usize)
-        .filter(|&ch| view[ch - 1])
-        .filter_map(|ch| {
-            let v = frame.acq.volts(ch)?;
-            Some((ch, measure(&v, frame.acq.header.sample_rate, frame.acq.volts_per_count(ch))?))
-        })
-        .collect()
-}
-
-fn panel_frame(margin: Margin) -> egui::Frame {
-    egui::Frame::new().fill(theme::BG).inner_margin(margin)
-}
-
 impl eframe::App for HusbbApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let shared = self.acq.shared();
-        let frame = self.hold.clone().or_else(|| shared.frame.clone());
-        let measurements = frame.as_ref().map(|f| channel_measurements(f, self.prefs.view)).unwrap_or_default();
+        let cfg = self.proc_cfg();
+        self.pipe.history_cap = self.prefs.history_cap;
 
-        egui::Panel::top("top").exact_size(62.0).frame(panel_frame(Margin::symmetric(18, 0))).show(ui, |ui| {
-            self.top_bar(ui, &ctx, &shared, frame.as_ref());
-        });
-        egui::Panel::bottom("status").exact_size(30.0).frame(panel_frame(Margin::symmetric(18, 0))).show(ui, |ui| {
-            status_bar(ui, &shared, frame.as_ref());
-        });
-        egui::Panel::right("side")
-            .exact_size(336.0)
-            .resizable(false)
-            .frame(panel_frame(Margin { left: 4, right: 18, top: 14, bottom: 14 }))
-            .show(ui, |ui| {
-                self.side_panel(ui, &shared, frame.as_ref(), &measurements);
-            });
-        egui::CentralPanel::default().frame(panel_frame(Margin { left: 18, right: 14, top: 14, bottom: 14 })).show(ui, |ui| {
-            let live = if self.hold.is_some() {
-                LiveState::Hold
-            } else {
-                match (&shared.status, frame.as_ref()) {
-                    (Status::Manual { .. }, _) => LiveState::Manual,
-                    (Status::Connected { .. }, Some(f)) => LiveState::Live(f.changed_at.elapsed().as_secs_f32()),
-                    (Status::Connected { .. }, None) | (Status::Starting | Status::Searching | Status::Connecting, _) => LiveState::Waiting,
-                    _ => LiveState::Offline,
+        // new records: process, record, log
+        if let Some(ing) = self.pipe.update(shared.frame.as_ref(), &cfg, &self.prefs.items) {
+            let d = &ing.derived;
+            if let Some(rec) = &mut self.wave_rec {
+                let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
+                if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans) {
+                    self.wave_rec = None;
+                    self.snack = Some((format!("Error: recording stopped: {e}"), Instant::now()));
                 }
-            };
-            let input = ScreenInput { frame: frame.as_ref(), view: self.prefs.view, measurements: &measurements, live, overlay: self.prefs.overlay };
-            self.screen_rect = screen::show(ui, &input, &mut self.screen);
-            self.paint_snack(ui);
+            }
+            if let Some(log) = &mut self.log {
+                let values: Vec<Option<f64>> = self.prefs.items.iter().map(|it| d.value(it)).collect();
+                if let Err(e) = log.row(&values) {
+                    self.log = None;
+                    self.snack = Some((format!("Error: measurement log stopped: {e}"), Instant::now()));
+                }
+            }
+            let tb = d.frame.settings.timebase.max(d.dt);
+            if self.view_divs.1 > self.view_divs.0 {
+                self.pipe.persist(tb, self.view_divs, self.prefs.persist);
+            }
+        }
+        if self.prefs.persist != Persist::Off && self.hold.is_none() && self.pipe.persistence.dirty {
+            let img = self.pipe.persistence.image();
+            match &mut self.time.persist_tex {
+                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                None => self.time.persist_tex = Some(ctx.load_texture("persistence", img, egui::TextureOptions::LINEAR)),
+            }
+        }
+
+        if let Some(back) = self.auto_hold
+            && self.pipe.history.len() as i64 > back + 2
+        {
+            self.auto_hold = None;
+            self.browse(-back);
+        }
+        if let Some((id, msg)) = &shared.notice
+            && *id != self.last_notice
+        {
+            self.last_notice = *id;
+            self.snack(msg.clone());
+        }
+        if let Some((id, bmp)) = &shared.screenshot
+            && *id != self.last_shot
+        {
+            self.last_shot = *id;
+            match image::load_from_memory(bmp) {
+                Ok(img) => {
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let pixels = rgba.into_raw();
+                    let tex = ctx.load_texture("scope_screen", egui::ColorImage::from_rgba_unmultiplied(size, &pixels), egui::TextureOptions::LINEAR);
+                    self.scope_shot = Some((tex, pixels, size));
+                }
+                Err(e) => self.snack(format!("Error: the scope's screen could not be read: {e}")),
+            }
+        }
+        if self.pipe.waterfall_dirty && self.prefs.fft.waterfall {
+            self.pipe.waterfall_dirty = false;
+            if let Some(img) = waterfall_image(&self.pipe.waterfall, self.prefs.fft.ref_db) {
+                match &mut self.spec.waterfall_tex {
+                    Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                    None => self.spec.waterfall_tex = Some(ctx.load_texture("waterfall", img, egui::TextureOptions::LINEAR)),
+                }
+            }
+        }
+        let d = self.displayed();
+        let linked = self.acq.link();
+        let connected = matches!(shared.status, Status::Connected { .. } | Status::Demo);
+        let scope_ready = linked && connected;
+        self.keyboard(&ctx, d.as_ref(), scope_ready);
+
+        egui::Panel::top("toolbar").exact_size(44.0).frame(bar_frame(Margin::symmetric(12, 0))).show(ui, |ui| {
+            self.toolbar(ui, &ctx, &shared, d.as_ref(), scope_ready);
+        });
+        egui::Panel::bottom("status").exact_size(24.0).frame(bar_frame(Margin::symmetric(12, 0))).show(ui, |ui| {
+            self.status_bar(ui, &shared);
+        });
+        if self.prefs.dock_visible {
+            egui::Panel::right("dock")
+                .default_size(318.0)
+                .size_range(286.0..=460.0)
+                .resizable(true)
+                .frame(egui::Frame::new().fill(theme::DOCK).inner_margin(Margin { left: 12, right: 10, top: 0, bottom: 8 }))
+                .show(ui, |ui| {
+                    dock::show(self, ui, &ctx, &shared, d.as_ref(), scope_ready);
+                });
+        }
+        let show_bottom = if self.prefs.view == ViewMode::Graphs { self.prefs.graph_bottom } else { self.prefs.bottom_visible };
+        if show_bottom {
+            egui::Panel::bottom("measurements")
+                .default_size(196.0)
+                .size_range(110.0..=420.0)
+                .resizable(true)
+                .frame(egui::Frame::new().fill(theme::DOCK).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 }))
+                .show(ui, |ui| {
+                    bottom::show(self, ui, d.as_ref());
+                });
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::SCREEN_BG)).show(ui, |ui| {
+            self.central(ui, &shared, d.as_ref());
         });
 
         self.settings_dialog(&ctx);
+        self.scope_shot_window(&ctx);
+        self.help_dialog(&ctx);
+        self.apply_graph_auto(d.as_ref());
 
         if let Some((path, at)) = self.auto_shot.clone()
             && Instant::now() >= at
         {
             self.auto_shot = None;
+            for kv in std::mem::take(&mut self.graph_auto) {
+                let (all, path) = match kv.split_once('=') {
+                    Some(("gexport", p)) => (false, p),
+                    Some(("gexportall", p)) => (true, p),
+                    _ => continue,
+                };
+                if let Err(e) = graph::export_to(self, d.as_ref(), Path::new(path), all) {
+                    log::error!("graph export {path}: {e}");
+                }
+            }
+            if let Some(pdf) = self.auto_pdf.take()
+                && let Some(d) = self.displayed()
+            {
+                let lines = self.report_lines(&d);
+                self.save_pdf(&ctx, pdf, self.screen_rect, lines);
+            }
             self.save_png(&ctx, path, None, true);
         }
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, eframe::APP_KEY, &self.prefs);
+        if !self.ephemeral {
+            eframe::set_value(storage, eframe::APP_KEY, &self.prefs);
+        }
     }
 }
 
-// --- top bar ------------------------------------------------------------------------------------
+fn bar_frame(margin: Margin) -> egui::Frame {
+    egui::Frame::new().fill(theme::BG).inner_margin(margin)
+}
+
+/// Icon button that shows whether a panel is open.
+fn panel_toggle(ui: &mut Ui, icon: Icon, on: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::click());
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::SELECTED);
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::HOVER);
+    }
+    icons::paint(p, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, if on || resp.hovered() { theme::INK } else { theme::MUTED });
+    resp.on_hover_text(tip)
+}
+
+// --- toolbar -------------------------------------------------------------------------------------
 
 impl HusbbApp {
-    fn top_bar(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Shared, frame: Option<&Frame>) {
+    fn toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Shared, d: Option<&Derived>, scope_ready: bool) {
+        let r = ui.max_rect();
+        ui.painter().line_segment([pos2(r.left() - 12.0, r.bottom()), pos2(r.right() + 12.0, r.bottom())], Stroke::new(1.0, theme::LINE));
         ui.horizontal_centered(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-            icons::paint_logo(ui.painter(), r);
-            ui.add_space(4.0);
-            ui.label(RichText::new(APP_NAME).font(FontId::new(17.0, theme::semibold())));
-            ui.label(RichText::new(format!("Hantek {MODEL} USB Bridge")).color(theme::MUTED).size(13.5));
-            ui.add_space(10.0);
-            let (dot, text) = status_text(&shared.status);
-            widgets::status_pill(ui, dot, &text);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (lr, _) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::hover());
+            icons::paint_logo(ui.painter(), lr);
+            ui.label(RichText::new(APP_NAME).font(FontId::new(14.0, theme::semibold())));
+            ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(theme::MUTED));
+            widgets::divider(ui, 22.0);
+
+            let running = d.map(|d| d.frame.acq.header.running);
+            if widgets::run_stop(ui, running, scope_ready).on_hover_text("Run / Stop on the scope (Space)").clicked() {
+                self.acq.send(if running.unwrap_or(true) { Command::Stop } else { Command::Run });
+            }
+            if widgets::button_ex(ui, Some(Icon::Single), "Single", scope_ready, false).on_hover_text("One acquisition, then stop (S)").clicked() {
+                self.acq.send(Command::Single);
+            }
+            if widgets::button_ex(ui, Some(Icon::Auto), "Auto", scope_ready, false)
+                .on_hover_text("Auto setup on the scope (changes every setting)")
+                .clicked()
+            {
+                self.acq.send(Command::AutoSetup);
+            }
+            widgets::divider(ui, 22.0);
+            widgets::segmented(
+                ui,
+                &mut self.prefs.view,
+                &[(ViewMode::Time, "Time"), (ViewMode::Split, "Time + FFT"), (ViewMode::Fft, "FFT"), (ViewMode::Xy, "XY"), (ViewMode::Graphs, "Graphs")],
+            );
+            widgets::divider(ui, 22.0);
+            let holding = self.hold.is_some();
+            let label = if holding { "Holding" } else { "Hold" };
+            if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), label, true, holding)
+                .on_hover_text("Freeze the screen and browse the last records (H, arrow keys); the scope keeps running")
+                .clicked()
+            {
+                self.toggle_hold();
+            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::Settings, "Settings", 34.0).clicked() {
+                if widgets::icon_button(ui, Icon::Settings, "Settings", 26.0).clicked() {
                     self.settings_open = true;
                 }
-                let save_as = widgets::button(ui, Some(Icon::SaveAs), "Save as...", Kind::Outline);
-                egui::Popup::menu(&save_as).show(|ui| {
-                    ui.set_min_width(170.0);
-                    if ui.button("Screen as PNG...").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().set_file_name(file_name("png")).add_filter("PNG", &["png"]).save_file() {
-                            self.save_png(ctx, path.clone(), Some(self.screen_rect), false);
-                            self.snack(format!("Saved {}", path.display()));
-                        }
-                        ui.close();
-                    }
-                    if ui.button("Data as CSV...").clicked() {
-                        if let Some(f) = frame
-                            && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("csv")).add_filter("CSV", &["csv"]).save_file()
-                        {
-                            let chans: Vec<usize> = (1..=2).filter(|&c| self.prefs.view[c - 1]).collect();
-                            match write_csv(&path, &f.acq, &f.settings, &chans) {
-                                Ok(()) => self.snack(format!("Saved {}", path.display())),
-                                Err(e) => self.snack(format!("Error: {e}")),
-                            }
-                        }
-                        ui.close();
-                    }
+                if widgets::icon_button(ui, Icon::Help, "Keys and mouse (F1)", 26.0).clicked() {
+                    self.help_open = true;
+                }
+                let graphs = self.prefs.view == ViewMode::Graphs;
+                let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
+                if panel_toggle(ui, Icon::BottomPanel, *bottom, "Show or hide the measurement table").clicked() {
+                    *bottom = !*bottom;
+                }
+                if panel_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
+                    self.prefs.dock_visible = !self.prefs.dock_visible;
+                }
+                widgets::divider(ui, 22.0);
+                // export: one click to the folder from Settings; the caret opens Save as
+                let caret = widgets::button(ui, Some(Icon::Caret), "");
+                egui::Popup::menu(&caret).width(210.0).show(|ui| {
+                    self.save_as_menu(ui, ctx, d);
                 });
-                let export = widgets::button(ui, Some(Icon::Export), "Export", Kind::Primary).on_hover_text(match &self.prefs.export_dir {
-                    Some(d) => format!("Save the current view to {}", d.display()),
+                let export = widgets::button(ui, Some(Icon::Export), "Export").on_hover_text(match &self.prefs.export_dir {
+                    Some(dir) => format!("Save the current view to {} (E)", dir.display()),
                     None => "Choose an export folder in Settings first".to_string(),
                 });
                 if export.clicked() {
-                    self.export_now(ctx, frame);
+                    self.export_now(ctx, d);
                 }
-                ui.add_space(6.0);
-                separator(ui);
-
-                let holding = self.hold.is_some();
-                if widgets::chip(ui, holding, "Hold").on_hover_text("Freeze the screen; the scope keeps running").clicked() {
-                    self.hold = if holding { None } else { shared.frame.clone() };
-                }
-                separator(ui);
-
-                let linked = self.acq.link();
-                let scope_ready = linked && matches!(shared.status, Status::Connected { .. });
-                if widgets::button_ex(ui, Some(Icon::Auto), "Auto setup", Kind::Outline, scope_ready)
-                    .on_hover_text("Auto setup on the scope (changes every setting)")
-                    .clicked()
+                widgets::divider(ui, 22.0);
+                let mut link = self.acq.link();
+                if widgets::toggle(ui, &mut link)
+                    .on_hover_text("On: read the DSO2D15 continuously (its keys are locked).\nOff: send nothing; the keys unlock after about 5 s.")
+                    .changed()
                 {
-                    self.acq.send(Command::AutoSetup);
-                }
-                if widgets::button_ex(ui, Some(Icon::Single), "Single", Kind::Outline, scope_ready).clicked() {
-                    self.acq.send(Command::Single);
-                }
-                let running = frame.is_none_or(|f| f.acq.header.running);
-                let (icon, label) = if running { (Icon::Stop, "Stop") } else { (Icon::Play, "Run") };
-                if widgets::button_ex(ui, Some(icon), label, Kind::Outline, scope_ready).clicked() {
-                    self.acq.send(if running { Command::Stop } else { Command::Run });
-                }
-                separator(ui);
-
-                let mut link = linked;
-                let resp = widgets::switch(ui, &mut link).on_hover_text(
-                    "On: read the DSO2D15 continuously (its front panel is locked).\nOff: send nothing; the front panel unlocks after about 5 s.",
-                );
-                if resp.changed() {
                     self.acq.set_link(link);
-                    self.snack(if link { "Live link on" } else { "Live link off - the DSO2D15 front panel unlocks in about 5 s" });
+                    self.snack(if link { "Live link on" } else { "Live link off - the DSO2D15 keys unlock in about 5 s" });
                 }
-                ui.label(RichText::new("Live link").color(theme::MUTED).size(13.5));
+                let (dot, text) = match &shared.status {
+                    Status::Manual { .. } => (theme::FAINT, "Link off"),
+                    _ if !self.acq.link() => (theme::FAINT, "Link off"),
+                    Status::Connected { .. } | Status::Demo => (theme::RUN, "Live link"),
+                    _ => (theme::WARN, "Live link"),
+                };
+                ui.label(RichText::new(text).size(12.5).color(theme::MUTED));
+                let (lr, _) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
+                widgets::led(ui.painter(), lr.center(), dot, 3.5);
+            });
+        });
+    }
+
+    fn save_as_menu(&mut self, ui: &mut Ui, ctx: &egui::Context, d: Option<&Derived>) {
+        if ui.button("Screen as PNG...").clicked() {
+            if let Some(path) = rfd::FileDialog::new().set_file_name(file_name("png")).add_filter("PNG", &["png"]).save_file() {
+                self.save_png(ctx, path.clone(), Some(self.screen_rect), false);
+                self.snack(format!("Saved {}", path.display()));
+            }
+            ui.close();
+        }
+        let have = d.is_some();
+        if ui.add_enabled(have, egui::Button::new("Data as CSV...")).clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("csv")).add_filter("CSV", &["csv"]).save_file()
+            {
+                match write_derived_csv(&path, d, self.prefs.show) {
+                    Ok(()) => self.snack(format!("Saved {}", path.display())),
+                    Err(e) => self.snack(format!("Error: {e}")),
+                }
+            }
+            ui.close();
+        }
+        if ui.add_enabled(have, egui::Button::new("Data as WAV...")).on_hover_text("32-bit float; full screen height is ±1.0").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("wav")).add_filter("WAV", &["wav"]).save_file()
+            {
+                match write_wav(&path, &d.frame.acq, &d.frame.settings, &visible_channels(d, self.prefs.show)) {
+                    Ok(()) => self.snack(format!("Saved {}", path.display())),
+                    Err(e) => self.snack(format!("Error: {e}")),
+                }
+            }
+            ui.close();
+        }
+        if ui.add_enabled(have, egui::Button::new("Data as TXT (Excel)...")).on_hover_text("Tab-separated, opens in Excel").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("txt")).add_filter("Text", &["txt"]).save_file()
+            {
+                self.report(data_table(d, self.prefs.show, |t| t.write_text(&path, '\t')), &path);
+            }
+            ui.close();
+        }
+        if ui.add_enabled(have, egui::Button::new("Data as JSON...")).clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("json")).add_filter("JSON", &["json"]).save_file()
+            {
+                let meta = record_meta(d);
+                self.report(data_table(d, self.prefs.show, |t| t.write_json(&path, &meta.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>())), &path);
+            }
+            ui.close();
+        }
+        if ui.add_enabled(have, egui::Button::new("Data as NumPy (.npy)...")).on_hover_text("float64, columns: time, then the visible traces").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("npy")).add_filter("NumPy", &["npy"]).save_file()
+            {
+                self.report(data_table(d, self.prefs.show, |t| t.write_npy(&path)), &path);
+            }
+            ui.close();
+        }
+        let has_fft = d.is_some_and(|d| !d.spectra.is_empty());
+        if ui.add_enabled(has_fft, egui::Button::new("Spectrum as CSV...")).clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_fft.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
+            {
+                match write_spectrum_csv(&path, d) {
+                    Ok(()) => self.snack(format!("Saved {}", path.display())),
+                    Err(e) => self.snack(format!("Error: {e}")),
+                }
+            }
+            ui.close();
+        }
+        ui.separator();
+        if ui.add_enabled(have, egui::Button::new("Report as PDF...")).on_hover_text("The screen, the settings and the measurements on one page").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("pdf")).add_filter("PDF", &["pdf"]).save_file()
+            {
+                let lines = self.report_lines(d);
+                self.save_pdf(ctx, path, self.screen_rect, lines);
+            }
+            ui.close();
+        }
+        if ui.button("Copy screen").clicked() {
+            self.copy_screen(ctx, false);
+            ui.close();
+        }
+        if ui.button("Copy screen (inverted, for printing)").clicked() {
+            self.copy_screen(ctx, true);
+            ui.close();
+        }
+        let ready = self.acq.link() && matches!(self.acq.shared().status, Status::Connected { .. } | Status::Demo);
+        if ui.add_enabled(ready, egui::Button::new("The DSO2D15's own screen...")).on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)").clicked() {
+            self.acq.send(Command::Screenshot);
+            self.snack("Fetching the scope's screen...");
+            ui.close();
+        }
+        ui.separator();
+        if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
+            if let Some(dir) = &self.prefs.export_dir {
+                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+            }
+            ui.close();
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui, shared: &Shared) {
+        let r = ui.max_rect();
+        ui.painter().line_segment([pos2(r.left() - 12.0, r.top()), pos2(r.right() + 12.0, r.top())], Stroke::new(1.0, theme::LINE));
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let small = |t: String, c: Color32| RichText::new(t).font(theme::mono(11.0)).color(c);
+            let (dot, text) = status_text(&shared.status);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (lr, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+                widgets::led(ui.painter(), lr.center(), dot, 3.0);
+                ui.label(RichText::new(text).size(11.5).color(theme::INK));
+            });
+            if matches!(shared.status, Status::Connected { .. } | Status::Demo) {
+                ui.label(small(format!("{:.1} records/s", shared.records_per_s), theme::MUTED));
+                if let Some(f) = &shared.frame {
+                    ui.label(small(format!("last change {:.1} s ago", f.changed_at.elapsed().as_secs_f32()), theme::MUTED));
+                }
+            }
+            ui.label(small(format!("history {}", self.pipe.history.len()), theme::MUTED));
+            if let Some(rec) = &self.wave_rec {
+                ui.label(small(format!("● REC {} records", rec.count), theme::STOP));
+            }
+            if let Some(log) = &self.log {
+                ui.label(small(format!("● LOG {} rows", log.rows), theme::STOP));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(small(format!("v{}", env!("CARGO_PKG_VERSION")), theme::FAINT));
+                if let Some(e) = &shared.last_error {
+                    ui.label(small(e.clone(), theme::WARN));
+                }
             });
         });
     }
@@ -328,267 +985,180 @@ impl HusbbApp {
         }
         let alpha = (5.0 - age).clamp(0.0, 0.3) / 0.3;
         let p = ui.painter();
-        let font = FontId::new(13.5, egui::FontFamily::Proportional);
-        let g = p.layout_no_wrap(msg.clone(), font, theme::INK.gamma_multiply(alpha));
-        let r = egui::Rect::from_center_size(self.screen_rect.center_bottom() - vec2(0.0, 70.0), g.size() + vec2(32.0, 20.0));
-        p.rect(
-            r,
-            CornerRadius::same(theme::RADIUS_SM),
-            theme::SURFACE_2.gamma_multiply(alpha),
-            Stroke::new(1.0, theme::LINE_STRONG.gamma_multiply(alpha)),
-            egui::StrokeKind::Inside,
-        );
-        p.galley(r.min + vec2(16.0, 10.0), g, theme::INK);
+        let g = p.layout_no_wrap(msg.clone(), FontId::proportional(12.5), theme::INK.gamma_multiply(alpha));
+        let r = Rect::from_center_size(self.screen_rect.center_bottom() - vec2(0.0, 64.0), g.size() + vec2(28.0, 16.0));
+        p.rect(r, CornerRadius::same(3), theme::FIELD.gamma_multiply(alpha), Stroke::new(1.0, theme::BORDER.gamma_multiply(alpha)), egui::StrokeKind::Inside);
+        p.galley(r.min + vec2(14.0, 8.0), g, theme::INK);
     }
-}
-
-fn separator(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(1.0, 26.0), egui::Sense::hover());
-    ui.painter().line_segment([r.center_top(), r.center_bottom()], Stroke::new(1.0, theme::LINE_STRONG));
-}
-
-fn file_name(ext: &str) -> String {
-    format!("{APP_NAME}_{MODEL}_{}.{ext}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
 }
 
 fn status_text(status: &Status) -> (Color32, String) {
     match status {
         Status::Starting => (theme::MUTED, "Starting...".into()),
-        Status::NoVisa(e) => (theme::WARN, format!("Error: no VISA library ({e})")),
-        Status::Searching => (theme::MUTED, format!("Searching for the {MODEL}...")),
-        Status::Connecting => (theme::MUTED, format!("Connecting to the {MODEL}...")),
-        Status::Connected { idn, .. } => {
+        Status::NoVisa(e) => (theme::STOP, format!("Error: no VISA library ({e})")),
+        Status::Searching => (theme::WARN, format!("Searching for the {MODEL}...")),
+        Status::Connecting => (theme::WARN, format!("Connecting to the {MODEL}...")),
+        Status::Connected { idn, resource } => {
             let fw = idn.split(',').nth(3).unwrap_or("").trim().to_string();
-            (theme::OK, format!("Connected  -  {MODEL}  fw {fw}"))
+            let short = resource.split("::").next().unwrap_or("USB");
+            (theme::RUN, format!("{MODEL}  fw {fw}  {short}"))
         }
-        Status::Lost(_) => (theme::WARN, "Error: disconnected - re-plug the USB cable".into()),
+        Status::Lost(_) => (theme::STOP, "Error: disconnected - re-plug the USB cable".into()),
         Status::Manual { .. } => match status.panel_unlock_in() {
-            Some(left) if !left.is_zero() => (theme::INFO, format!("Link off  -  front panel free in {} s", left.as_secs() + 1)),
-            _ => (theme::INFO, "Link off  -  front panel free".into()),
+            Some(left) if !left.is_zero() => (theme::INFO, format!("Link off - scope keys free in {} s", left.as_secs() + 1)),
+            _ => (theme::INFO, "Link off - scope keys free".into()),
         },
+        Status::Demo => (theme::INFO, format!("Demo - simulated {MODEL}")),
     }
 }
 
-// --- side panel -------------------------------------------------------------------------------------
+// --- central area -----------------------------------------------------------------------------
 
 impl HusbbApp {
-    fn side_panel(&mut self, ui: &mut Ui, shared: &Shared, frame: Option<&Frame>, meas: &[(usize, Measurements)]) {
-        // everything fits at the default window size; the scroll bar only appears in small windows
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.side_content(ui, shared, frame, meas));
-    }
-
-    fn side_content(&mut self, ui: &mut Ui, shared: &Shared, frame: Option<&Frame>, meas: &[(usize, Measurements)]) {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        ui.horizontal(|ui| {
-            if widgets::chip(ui, self.tab == Tab::Scope, "Scope").clicked() {
-                self.tab = Tab::Scope;
-            }
-            if widgets::chip(ui, self.tab == Tab::Measure, "Measure").clicked() {
-                self.tab = Tab::Measure;
-            }
-        });
-        let Some(f) = frame else {
-            widgets::card(ui, |ui| {
-                widgets::title(ui, "No data yet");
-                widgets::caption(
-                    ui,
-                    match &shared.status {
-                        Status::Manual { .. } => "The live link is off. Turn it on to read the DSO2D15.".to_string(),
-                        _ => format!("Connect the {MODEL} to its rear USB port. On a laptop with only USB 3 ports, use a USB 2.0 hub."),
-                    },
-                );
-            });
+    fn central(&mut self, ui: &mut Ui, shared: &Shared, d: Option<&Derived>) {
+        let full = ui.max_rect();
+        // the history bar takes the bottom of the screen area while on hold
+        let hist_h = if self.hold.is_some() { 36.0 } else { 0.0 };
+        let screen_area = Rect::from_min_max(full.min, full.max - vec2(0.0, hist_h));
+        let Some(d) = d else {
+            let (title, detail) = match &shared.status {
+                Status::Manual { .. } => ("Live link off".to_string(), "Turn the live link on to read the DSO2D15.".to_string()),
+                Status::NoVisa(_) => ("No VISA found".to_string(), "Install Keysight IO Libraries or R&S VISA, then restart HUSBB.".to_string()),
+                Status::Demo => ("Starting the demo...".to_string(), String::new()),
+                _ => (format!("Waiting for the {MODEL}"), "Connect its rear USB port. On a laptop with only USB 3 ports, use a USB 2.0 hub.".to_string()),
+            };
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
+            self.screen_rect = screen::show_empty(&mut child, &title, &detail);
+            self.paint_snack(ui);
             return;
         };
-        let editable = self.acq.link() && self.hold.is_none() && matches!(shared.status, Status::Connected { .. });
-        match self.tab {
-            Tab::Scope => {
-                ui.add_enabled_ui(editable, |ui| self.scope_tab(ui, f));
-                if !editable {
-                    widgets::caption(ui, "Controls are off while the live link is off or the screen is on hold.");
-                }
-            }
-            Tab::Measure => self.measure_tab(ui, f, meas),
+        let mut left_tags: Vec<(String, Color32)> = Vec::new();
+        if d.averaged > 0 {
+            left_tags.push((format!("AVG {}/{}", d.averaged, self.prefs.avg_n), theme::INK));
         }
+        if self.prefs.mode == AcqMode::Envelope && !d.raw {
+            left_tags.push(("ENVELOPE".into(), theme::INK));
+        }
+        if self.prefs.persist != Persist::Off {
+            left_tags.push((format!("PERSIST {}", self.prefs.persist.label()), theme::INK));
+        }
+        if let Some(pos) = self.history_position() {
+            left_tags.push((format!("HOLD {}/{}", pos + 1, self.pipe.history.len()), theme::INFO));
+        } else if self.hold.is_some() {
+            left_tags.push(("HOLD".into(), theme::INFO));
+        }
+        if self.acq.is_demo() {
+            left_tags.push(("DEMO".into(), theme::INFO));
+        }
+        let mut right_tags = vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::MUTED)];
+        if let Some((a, b)) = self.time.zoom.window {
+            let full_span = d.dt * d.points().saturating_sub(1) as f64;
+            right_tags.insert(0, (format!("ZOOM {:.1}x", full_span / (b - a)), theme::INFO));
+        }
+        let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
+        let overlay: Vec<(String, String, Color32)> = if self.prefs.overlay {
+            self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect()
+        } else {
+            Vec::new()
+        };
+        let time_input = |footer: bool| TimeInput {
+            d,
+            show: self.prefs.show,
+            refs: &self.refs,
+            tags: tags(),
+            overlay: &overlay,
+            interp: self.prefs.interp,
+            dots: self.prefs.dots,
+            histogram: self.prefs.histogram,
+            persistence: self.prefs.persist != Persist::Off,
+            axis: self.prefs.axis,
+            footer,
+            hover: !self.ephemeral,
+            decoded: &d.decoded,
+        };
+        match self.prefs.view {
+            ViewMode::Time => {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
+                let input = time_input(true);
+                let out = screen::show_time(&mut child, &input, &mut self.time);
+                self.screen_rect = out.rect;
+                self.view_divs = out.view_divs;
+            }
+            ViewMode::Split => {
+                let split = screen_area.top() + screen_area.height() * 0.56;
+                let top = Rect::from_min_max(screen_area.min, pos2(screen_area.right(), split));
+                let bottom = Rect::from_min_max(pos2(screen_area.left(), split + 1.0), screen_area.max);
+                let mut c1 = ui.new_child(egui::UiBuilder::new().max_rect(top));
+                let input = time_input(true);
+                let out = screen::show_time(&mut c1, &input, &mut self.time);
+                self.view_divs = out.view_divs;
+                ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::LINE));
+                let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+                let r2 = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
+                self.screen_rect = out.rect.union(r2);
+            }
+            ViewMode::Fft => {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
+                self.screen_rect = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &left_tags, !self.ephemeral);
+            }
+            ViewMode::Graphs => {
+                self.screen_rect = graph::show(self, ui, screen_area, Some(d));
+            }
+            ViewMode::Editor => {
+                let ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
+                self.screen_rect = generator::editor_view(self, &mut child, Some(d), ready);
+            }
+            ViewMode::Xy => {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
+                let mut readout = Vec::new();
+                if let Some(ph) = d.pair.phase {
+                    readout.push((format!("Phase CH1→CH2  {ph:.1}°"), theme::INK));
+                }
+                if let (Some(a), Some(b)) = (d.meas.get(&Source::Ch1).and_then(|m| m.freq), d.meas.get(&Source::Ch2).and_then(|m| m.freq)) {
+                    readout.push((format!("f CH1 {}   f CH2 {}", si(a, "Hz"), si(b, "Hz")), theme::MUTED));
+                }
+                self.screen_rect = screen::show_xy(&mut child, d, tags(), &readout);
+            }
+        }
+        if self.hold.is_some() {
+            let bar = Rect::from_min_max(pos2(full.left(), full.bottom() - hist_h), full.max);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(12.0, 5.0))).layout(Layout::left_to_right(Align::Center)));
+            self.history_bar(&mut child, bar);
+        }
+        self.paint_snack(ui);
     }
 
-    fn scope_tab(&mut self, ui: &mut Ui, f: &Frame) {
-        let h = &f.acq.header;
-        let s = &f.settings;
-        for ch in 1..=2usize {
-            widgets::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, theme::channel(ch));
-                    widgets::title(ui, &format!("CH{ch}"));
-                    let view = self.prefs.view[ch - 1];
-                    if widgets::chip(ui, view, "View").on_hover_text("Show or hide this trace in HUSBB only").clicked() {
-                        self.prefs.view[ch - 1] = !view;
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let mut on = h.enabled[ch - 1];
-                        if widgets::switch(ui, &mut on).on_hover_text("Channel on or off at the DSO2D15").changed() {
-                            self.acq.send(Command::ChannelDisplay(ch, on));
-                        }
-                        ui.label(RichText::new("On scope").color(theme::MUTED).size(13.0));
-                    });
-                });
-                let vdiv = h.volts_per_div[ch - 1];
-                widgets::stepper(ui, "V/div", &si(vdiv, "V"), Icon::Minus, Icon::Plus, |d| {
-                    self.acq.send(Command::ChannelScale(ch, step_125(vdiv, d)));
-                });
-                let off_div = h.offsets[ch - 1] as f64 / COUNTS_PER_DIV;
-                widgets::stepper(ui, "Position", &format!("{off_div:+.1} div"), Icon::Down, Icon::Up, |d| {
-                    self.acq.send(Command::ChannelOffset(ch, (off_div + 0.2 * d as f64) * vdiv));
-                });
-                widgets::caption(ui, format!("{} coupling  -  {} probe", coupling(s, ch), probe(s, ch)));
-            });
+    fn history_bar(&mut self, ui: &mut Ui, bar: Rect) {
+        ui.painter().rect_filled(bar, CornerRadius::ZERO, theme::BG);
+        ui.painter().line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, theme::LINE));
+        let n = self.pipe.history.len();
+        if widgets::icon_button(ui, Icon::Left, "Older record (Left arrow)", 24.0).clicked() {
+            self.browse(-1);
         }
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Horizontal");
-            let tb = s.timebase;
-            widgets::stepper(ui, "Time/div", &si(tb, "s"), Icon::Minus, Icon::Plus, |d| self.acq.send(Command::Timebase(step_125(tb, d))));
-            widgets::caption(ui, format!("{}  -  {} points", si(h.sample_rate, "Sa/s"), f.acq.points()));
-        });
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Trigger");
-            ui.horizontal(|ui| {
-                for c in 1..=2 {
-                    if widgets::chip_colored(ui, s.trigger_source == c, &format!("CH{c}"), Some(theme::channel(c))).clicked() {
-                        self.acq.send(Command::TriggerSource(c));
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                for (sl, name) in [(Slope::Rising, "Rising"), (Slope::Falling, "Falling"), (Slope::Either, "Either")] {
-                    if widgets::chip(ui, s.trigger_slope == sl, name).clicked() {
-                        self.acq.send(Command::TriggerSlope(sl));
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                for sw in Sweep::ALL {
-                    if widgets::chip(ui, s.trigger_sweep == sw, sw.label()).clicked() {
-                        self.acq.send(Command::TriggerSweep(sw));
-                    }
-                }
-            });
-            let src = s.trigger_source.clamp(1, 2);
-            let step = 0.2 * h.volts_per_div[src - 1];
-            let level = s.trigger_level;
-            widgets::stepper(ui, "Level", &si(level, "V"), Icon::Down, Icon::Up, |d| self.acq.send(Command::TriggerLevel(level + step * d as f64)));
-        });
-    }
-
-    fn measure_tab(&mut self, ui: &mut Ui, f: &Frame, meas: &[(usize, Measurements)]) {
-        widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                widgets::title(ui, "Measurements");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    widgets::switch(ui, &mut self.prefs.overlay).on_hover_text("Also write them on the screen");
-                    ui.label(RichText::new("On screen").color(theme::MUTED).size(13.0));
-                });
-            });
-            ui.spacing_mut().interact_size.y = 18.0;
-            egui::Grid::new("meas").num_columns(1 + meas.len()).spacing([18.0, 3.0]).min_col_width(70.0).striped(true).show(ui, |ui| {
-                ui.label("");
-                for (ch, _) in meas {
-                    ui.label(RichText::new(format!("CH{ch}")).font(FontId::new(13.0, theme::mono_bold())).color(theme::channel(*ch)));
-                }
-                ui.end_row();
-                type Row = (&'static str, fn(&Measurements) -> String);
-                let rows: [Row; 8] = [
-                    ("Frequency", |m| si_opt(m.freq, "Hz")),
-                    ("Period", |m| si_opt(m.period, "s")),
-                    ("Duty", |m| m.duty.map_or("--".into(), |d| format!("{d:.1}%"))),
-                    ("Vpp", |m| si(m.vpp, "V")),
-                    ("Vmax", |m| si(m.vmax, "V")),
-                    ("Vmin", |m| si(m.vmin, "V")),
-                    ("Vavg", |m| si(m.vavg, "V")),
-                    ("Vrms", |m| si(m.vrms, "V")),
-                ];
-                for (name, get) in rows {
-                    ui.label(RichText::new(name).color(theme::MUTED).size(13.0));
-                    for (_, m) in meas {
-                        ui.monospace(get(m));
-                    }
-                    ui.end_row();
-                }
-            });
-        });
-
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Cursors");
-            let c = &mut self.screen.cursors;
-            ui.horizontal(|ui| {
-                for (mode, name) in [(CursorMode::Off, "Off"), (CursorMode::Track, "Track"), (CursorMode::Voltage, "Voltage")] {
-                    if widgets::chip(ui, c.mode == mode, name).clicked() {
-                        c.mode = mode;
-                    }
-                }
-            });
-            match c.mode {
-                CursorMode::Off => widgets::caption(ui, "Track reads both channels at two real samples; drag the dashed lines."),
-                CursorMode::Track => {
-                    if let Some(([ta, tb], chans)) = screen::track_readout(f, c, self.prefs.view) {
-                        let dt = (tb - ta).abs();
-                        ui.spacing_mut().interact_size.y = 18.0;
-                        egui::Grid::new("track").num_columns(3).spacing([14.0, 3.0]).show(ui, |ui| {
-                            kv_row(ui, "", "A", "B", theme::MUTED);
-                            kv_row(ui, "Time", &si(ta, "s"), &si(tb, "s"), theme::CURSOR);
-                            for (ch, [va, vb]) in &chans {
-                                kv_row(ui, &format!("CH{ch}"), &si(*va, "V"), &si(*vb, "V"), theme::channel(*ch));
-                            }
-                            kv_row(ui, "dt", &si(dt, "s"), &if dt > 0.0 { si(1.0 / dt, "Hz") } else { "--".into() }, theme::CURSOR);
-                            for (ch, [va, vb]) in &chans {
-                                kv_row(ui, &format!("CH{ch} dV"), &si(vb - va, "V"), "", theme::channel(*ch));
-                            }
-                        });
-                    }
-                }
-                CursorMode::Voltage => {
-                    ui.horizontal(|ui| {
-                        for ch in 1..=2 {
-                            if widgets::chip_colored(ui, c.channel == ch, &format!("CH{ch}"), Some(theme::channel(ch))).clicked() {
-                                c.channel = ch;
-                            }
-                        }
-                    });
-                    widgets::caption(ui, "Drag the dashed lines on the screen.");
-                }
+        if widgets::icon_button(ui, Icon::Right, "Newer record (Right arrow)", 24.0).clicked() {
+            self.browse(1);
+        }
+        let pos = self.history_position();
+        if n > 1 {
+            let mut idx = pos.unwrap_or(n - 1);
+            ui.spacing_mut().slider_width = (ui.available_width() - 360.0).max(120.0);
+            if ui.add(egui::Slider::new(&mut idx, 0..=n - 1).show_value(false)).changed() {
+                self.hold = Some(Held::History(self.pipe.history[idx].frame.seq));
             }
-        });
-
-        widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                widgets::title(ui, "Markers");
-                if !self.screen.markers.is_empty() {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::button(ui, None, "Clear", Kind::Outline).clicked() {
-                            self.screen.markers.clear();
-                        }
-                    });
-                }
-            });
-            if self.screen.markers.is_empty() {
-                widgets::caption(ui, "Double-click a trace to mark a sample. Right-click a marker to remove it.");
+        }
+        let text = match pos {
+            Some(i) => {
+                let at = self.pipe.history[i].at.format("%H:%M:%S%.3f");
+                format!("record {} of {}   {at}", i + 1, n)
             }
-            let mut remove = None;
-            for (n, m) in self.screen.markers.iter().enumerate().take(8) {
-                ui.horizontal(|ui| {
-                    let v = screen::volts_at(f, m.channel, m.index).map(|v| si(v, "V")).unwrap_or_default();
-                    ui.label(RichText::new(format!("M{}", n + 1)).font(FontId::new(13.0, theme::mono_bold())));
-                    ui.label(RichText::new(format!("CH{}", m.channel)).monospace().color(theme::channel(m.channel)));
-                    ui.monospace(format!("{}  {v}", si(screen::time_of(f, m.index), "s")));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::icon_button(ui, Icon::Close, "Remove", 26.0).clicked() {
-                            remove = Some(n);
-                        }
-                    });
-                });
-            }
-            if let Some(n) = remove {
-                self.screen.markers.remove(n);
+            None => "held view".into(),
+        };
+        ui.label(RichText::new(text).font(theme::mono(11.5)).color(theme::INK));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::button(ui, Some(Icon::Play), "Back to live").on_hover_text("Esc").clicked() {
+                self.hold = None;
+                self.held_cache = None;
             }
         });
     }
@@ -598,34 +1168,65 @@ impl HusbbApp {
             return;
         }
         let frame = egui::Frame::new()
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::LINE_STRONG))
-            .corner_radius(CornerRadius::same(theme::RADIUS))
-            .inner_margin(Margin::same(28));
+            .fill(theme::DOCK)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::same(20));
         let mut done = false;
         let resp = egui::Modal::new(egui::Id::unique("husbb_settings")).frame(frame).show(ctx, |ui| {
-            ui.set_width(480.0);
-            ui.spacing_mut().item_spacing = vec2(10.0, 12.0);
-            ui.label(RichText::new("Settings").font(FontId::new(17.0, theme::semibold())));
-            ui.label(RichText::new("Export folder").font(FontId::new(14.0, theme::medium())));
+            ui.set_width(460.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+            ui.label(RichText::new("Settings").font(FontId::new(15.0, theme::semibold())));
+            ui.label(widgets::caps("Export folder"));
             ui.horizontal(|ui| {
                 let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
-                ui.add_sized([340.0, 28.0], egui::Label::new(RichText::new(text).monospace().color(theme::MUTED)).truncate());
-                if widgets::button(ui, Some(Icon::SaveAs), "Choose", Kind::Outline).clicked()
+                ui.add_sized([340.0, 24.0], egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::MUTED)).truncate());
+                if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     self.prefs.export_dir = Some(dir);
                 }
             });
-            widgets::caption(ui, "Export saves the current view here in one click, named HUSBB_DSO2D15_<date>_<time>.");
-            switch_row(ui, "Save the screen as PNG", &mut self.prefs.export_png);
-            switch_row(ui, "Save the data as CSV", &mut self.prefs.export_csv);
-            switch_row(ui, "Write measurements on the screen", &mut self.prefs.overlay);
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, None, "Done", Kind::Primary).clicked() {
-                    done = true;
+            widgets::caption(ui, "Export (E) saves the current view here in one click, named HUSBB_DSO2D15_<date>_<time>.");
+            ui.horizontal(|ui| {
+                widgets::check(ui, &mut self.prefs.export_png, "Screen as PNG");
+                widgets::check(ui, &mut self.prefs.export_csv, "Data as CSV");
+                widgets::check(ui, &mut self.prefs.export_wav, "Data as WAV");
+            });
+            ui.add_space(4.0);
+            ui.label(widgets::caps("History"));
+            ui.horizontal(|ui| {
+                let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
+                widgets::combo(ui, "hist_cap", &mut self.prefs.history_cap, 140.0, &items);
+                widgets::caption(ui, "kept in memory for browsing on hold");
+            });
+            ui.add_space(4.0);
+            ui.label(widgets::caps("Source"));
+            ui.horizontal(|ui| {
+                let demo = self.acq.is_demo();
+                if demo {
+                    if widgets::button(ui, None, "Use the DSO2D15").clicked() {
+                        self.set_demo(ctx, false);
+                    }
+                    widgets::caption(ui, "Demo mode is on: a simulated scope.");
+                } else {
+                    if widgets::button(ui, None, "Demo mode").clicked() {
+                        self.set_demo(ctx, true);
+                    }
+                    widgets::caption(ui, "Try HUSBB without the scope.");
                 }
+            });
+            ui.add_space(4.0);
+            ui.label(widgets::caps("Keys"));
+            widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                widgets::caption(ui, format!("HUSBB {} - MIT - github.com/bugragungoz/HUSBB", env!("CARGO_PKG_VERSION")));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, None, "Done").clicked() {
+                        done = true;
+                    }
+                });
             });
         });
         if done || resp.should_close() {
@@ -634,65 +1235,403 @@ impl HusbbApp {
     }
 }
 
-fn coupling(s: &husbb::scope::Settings, ch: usize) -> &str {
-    if s.coupling[ch - 1].is_empty() { "--" } else { &s.coupling[ch - 1] }
-}
-
-fn probe(s: &husbb::scope::Settings, ch: usize) -> String {
-    let p = s.probe[ch - 1];
-    if p > 0.0 { format!("{p}x") } else { "--".into() }
-}
-
-fn kv_row(ui: &mut Ui, key: &str, a: &str, b: &str, color: Color32) {
-    ui.label(RichText::new(key).color(theme::MUTED).size(12.5));
-    ui.label(RichText::new(a).monospace().color(color));
-    ui.label(RichText::new(b).monospace().color(color));
-    ui.end_row();
-}
-
-fn switch_row(ui: &mut Ui, label: &str, value: &mut bool) {
-    ui.horizontal(|ui| {
-        widgets::switch(ui, value);
-        ui.label(label);
-    });
-}
-
-fn status_bar(ui: &mut Ui, shared: &Shared, frame: Option<&Frame>) {
-    ui.horizontal_centered(|ui| {
-        let mono = |t: String, c: Color32| RichText::new(t).font(FontId::new(12.0, egui::FontFamily::Monospace)).color(c);
-        let sep = |ui: &mut Ui| ui.label(mono("|".into(), theme::LINE_STRONG));
-        if let Some(f) = frame {
-            let h = &f.acq.header;
-            let s = &f.settings;
-            for ch in 1..=2usize {
-                if h.enabled[ch - 1] {
-                    ui.label(mono(format!("CH{ch} {}/div {} {}", si(h.volts_per_div[ch - 1], "V"), coupling(s, ch), probe(s, ch)), theme::channel(ch)));
-                    sep(ui);
+impl HusbbApp {
+    /// E in the graph view: the selected graph as PNG into the export folder.
+    fn export_graph_now(&mut self, d: Option<&Derived>) {
+        match self.prefs.export_dir.clone() {
+            Some(dir) => {
+                let path = dir.join(graph::default_name(self, "png"));
+                match graph::export_to(self, d, &path, false) {
+                    Ok(()) => self.snack(format!("Saved {}", path.display())),
+                    Err(e) => self.snack(format!("Error: {e}")),
                 }
             }
-            ui.label(mono(format!("{}/div  {}", si(s.timebase, "s"), si(h.sample_rate, "Sa/s")), theme::INK));
-            sep(ui);
-            let slope = match s.trigger_slope {
-                Slope::Rising => "rising",
-                Slope::Falling => "falling",
-                Slope::Either => "either",
-            };
-            ui.label(mono(format!("Trigger CH{} {slope} {} {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), theme::TRIGGER));
-            sep(ui);
-            ui.label(mono(format!("{:.1} records/s", shared.records_per_s), theme::MUTED));
+            None => self.graph.open_export(),
         }
-        if let Some(e) = &shared.last_error {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(mono(e.clone(), theme::MUTED)));
+    }
+
+    /// Automation of the graph view: `snap=N` stores a snapshot after N records, `markers=a,b`
+    /// and `note=text@x,y` place markers and a note (fractions of the first graph's ranges).
+    fn apply_graph_auto(&mut self, d: Option<&Derived>) {
+        if self.graph_auto.is_empty() {
+            return;
         }
-    });
+        let Some(d) = d else { return };
+        let records = self.pipe.records;
+        let mut keep = Vec::new();
+        let frac = |r: (f64, f64), f: f64| r.0 + f * (r.1 - r.0);
+        for kv in std::mem::take(&mut self.graph_auto) {
+            let Some((k, v)) = kv.split_once('=') else { continue };
+            match k {
+                "snap" if records >= v.parse().unwrap_or(1) => {
+                    self.graph.capture(d, self.prefs.fft.window);
+                }
+                "markers" if records >= 4 => {
+                    let view = &mut self.graph.views[0];
+                    let f: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                    for (k, f) in f.iter().take(2).enumerate() {
+                        view.markers[k] = Some(frac(view.shown.0, *f));
+                    }
+                }
+                "note" if records >= 4 => {
+                    if let Some((text, at)) = v.split_once('@')
+                        && let Some((fx, fy)) = at.split_once(',')
+                        && let (Ok(fx), Ok(fy)) = (fx.parse::<f64>(), fy.parse::<f64>())
+                    {
+                        let view = &mut self.graph.views[0];
+                        let note = husbb::chart::Note { x: frac(view.shown.0, fx), y: frac(view.shown.1, fy), text: text.to_string() };
+                        view.notes.push(note);
+                    }
+                }
+                _ => keep.push(kv),
+            }
+        }
+        self.graph_auto = keep;
+    }
+
+    fn help_dialog(&mut self, ctx: &egui::Context) {
+        if !self.help_open {
+            return;
+        }
+        let frame = egui::Frame::new().fill(theme::DOCK).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::same(20));
+        let mut done = false;
+        let resp = egui::Modal::new(egui::Id::unique("husbb_help")).frame(frame).show(ctx, |ui| {
+            ui.set_width(880.0);
+            ui.label(RichText::new("Keys and mouse").font(FontId::new(15.0, theme::semibold())));
+            ui.add_space(6.0);
+            let groups: [(&str, &[(&str, &str)]); 4] = [
+                (
+                    "Scope",
+                    &[
+                        ("Space", "Run / Stop"),
+                        ("S", "Single acquisition"),
+                        ("H", "Hold the screen; ← → browse the history"),
+                        ("Esc", "Back to live; reset the zoom"),
+                    ],
+                ),
+                ("Window", &[("F", "Next view: Time, Time + FFT, FFT, XY, Graphs"), ("E", "Export (Graphs: the selected graph as PNG)"), ("F11", "Full screen"), ("F1", "This list")]),
+                (
+                    "Graphs",
+                    &[
+                        ("V  Z  M  N", "Tools: inspect, zoom box, markers A/B, note"),
+                        ("A", "Fit every graph to its data"),
+                        ("Backspace", "Undo the last zoom"),
+                        ("Delete", "Clear the markers and notes"),
+                        ("C", "Store the traces as a snapshot"),
+                    ],
+                ),
+                (
+                    "Mouse in a graph",
+                    &[
+                        ("Wheel", "Zoom the x axis at the pointer"),
+                        ("Shift + wheel", "Zoom the y axis"),
+                        ("Ctrl + wheel", "Zoom both axes"),
+                        ("Drag", "Pan (inspect tool), box (zoom tool), marker (marker tool)"),
+                        ("Middle or right drag", "Pan with any tool"),
+                        ("Double-click", "Fit to the data (inspect and zoom tools)"),
+                        ("Right-click", "Menu: log axes, clear, export, copy, CSV"),
+                    ],
+                ),
+            ];
+            let (left, right) = groups.split_at(2);
+            ui.columns(2, |cols| {
+                for (col, part) in cols.iter_mut().zip([left, right]) {
+                    for (title, rows) in part {
+                        col.label(widgets::caps(title));
+                        egui::Grid::new(("help_grid", *title)).num_columns(2).min_row_height(18.0).spacing(vec2(14.0, 3.0)).show(col, |ui| {
+                            for (key, what) in rows.iter() {
+                                ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::INK));
+                                ui.label(RichText::new(*what).size(12.0).color(theme::MUTED));
+                                ui.end_row();
+                            }
+                        });
+                        col.add_space(10.0);
+                    }
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, None, "Close").clicked() {
+                    done = true;
+                }
+            });
+        });
+        if done || resp.should_close() {
+            self.help_open = false;
+        }
+    }
+
+    fn report(&mut self, r: std::io::Result<()>, path: &Path) {
+        match r {
+            Ok(()) => self.snack(format!("Saved {}", path.display())),
+            Err(e) => self.snack(format!("Error: {e}")),
+        }
+    }
+
+    /// Settings and measurements of the record, for the PDF report.
+    fn report_lines(&self, d: &Derived) -> Vec<String> {
+        let mut lines = Vec::new();
+        let s = &d.frame.settings;
+        lines.push(format!("{}   {} Sa/s, {} points, {}/div", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), si(1.0 / d.dt, ""), d.points(), si(s.timebase, "s")));
+        for t in &d.traces {
+            lines.push(format!("{:<5} {}/div  offset {:+.2} div  {}", t.label, si(t.vdiv, t.unit), t.offset_div, ""));
+        }
+        lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, si(s.trigger_level, "V"), s.trigger_sweep.label()));
+        for it in &self.prefs.items {
+            let st = self.pipe.stats.get(it);
+            lines.push(format!(
+                "{:<26} {:>12}   mean {:>12}  min {:>12}  max {:>12}",
+                it.label(),
+                format_value(d.value(it), d.unit_of(it)),
+                st.map_or("--".into(), |s| format_value(Some(s.mean), d.unit_of(it))),
+                st.map_or("--".into(), |s| format_value(Some(s.min), d.unit_of(it))),
+                st.map_or("--".into(), |s| format_value(Some(s.max), d.unit_of(it))),
+            ));
+        }
+        lines.truncate(24);
+        lines
+    }
+
+    fn save_pdf(&self, ctx: &egui::Context, path: PathBuf, crop: Rect, lines: Vec<String>) {
+        let ppp = ctx.pixels_per_point();
+        ctx.request_screenshot(move |img| {
+            let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, false);
+            let title = format!("{APP_NAME} - Hantek {MODEL}");
+            match write_pdf(&path, &title, &lines, &rgb, w, h) {
+                Ok(()) => log::info!("saved {}", path.display()),
+                Err(e) => log::error!("saving {}: {e}", path.display()),
+            }
+        });
+    }
+
+    fn copy_screen(&mut self, ctx: &egui::Context, inverted: bool) {
+        let ppp = ctx.pixels_per_point();
+        let crop = self.screen_rect;
+        ctx.request_screenshot(move |img| {
+            let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, inverted);
+            let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+            let r = arboard::Clipboard::new().and_then(|mut cb| {
+                cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba) })
+            });
+            if let Err(e) = r {
+                log::error!("clipboard: {e}");
+            }
+        });
+        self.snack(if inverted { "Screen copied (inverted)" } else { "Screen copied" });
+    }
+
+    fn scope_shot_window(&mut self, ctx: &egui::Context) {
+        let Some((tex, pixels, size)) = &self.scope_shot else { return };
+        let mut close = false;
+        let mut save = false;
+        let frame = egui::Frame::new().fill(theme::DOCK).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin::same(14));
+        egui::Modal::new(egui::Id::unique("scope_shot")).frame(frame).show(ctx, |ui| {
+            ui.label(RichText::new(format!("The {MODEL}'s screen  ({}x{})", size[0], size[1])).font(FontId::new(14.0, theme::semibold())));
+            let max_w = (ctx.content_rect().width() * 0.75).min(size[0] as f32 * 1.5);
+            let k = max_w / size[0] as f32;
+            ui.image((tex.id(), vec2(size[0] as f32 * k, size[1] as f32 * k)));
+            ui.horizontal(|ui| {
+                if widgets::button(ui, Some(Icon::SaveAs), "Save PNG...").clicked() {
+                    save = true;
+                }
+                if widgets::button(ui, None, "Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if save
+            && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file()
+        {
+            let r = image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, pixels.clone())
+                .ok_or_else(|| "bad image".to_string())
+                .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
+            match r {
+                Ok(()) => self.snack(format!("Saved {}", path.display())),
+                Err(e) => self.snack(format!("Error: {e}")),
+            }
+        }
+        if close {
+            self.scope_shot = None;
+        }
+    }
+}
+
+/// The visible traces of a record as a table: time, then one column per trace.
+fn data_table(d: &Derived, show: [bool; 3], write: impl FnOnce(&Table) -> std::io::Result<()>) -> std::io::Result<()> {
+    let time: Vec<f64> = (0..d.points()).map(|i| d.time(i as f64)).collect();
+    let cols: Vec<&analysis::TraceData> = d.traces.iter().filter(|t| show[t.source.index()]).collect();
+    let mut names = vec!["time_s".to_string()];
+    names.extend(cols.iter().map(|t| format!("{}_{}", t.source.label().to_lowercase(), t.unit.replace('²', "2"))));
+    let mut columns: Vec<&[f64]> = vec![&time];
+    columns.extend(cols.iter().map(|t| t.volts.as_slice()));
+    write(&Table { names, columns })
+}
+
+fn record_meta(d: &Derived) -> Vec<(&'static str, String)> {
+    let s = &d.frame.settings;
+    vec![
+        ("model", MODEL.to_string()),
+        ("software", format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))),
+        ("time", chrono::Local::now().to_rfc3339()),
+        ("sample_rate", format!("{}", 1.0 / d.dt)),
+        ("timebase_s_per_div", format!("{}", s.timebase)),
+        ("trigger", format!("CH{} {:?} {} V {}", s.trigger_source, s.trigger_slope, s.trigger_level, s.trigger_sweep.label())),
+    ]
+}
+
+/// Crops a screenshot to `crop` (in points) as RGB, optionally inverted for printing.
+fn crop_rgb(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, invert: bool) -> (Vec<u8>, u32, u32) {
+    let [w, h] = img.size;
+    let (x0, y0, x1, y1) = match crop {
+        Some(r) if r.is_positive() => (
+            ((r.min.x * ppp) as usize).min(w),
+            ((r.min.y * ppp) as usize).min(h),
+            ((r.max.x * ppp).ceil() as usize).min(w),
+            ((r.max.y * ppp).ceil() as usize).min(h),
+        ),
+        _ => (0, 0, w, h),
+    };
+    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let c = img.pixels[y * w + x];
+            if invert {
+                out.extend_from_slice(&[255 - c.r(), 255 - c.g(), 255 - c.b()]);
+            } else {
+                out.extend_from_slice(&[c.r(), c.g(), c.b()]);
+            }
+        }
+    }
+    (out, (x1 - x0) as u32, (y1 - y0) as u32)
+}
+
+/// The spectrogram: rows of dBV, oldest at the top, in a colour scale from `top - 100` to `top`.
+fn waterfall_image(rows: &std::collections::VecDeque<Vec<f32>>, top: f64) -> Option<egui::ColorImage> {
+    let bins = rows.back()?.len();
+    if bins < 2 {
+        return None;
+    }
+    let w = bins.min(1024);
+    let h = rows.len();
+    let mut px = vec![Color32::BLACK; w * h];
+    let lo = (top - 100.0) as f32;
+    for (y, row) in rows.iter().enumerate() {
+        if row.len() != bins {
+            continue;
+        }
+        for x in 0..w {
+            // the strongest bin of the ones that fall in this column
+            let a = x * bins / w;
+            let b = ((x + 1) * bins / w).max(a + 1).min(bins);
+            let v = row[a..b].iter().copied().fold(f32::MIN, f32::max);
+            let t = ((v - lo) / 100.0).clamp(0.0, 1.0);
+            px[y * w + x] = heat(t);
+        }
+    }
+    Some(egui::ColorImage::new([w, h], px))
+}
+
+/// Dark blue, cyan, green, yellow, white.
+fn heat(t: f32) -> Color32 {
+    let stops = [(0.0, [8.0, 8.0, 24.0]), (0.3, [20.0, 60.0, 160.0]), (0.55, [20.0, 180.0, 170.0]), (0.75, [120.0, 220.0, 60.0]), (0.9, [250.0, 230.0, 60.0]), (1.0, [255.0, 255.0, 255.0])];
+    for w in stops.windows(2) {
+        let (a, ca) = w[0];
+        let (b, cb) = w[1];
+        if t <= b {
+            let f = ((t - a) / (b - a)).clamp(0.0, 1.0);
+            let c = |i: usize| (ca[i] + (cb[i] - ca[i]) * f) as u8;
+            return Color32::from_rgb(c(0), c(1), c(2));
+        }
+    }
+    Color32::WHITE
+}
+
+/// `--set key=value` for automation (screenshots, tests).
+fn apply_setup(p: &mut Prefs, kv: &str) {
+    use husbb::dsp::MathOp;
+    use husbb::spectrum::{Combine, Window};
+    let Some((k, v)) = kv.split_once('=') else { return };
+    match (k, v) {
+        ("math", "sub") => p.math.op = MathOp::Sub,
+        ("math", "add") => p.math.op = MathOp::Add,
+        ("math", "mul") => p.math.op = MathOp::Mul,
+        ("math", "lpf") => p.math.op = MathOp::LowPass,
+        ("math", "diff") => p.math.op = MathOp::Derivative,
+        ("math", "off") => p.math.op = MathOp::Off,
+        ("persist", "on") => p.persist = Persist::Medium,
+        ("persist", "inf") => p.persist = Persist::Infinite,
+        ("mode", "avg") => p.mode = AcqMode::Average,
+        ("mode", "env") => p.mode = AcqMode::Envelope,
+        ("mode", "normal") => p.mode = AcqMode::Normal,
+        ("window", "flattop") => p.fft.window = Window::FlatTop,
+        ("window", "hann") => p.fft.window = Window::Hann,
+        ("fftavg", n) => p.fft.combine = n.parse().map_or(Combine::Off, Combine::Average),
+        ("overlay", v) => p.overlay = v == "on",
+        ("histogram", v) => p.histogram = v == "on",
+        ("log", v) => p.fft.log_freq = v == "on",
+        ("hold", _) => {} // handled at run time
+        ("waterfall", v) => p.fft.waterfall = v == "on",
+        ("gen" | "gentype" | "genfreq" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => {} // handled elsewhere
+        ("decode", "uart") => p.decode.protocol = analysis::Protocol::Uart,
+        ("decode", "i2c") => p.decode.protocol = analysis::Protocol::I2c,
+        ("decode", "spi") => p.decode.protocol = analysis::Protocol::Spi,
+        ("decode", "off") => p.decode.protocol = analysis::Protocol::Off,
+        ("tool", v) => {
+            p.graph.tool = match v {
+                "zoom" => plot::Tool::Zoom,
+                "markers" => plot::Tool::Markers,
+                "note" => plot::Tool::Note,
+                _ => plot::Tool::Pointer,
+            }
+        }
+        ("arrange", v) => {
+            p.graph.arrange = match v {
+                "one" => graph::Arrange::One,
+                "cols" => graph::Arrange::Columns,
+                "grid" => graph::Arrange::Grid,
+                _ => graph::Arrange::Rows,
+            }
+        }
+        ("p1" | "p2" | "p3" | "p4", v) => {
+            let i = k[1..].parse::<usize>().unwrap_or(1) - 1;
+            if let Some(kind) = graph::Kind::ALL.iter().find(|g| g.label().eq_ignore_ascii_case(v)) {
+                p.graph.panels.resize_with(4, graph::PanelCfg::default);
+                p.graph.panels[i] = graph::PanelCfg::of(*kind);
+            }
+        }
+        ("sources", v) => {
+            for panel in &mut p.graph.panels {
+                panel.sources = [v.contains('1'), v.contains('2'), v.contains('m')];
+            }
+        }
+        ("light", v) => p.graph.export.light = v == "on",
+        ("stats", v) => p.graph.stats = v == "on",
+        ("dock", v) => p.dock_visible = v == "on",
+        ("table", v) => {
+            p.bottom_visible = v == "on";
+            p.graph_bottom = v == "on";
+        }
+        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open", _) => {} // handled at run time
+        _ => eprintln!("ignoring --set {kv}"),
+    }
 }
 
 pub fn options_from_args() -> Options {
-    let mut opts = Options { resource: None, screenshot: None, screenshot_after: Duration::from_secs(8), cursors: None, tab: Tab::Scope };
+    let mut opts = Options {
+        resource: None,
+        demo: false,
+        screenshot: None,
+        screenshot_after: Duration::from_secs(8),
+        cursors: None,
+        view: None,
+        dock: None,
+        bottom: None,
+        setup: Vec::new(),
+    };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--resource" => opts.resource = args.next(),
+            "--demo" => opts.demo = true,
             "--screenshot" => opts.screenshot = args.next().map(PathBuf::from),
             "--after" => {
                 if let Some(s) = args.next().and_then(|s| s.parse::<f64>().ok()) {
@@ -706,9 +1645,37 @@ pub fn options_from_args() -> Options {
                     _ => None,
                 }
             }
-            "--tab" => {
-                if args.next().as_deref() == Some("measure") {
-                    opts.tab = Tab::Measure;
+            "--view" => {
+                opts.view = match args.next().as_deref() {
+                    Some("time") => Some(ViewMode::Time),
+                    Some("split") => Some(ViewMode::Split),
+                    Some("fft") => Some(ViewMode::Fft),
+                    Some("xy") => Some(ViewMode::Xy),
+                    Some("graphs") => Some(ViewMode::Graphs),
+                    Some("editor") => Some(ViewMode::Editor),
+                    _ => None,
+                }
+            }
+            "--dock" | "--tab" => {
+                opts.dock = match args.next().as_deref() {
+                    Some("scope") => Some(DockTab::Scope),
+                    Some("analysis") => Some(DockTab::Analysis),
+                    Some("measure") => Some(DockTab::Measure),
+                    Some("record") => Some(DockTab::Record),
+                    Some("generator") => Some(DockTab::Generator),
+                    _ => None,
+                }
+            }
+            "--bottom" => {
+                opts.bottom = match args.next().as_deref() {
+                    Some("trend") => Some(BottomTab::Trend),
+                    Some("decode") => Some(BottomTab::Decode),
+                    _ => Some(BottomTab::Measurements),
+                }
+            }
+            "--set" => {
+                if let Some(s) = args.next() {
+                    opts.setup.push(s);
                 }
             }
             _ => eprintln!("ignoring unknown argument {a}"),

@@ -1,0 +1,410 @@
+//! Spectrum of a record: windowed FFT scaled to RMS volts per bin, peaks, harmonic distortion and
+//! noise figures, and the phase of a single tone.
+//!
+//! Scaling is amplitude-correct: a sine of amplitude A reads A/sqrt(2) Vrms at its peak bin for
+//! every window (exact with the flat-top window, within the scalloping loss otherwise). Power sums
+//! over several bins are divided by the window's noise bandwidth, so tone and noise powers are
+//! both right.
+
+use std::sync::Arc;
+
+use rustfft::FftPlanner;
+use rustfft::num_complex::Complex64;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Window {
+    Rectangular,
+    Hann,
+    Hamming,
+    BlackmanHarris,
+    FlatTop,
+}
+
+impl Window {
+    pub const ALL: [Window; 5] = [Window::Rectangular, Window::Hann, Window::Hamming, Window::BlackmanHarris, Window::FlatTop];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Window::Rectangular => "Rectangular",
+            Window::Hann => "Hann",
+            Window::Hamming => "Hamming",
+            Window::BlackmanHarris => "Blackman-Harris",
+            Window::FlatTop => "Flat top",
+        }
+    }
+
+    pub fn coefficients(self, n: usize) -> Vec<f64> {
+        let cos_sum = |a: &[f64]| -> Vec<f64> {
+            (0..n)
+                .map(|i| {
+                    let x = std::f64::consts::TAU * i as f64 / n as f64;
+                    a.iter().enumerate().map(|(k, &ak)| (if k % 2 == 0 { ak } else { -ak }) * (k as f64 * x).cos()).sum()
+                })
+                .collect()
+        };
+        match self {
+            Window::Rectangular => vec![1.0; n],
+            Window::Hann => cos_sum(&[0.5, 0.5]),
+            Window::Hamming => cos_sum(&[0.54, 0.46]),
+            Window::BlackmanHarris => cos_sum(&[0.35875, 0.48829, 0.14128, 0.01168]),
+            // HFT-style 5-term flat top (as in common instrument software)
+            Window::FlatTop => cos_sum(&[0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368]),
+        }
+    }
+
+    /// Half width of the main lobe in bins of the unpadded record.
+    pub fn lobe(self) -> f64 {
+        match self {
+            Window::Rectangular => 1.0,
+            Window::Hann | Window::Hamming => 2.0,
+            Window::BlackmanHarris => 4.0,
+            Window::FlatTop => 5.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spectrum {
+    /// Bin spacing in Hz (of the zero-padded transform).
+    pub df: f64,
+    /// RMS volts per bin, bins 0..=N/2.
+    pub vrms: Vec<f64>,
+    pub window: Window,
+    /// Resolution bandwidth: the window's equivalent noise bandwidth in Hz.
+    pub rbw: f64,
+    /// Padded bins per record bin.
+    oversample: f64,
+    /// Equivalent noise bandwidth in padded bins.
+    enbw_bins: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Peak {
+    pub freq: f64,
+    pub vrms: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Distortion {
+    pub f0: f64,
+    /// Fundamental, RMS volts.
+    pub fundamental: f64,
+    /// Harmonics 2..=n found below Nyquist.
+    pub harmonics: usize,
+    /// Total harmonic distortion as a ratio (multiply by 100 for percent).
+    pub thd: f64,
+    pub snr_db: f64,
+    pub sinad_db: f64,
+    pub enob: f64,
+}
+
+pub fn db(vrms: f64) -> f64 {
+    20.0 * vrms.max(1e-12).log10()
+}
+
+thread_local! {
+    static PLANNER: std::cell::RefCell<FftPlanner<f64>> = std::cell::RefCell::new(FftPlanner::new());
+}
+
+fn fft(buf: &mut [Complex64]) {
+    let plan: Arc<dyn rustfft::Fft<f64>> = PLANNER.with(|p| p.borrow_mut().plan_fft_forward(buf.len()));
+    plan.process(buf);
+}
+
+impl Spectrum {
+    /// Spectrum of `volts` sampled at `sample_rate`, mean removed, zero-padded to a power of two.
+    pub fn compute(volts: &[f64], sample_rate: f64, window: Window) -> Option<Spectrum> {
+        let n = volts.len();
+        if n < 16 || sample_rate.is_nan() || sample_rate <= 0.0 {
+            return None;
+        }
+        let w = window.coefficients(n);
+        let wsum: f64 = w.iter().sum();
+        let w2sum: f64 = w.iter().map(|x| x * x).sum();
+        let mean = volts.iter().sum::<f64>() / n as f64;
+        let nfft = n.next_power_of_two();
+        let mut buf = vec![Complex64::new(0.0, 0.0); nfft];
+        for (i, (&v, &wi)) in volts.iter().zip(&w).enumerate() {
+            buf[i] = Complex64::new((v - mean) * wi, 0.0);
+        }
+        fft(&mut buf);
+        let half = nfft / 2;
+        let mut vrms: Vec<f64> = buf[..=half].iter().map(|c| std::f64::consts::SQRT_2 * c.norm() / wsum).collect();
+        vrms[0] = mean.abs(); // DC, without the window's effect
+        let oversample = nfft as f64 / n as f64;
+        let enbw = n as f64 * w2sum / (wsum * wsum);
+        Some(Spectrum {
+            df: sample_rate / nfft as f64,
+            vrms,
+            window,
+            rbw: enbw * sample_rate / n as f64,
+            oversample,
+            enbw_bins: enbw * oversample,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.vrms.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vrms.is_empty()
+    }
+
+    pub fn nyquist(&self) -> f64 {
+        self.df * (self.vrms.len() - 1) as f64
+    }
+
+    fn lobe_bins(&self) -> usize {
+        ((self.window.lobe() + 1.0) * self.oversample).ceil() as usize
+    }
+
+    /// Bins skipped at the bottom when looking for tones. The mean is removed before the
+    /// transform, so only the first couple of bins carry leftover DC.
+    fn dc_bins(&self) -> usize {
+        (1.0 + self.oversample).ceil() as usize
+    }
+
+    /// Power (V²) in bins `range`, corrected for the window's noise bandwidth.
+    fn power(&self, range: std::ops::Range<usize>) -> f64 {
+        let r = range.start.min(self.vrms.len())..range.end.min(self.vrms.len());
+        self.vrms[r].iter().map(|v| v * v).sum::<f64>() / self.enbw_bins
+    }
+
+    /// Frequency and level of the local maximum at bin `i`, refined with a parabola through the
+    /// neighbouring bins (in dB).
+    fn refine(&self, i: usize) -> Peak {
+        let level = self.vrms[i];
+        if i == 0 || i + 1 >= self.vrms.len() {
+            return Peak { freq: i as f64 * self.df, vrms: level };
+        }
+        let (a, b, c) = (db(self.vrms[i - 1]), db(level), db(self.vrms[i + 1]));
+        let den = a - 2.0 * b + c;
+        let p = if den.abs() > 1e-12 { (0.5 * (a - c) / den).clamp(-0.5, 0.5) } else { 0.0 };
+        Peak { freq: (i as f64 + p) * self.df, vrms: level }
+    }
+
+    /// Up to `max` peaks, strongest first, at least `min_db` dBV and one main lobe apart.
+    pub fn peaks(&self, max: usize, min_db: f64) -> Vec<Peak> {
+        let lobe = self.lobe_bins();
+        let mut cands: Vec<usize> = (self.dc_bins()..self.vrms.len().saturating_sub(1))
+            .filter(|&i| self.vrms[i] >= self.vrms[i - 1] && self.vrms[i] > self.vrms[i + 1] && db(self.vrms[i]) >= min_db)
+            .collect();
+        cands.sort_by(|&a, &b| self.vrms[b].total_cmp(&self.vrms[a]));
+        let mut out: Vec<usize> = Vec::new();
+        for i in cands {
+            if out.iter().all(|&j| i.abs_diff(j) > lobe) {
+                out.push(i);
+                if out.len() >= max {
+                    break;
+                }
+            }
+        }
+        out.into_iter().map(|i| self.refine(i)).collect()
+    }
+
+    /// Fundamental (the strongest peak), THD over harmonics 2..=10, SNR, SINAD and ENOB.
+    pub fn distortion(&self) -> Option<Distortion> {
+        let lobe = self.lobe_bins();
+        let n = self.vrms.len();
+        if n < 4 * lobe {
+            return None;
+        }
+        let dc = self.dc_bins();
+        let k0 = (dc..n).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
+        let f0 = self.refine(k0).freq;
+        if f0 <= 0.0 {
+            return None;
+        }
+        let around = |k: usize| k.saturating_sub(lobe)..(k + lobe + 1);
+        let p1 = self.power(around(k0));
+        if p1 <= 0.0 {
+            return None;
+        }
+        let mut used: Vec<std::ops::Range<usize>> = vec![0..dc, around(k0)];
+        let mut ph = 0.0;
+        let mut harmonics = 0;
+        for m in 2..=10 {
+            let center = m as f64 * f0 / self.df;
+            if center + lobe as f64 >= n as f64 {
+                break;
+            }
+            let c = center.round() as usize;
+            // the harmonic's own maximum near where it should be
+            let k = (c.saturating_sub(lobe)..(c + lobe + 1).min(n)).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
+            ph += self.power(around(k));
+            used.push(around(k));
+            harmonics += 1;
+        }
+        let total = self.power(dc..n);
+        let in_used = |i: usize| used.iter().any(|r| r.contains(&i));
+        let noise: f64 = (dc..n).filter(|&i| !in_used(i)).map(|i| self.vrms[i] * self.vrms[i]).sum::<f64>() / self.enbw_bins;
+        let noise = noise.max(1e-30).min(total);
+        let sinad_db = 10.0 * (p1 / (noise + ph).max(1e-30)).log10();
+        Some(Distortion {
+            f0,
+            fundamental: p1.sqrt(),
+            harmonics,
+            thd: (ph / p1).sqrt(),
+            snr_db: 10.0 * (p1 / noise).log10(),
+            sinad_db,
+            enob: (sinad_db - 1.76) / 6.02,
+        })
+    }
+}
+
+/// Complex amplitude of the tone at `freq` (Hann-windowed single-bin DFT, not limited to bin
+/// centres). Only the phase and relative size are meaningful.
+pub fn tone_phasor(x: &[f64], sample_rate: f64, freq: f64) -> Complex64 {
+    let n = x.len();
+    if n == 0 {
+        return Complex64::new(0.0, 0.0);
+    }
+    let mean = x.iter().sum::<f64>() / n as f64;
+    let w = Window::Hann.coefficients(n);
+    let step = -std::f64::consts::TAU * freq / sample_rate;
+    x.iter().zip(&w).enumerate().map(|(i, (&v, &wi))| Complex64::from_polar((v - mean) * wi, step * i as f64)).sum()
+}
+
+/// Running combination of spectra: power average over the last `n`, or the maximum per bin.
+#[derive(Debug, Clone, Default)]
+pub struct Averager {
+    power: Vec<f64>,
+    count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Combine {
+    Off,
+    Average(usize),
+    PeakHold,
+}
+
+impl Averager {
+    pub fn reset(&mut self) {
+        self.power.clear();
+        self.count = 0;
+    }
+
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Adds `s` and returns the combined spectrum.
+    pub fn push(&mut self, s: &Spectrum, mode: Combine) -> Spectrum {
+        if self.power.len() != s.vrms.len() || mode == Combine::Off {
+            self.reset();
+        }
+        let p: Vec<f64> = s.vrms.iter().map(|v| v * v).collect();
+        match mode {
+            Combine::Off => return s.clone(),
+            Combine::Average(n) => {
+                if self.power.is_empty() {
+                    self.power = p;
+                } else {
+                    // exponential average that starts as a plain mean
+                    let k = 1.0 / (self.count + 1).min(n.max(1)) as f64;
+                    for (acc, x) in self.power.iter_mut().zip(p) {
+                        *acc += (x - *acc) * k;
+                    }
+                }
+            }
+            Combine::PeakHold => {
+                if self.power.is_empty() {
+                    self.power = p;
+                } else {
+                    for (acc, x) in self.power.iter_mut().zip(p) {
+                        *acc = acc.max(x);
+                    }
+                }
+            }
+        }
+        self.count += 1;
+        Spectrum { vrms: self.power.iter().map(|p| p.sqrt()).collect(), ..s.clone() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(f: f64, a: f64, rate: f64, n: usize) -> Vec<f64> {
+        (0..n).map(|i| a * (std::f64::consts::TAU * f * i as f64 / rate).sin()).collect()
+    }
+
+    #[test]
+    fn flat_top_reads_the_amplitude() {
+        // 1 V amplitude -> 0.7071 Vrms, between bins
+        let s = Spectrum::compute(&tone(12_345.0, 1.0, 1e6, 3850), 1e6, Window::FlatTop).unwrap();
+        let p = s.peaks(1, -100.0)[0];
+        assert!((p.vrms - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.005, "{p:?}");
+        assert!((p.freq - 12_345.0).abs() < s.df, "{p:?}");
+    }
+
+    #[test]
+    fn thd_of_a_known_mix() {
+        // fundamental 1 V, 2nd 0.1 V, 3rd 0.05 V -> THD = sqrt(0.01 + 0.0025) = 11.18 %
+        let rate = 1e6;
+        let n = 3850;
+        let x: Vec<f64> = (0..n)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let w = std::f64::consts::TAU * 5_000.0 * t;
+                w.sin() + 0.1 * (2.0 * w).sin() + 0.05 * (3.0 * w).sin()
+            })
+            .collect();
+        let s = Spectrum::compute(&x, rate, Window::BlackmanHarris).unwrap();
+        let d = s.distortion().unwrap();
+        assert!((d.f0 - 5000.0).abs() < 50.0, "{d:?}");
+        assert!((d.thd - 0.1118).abs() < 0.01, "{d:?}");
+        assert!((d.fundamental - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.03, "{d:?}");
+        assert!(d.snr_db > 60.0, "{d:?}");
+    }
+
+    #[test]
+    fn noise_power_is_bandwidth_corrected() {
+        // a tone plus white noise of known RMS: SNR within a dB of the truth
+        let rate = 1e6;
+        let n = 4096;
+        let mut seed = 12345u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed as f64 / u64::MAX as f64) * 2.0 - 1.0
+        };
+        let sigma = 0.01; // uniform noise in ±a has RMS a/sqrt(3)
+        let a = sigma * 3f64.sqrt();
+        let x: Vec<f64> = tone(10_000.0, 1.0, rate, n).into_iter().map(|v| v + a * rnd()).collect();
+        let d = Spectrum::compute(&x, rate, Window::Hann).unwrap().distortion().unwrap();
+        let truth = 10.0 * (0.5 / (sigma * sigma)).log10();
+        assert!((d.snr_db - truth).abs() < 1.5, "snr {} vs {truth}", d.snr_db);
+    }
+
+    #[test]
+    fn phasor_phase() {
+        let rate = 1e6;
+        let a = tone(1000.0, 1.0, rate, 3000);
+        let b: Vec<f64> = (0..3000).map(|i| (std::f64::consts::TAU * 1000.0 * i as f64 / rate - 0.5).sin()).collect();
+        let d = tone_phasor(&a, rate, 1000.0).arg() - tone_phasor(&b, rate, 1000.0).arg();
+        assert!((d - 0.5).abs() < 0.01, "{d}");
+    }
+
+    #[test]
+    fn averaging_and_peak_hold() {
+        let s1 = Spectrum::compute(&tone(1000.0, 1.0, 1e5, 1024), 1e5, Window::Hann).unwrap();
+        let s2 = Spectrum::compute(&tone(1000.0, 3.0, 1e5, 1024), 1e5, Window::Hann).unwrap();
+        let mut avg = Averager::default();
+        avg.push(&s1, Combine::Average(4));
+        let a = avg.push(&s2, Combine::Average(4));
+        let k = s1.peaks(1, -100.0)[0].freq / s1.df;
+        let k = k.round() as usize;
+        // mean power of 1 and 9 is 5
+        assert!((a.vrms[k] / s1.vrms[k] - 5f64.sqrt()).abs() < 0.01);
+        let mut hold = Averager::default();
+        hold.push(&s2, Combine::PeakHold);
+        let h = hold.push(&s1, Combine::PeakHold);
+        assert!((h.vrms[k] - s2.vrms[k]).abs() < 1e-12);
+    }
+}

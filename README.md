@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">HUSBB</h1>
-<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - the DSO2D15's screen on your PC, both channels, live.</p>
+<p align="center"><b>Hantek DSO2D15 USB Bridge</b> - the DSO2D15 on your PC: both channels live, analysed with the laptop's power.</p>
 
 <p align="center">
   <b>English</b> |
@@ -15,14 +15,15 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>Download HUSBB.exe</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>Download HUSBB</b></a></p>
 
-![HUSBB showing CH1 and CH2 of a Hantek DSO2D15](docs/screenshot-scope.png)
+![HUSBB: CH1 and CH2, time cursors, measurement table with statistics (demo mode)](docs/screenshot-scope.png)
 
 HUSBB is a native Windows app (Rust, egui on wgpu) for the **Hantek DSO2D15** oscilloscope. It
-reads both channels from the same acquisition over USB and draws them like the scope does, with
-measurements, cursors that read real samples, markers, hold, one-click export and the scope's
-controls - without Hantek's PC software. It was written for and tested on the DSO2D15 only.
+reads both channels from the same acquisition over USB, draws them like the scope does, and then
+does what the scope cannot: spectrum analysis, a math channel, measurement statistics and trends,
+persistence, a browsable record history and continuous recording - without Hantek's PC software.
+It was written for and tested on the DSO2D15 only.
 
 ## Why it exists
 
@@ -33,35 +34,92 @@ for `PRIVate:WAVeform:DATA:ALL?`, which this firmware no longer answers. The doc
 Reverse engineering the DSO2D15's firmware turned up `:WAVeform:DATA:DISP?`: every channel that is
 on, each from its own buffer of the same acquisition - exactly the record the scope is drawing.
 HUSBB uses it, so there is no channel switching, no lost samples (all 3850 on-screen points per
-channel) and real timing between CH1 and CH2. The firmware also showed why the front panel locks
-while a PC is connected, and how to give it back. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+channel) and real timing between CH1 and CH2. Once both channels are on the PC, everything else
+is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Features
 
-- **Both channels, live**, in the scope's own colours (CH1 yellow, CH2 green), about 1.5 new
-  records per second - the DSO2D15's own limit on USB.
-- **Live link switch.** Off: HUSBB sends nothing and the DSO2D15 unlocks its front panel about 5 s
-  later, so you can use its keys. On: HUSBB takes over again.
-- **Controls:** run / stop, single, auto setup, channel on/off, V/div, position, time/div, trigger
-  source, slope, mode and level. Every change is read back from the scope.
-- **View** per channel: show or hide a trace in HUSBB only.
-- **Measurements** per channel: frequency, period, duty, Vpp, Vmax, Vmin, Vavg, Vrms, also written
-  on the screen if you like.
-- **Track cursors** that snap to real samples and read both channels at A and B (dt, 1/dt, dV), and
-  voltage cursors.
-- **Markers:** double-click a trace to mark a sample (time and voltage); right-click to remove.
-- **Hold** freezes the screen while the scope keeps running.
-- **Export** in one click to a folder chosen in Settings (PNG of the screen and/or CSV of the
-  data), or **Save as...** anywhere.
-- Hover readout of time and voltage, reconnects by itself, remembers your settings.
+**Scope**
+- Both channels live in the scope's own colours (CH1 yellow, CH2 green), about 1.5 new records
+  per second - the DSO2D15's own limit on USB.
+- **Live link switch.** Off: HUSBB sends nothing and the DSO2D15 unlocks its keys about 5 s later.
+  On: HUSBB takes over again.
+- Everything the scope offers over USB, read back after every change: run / stop, single, auto
+  setup; channel on/off, V/div, position, **coupling (DC/AC/GND), probe (1x-1000x), 20 MHz limit,
+  invert**; time/div, **horizontal position, YT / XY / roll**; the scope's own **acquisition type
+  (normal, average, peak detect, high resolution) and memory depth**.
+- **Eight trigger types:** edge, pulse width, slope, timeout, window, interval, runt and video, with
+  holdoff, noise reject and force; a 50 % level button computed from the signal.
+- **The scope's own screen** as an image (`:DISPlay:DATA?`).
 
-![Measure tab: measurement table and track cursors on real samples](docs/screenshot-measure.png)
+**Generator (the "D" in DSO2D15)**
+- Output on/off, sine, square, ramp, exponential, noise, DC and the four arbitrary slots;
+  frequency, amplitude, offset and duty; **AM / FM modulation** and **burst**.
+- **Wave editor:** shapes (sinc, Gaussian, damped sine, cardiac, staircase, ...), a **formula**
+  (`sin(2*pi*3*x) * exp(-2*x)`), **freehand drawing**, import from CSV / TXT / WAV / `.arb` or from a
+  captured trace, export as `.arb` (the scope's own format) or CSV, and **load into ARB1-ARB4** -
+  the same protocol as Hantek's WaveEditor, recovered from it and from the firmware.
+
+**Analysis on the PC**
+- **Spectrum (FFT)** of CH1, CH2 and math: rectangular, Hann, Hamming, Blackman-Harris and flat-top
+  windows, dBV scale, linear or log frequency, averaging or peak hold, peak list, **THD, SNR,
+  SINAD and ENOB**, and a **spectrogram**.
+- **Math channel:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, invert, absolute value,
+  derivative, integral, zero-phase low-pass filter, AC part.
+- **Serial decoding: UART** (with baud rate detection), **I2C** and **SPI**, under the trace and as a
+  list.
+- **XY mode** with the CH1 → CH2 phase; **average** (2-256 records) and **envelope**,
+  **persistence**, a **voltage histogram**, **zoom and pan**, **sin(x)/x**, two **reference
+  waveforms**.
+
+**Measurements**
+- 25 per trace - frequency, period, ±duty, ±width, rise and fall time, peak-peak, max, min, top,
+  base, middle, amplitude, mean, RMS, AC RMS, cycle mean and RMS, overshoot, preshoot, RMS in
+  dBV / dBu, power in dBm at 50 Ω - plus CH1 → CH2 **delay and phase**.
+- A table with **statistics** (value, mean, min, max, σ, count) and a sparkline per row; a **trend**
+  chart of any measurement; **time and voltage cursors** on real samples; markers.
+
+**Graphs** - a workspace for looking at records closely on the PC
+- One, two or four graphs side by side: **waveform, spectrum, XY, histogram, measurement trend and
+  distribution** of a measurement, each with its own sources and settings.
+- **Tools:** wheel zoom (x, Shift: y, Ctrl: both), **box zoom**, pan, undo zoom, fit; linear or
+  **log axes**; time or frequency axes **linked** across graphs.
+- **Markers A and B** with a live table between them: value at A and B, B - A, min, max, mean, RMS,
+  peak-peak, σ, Δt and 1/Δt; **notes** pinned to the graph; a pointer readout on every trace.
+- **Snapshots:** keep the traces on screen and compare later records against them (dashed), or
+  import a CSV as a trace.
+- **Export** the selected graph or all of them as one figure: **PNG** (up to 4K), **SVG** (vector),
+  **PDF** or **CSV**, dark or light (for print), with title, date and the statistics table - drawn
+  as on screen, markers, notes and zoom included. **Copy as image** to the clipboard.
+
+**Recording and export**
+- **History** of the last 100-5000 records: hold the screen and step back with the arrow keys.
+- **Record every record** to CSV, or **log the measurements** for long runs.
+- One-click **export** (PNG, CSV, WAV, spectrum CSV), and Save as **TXT (Excel), JSON, NumPy**,
+  a one-page **PDF report**, or **copy the screen** (also inverted, for printing).
+
+**Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
+calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
+
+![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
+
+![Time and spectrum: peaks, THD, math and FFT settings (demo mode)](docs/screenshot-fft.png)
+
+![Envelope, persistence, histogram and the trend of a measurement (demo mode)](docs/screenshot-analysis.png)
+
+![Generator: an arbitrary waveform loaded into ARB2, shown on CH1, with its spectrum and spectrogram (demo mode)](docs/screenshot-generator.png)
 
 ## Download
 
-[**HUSBB.exe**](https://github.com/bugragungoz/HUSBB/releases/latest) from Releases: one file, no
-installer. Besides it you only need a VISA (see below). The exe is not code-signed, so Windows
-SmartScreen may ask once: *More info* -> *Run anyway*.
+From [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
+- **`HUSBB-<version>-x64.msi`** - installer: HUSBB goes to *Program Files*, with a Start menu and a
+  desktop shortcut; remove it in *Settings -> Apps*. Settings are kept across updates.
+- **`HUSBB-<version>.exe`** - the same program as one portable file, nothing to install.
+
+The one thing Windows needs to talk to the scope is a VISA, exactly as for Hantek's own software -
+Hantek's CD even includes the Keysight IO Libraries installer (`Driver/IOLibSuite_*.exe`); HUSBB
+shows a link if it is missing. HUSBB is not code-signed, so Windows SmartScreen may ask once:
+*More info* -> *Run anyway*.
 
 ## Requirements
 
@@ -70,6 +128,8 @@ SmartScreen may ask once: *More info* -> *Run anyway*.
   Measurement Devices*: Keysight IO Libraries or R&S VISA (tested with R&S VISA 7.2 and the IVI
   `ausbtmc` driver). HUSBB loads `visa64.dll` at run time.
 - The scope's **rear** USB-B port.
+- Graphics through Direct3D 12, or Vulkan where that fails (OpenGL is not used: some AMD OpenGL
+  drivers crash on start). `WGPU_BACKEND=vulkan` forces Vulkan.
 
 ### If the DSO2D15 keeps disconnecting
 
@@ -77,6 +137,23 @@ On a laptop whose ports are all USB 3.x the DSO2D15 dropped off the bus after an
 to 5 min - with no traffic at all, and on battery power too (Windows logs Kernel-PnP event 1010,
 *"surprise removed as it is reported as missing on the bus"*). **A plain USB 2.0 hub between
 laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
+
+## Keys and mouse
+
+| | |
+|---|---|
+| Space / S | run-stop / single (on the scope) |
+| H, ← / → | hold, step through the history |
+| E | export (Graphs: the selected graph as PNG) |
+| F11 | full screen |
+| F | next view (time, time + FFT, FFT, XY, graphs) |
+| Esc | back to live, reset zoom |
+| F1 | all keys and mouse actions |
+| Wheel, drag | zoom and pan time (spectrum: frequency; Shift+wheel: dB scale) |
+| Double-click / right-click | add / remove a marker |
+| Graphs: V Z M N | inspect, zoom box, markers A/B, note |
+| Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
+| Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
 
 ## Build and run
 
@@ -86,6 +163,12 @@ With [Rust](https://rustup.rs) (stable, MSVC toolchain):
 cargo build --release
 ```
 
+Installer and portable exe in `dist\` (needs WiX Toolset 5; the two setup commands are at the top of the script):
+
+```powershell
+tools\build_msi.ps1
+```
+
 ```bash
 target\release\HUSBB.exe
 ```
@@ -93,10 +176,13 @@ target\release\HUSBB.exe
 Command-line options, mainly for automation:
 
 ```
---resource <VISA name>     use this scope instead of the first one found
---screenshot <file.png>    save the window after --after seconds (default 8) and quit
---cursors track|voltage    start with cursors shown
---tab measure              start on the Measure tab
+--demo                       simulated scope, nothing sent over USB
+--resource <VISA name>       use this scope instead of the first one found
+--view time|split|fft|xy|graphs|editor
+                             start in this view
+--dock scope|analysis|measure|record
+--cursors track|voltage      start with cursors shown
+--screenshot <file.png>      save the window after --after seconds (default 8) and quit
 ```
 
 Hardware checks (with the DSO2D15 connected):
@@ -109,7 +195,7 @@ cargo run --example probe
 cargo run --example link
 ```
 
-Unit tests run against packets recorded from a real DSO2D15 (`tests/data`):
+Unit tests (signal processing, and packets recorded from a real DSO2D15 in `tests/data`):
 
 ```bash
 cargo test
@@ -122,21 +208,39 @@ cargo test
 | `src/visa.rs` | VISA binding, loaded at run time |
 | `src/protocol.rs` | `:WAVeform:DATA:DISP?` stream parser |
 | `src/scope.rs` | DSO2D15 commands and settings |
-| `src/acquire.rs` | acquisition thread, live link, reconnects |
-| `src/measure.rs` | measurements, SI formatting |
-| `src/ui/` | window, scope screen, cursors, markers, controls ("Bugra" design system) |
+| `src/acquire.rs` | acquisition thread, live link, reconnects, demo source |
+| `src/demo.rs` | the simulated DSO2D15 |
+| `src/props.rs` | scope and generator settings, the command allowlist |
+| `src/awg.rs` | arbitrary waveforms: shapes, formula, files, upload format |
+| `src/decode.rs` | UART, I2C and SPI decoders |
+| `src/formats.rs` | TXT, JSON, NumPy and PDF output |
+| `src/measure.rs` | measurements, delay and phase, number formatting |
+| `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
+| `src/dsp.rs` | math channel, low-pass filter, sin(x)/x, statistics |
+| `src/record.rs` | recording, measurement log, WAV, reference files |
+| `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
+| `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
+| `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
+| `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |
 
 ## How it was made
 
 HUSBB was built with **Claude Opus 5.5**. The DSO2D15's protocol was recovered by reverse
 engineering the scope's original firmware update and Hantek's PC software - static analysis of the
-files only; nothing was written to or flashed onto the scope.
+files only; nothing was written to or flashed onto the scope. HUSBB only sends what the front
+panel could do.
 
 ## Credits
 
 Earlier protocol work: [phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) and the
 [EEVblog DSO2000 thread](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/).
+Feature ideas came from other open Hantek projects (no code was taken from them):
+[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022),
+[OpenHantek](https://github.com/OpenHantek/openhantek),
+[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
+[hantek1008py](https://github.com/mfg92/hantek1008py) and
+[hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
 Fonts: [Geist](https://github.com/vercel/geist-font) and
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License
 1.1 (`assets/fonts/OFL-*.txt`). Not affiliated with Hantek; no Hantek software or firmware is
