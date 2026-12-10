@@ -66,7 +66,13 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 **Auswertung auf dem PC**
 - **Spektrum (FFT)** von CH1, CH2 und Mathe-Kanal: Rechteck-, Hann-, Hamming-, Blackman-Harris- und
   Flattop-Fenster, dBV-Skala, lineare oder logarithmische Frequenzachse, Mittelung oder Peak-Hold,
-  Peak-Liste, **THD, SNR, SINAD und ENOB** sowie ein **Spektrogramm**.
+  Peak-Liste, **THD, THD+N, SFDR, SNR, SINAD und ENOB**, Oberwellenpegel in dBc sowie ein
+  **Spektrogramm**.
+- **Frequenzgang (Bode-Diagramm)** mit dem eingebauten Generator: logarithmischer Sinus-Sweep,
+  Zeitbasis und V/div für jede Frequenz automatisch, Verstärkung und Phase aus beiden Kanälen,
+  **-3-dB-Bandbreite, Phasen- und Amplitudenreserve**, Export als CSV und PNG.
+- **Maskentest (Pass/Fail):** ein Toleranzband um eine Kurve, jede neue Aufnahme wird geprüft,
+  fehlerhafte Punkte markiert, Zähler, Stopp und Halten bei Fehler, Masken als CSV speichern und laden.
 - **Mathe-Kanal:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, Invertieren, Betrag,
   Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil.
 - **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C** und **SPI**, unter der Kurve und
@@ -76,10 +82,13 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Referenzkurven**.
 
 **Messungen**
-- 25 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
+- 39 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
   Maximum, Minimum, Dach, Basis, Mitte, Amplitude, Mittelwert, RMS, AC-RMS, Mittelwert und RMS einer
   Periode, Überschwingen, Vorschwingen, RMS in dBV / dBu, Leistung in dBm an 50 Ω - dazu CH1 → CH2
   **Verzögerung und Phase**.
+- Neu: **±Anstiegsrate (Slew Rate)**, oberer (90 %) und unterer (10 %) Pegel, **Fläche und
+  Periodenfläche**, **Crest-Faktor**, **Zeitpunkt von Max. und Min.**, **Burst-Breite**, **±Puls- und
+  Flankenanzahl**.
 - Eine Tabelle mit **Statistik** (Wert, Mittel, Min, Max, σ, Anzahl) und Mini-Kurve pro Zeile; ein
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
 
@@ -104,6 +113,9 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - **Jeden Datensatz** als CSV aufzeichnen oder ein **Messprotokoll** für lange Messungen.
 - **Export** per Klick (PNG, CSV, WAV, Spektrum-CSV), Speichern unter als **TXT (Excel), JSON,
   NumPy**, einseitiger **PDF-Bericht** oder **Bildschirm kopieren** (auch invertiert für den Druck).
+- **Setup-Dateien:** Analyseeinstellungen und die Kanäle, Zeitbasis, Trigger, Erfassung und
+  Generator des Oszilloskops in einer Textdatei (ein geladenes Setup schaltet den Generatorausgang
+  nie ein).
 
 **Sicher gebaut** - HUSBB sendet nur Befehle aus einer festen Liste; die Werks-, EEPROM- und
 Kalibrierbefehle der Firmware werden im Code abgewiesen. Der **Demo-Modus** simuliert ein DSO2D15
@@ -121,6 +133,8 @@ Drucken; **Lab** - schiefergraue Flächen auf tiefem Blau mit Kanalkarten.
 
 ![Generator: eine freie Kurvenform in ARB2, auf CH1 angezeigt, mit Spektrum und Spektrogramm (Demo-Modus)](docs/screenshot-generator.png)
 
+![Frequenzgang eines Tiefpasses mit Resonanz: Verstärkung und Phase, -3-dB-Bandbreite und Phasenreserve, mit dem eingebauten Generator gemessen (Demo-Modus)](docs/screenshot-bode.png)
+
 ## Download
 
 Unter [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
@@ -128,6 +142,8 @@ Unter [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
   Startmenü und auf dem Desktop; entfernen unter *Einstellungen -> Apps*. Die Einstellungen bleiben
   bei Updates erhalten.
 - **`HUSBB-<Version>.exe`** - dasselbe Programm als eine portable Datei, ohne Installation.
+
+Was sich in jeder Version geändert hat: [CHANGELOG.md](CHANGELOG.md) (Englisch).
 
 Damit Windows mit dem Oszilloskop sprechen kann, braucht es nur ein VISA - genau wie die Software
 von Hantek; auf der CD von Hantek liegt sogar der Installer der Keysight IO Libraries
@@ -191,14 +207,19 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 ```
 --demo                       simuliertes Oszilloskop, nichts wird über USB gesendet
 --resource <VISA-Name>       dieses Oszilloskop statt des ersten gefundenen verwenden
---view time|split|fft|xy|graphs|editor
+--view time|split|fft|xy|graphs|bode|editor
                              in dieser Ansicht starten
 --dock scope|analysis|measure|record
 --cursors track|voltage      mit eingeblendeten Cursorn starten
 --screenshot <datei.png>     Fenster nach --after Sekunden (Standard 8) speichern und beenden
 --set theme=bugra|bugra-light|lab
                              mit diesem Theme starten
+--set setup=<datei.ron>      Setup-Datei öffnen (der Oszilloskop-Teil wird nach dem Verbinden gesendet)
+--set bode=run               einen Frequenzgang-Sweep starten
 ```
+
+`HUSBB_VISA=<Pfad>` wählt die VISA-Bibliothek ausdrücklich (unter Linux und macOS sucht HUSBB
+auch NI-, R&S- und Keysight-VISA an den üblichen Orten).
 
 Hardwaretests (mit angeschlossenem DSO2D15):
 
@@ -229,6 +250,9 @@ cargo test
 | `src/props.rs` | Oszilloskop- und Generatoreinstellungen, die Befehlsliste |
 | `src/awg.rs` | freie Kurvenformen: Formen, Formel, Dateien, Ladeformat |
 | `src/decode.rs` | UART-, I2C- und SPI-Dekoder |
+| `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
+| `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |
+| `src/setup.rs` | Oszilloskop-Zustand als Setup und die Befehle zum Wiederherstellen |
 | `src/formats.rs` | TXT-, JSON-, NumPy- und PDF-Ausgabe |
 | `src/measure.rs` | Messungen, Verzögerung und Phase, Zahlenformat |
 | `src/spectrum.rs` | FFT, Fenster, Peaks, THD / SNR / SINAD / ENOB |
@@ -237,6 +261,7 @@ cargo test
 | `src/chart.rs` | Grafikmodell, Achsen und Teilung, Statistik, SVG- / PNG- / CSV-Export |
 | `src/ui/` | Fenster, Bildschirme (Zeit, FFT, XY), Seitenleisten, Messtabelle, Trend |
 | `src/ui/graph.rs`, `plot.rs` | der Grafik-Arbeitsbereich und sein interaktiver Plot |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode-Ansicht, Maskentest, Setup-Dateien |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | die Themes, der Icon-Satz und die Bedienelemente |
 | `installer/`, `tools/build_msi.ps1` | Windows-Installer-Paket (WiX) |
 | `docs/PROTOCOL.md` | Ergebnisse der Firmware-Analyse |

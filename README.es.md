@@ -68,7 +68,14 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 **Análisis en el PC**
 - **Espectro (FFT)** de CH1, CH2 y el canal matemático: ventanas rectangular, Hann, Hamming,
   Blackman-Harris y flat-top, escala en dBV, eje de frecuencia lineal o logarítmico, promedio o
-  retención de picos, lista de picos, **THD, SNR, SINAD y ENOB** y un **espectrograma**.
+  retención de picos, lista de picos, **THD, THD+N, SFDR, SNR, SINAD y ENOB**, niveles de armónicos
+  en dBc y un **espectrograma**.
+- **Respuesta en frecuencia (diagrama de Bode)** con el generador integrado: barrido senoidal
+  logarítmico con base de tiempo y V/div ajustados en cada frecuencia, ganancia y fase de los dos
+  canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia**, exportación CSV y PNG.
+- **Prueba de máscara (pasa/falla):** una banda alrededor de una traza; cada registro nuevo se
+  comprueba, las muestras fuera de la banda se marcan, contadores, parada y retención al fallar,
+  máscaras guardadas y cargadas como CSV.
 - **Canal matemático:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, inversión, valor
   absoluto, derivada, integral, filtro paso bajo sin desfase, componente AC.
 - **Decodificación serie: UART** (con detección de baudios), **I2C** y **SPI**, bajo la traza y en
@@ -78,10 +85,13 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   de onda de referencia**.
 
 **Mediciones**
-- 25 por traza - frecuencia, periodo, ±ciclo de trabajo, ±ancho, tiempos de subida y bajada, pico a
+- 39 por traza - frecuencia, periodo, ±ciclo de trabajo, ±ancho, tiempos de subida y bajada, pico a
   pico, máximo, mínimo, alto, base, medio, amplitud, media, RMS, RMS AC, media y RMS de un ciclo,
   sobreimpulso, preimpulso, RMS en dBV / dBu, potencia en dBm a 50 Ω - y además **retardo y fase**
   CH1 → CH2.
+- Nuevas: **±velocidad de subida (slew rate)**, nivel superior (90 %) e inferior (10 %), **área y
+  área de ciclo**, **factor de cresta**, **instante del máximo y del mínimo**, **ancho de ráfaga**,
+  **número de ±pulsos y flancos**.
 - Una tabla con **estadísticas** (valor, media, mín, máx, σ, cuenta) y una minigráfica por fila; un
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
   reales; marcadores.
@@ -107,6 +117,9 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Exportar** con un clic (PNG, CSV, WAV, CSV del espectro), y Guardar como **TXT (Excel), JSON,
   NumPy**, un **informe PDF** de una página o **copiar la pantalla** (también invertida, para
   imprimir).
+- **Archivos de configuración:** los ajustes de análisis y los canales, base de tiempo, disparo,
+  adquisición y generador del osciloscopio en un archivo de texto (una configuración cargada nunca
+  enciende la salida del generador).
 
 **Seguro por diseño** - HUSBB solo envía comandos de una lista fija; los comandos de fábrica, EEPROM
 y calibración del firmware se rechazan en el código. El **modo demo** simula un DSO2D15, generador
@@ -124,6 +137,8 @@ controles redondeados; **Bugra light** - papel cálido con pantalla blanca, idea
 
 ![Generador: una onda arbitraria cargada en ARB2, mostrada en CH1, con su espectro y espectrograma (modo demo)](docs/screenshot-generator.png)
 
+![Respuesta en frecuencia de un paso bajo resonante: ganancia y fase, ancho de banda a -3 dB y margen de fase, barrida con el generador integrado (modo demo)](docs/screenshot-bode.png)
+
 ## Descarga
 
 En [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
@@ -131,6 +146,8 @@ En [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
   directo en el menú Inicio y en el escritorio; se desinstala en *Configuración -> Aplicaciones*.
   Los ajustes se conservan al actualizar.
 - **`HUSBB-<versión>.exe`** - el mismo programa como un solo archivo portátil, sin instalación.
+
+Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md) (en inglés).
 
 Lo único que necesita Windows para hablar con el osciloscopio es un VISA, igual que el software de
 Hantek; el CD de Hantek incluye incluso el instalador de Keysight IO Libraries
@@ -194,14 +211,19 @@ Opciones de línea de comandos, sobre todo para automatización:
 ```
 --demo                       osciloscopio simulado, no se envía nada por USB
 --resource <nombre VISA>     usar este osciloscopio en lugar del primero encontrado
---view time|split|fft|xy|graphs|editor
+--view time|split|fft|xy|graphs|bode|editor
                              empezar en esta vista
 --dock scope|analysis|measure|record
 --cursors track|voltage      empezar con los cursores visibles
 --screenshot <archivo.png>   guardar la ventana tras --after segundos (8 por defecto) y salir
 --set theme=bugra|bugra-light|lab
                              empezar con este tema
+--set setup=<archivo.ron>    abrir un archivo de configuración (la parte del osciloscopio se envía al conectar)
+--set bode=run               iniciar un barrido de respuesta en frecuencia
 ```
+
+`HUSBB_VISA=<ruta>` elige la biblioteca VISA de forma explícita (en Linux y macOS HUSBB también
+busca NI, R&S y Keysight VISA en sus ubicaciones habituales).
 
 Pruebas de hardware (con el DSO2D15 conectado):
 
@@ -231,6 +253,9 @@ cargo test
 | `src/props.rs` | ajustes del osciloscopio y del generador, la lista de comandos |
 | `src/awg.rs` | ondas arbitrarias: formas, fórmula, archivos, formato de carga |
 | `src/decode.rs` | decodificadores UART, I2C y SPI |
+| `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
+| `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |
+| `src/setup.rs` | el estado del osciloscopio como configuración y los comandos que lo restauran |
 | `src/formats.rs` | salida TXT, JSON, NumPy y PDF |
 | `src/measure.rs` | mediciones, retardo y fase, formato de números |
 | `src/spectrum.rs` | FFT, ventanas, picos, THD / SNR / SINAD / ENOB |
@@ -239,6 +264,7 @@ cargo test
 | `src/chart.rs` | modelo de gráfica, ejes y marcas, estadísticas, exportación SVG / PNG / CSV |
 | `src/ui/` | ventana, pantallas (tiempo, FFT, XY), paneles, tabla de mediciones, tendencia |
 | `src/ui/graph.rs`, `plot.rs` | el espacio de gráficas y su gráfica interactiva |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | vista de Bode, prueba de máscara, archivos de configuración |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | los temas, el conjunto de iconos y los controles |
 | `installer/`, `tools/build_msi.ps1` | paquete de Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | lo que encontró el análisis del firmware |

@@ -62,8 +62,13 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 **Analysis on the PC**
 - **Spectrum (FFT)** of CH1, CH2 and math: rectangular, Hann, Hamming, Blackman-Harris and flat-top
-  windows, dBV scale, linear or log frequency, averaging or peak hold, peak list, **THD, SNR,
-  SINAD and ENOB**, and a **spectrogram**.
+  windows, dBV scale, linear or log frequency, averaging or peak hold, peak list, **THD, THD+N,
+  SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**.
+- **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
+  timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
+  **-3 dB bandwidth, phase and gain margins**, CSV and PNG export.
+- **Mask test (pass/fail):** a band around a trace, every new record checked against it, failing
+  samples marked, pass/fail counts, stop and hold on failure, masks saved and loaded as CSV.
 - **Math channel:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, invert, absolute value,
   derivative, integral, zero-phase low-pass filter, AC part.
 - **Serial decoding: UART** (with baud rate detection), **I2C** and **SPI**, under the trace and as a
@@ -73,9 +78,11 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   waveforms**.
 
 **Measurements**
-- 25 per trace - frequency, period, ±duty, ±width, rise and fall time, peak-peak, max, min, top,
-  base, middle, amplitude, mean, RMS, AC RMS, cycle mean and RMS, overshoot, preshoot, RMS in
-  dBV / dBu, power in dBm at 50 Ω - plus CH1 → CH2 **delay and phase**.
+- 39 per trace - frequency, period, ±duty, ±width, rise and fall time, **±slew rate**, peak-peak,
+  max, min, top, base, upper (90 %), middle, lower (10 %), amplitude, mean, RMS, AC RMS, cycle mean
+  and RMS, **area and cycle area**, overshoot, preshoot, **crest factor**, **time of max and min**,
+  **burst width**, **±pulse and edge counts**, RMS in dBV / dBu, power in dBm at 50 Ω - plus
+  CH1 → CH2 **delay and phase**.
 - A table with **statistics** (value, mean, min, max, σ, count) and a sparkline per row; a **trend**
   chart of any measurement; **time and voltage cursors** on real samples; markers.
 
@@ -97,6 +104,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Record every record** to CSV, or **log the measurements** for long runs.
 - One-click **export** (PNG, CSV, WAV, spectrum CSV), and Save as **TXT (Excel), JSON, NumPy**,
   a one-page **PDF report**, or **copy the screen** (also inverted, for printing).
+- **Setup files:** the analysis settings and the scope's channels, timebase, trigger, acquisition
+  and generator in one text file, to bring a bench back to a known state (a recalled setup never
+  switches the generator output on).
 
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
@@ -113,12 +123,16 @@ deep blue with channel cards.
 
 ![Generator: an arbitrary waveform loaded into ARB2, shown on CH1, with its spectrum and spectrogram (demo mode)](docs/screenshot-generator.png)
 
+![Frequency response of a resonant low-pass: gain and phase, -3 dB bandwidth and phase margin, swept with the built-in generator (demo mode)](docs/screenshot-bode.png)
+
 ## Download
 
 From [Releases](https://github.com/bugragungoz/HUSBB/releases/latest):
 - **`HUSBB-<version>-x64.msi`** - installer: HUSBB goes to *Program Files*, with a Start menu and a
   desktop shortcut; remove it in *Settings -> Apps*. Settings are kept across updates.
 - **`HUSBB-<version>.exe`** - the same program as one portable file, nothing to install.
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 The one thing Windows needs to talk to the scope is a VISA, exactly as for Hantek's own software -
 Hantek's CD even includes the Keysight IO Libraries installer (`Driver/IOLibSuite_*.exe`); HUSBB
@@ -182,14 +196,19 @@ Command-line options, mainly for automation:
 ```
 --demo                       simulated scope, nothing sent over USB
 --resource <VISA name>       use this scope instead of the first one found
---view time|split|fft|xy|graphs|editor
+--view time|split|fft|xy|graphs|bode|editor
                              start in this view
 --dock scope|analysis|measure|record
 --cursors track|voltage      start with cursors shown
 --screenshot <file.png>      save the window after --after seconds (default 8) and quit
 --set theme=bugra|bugra-light|lab
                              start with this theme
+--set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)
+--set bode=run               start a frequency response sweep
 ```
+
+`HUSBB_VISA=<path>` selects the VISA library explicitly (on Linux and macOS HUSBB also looks for
+NI, R&S and Keysight VISA in their usual places).
 
 Hardware checks (with the DSO2D15 connected):
 
@@ -219,6 +238,9 @@ cargo test
 | `src/props.rs` | scope and generator settings, the command allowlist |
 | `src/awg.rs` | arbitrary waveforms: shapes, formula, files, upload format |
 | `src/decode.rs` | UART, I2C and SPI decoders |
+| `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
+| `src/mask.rs` | pass/fail mask: band, test, CSV |
+| `src/setup.rs` | the scope's state as a setup and the commands that restore it |
 | `src/formats.rs` | TXT, JSON, NumPy and PDF output |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
@@ -227,6 +249,7 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode view, mask test, setup files |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |

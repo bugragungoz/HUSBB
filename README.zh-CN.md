@@ -41,13 +41,16 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 - **波形编辑器：** 预设形状（sinc、高斯、阻尼正弦、心电、阶梯……）、**公式**（`sin(2*pi*3*x) * exp(-2*x)`）、**手绘**、从 CSV / TXT / WAV / `.arb` 文件或已采集的波形导入，导出为 `.arb`（示波器自身格式）或 CSV，并**下载到 ARB1-ARB4** - 与 Hantek WaveEditor 相同的协议，从该软件和固件中分析得到。
 
 **在电脑上分析**
-- CH1、CH2 和数学通道的**频谱（FFT）**：矩形、Hann、Hamming、Blackman-Harris 和平顶窗，dBV 刻度，线性或对数频率轴，平均或峰值保持，峰值列表，**THD、SNR、SINAD 和 ENOB**，以及**频谱瀑布图**。
+- CH1、CH2 和数学通道的**频谱（FFT）**：矩形、Hann、Hamming、Blackman-Harris 和平顶窗，dBV 刻度，线性或对数频率轴，平均或峰值保持，峰值列表，**THD、THD+N、SFDR、SNR、SINAD 和 ENOB**，以 dBc 表示的谐波电平，以及**频谱瀑布图**。
+- 使用内置信号发生器的**频率响应（伯德图）**：对数正弦扫频，每个频率自动设置时基和 V/div，由两个通道计算增益和相位，给出 **-3 dB 带宽、相位裕度和增益裕度**，可导出 CSV 和 PNG。
+- **模板测试（通过/失败）**：在波形周围生成容差带，逐条检查新记录，标出超出容差带的采样点，统计通过/失败次数，失败时可停止并保持，模板可保存和加载为 CSV。
 - **数学通道：** CH1 + CH2、CH1 - CH2、CH2 - CH1、CH1 × CH2、CH1 / CH2、反相、绝对值、微分、积分、零相位低通滤波、交流分量。
 - **串行协议解码：UART**（自动识别波特率）、**I2C** 和 **SPI**，显示在波形下方并以列表列出。
 - 带 CH1 → CH2 相位的 **XY 模式**；**平均**（2-256 条记录）和**包络**、**余辉**、**电压直方图**、**缩放和平移**、**sin(x)/x**、两条**参考波形**。
 
 **测量**
-- 每条波形 25 项 - 频率、周期、±占空比、±脉宽、上升和下降时间、峰峰值、最大值、最小值、顶值、底值、中间值、幅度、平均值、RMS、交流 RMS、周期平均和周期 RMS、过冲、预冲、以 dBV / dBu 表示的 RMS、50 Ω 下的 dBm 功率 - 以及 CH1 → CH2 的**延迟和相位**。
+- 每条波形 39 项 - 频率、周期、±占空比、±脉宽、上升和下降时间、峰峰值、最大值、最小值、顶值、底值、中间值、幅度、平均值、RMS、交流 RMS、周期平均和周期 RMS、过冲、预冲、以 dBV / dBu 表示的 RMS、50 Ω 下的 dBm 功率 - 以及 CH1 → CH2 的**延迟和相位**。
+- 新增：**±压摆率**、上（90 %）和下（10 %）电平、**面积和周期面积**、**波峰因数**、**最大值和最小值出现时刻**、**突发宽度**、**±脉冲数和边沿数**。
 - 带**统计**的测量表（当前值、平均、最小、最大、σ、次数），每行附迷你趋势线；任意测量的**趋势**图；吸附到真实采样点的**时间和电压光标**；标记。
 
 **图表** - 在电脑上细看记录的工作区
@@ -61,6 +64,7 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 - 最近 100-5000 条记录的**历史**：冻结画面后用方向键往回翻。
 - 将**每一条记录**保存为 CSV，或为长时间测试**记录测量日志**。
 - 一键**导出**（PNG、CSV、WAV、频谱 CSV），另存为 **TXT（Excel）、JSON、NumPy**、单页 **PDF 报告**，或**复制屏幕**（也可反色以便打印）。
+- **设置文件**：分析设置以及示波器的通道、时基、触发、采集和信号发生器设置保存在一个文本文件中（载入的设置绝不会打开信号发生器输出）。
 
 **安全设计** - HUSBB 只发送固定列表中的命令；固件中的出厂、EEPROM 和校准命令在代码中被拒绝。**演示模式**可模拟一台 DSO2D15（包括信号发生器）。
 
@@ -75,11 +79,15 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 
 ![信号发生器：载入 ARB2 的任意波形显示在 CH1 上，并附频谱和瀑布图（演示模式）](docs/screenshot-generator.png)
 
+![谐振低通滤波器的频率响应：增益和相位、-3 dB 带宽和相位裕度，使用内置信号发生器扫频（演示模式）](docs/screenshot-bode.png)
+
 ## 下载
 
 从 [Releases](https://github.com/bugragungoz/HUSBB/releases/latest) 下载：
 - **`HUSBB-<版本>-x64.msi`** - 安装包：HUSBB 安装到 *Program Files*，并在开始菜单和桌面创建快捷方式；可在 *设置 -> 应用* 中卸载。更新时保留设置。
 - **`HUSBB-<版本>.exe`** - 同一程序的便携版，单个文件，无需安装。
+
+各版本的变更：[CHANGELOG.md](CHANGELOG.md)（英文）。
 
 Windows 与示波器通信唯一需要的是 VISA - 与 Hantek 自己的软件完全一样；Hantek 的光盘中甚至附带了 Keysight IO Libraries 安装程序（`Driver/IOLibSuite_*.exe`）。缺少时 HUSBB 会给出下载链接。HUSBB 没有代码签名，Windows SmartScreen 可能会提示一次：点击 *更多信息* -> *仍要运行*。
 
@@ -134,14 +142,18 @@ target\release\HUSBB.exe
 ```
 --demo                       模拟示波器，不通过 USB 发送任何内容
 --resource <VISA 名称>       使用指定的示波器，而不是找到的第一台
---view time|split|fft|xy|graphs|editor
+--view time|split|fft|xy|graphs|bode|editor
                              以该视图启动
 --dock scope|analysis|measure|record
 --cursors track|voltage      启动时显示光标
 --screenshot <文件.png>      在 --after 秒后（默认 8 秒）保存窗口截图并退出
 --set theme=bugra|bugra-light|lab
                              以此主题启动
+--set setup=<文件.ron>       打开设置文件（示波器部分在连接后发送）
+--set bode=run               开始频率响应扫频
 ```
+
+`HUSBB_VISA=<路径>` 可显式指定 VISA 库（在 Linux 和 macOS 上，HUSBB 也会在常见位置查找 NI、R&S 和 Keysight 的 VISA）。
 
 硬件检查（连接 DSO2D15 时）：
 
@@ -171,6 +183,9 @@ cargo test
 | `src/props.rs` | 示波器与信号发生器设置、命令白名单 |
 | `src/awg.rs` | 任意波形：形状、公式、文件、下载格式 |
 | `src/decode.rs` | UART、I2C 和 SPI 解码 |
+| `src/bode.rs` | 频率响应扫频、增益和相位、带宽和裕度 |
+| `src/mask.rs` | 通过/失败模板：容差带、测试、CSV |
+| `src/setup.rs` | 将示波器状态保存为设置及其恢复命令 |
 | `src/formats.rs` | TXT、JSON、NumPy 和 PDF 输出 |
 | `src/measure.rs` | 测量、延迟与相位、数值格式化 |
 | `src/spectrum.rs` | FFT、窗函数、峰值、THD / SNR / SINAD / ENOB |
@@ -179,6 +194,7 @@ cargo test
 | `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
 | `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
 | `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
+| `src/ui/bode.rs`、`mask_test.rs`、`setup_file.rs` | 伯德图视图、模板测试、设置文件 |
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | 主题、图标集与控件 |
 | `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |

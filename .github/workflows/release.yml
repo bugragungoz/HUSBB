@@ -1,0 +1,38 @@
+name: Release
+
+# Builds the Windows installer and the portable exe for a version tag (v0.4.0, ...) and attaches
+# them to a draft GitHub release, to be checked and published by hand.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --locked
+      - name: WiX Toolset
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+      - name: Build exe and MSI
+        shell: pwsh
+        run: ./tools/build_msi.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HUSBB-windows
+          path: dist/*
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*

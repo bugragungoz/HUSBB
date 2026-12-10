@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.4.0] - 2026-12-10
+
+### Added
+- **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
+  frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
+  measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
+  averaging, unwrapped phase, -3 dB bandwidth (low-pass, high-pass and band-pass), phase and gain
+  margins, a result table, CSV and PNG export, `--view bode` and `--set bode=run`.
+- **Mask test (pass/fail).** A band around a reference trace with tolerances in divisions of time
+  and level; every new record is checked, failing samples are marked on the screen, pass/fail counts
+  are kept, and the scope can stop and hold the failing record. Masks are saved and loaded as CSV.
+- **Setup files.** Save setup / Open setup (Export menu) write and read one text file (RON) with the
+  analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
+  The scope part is sent once the scope is connected; a recalled setup never switches the generator
+  output on. `--set setup=<file>` opens one at start.
+- **14 new measurements** (39 per trace): ±slew rate, upper (90 %) and lower (10 %) level, area,
+  cycle area, crest factor, time of max and min, burst width, ±pulse count, rising and falling edge
+  count.
+- **Spectrum:** THD+N, SFDR and the levels of H2-H5 in dBc.
+- **VISA on Linux and macOS:** the usual NI, R&S and Keysight library names and paths are searched;
+  `HUSBB_VISA=<path>` selects a library explicitly.
+- The demo generator drives a simulated resonant low-pass filter whose output is on CH2, so the Bode
+  view can be tried without hardware.
+- Continuous integration (format, clippy, tests on Windows and Linux) and a release workflow that
+  builds the MSI for a version tag.
+
+### Fixed
+- The measurement log keeps the columns it started with when the measurement table changes.
+- Open folder and web links work on Linux and macOS too.
+- Labels of vertical markers in exported graphs no longer overlap.
+
+### Changed
+- Code formatted with a checked-in `rustfmt.toml`; a duplicate number formatter and an unused
+  argument of the WAV writer removed.
+
+## [0.3.0] - 2026-12-09
+
+### Changed
+- Redesigned interface with three themes switchable at run time: Bugra (default), Bugra light (for
+  printing) and Lab. All colours, radii and fonts come from one palette.
+- New single-stroke SVG icon set, rendered crisply at any scale.
+- Rebuilt controls: buttons, split Export button, run/stop key, segmented selectors, spin boxes,
+  switches, chips, groups, dialogs and the snackbar.
+
+## [0.2.0] - 2026-12-09
+
+### Added
+- Graphs view: waveform, spectrum, XY, histogram, trend and distribution panels, box and wheel zoom,
+  linked axes, markers with region statistics, notes, snapshots, PNG / SVG / PDF / CSV export.
+- Generator tab and wave editor with ARB1-ARB4 upload; channel, timebase, acquisition and trigger
+  settings; the scope's own screen as an image.
+- PC analysis: FFT with THD / SNR / SINAD / ENOB and spectrogram, math channel, UART / I2C / SPI
+  decoding, history, recording, more file formats.
+- Demo mode, F1 help, panel toggles, Windows Installer package.
+
+### Fixed
+- Start-up crash on AMD systems: wgpu now uses Direct3D 12, then Vulkan.
+
+## [0.1.0] - 2026-11-07
+
+### Added
+- First release: both channels of a Hantek DSO2D15 live over USB through `:WAVeform:DATA:DISP?`,
+  live link switch that hands the front panel back, track cursors, markers, hold and one-click
+  export. READMEs in seven languages; the C runtime is linked statically.
+
+[0.4.0]: https://github.com/bugragungoz/HUSBB/compare/f2ebaa6...HEAD
+[0.3.0]: https://github.com/bugragungoz/HUSBB/commit/f2ebaa6
+[0.2.0]: https://github.com/bugragungoz/HUSBB/commit/50876f0
+[0.1.0]: https://github.com/bugragungoz/HUSBB/commit/2f3cb63

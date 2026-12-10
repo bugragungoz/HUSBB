@@ -66,7 +66,13 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 **Bilgisayarda analiz**
 - CH1, CH2 ve math için **spektrum (FFT)**: dikdörtgen, Hann, Hamming, Blackman-Harris ve flat-top
   pencereler, dBV ölçeği, doğrusal veya logaritmik frekans, ortalama veya tepe tutma, tepe listesi,
-  **THD, SNR, SINAD ve ENOB** ve **spektrogram**.
+  **THD, THD+N, SFDR, SNR, SINAD ve ENOB**, dBc cinsinden harmonik seviyeleri ve **spektrogram**.
+- Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
+  kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
+  **-3 dB bant genişliği, faz ve kazanç payı**, CSV ve PNG dışa aktarma.
+- **Maske testi (geçti/kaldı):** bir izin etrafında tolerans bandı; her yeni kayıt banda göre
+  denetlenir, banttan çıkan örnekler işaretlenir, geçti/kaldı sayaçları, hatada durdurup dondurma,
+  maskeyi CSV olarak kaydetme ve yükleme.
 - **Math kanalı:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, ters çevirme, mutlak değer,
   türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen.
 - **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C** ve **SPI**; izin altında ve liste
@@ -75,9 +81,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
 
 **Ölçümler**
-- İz başına 25 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, tepe-tepe,
-  maks, min, üst, taban, orta, genlik, ortalama, RMS, AC RMS, periyot ortalaması ve RMS'i, aşım,
-  ön aşım, dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
+- İz başına 39 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, **±eğim
+  hızı (slew rate)**, tepe-tepe, maks, min, üst, taban, üst seviye (%90), orta, alt seviye (%10),
+  genlik, ortalama, RMS, AC RMS, periyot ortalaması ve RMS'i, **alan ve periyot alanı**, aşım, ön
+  aşım, **tepe faktörü**, **maks ve min anı**, **burst genişliği**, **±darbe ve kenar sayısı**,
+  dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
 - **İstatistikli** tablo (değer, ortalama, min, maks, σ, sayı) ve her satırda küçük trend çizgisi;
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
   işaretçiler.
@@ -101,6 +109,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Her kaydı** CSV'ye kaydetme veya uzun ölçümler için **ölçüm logu**.
 - Tek tıkla **dışa aktarma** (PNG, CSV, WAV, spektrum CSV); Save as ile **TXT (Excel), JSON, NumPy**,
   tek sayfalık **PDF rapor** veya **ekranı panoya kopyalama** (yazdırmak için ters renkli de).
+- **Kurulum dosyaları:** analiz ayarları ile osiloskobun kanal, zaman tabanı, tetik, örnekleme ve
+  jeneratör ayarları tek bir metin dosyasında; tezgâhı bilinen bir duruma geri getirir (geri
+  yüklenen kurulum jeneratör çıkışını asla açmaz).
 
 **Güvenli tasarım** - HUSBB yalnızca sabit bir listedeki komutları gönderir; firmware'deki fabrika,
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
@@ -118,6 +129,8 @@ mavi zemin üzerinde arduvaz paneller ve kanal kartları.
 
 ![Jeneratör: ARB2'ye yüklenen keyfi dalga CH1'de, spektrumu ve spektrogramıyla (demo modu)](docs/screenshot-generator.png)
 
+![Rezonanslı bir alçak geçiren filtrenin frekans yanıtı: kazanç ve faz, -3 dB bant genişliği ve faz payı, dahili jeneratörle taranmış (demo modu)](docs/screenshot-bode.png)
+
 ## İndirme
 
 [Releases](https://github.com/bugragungoz/HUSBB/releases/latest) sayfasından:
@@ -125,6 +138,8 @@ mavi zemin üzerinde arduvaz paneller ve kanal kartları.
   masaüstü kısayolu eklenir; *Ayarlar -> Uygulamalar*'dan kaldırılır. Ayarlar güncellemelerde
   korunur.
 - **`HUSBB-<sürüm>.exe`** - aynı program tek taşınabilir dosya olarak, kurulum gerekmez.
+
+Her sürümde neyin değiştiği: [CHANGELOG.md](CHANGELOG.md) (İngilizce).
 
 Windows'un osiloskopla konuşması için gereken tek şey bir VISA'dır - tıpkı Hantek'in kendi
 yazılımında olduğu gibi; Hantek'in CD'sinde Keysight IO Libraries kurulumu bile var
@@ -188,14 +203,19 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 ```
 --demo                       simüle osiloskop, USB'ye hiçbir şey gönderilmez
 --resource <VISA adı>        ilk bulunan yerine bu osiloskobu kullan
---view time|split|fft|xy|graphs|editor
+--view time|split|fft|xy|graphs|bode|editor
                              bu görünümle başla
 --dock scope|analysis|measure|record
 --cursors track|voltage      imleçler açık başla
 --screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
 --set theme=bugra|bugra-light|lab
                              bu temayla başla
+--set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)
+--set bode=run               frekans yanıtı taramasını başlat
 ```
+
+`HUSBB_VISA=<yol>` VISA kütüphanesini açıkça seçer (Linux ve macOS'ta HUSBB, NI, R&S ve Keysight
+VISA'yı olağan yerlerinde de arar).
 
 Donanım testleri (DSO2D15 bağlıyken):
 
@@ -225,6 +245,9 @@ cargo test
 | `src/props.rs` | osiloskop ve jeneratör ayarları, komut izin listesi |
 | `src/awg.rs` | keyfi dalgalar: şekiller, formül, dosyalar, yükleme formatı |
 | `src/decode.rs` | UART, I2C ve SPI çözücüler |
+| `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
+| `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |
+| `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |
 | `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
@@ -233,6 +256,7 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode görünümü, maske testi, kurulum dosyaları |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |
