@@ -327,12 +327,17 @@ pub fn load_wav(path: &Path) -> io::Result<Vec<f64>> {
 
 // --- formula ---------------------------------------------------------------------------------
 
-/// Evaluates `expr` at 4096 points; `x` runs over 0..1 (one record), `t` is `x` too and `pi`,
-/// `e` are constants. Functions: sin cos tan asin acos atan sinh cosh tanh exp ln log10 sqrt abs
-/// sign floor ceil round frac min max pow, plus sq (square wave), tri (triangle), saw.
+/// Evaluates `expr` at 4096 points; `x` runs over 0..1 (one period), `t` is `x` too. The
+/// operators, constants and functions are those of [`crate::expr`], among them sq (square wave),
+/// tri (triangle) and saw with period 1.
 pub fn formula(expr: &str) -> Result<Vec<f64>, String> {
-    let ast = Parser::new(expr).parse()?;
-    let mut v: Vec<f64> = (0..POINTS).map(|i| ast.eval(i as f64 / POINTS as f64)).collect();
+    let e = crate::expr::Expr::parse(expr, &["x", "t"])?;
+    let mut v: Vec<f64> = (0..POINTS)
+        .map(|i| {
+            let x = i as f64 / POINTS as f64;
+            e.eval(&[x, x])
+        })
+        .collect();
     if v.iter().any(|x| !x.is_finite()) {
         return Err("the formula is not finite everywhere".into());
     }
@@ -340,215 +345,6 @@ pub fn formula(expr: &str) -> Result<Vec<f64>, String> {
         fit(&mut v);
     }
     Ok(v)
-}
-
-#[derive(Debug, Clone)]
-enum Ast {
-    Num(f64),
-    X,
-    Neg(Box<Ast>),
-    Bin(char, Box<Ast>, Box<Ast>),
-    Call(String, Vec<Ast>),
-}
-
-impl Ast {
-    fn eval(&self, x: f64) -> f64 {
-        use std::f64::consts::TAU;
-        match self {
-            Ast::Num(n) => *n,
-            Ast::X => x,
-            Ast::Neg(a) => -a.eval(x),
-            Ast::Bin(op, a, b) => {
-                let (a, b) = (a.eval(x), b.eval(x));
-                match op {
-                    '+' => a + b,
-                    '-' => a - b,
-                    '*' => a * b,
-                    '/' => a / b,
-                    _ => a.powf(b),
-                }
-            }
-            Ast::Call(f, args) => {
-                let a: Vec<f64> = args.iter().map(|e| e.eval(x)).collect();
-                let a0 = a.first().copied().unwrap_or(0.0);
-                let a1 = a.get(1).copied().unwrap_or(0.0);
-                match f.as_str() {
-                    "sin" => a0.sin(),
-                    "cos" => a0.cos(),
-                    "tan" => a0.tan(),
-                    "asin" => a0.asin(),
-                    "acos" => a0.acos(),
-                    "atan" => a0.atan(),
-                    "sinh" => a0.sinh(),
-                    "cosh" => a0.cosh(),
-                    "tanh" => a0.tanh(),
-                    "exp" => a0.exp(),
-                    "ln" | "log" => a0.ln(),
-                    "log10" => a0.log10(),
-                    "sqrt" => a0.sqrt(),
-                    "abs" => a0.abs(),
-                    "sign" => a0.signum(),
-                    "floor" => a0.floor(),
-                    "ceil" => a0.ceil(),
-                    "round" => a0.round(),
-                    "frac" => a0.fract(),
-                    "min" => a0.min(a1),
-                    "max" => a0.max(a1),
-                    "pow" => a0.powf(a1),
-                    // periodic helpers with period 1 in their argument
-                    "sq" => {
-                        if a0.rem_euclid(1.0) < 0.5 {
-                            1.0
-                        } else {
-                            -1.0
-                        }
-                    }
-                    "tri" => 1.0 - 4.0 * (a0.rem_euclid(1.0) - 0.5).abs(),
-                    "saw" => 2.0 * a0.rem_euclid(1.0) - 1.0,
-                    "sinp" => (TAU * a0).sin(),
-                    _ => f64::NAN,
-                }
-            }
-        }
-    }
-}
-
-struct Parser<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn new(s: &'a str) -> Self {
-        Self { s: s.as_bytes(), i: 0 }
-    }
-    fn ws(&mut self) {
-        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
-            self.i += 1;
-        }
-    }
-    fn peek(&mut self) -> Option<u8> {
-        self.ws();
-        self.s.get(self.i).copied()
-    }
-    fn parse(mut self) -> Result<Ast, String> {
-        let e = self.expr()?;
-        if let Some(c) = self.peek() {
-            return Err(format!("unexpected '{}' at {}", c as char, self.i + 1));
-        }
-        Ok(e)
-    }
-    fn expr(&mut self) -> Result<Ast, String> {
-        let mut a = self.term()?;
-        while let Some(c @ (b'+' | b'-')) = self.peek() {
-            self.i += 1;
-            a = Ast::Bin(c as char, Box::new(a), Box::new(self.term()?));
-        }
-        Ok(a)
-    }
-    fn term(&mut self) -> Result<Ast, String> {
-        let mut a = self.power()?;
-        while let Some(c @ (b'*' | b'/')) = self.peek() {
-            self.i += 1;
-            a = Ast::Bin(c as char, Box::new(a), Box::new(self.power()?));
-        }
-        Ok(a)
-    }
-    fn power(&mut self) -> Result<Ast, String> {
-        let a = self.unary()?;
-        if self.peek() == Some(b'^') {
-            self.i += 1;
-            return Ok(Ast::Bin('^', Box::new(a), Box::new(self.power()?)));
-        }
-        Ok(a)
-    }
-    fn unary(&mut self) -> Result<Ast, String> {
-        match self.peek() {
-            Some(b'-') => {
-                self.i += 1;
-                Ok(Ast::Neg(Box::new(self.unary()?)))
-            }
-            Some(b'+') => {
-                self.i += 1;
-                self.unary()
-            }
-            _ => self.atom(),
-        }
-    }
-    fn atom(&mut self) -> Result<Ast, String> {
-        match self.peek() {
-            Some(b'(') => {
-                self.i += 1;
-                let e = self.expr()?;
-                if self.peek() != Some(b')') {
-                    return Err("missing ')'".into());
-                }
-                self.i += 1;
-                Ok(e)
-            }
-            Some(c) if c.is_ascii_digit() || c == b'.' => {
-                let start = self.i;
-                while self.i < self.s.len() && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.') {
-                    self.i += 1;
-                }
-                if self.i < self.s.len() && (self.s[self.i] == b'e' || self.s[self.i] == b'E') {
-                    let save = self.i;
-                    self.i += 1;
-                    if self.i < self.s.len() && (self.s[self.i] == b'-' || self.s[self.i] == b'+') {
-                        self.i += 1;
-                    }
-                    if self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
-                        while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
-                            self.i += 1;
-                        }
-                    } else {
-                        self.i = save;
-                    }
-                }
-                let t = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
-                t.parse().map(Ast::Num).map_err(|_| format!("bad number '{t}'"))
-            }
-            Some(c) if c.is_ascii_alphabetic() => {
-                let start = self.i;
-                while self.i < self.s.len() && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_') {
-                    self.i += 1;
-                }
-                let name = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?.to_ascii_lowercase();
-                match name.as_str() {
-                    "x" | "t" => return Ok(Ast::X),
-                    "pi" => return Ok(Ast::Num(std::f64::consts::PI)),
-                    "e" => return Ok(Ast::Num(std::f64::consts::E)),
-                    _ => {}
-                }
-                if self.peek() != Some(b'(') {
-                    return Err(format!("unknown name '{name}'"));
-                }
-                self.i += 1;
-                let mut args = Vec::new();
-                if self.peek() != Some(b')') {
-                    loop {
-                        args.push(self.expr()?);
-                        match self.peek() {
-                            Some(b',') => self.i += 1,
-                            Some(b')') => break,
-                            _ => return Err("missing ')' after arguments".into()),
-                        }
-                    }
-                }
-                self.i += 1;
-                const KNOWN: &[&str] = &[
-                    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "ln", "log", "log10", "sqrt", "abs", "sign", "floor", "ceil", "round",
-                    "frac", "min", "max", "pow", "sq", "tri", "saw", "sinp",
-                ];
-                if !KNOWN.contains(&name.as_str()) {
-                    return Err(format!("unknown function '{name}'"));
-                }
-                Ok(Ast::Call(name, args))
-            }
-            Some(c) => Err(format!("unexpected '{}'", c as char)),
-            None => Err("the formula ends too early".into()),
-        }
-    }
 }
 
 #[cfg(test)]

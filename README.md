@@ -74,7 +74,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   beep (Windows), stop the scope and hold the record, be saved as CSV and PNG, and be written to a
   failure log - for unattended runs. The PDF report shows PASS / FAIL.
 - **Math channel:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, invert, absolute value,
-  derivative, integral, zero-phase low-pass filter, AC part.
+  derivative, integral, zero-phase low-pass filter, AC part - and a **formula** of CH1, CH2 and time
+  with its own unit (`ch1 * ch2` in W, `ch2 / 0.1` in A for a shunt, `20 * log10(abs(ch2 / ch1))`
+  in dB; trigonometric, exponential, rounding and min/max functions).
 - **Serial decoding: UART** (with baud rate detection), **I2C**, **SPI**, **CAN** (standard and
   extended frames, stuff bits, CRC and ACK checked, bit rate detection) and **LIN** (bit rate from
   the sync byte, identifier parity, classic and enhanced checksum), under the trace and as a list
@@ -217,6 +219,8 @@ Command-line options, mainly for automation:
 --set session=<file.husbb>   open a saved session
 --set limit=<row>:<low>:<high>
                              limits for a row of the measurement table (1 = first; a bound may be empty)
+--set mathf=<formula>        math channel from a formula, e.g. "ch1 * ch2"
+--set mathunit=<unit>        its unit: V, A, W, Ω, V², V/V, dB, °, %
 <file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
 ```
@@ -251,6 +255,7 @@ cargo test
 | `src/demo.rs` | the simulated DSO2D15 |
 | `src/props.rs` | scope and generator settings, the command allowlist |
 | `src/awg.rs` | arbitrary waveforms: shapes, formula, files, upload format |
+| `src/expr.rs` | formulas: parser and evaluator, for the math channel and the generator |
 | `src/decode.rs` | UART, I2C, SPI, CAN and LIN decoders |
 | `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
 | `src/mask.rs` | pass/fail mask: band, test, CSV |

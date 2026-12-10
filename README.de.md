@@ -79,7 +79,9 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   gespeichert und in ein Fehlerprotokoll geschrieben werden - für unbeaufsichtigte Läufe. Der
   PDF-Bericht zeigt PASS / FAIL.
 - **Mathe-Kanal:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, Invertieren, Betrag,
-  Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil.
+  Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil - und eine **Formel** aus CH1, CH2 und der
+  Zeit mit eigener Einheit (`ch1 * ch2` in W, `ch2 / 0.1` in A für einen Shunt,
+  `20 * log10(abs(ch2 / ch1))` in dB; Winkel-, Exponential-, Rundungs- und Min/Max-Funktionen).
 - **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C**, **SPI**, **CAN** (Standard- und
   Extended-Frames, Stuff-Bits, CRC und ACK geprüft, Bitraten-Erkennung) und **LIN** (Bitrate aus dem
   Sync-Byte, ID-Parität, klassische und erweiterte Prüfsumme), unter der Kurve und als Liste, die
@@ -229,6 +231,8 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set session=<datei.husbb>  eine gespeicherte Sitzung öffnen
 --set limit=<zeile>:<unten>:<oben>
                              Grenzwerte einer Zeile der Messtabelle (1 = erste; eine Grenze darf leer sein)
+--set mathf=<formel>         Mathe-Kanal aus einer Formel, z. B. "ch1 * ch2"
+--set mathunit=<einheit>     ihre Einheit: V, A, W, Ω, V², V/V, dB, °, %
 <datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
 --set bode=run               einen Frequenzgang-Sweep starten
 ```
@@ -264,6 +268,7 @@ cargo test
 | `src/demo.rs` | das simulierte DSO2D15 |
 | `src/props.rs` | Oszilloskop- und Generatoreinstellungen, die Befehlsliste |
 | `src/awg.rs` | freie Kurvenformen: Formen, Formel, Dateien, Ladeformat |
+| `src/expr.rs` | Formeln: Parser und Auswertung, für den Mathe-Kanal und den Generator |
 | `src/decode.rs` | UART-, I2C-, SPI-, CAN- und LIN-Dekoder |
 | `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
 | `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |

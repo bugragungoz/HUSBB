@@ -9,6 +9,7 @@ pub mod decode;
 pub mod demo;
 pub mod dsp;
 pub mod export;
+pub mod expr;
 pub mod formats;
 pub mod limits;
 pub mod mask;

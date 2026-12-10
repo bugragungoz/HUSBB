@@ -185,9 +185,33 @@ pub struct ProcCfg {
     pub mode: AcqMode,
     pub avg_n: usize,
     pub math: MathCfg,
+    /// The math formula (a hash of its text, so that a new formula is a new configuration; the
+    /// parsed formula is in the pipeline) and its unit.
+    pub formula: u64,
+    pub formula_unit: &'static str,
     pub fft: FftCfg,
     pub need_fft: bool,
     pub decode: DecodeCfg,
+}
+
+/// `text`, cut to `n` characters with an ellipsis.
+fn clip(text: &str, n: usize) -> String {
+    if text.chars().count() > n { format!("{}...", text.chars().take(n.saturating_sub(3)).collect::<String>()) } else { text.to_string() }
+}
+
+/// Units a math formula can be given.
+pub const MATH_UNITS: [&str; 10] = ["V", "A", "W", "Ω", "V²", "V/V", "dB", "°", "%", ""];
+
+/// The unit of a formula as a static string; unknown names read as volts.
+pub fn math_unit(name: &str) -> &'static str {
+    MATH_UNITS.iter().copied().find(|u| *u == name).unwrap_or("V")
+}
+
+pub fn formula_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.trim().hash(&mut h);
+    h.finish()
 }
 
 // --- measurements ---------------------------------------------------------------------------
@@ -351,6 +375,12 @@ impl MeasKind {
                 "V²" => "V²/s",
                 "Vs" => "V",
                 "V/s" => "V/s²",
+                "A" => "A/s",
+                "W" => "W/s",
+                "Ω" => "Ω/s",
+                "dB" => "dB/s",
+                "°" => "°/s",
+                "%" => "%/s",
                 _ => "/s",
             },
             MeasKind::Area | MeasKind::CycleArea => match vunit {
@@ -358,6 +388,9 @@ impl MeasKind {
                 "V²" => "V²s",
                 "V/s" => "V",
                 "Vs" => "Vs²",
+                "A" => "As",
+                "W" => "J",
+                "Ω" => "Ωs",
                 _ => "s",
             },
             MeasKind::Crest => "",
@@ -754,6 +787,9 @@ pub struct Pipeline {
     pub waterfall: VecDeque<Vec<f32>>,
     pub waterfall_df: f64,
     pub waterfall_dirty: bool,
+    /// The math formula as typed, and what parsing it gave.
+    formula_text: String,
+    pub formula: Option<Result<husbb::expr::Expr, String>>,
 }
 
 impl Default for Pipeline {
@@ -779,6 +815,8 @@ impl Default for Pipeline {
             waterfall: VecDeque::new(),
             waterfall_df: 0.0,
             waterfall_dirty: false,
+            formula_text: String::new(),
+            formula: None,
         }
     }
 }
@@ -808,7 +846,7 @@ impl Pipeline {
     pub fn update(&mut self, frame: Option<&Frame>, cfg: &ProcCfg, items: &[MeasItem]) -> Option<Ingest> {
         let cfg_changed = self.cfg.as_ref() != Some(cfg);
         if cfg_changed {
-            let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math);
+            let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math || c.formula != cfg.formula || c.formula_unit != cfg.formula_unit);
             let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || c.fft != cfg.fft);
             if math_changed {
                 self.math_scale = None;
@@ -845,6 +883,14 @@ impl Pipeline {
             self.live = Some(d);
         }
         None
+    }
+
+    /// Parses the math formula when its text changed.
+    pub fn set_formula(&mut self, text: &str) {
+        if self.formula.is_none() || self.formula_text != text {
+            self.formula_text = text.to_string();
+            self.formula = Some(husbb::expr::Expr::parse(text, &dsp::FORMULA_VARS));
+        }
     }
 
     /// Adds the measurements of `d` to the statistics, and to the trend at `t` seconds.
@@ -983,20 +1029,17 @@ impl Pipeline {
             });
         }
         let m = cfg.math;
-        if m.op != MathOp::Off
-            && let Some(v) = dsp::math(m.op, chans[0].as_deref(), chans[1].as_deref(), m.src, dt, m.cutoff)
-        {
+        let math = match m.op {
+            MathOp::Off => None,
+            MathOp::Formula => match &self.formula {
+                Some(Ok(e)) => dsp::formula(e, chans[0].as_deref(), chans[1].as_deref(), t0, dt).map(|v| (v, cfg.formula_unit, clip(self.formula_text.trim(), 28))),
+                _ => None,
+            },
+            op => dsp::math(op, chans[0].as_deref(), chans[1].as_deref(), m.src, dt, m.cutoff).map(|v| (v, op.unit(), op.label(m.src))),
+        };
+        if let Some((v, unit, label)) = math {
             let (vdiv, off) = self.math_scale_for(&v);
-            traces.push(TraceData {
-                source: Source::Math,
-                volts: v,
-                vdiv,
-                offset_div: off,
-                unit: m.op.unit(),
-                label: m.op.label(m.src),
-                lsb: vdiv / COUNTS_PER_DIV,
-                envelope: None,
-            });
+            traces.push(TraceData { source: Source::Math, volts: v, vdiv, offset_div: off, unit, label, lsb: vdiv / COUNTS_PER_DIV, envelope: None });
         }
         let mut meas = HashMap::new();
         for t in &traces {
@@ -1104,4 +1147,82 @@ fn decode_record(cfg: &DecodeCfg, ch1: Option<&[f64]>, ch2: Option<&[f64]>, rate
 /// A note when a record has too few samples per bit to decode.
 fn too_coarse(samples_per_bit: f64) -> String {
     if samples_per_bit < decode::MIN_SAMPLES_PER_BIT { format!(": {samples_per_bit:.1} samples per bit, set a faster time base") } else { String::new() }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use husbb::protocol::{Acquisition, Header, Trace};
+    use husbb::scope::{Settings, Slope, Sweep};
+
+    use super::*;
+
+    fn frame() -> Frame {
+        let traces = vec![
+            Trace { channel: 1, samples: (0..1000i32).map(|k| (k % 50 - 25) as i8).collect() },
+            Trace { channel: 2, samples: (0..1000i32).map(|k| (k % 20 - 10) as i8).collect() },
+        ];
+        let header = Header {
+            running: true,
+            triggered: true,
+            total: 2099,
+            offsets: [0, 0, 0, 0],
+            volts_per_div: [1.0, 0.5, 1.0, 1.0],
+            enabled: [true, true, false, false],
+            sample_rate: 1e6,
+        };
+        let settings = Settings {
+            timebase: 100e-6,
+            x_increment: 1e-6,
+            x_origin: -500e-6,
+            trigger_source: 1,
+            trigger_level: 0.0,
+            trigger_slope: Slope::Rising,
+            trigger_sweep: Sweep::Auto,
+            probe: [1.0, 1.0],
+            coupling: ["DC".into(), "DC".into()],
+        };
+        Frame { acq: Arc::new(Acquisition { header, traces }), settings, changed_at: Instant::now(), seq: 1 }
+    }
+
+    fn cfg(op: MathOp, formula: &str, unit: &str) -> ProcCfg {
+        ProcCfg {
+            mode: AcqMode::Normal,
+            avg_n: 1,
+            math: MathCfg { op, ..MathCfg::default() },
+            formula: formula_hash(formula),
+            formula_unit: math_unit(unit),
+            fft: FftCfg::default(),
+            need_fft: false,
+            decode: DecodeCfg::default(),
+        }
+    }
+
+    #[test]
+    fn formula_math_trace() {
+        let f = frame();
+        let mut pipe = Pipeline::default();
+        pipe.set_formula("ch1 * ch2 + 0 * t");
+        let d = pipe.derive_raw(&f, &cfg(MathOp::Formula, "ch1 * ch2 + 0 * t", "W"));
+        let volts = |s: Source| d.traces.iter().find(|t| t.source == s).map(|t| t.volts.clone()).unwrap();
+        let (a, b, m) = (volts(Source::Ch1), volts(Source::Ch2), volts(Source::Math));
+        assert_eq!(m.len(), a.len());
+        assert!(m.iter().zip(a.iter().zip(&b)).all(|(m, (a, b))| (m - a * b).abs() < 1e-12));
+        let math = d.traces.iter().find(|t| t.source == Source::Math).unwrap();
+        assert_eq!((math.unit, math.label.as_str()), ("W", "ch1 * ch2 + 0 * t"));
+        // the same as the built-in product
+        let p = pipe.derive_raw(&f, &cfg(MathOp::Mul, "", "V"));
+        assert_eq!(p.traces.iter().find(|t| t.source == Source::Math).unwrap().volts, m);
+
+        // a formula that does not parse gives no trace, and says why
+        pipe.set_formula("ch3 + 1");
+        let d = pipe.derive_raw(&f, &cfg(MathOp::Formula, "ch3 + 1", "V"));
+        assert!(d.traces.iter().all(|t| t.source != Source::Math));
+        assert!(matches!(&pipe.formula, Some(Err(e)) if e.contains("ch3")));
+
+        assert_eq!(math_unit("Ω"), "Ω");
+        assert_eq!(math_unit("parsecs"), "V");
+        assert_eq!(clip("abcdefghij", 6), "abc...");
+    }
 }

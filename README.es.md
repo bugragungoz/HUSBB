@@ -82,7 +82,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   y PNG y anotarse en un registro de fallos, para pruebas largas sin vigilancia. El informe PDF
   muestra PASS / FAIL.
 - **Canal matemático:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, inversión, valor
-  absoluto, derivada, integral, filtro paso bajo sin desfase, componente AC.
+  absoluto, derivada, integral, filtro paso bajo sin desfase, componente AC - y una **fórmula** de
+  CH1, CH2 y el tiempo con su propia unidad (`ch1 * ch2` en W, `ch2 / 0.1` en A para un shunt,
+  `20 * log10(abs(ch2 / ch1))` en dB; funciones trigonométricas, exponenciales, de redondeo y
+  mín/máx).
 - **Decodificación serie: UART** (con detección de baudios), **I2C**, **SPI**, **CAN** (tramas
   estándar y extendidas, bits de relleno, CRC y ACK comprobados, detección de la velocidad) y
   **LIN** (velocidad medida en el byte de sincronía, paridad del identificador, checksum clásico y
@@ -233,6 +236,8 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set session=<archivo.husbb> abrir una sesión guardada
 --set limit=<fila>:<mín>:<máx>
                              límites de una fila de la tabla de medidas (1 = primera; un límite puede quedar vacío)
+--set mathf=<fórmula>        canal matemático a partir de una fórmula, p. ej. "ch1 * ch2"
+--set mathunit=<unidad>      su unidad: V, A, W, Ω, V², V/V, dB, °, %
 <archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
 --set bode=run               iniciar un barrido de respuesta en frecuencia
 ```
@@ -267,6 +272,7 @@ cargo test
 | `src/demo.rs` | el DSO2D15 simulado |
 | `src/props.rs` | ajustes del osciloscopio y del generador, la lista de comandos |
 | `src/awg.rs` | ondas arbitrarias: formas, fórmula, archivos, formato de carga |
+| `src/expr.rs` | fórmulas: análisis y evaluación, para el canal matemático y el generador |
 | `src/decode.rs` | decodificadores UART, I2C, SPI, CAN y LIN |
 | `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
 | `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |

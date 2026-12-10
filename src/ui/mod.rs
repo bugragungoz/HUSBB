@@ -89,6 +89,9 @@ pub struct Prefs {
     pub dots: bool,
     pub histogram: bool,
     pub math: MathCfg,
+    /// The math channel's formula (over ch1, ch2 and t) and its unit.
+    pub math_formula: String,
+    pub math_unit: String,
     pub fft: FftCfg,
     pub decode: DecodeCfg,
     pub items: Vec<MeasItem>,
@@ -124,6 +127,8 @@ impl Default for Prefs {
             dots: false,
             histogram: false,
             math: MathCfg::default(),
+            math_formula: "ch1 - ch2".into(),
+            math_unit: "V".into(),
             fft: FftCfg::default(),
             decode: DecodeCfg::default(),
             items: MeasItem::defaults(),
@@ -174,7 +179,8 @@ pub struct HusbbApp {
     time: TimeView,
     spec: SpecView,
     hold: Option<Held>,
-    held_cache: Option<(u64, Derived)>,
+    /// The held history record as derived, with the settings it was derived with.
+    held_cache: Option<(u64, ProcCfg, Derived)>,
     refs: [Option<RefTrace>; 2],
     wave_rec: Option<WaveRecorder>,
     log: Option<MeasureLog>,
@@ -398,7 +404,17 @@ impl HusbbApp {
                 *s |= n;
             }
         }
-        ProcCfg { mode: self.prefs.mode, avg_n: self.prefs.avg_n, math: self.prefs.math, fft, need_fft, decode: self.prefs.decode }
+        let formula = self.prefs.math.op == husbb::dsp::MathOp::Formula;
+        ProcCfg {
+            mode: self.prefs.mode,
+            avg_n: self.prefs.avg_n,
+            math: self.prefs.math,
+            formula: if formula { analysis::formula_hash(&self.prefs.math_formula) } else { 0 },
+            formula_unit: if formula { analysis::math_unit(&self.prefs.math_unit) } else { "" },
+            fft,
+            need_fft,
+            decode: self.prefs.decode,
+        }
     }
 
     fn save_png(&self, ctx: &egui::Context, path: PathBuf, crop: Option<Rect>, then_quit: bool) {
@@ -465,15 +481,17 @@ impl HusbbApp {
             Some(Held::Snapshot(d)) => Some((**d).clone()),
             Some(Held::History(seq)) => {
                 let seq = *seq;
-                if let Some((s, d)) = &self.held_cache
+                // derived again when the analysis settings change (math, FFT, decoding...)
+                let cfg = self.proc_cfg();
+                if let Some((s, c, d)) = &self.held_cache
                     && *s == seq
+                    && *c == cfg
                 {
                     return Some(d.clone());
                 }
-                let cfg = self.proc_cfg();
                 let f = self.pipe.history.iter().find(|s| s.frame.seq == seq).or_else(|| self.pipe.history.front())?.frame.clone();
                 let d = self.pipe.derive_raw(&f, &cfg);
-                self.held_cache = Some((seq, d.clone()));
+                self.held_cache = Some((seq, cfg, d.clone()));
                 Some(d)
             }
         }
@@ -697,6 +715,7 @@ impl eframe::App for HusbbApp {
         let shared = self.acq.shared();
         let cfg = self.proc_cfg();
         self.pipe.history_cap = self.prefs.history_cap;
+        self.pipe.set_formula(&self.prefs.math_formula);
 
         session_file::poll(self);
         let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
@@ -1879,6 +1898,12 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
+        ("math", "formula") => p.math.op = MathOp::Formula,
+        ("mathf", v) => {
+            p.math.op = MathOp::Formula;
+            p.math_formula = v.to_string();
+        }
+        ("mathunit", v) => p.math_unit = analysis::math_unit(v).to_string(),
         ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup" | "session" | "savesession", _) | ("mask", "ch1" | "ch2" | "math") => {}
         // limit=<row>:<low>:<high> sets the limits of a row of the measurement table (1 = first)
         ("limit", v) => {

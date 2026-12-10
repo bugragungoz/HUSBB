@@ -331,7 +331,14 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         });
     });
 
-    let math_summary = if p.math.op == MathOp::Off { "off".to_string() } else { p.math.op.label(p.math.src) };
+    let math_summary = match p.math.op {
+        MathOp::Off => "off".to_string(),
+        MathOp::Formula => {
+            let f = p.math_formula.trim();
+            if f.chars().count() > 24 { format!("{}...", f.chars().take(22).collect::<String>()) } else { f.to_string() }
+        }
+        op => op.label(p.math.src),
+    };
     widgets::group(ui, "math", "Math", Some(&math_summary), Some(theme::p().math), p.math.op != MathOp::Off, |ui| {
         widgets::row(ui, "Function", |ui| {
             let items: Vec<(MathOp, String)> = MathOp::ALL.iter().map(|&o| (o, o.name().to_string())).collect();
@@ -341,6 +348,9 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::row(ui, "Input", |ui| {
                 widgets::segmented_with(ui, &mut p.math.src, &[(1, Seg::Colored("CH1", theme::p().ch1)), (2, Seg::Colored("CH2", theme::p().ch2))], None);
             });
+        }
+        if p.math.op == MathOp::Formula {
+            formula_editor(ui, p, app.pipe.formula.as_ref());
         }
         if p.math.op == MathOp::LowPass {
             let values = ladder(1.0, 50e6, "Hz", "");
@@ -362,7 +372,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             });
             if let Some((vdiv, off)) = app.pipe.math_scale {
-                let unit = p.math.op.unit();
+                let unit = if p.math.op == MathOp::Formula { super::analysis::math_unit(&p.math_unit) } else { p.math.op.unit() };
                 let values = ladder(1e-9, 1e9, unit, "/div");
                 widgets::row(ui, "Scale", |ui| {
                     let r = widgets::spin(ui, "mvdiv", &format!("{}/div", si(vdiv, unit)), 140.0, Some(&values));
@@ -900,4 +910,51 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::value_row(ui, "Now", &format!("{} {}", it.label(), format_value(d.value(it), d.unit_of(it))), theme::p().muted);
         }
     });
+}
+
+/// Formulas offered as starting points: text, unit, what it shows.
+const FORMULA_EXAMPLES: [(&str, &str, &str); 7] = [
+    ("ch1 * ch2", "W", "Power, CH1 voltage times CH2 current"),
+    ("ch2 / 0.1", "A", "Current through a 0.1 Ω shunt on CH2"),
+    ("ch1 - ch2", "V", "Differential voltage"),
+    ("ch1 / ch2", "Ω", "Impedance, CH1 voltage over CH2 current"),
+    ("sqrt(ch1^2 + ch2^2)", "V", "Magnitude of an I/Q pair"),
+    ("atan2(ch2, ch1) * 180 / pi", "°", "Phase of an I/Q pair"),
+    ("20 * log10(abs(ch2 / ch1))", "dB", "Gain, sample by sample"),
+];
+
+/// The math formula: the text, what is wrong with it, its unit and a few examples.
+fn formula_editor(ui: &mut Ui, p: &mut super::Prefs, parsed: Option<&Result<husbb::expr::Expr, String>>) {
+    let t = theme::p();
+    let error = parsed.and_then(|r| r.as_ref().err());
+    ui.scope(|ui| {
+        if error.is_some() {
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, t.stop);
+        }
+        let w = ui.available_width();
+        ui.add_sized([w, t.control_h], egui::TextEdit::singleline(&mut p.math_formula).font(theme::mono(12.5)).hint_text("e.g. ch1 * ch2"))
+            .on_hover_text("A formula of ch1 and ch2 (volts at each sample) and t (seconds from the trigger)");
+    });
+    if let Some(e) = error {
+        ui.label(RichText::new(e).size(12.0).color(t.stop));
+    }
+    widgets::row(ui, "Unit", |ui| {
+        let mut unit = super::analysis::math_unit(&p.math_unit);
+        let items: Vec<(&'static str, String)> =
+            super::analysis::MATH_UNITS.iter().map(|&u| (u, if u.is_empty() { "none".to_string() } else { u.to_string() })).collect();
+        if widgets::combo(ui, "math_unit", &mut unit, 64.0, &items) {
+            p.math_unit = unit.to_string();
+        }
+        ui.menu_button(RichText::new("Examples").size(12.5), |ui| {
+            for (f, unit, what) in FORMULA_EXAMPLES {
+                let r = ui.add(egui::Button::new(RichText::new(f).font(theme::mono(12.0)))).on_hover_text(what);
+                if r.clicked() {
+                    p.math_formula = f.to_string();
+                    p.math_unit = unit.to_string();
+                    ui.close();
+                }
+            }
+        });
+    });
+    widgets::caption(ui, "ch1, ch2 in volts, t in seconds; + - * / ^, sin cos tan atan2 exp ln log10 sqrt abs sign min max pow hypot clamp floor round, pi and e.");
 }

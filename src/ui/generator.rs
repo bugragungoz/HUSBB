@@ -247,7 +247,10 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
             ui.label(RichText::new(e).size(12.0).color(theme::p().stop));
         }
     });
-    widgets::caption(ui, "Functions: sin cos tan exp ln sqrt abs sign min max pow, sq(x) tri(x) saw(x) with period 1, pi and e.");
+    widgets::caption(
+        ui,
+        "Functions: sin cos tan atan2 exp ln log10 sqrt abs sign floor round min max pow hypot clamp; sinp(x) sq(x) tri(x) saw(x) with period 1; pi and e.",
+    );
     // import, capture, edit
     ui.horizontal_wrapped(|ui| {
         if widgets::button(ui, Some(Icon::Folder), "Import...")

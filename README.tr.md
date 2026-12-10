@@ -78,7 +78,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   osiloskobu durdurup kaydı dondurma, kaydı CSV ve PNG olarak saklama ve hata günlüğüne yazma
   seçilebilir - gözetimsiz uzun testler için. PDF raporu GEÇTİ / KALDI bilgisini de içerir.
 - **Math kanalı:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, ters çevirme, mutlak değer,
-  türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen.
+  türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen - ve kendi birimiyle CH1, CH2 ve
+  zamanın bir **formülü** (W cinsinden `ch1 * ch2`, şönt akımı için A cinsinden `ch2 / 0.1`, dB
+  cinsinden `20 * log10(abs(ch2 / ch1))`; trigonometrik, üstel, yuvarlama ve min/max fonksiyonları).
 - **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C**, **SPI**, **CAN** (standart ve
   genişletilmiş çerçeveler, bit doldurma, CRC ve ACK kontrolü, bit hızı tespiti) ve **LIN** (sync
   baytından bit hızı, kimlik paritesi, klasik ve gelişmiş checksum); izin altında ve CSV olarak
@@ -224,6 +226,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
 --set limit=<satır>:<alt>:<üst>
                              ölçüm tablosundaki bir satırın limitleri (1 = ilk satır; sınırlardan biri boş olabilir)
+--set mathf=<formül>         formülden math kanalı, ör. "ch1 * ch2"
+--set mathunit=<birim>       birimi: V, A, W, Ω, V², V/V, dB, °, %
 <dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
 ```
@@ -258,6 +262,7 @@ cargo test
 | `src/demo.rs` | simüle DSO2D15 |
 | `src/props.rs` | osiloskop ve jeneratör ayarları, komut izin listesi |
 | `src/awg.rs` | keyfi dalgalar: şekiller, formül, dosyalar, yükleme formatı |
+| `src/expr.rs` | formüller: math kanalı ve üreteç için ayrıştırıcı ve hesaplayıcı |
 | `src/decode.rs` | UART, I2C, SPI, CAN ve LIN çözücüler |
 | `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
 | `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |

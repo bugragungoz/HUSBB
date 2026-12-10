@@ -29,6 +29,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   are computed over all of them. Saving and opening run in the background. A `.husbb` or `.ron` file
   dropped on the window or named on the command line is opened; `--set session=<file>` and
   `--set savesession=<file>` for automation.
+- **Formula math channel.** The math channel can be any formula of CH1, CH2 and t (seconds from the
+  trigger) with its own unit: `+ - * / ^`, trigonometric, hyperbolic, exponential and logarithmic
+  functions, `min`, `max`, `pow`, `hypot`, `clamp`, rounding, `pi` and `e`. A formula that does not
+  parse says what is wrong with it; examples for power, shunt current, impedance, I/Q magnitude and
+  phase and gain are one click away. Measurements, the FFT and exports use it like any other math
+  trace. `--set mathf=<formula>` and `--set mathunit=<unit>`. The generator's formula uses the same
+  parser and gains the new functions.
 - **CAN and LIN decoding.** CAN 2.0A and 2.0B from one line (CAN_H, CAN_L or a transceiver pin):
   stuff bits removed, CRC-15 and ACK checked, back-to-back frames, the bit rate detected or set.
   LIN: break and sync, the bit rate measured on every sync byte, identifier parity, classic and
@@ -54,6 +61,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   to separate the harmonics (a 3-period square wave read as 101 % THD); the spectrum says how many
   periods are needed instead.
 - The rail of the history slider is visible in every theme.
+- A held or saved record is processed again when the analysis settings change (math, FFT,
+  decoding), instead of showing what it was first processed with.
 - Labels of vertical markers in exported graphs no longer overlap.
 - Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
   show the value alone; a marker's label is left out where it would run into the next item.

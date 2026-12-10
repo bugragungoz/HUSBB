@@ -17,10 +17,12 @@ pub enum MathOp {
     Integral,
     LowPass,
     AcPart,
+    /// A formula of CH1, CH2 and t, typed by the user (see [`formula`]).
+    Formula,
 }
 
 impl MathOp {
-    pub const ALL: [MathOp; 12] = [
+    pub const ALL: [MathOp; 13] = [
         MathOp::Off,
         MathOp::Add,
         MathOp::Sub,
@@ -33,6 +35,7 @@ impl MathOp {
         MathOp::Integral,
         MathOp::LowPass,
         MathOp::AcPart,
+        MathOp::Formula,
     ];
 
     pub fn is_unary(self) -> bool {
@@ -54,6 +57,7 @@ impl MathOp {
             MathOp::Integral => "Integral",
             MathOp::LowPass => "Low-pass filter",
             MathOp::AcPart => "AC part (mean removed)",
+            MathOp::Formula => "Formula",
         }
     }
 
@@ -66,6 +70,7 @@ impl MathOp {
             MathOp::Integral => format!("∫CH{src}"),
             MathOp::LowPass => format!("LPF CH{src}"),
             MathOp::AcPart => format!("AC CH{src}"),
+            MathOp::Formula => "f(CH1, CH2, t)".to_string(),
             other => other.name().to_string(),
         }
     }
@@ -81,8 +86,36 @@ impl MathOp {
     }
 }
 
+/// The names a math formula can use: CH1 and CH2 in volts, and the time in seconds from the
+/// trigger.
+pub const FORMULA_VARS: [&str; 3] = ["ch1", "ch2", "t"];
+
+/// The math channel from a formula over [`FORMULA_VARS`]. `t0` is the time of the first sample.
+/// `None` when the formula needs a channel that is off; values that are not finite become gaps.
+pub fn formula(e: &crate::expr::Expr, a: Option<&[f64]>, b: Option<&[f64]>, t0: f64, dt: f64) -> Option<Vec<f64>> {
+    if (e.uses(0) && a.is_none()) || (e.uses(1) && b.is_none()) {
+        return None;
+    }
+    let n = match (a, b) {
+        (Some(a), Some(b)) if a.len() != b.len() => return None,
+        (Some(a), _) => a.len(),
+        (None, Some(b)) => b.len(),
+        (None, None) => return None,
+    };
+    let at = |x: Option<&[f64]>, i: usize| x.map_or(0.0, |x| x[i]);
+    Some(
+        (0..n)
+            .map(|i| {
+                let v = e.eval(&[at(a, i), at(b, i), t0 + i as f64 * dt]);
+                if v.is_finite() { v } else { f64::NAN }
+            })
+            .collect(),
+    )
+}
+
 /// The math channel. `a` and `b` are CH1 and CH2 in volts (same length), `src` picks the input
 /// of a one-input function, `dt` is the sample interval and `cutoff` the low-pass corner in Hz.
+/// A formula is computed by [`formula`] instead.
 pub fn math(op: MathOp, a: Option<&[f64]>, b: Option<&[f64]>, src: usize, dt: f64, cutoff: f64) -> Option<Vec<f64>> {
     let both = || -> Option<(&[f64], &[f64])> {
         let (a, b) = (a?, b?);
@@ -126,6 +159,7 @@ pub fn math(op: MathOp, a: Option<&[f64]>, b: Option<&[f64]>, src: usize, dt: f6
             Some(out)
         }
         MathOp::LowPass => Some(lowpass(one?, dt, cutoff)),
+        MathOp::Formula => None,
     }
 }
 
@@ -243,6 +277,22 @@ mod tests {
         assert_eq!(math(MathOp::Invert, Some(&a), Some(&b), 2, 1.0, 0.0).unwrap(), vec![-1.0, -1.0, -2.0]);
         assert_eq!(math(MathOp::Integral, Some(&a), None, 1, 0.5, 0.0).unwrap(), vec![0.0, 0.75, 2.0]);
         assert!(math(MathOp::Add, Some(&a), None, 1, 1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn formula_channel() {
+        use crate::expr::Expr;
+        let a = [1.0, 2.0, 3.0];
+        let b = [1.0, 0.0, 2.0];
+        let p = |t: &str| Expr::parse(t, &FORMULA_VARS).unwrap();
+        // power in a 0.5 ohm shunt; t counts from t0 in steps of dt
+        assert_eq!(formula(&p("ch1 * ch2 / 0.5"), Some(&a), Some(&b), 0.0, 1.0).unwrap(), vec![2.0, 0.0, 12.0]);
+        assert_eq!(formula(&p("t"), Some(&a), None, -1.0, 0.5).unwrap(), vec![-1.0, -0.5, 0.0]);
+        // a division by zero leaves a gap
+        assert!(formula(&p("ch1 / ch2"), Some(&a), Some(&b), 0.0, 1.0).unwrap()[1].is_nan());
+        // a channel that is off: no trace when the formula needs it
+        assert!(formula(&p("ch2 + 1"), Some(&a), None, 0.0, 1.0).is_none());
+        assert_eq!(formula(&p("2 * ch1"), Some(&a), None, 0.0, 1.0).unwrap(), vec![2.0, 4.0, 6.0]);
     }
 
     #[test]
