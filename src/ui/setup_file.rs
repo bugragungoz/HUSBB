@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{APP_NAME, HusbbApp, Prefs};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SetupFile {
     /// What wrote the file.
@@ -16,12 +16,6 @@ pub struct SetupFile {
     pub analysis: Prefs,
     /// Missing when no record had arrived yet.
     pub scope: Option<ScopeSetup>,
-}
-
-impl Default for SetupFile {
-    fn default() -> Self {
-        Self { written_by: String::new(), analysis: Prefs::default(), scope: None }
-    }
 }
 
 pub fn save(app: &HusbbApp, path: &Path) -> Result<(), String> {
