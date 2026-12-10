@@ -203,7 +203,14 @@ impl Spectrum {
         out.into_iter().map(|i| self.refine(i)).collect()
     }
 
-    /// Fundamental (the strongest peak), THD over harmonics 2..=10, SNR, SINAD and ENOB.
+    /// Periods of the fundamental the record must hold for `distortion`: fewer, and the window's
+    /// lobes of neighbouring harmonics run into each other.
+    pub fn min_periods(&self) -> usize {
+        ((2 * self.lobe_bins() + 1) as f64 / self.oversample).ceil() as usize
+    }
+
+    /// Fundamental (the strongest peak), THD over harmonics 2..=10, SNR, SINAD and ENOB. `None`
+    /// without a tone, or when it is too close to DC to separate its harmonics (`min_periods`).
     pub fn distortion(&self) -> Option<Distortion> {
         let lobe = self.lobe_bins();
         let n = self.vrms.len();
@@ -213,7 +220,7 @@ impl Spectrum {
         let dc = self.dc_bins();
         let k0 = (dc..n).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
         let f0 = self.refine(k0).freq;
-        if f0 <= 0.0 {
+        if f0 < (2 * lobe + 1) as f64 * self.df {
             return None;
         }
         let around = |k: usize| k.saturating_sub(lobe)..(k + lobe + 1);
@@ -231,8 +238,9 @@ impl Spectrum {
                 break;
             }
             let c = center.round() as usize;
-            // the harmonic's own maximum near where it should be
-            let k = (c.saturating_sub(lobe)..(c + lobe + 1).min(n)).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
+            // the harmonic's own maximum near where it should be, outside the lobes already counted
+            let k =
+                (c.saturating_sub(lobe)..(c + lobe + 1).min(n)).filter(|i| !used.iter().any(|r| r.contains(i))).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
             let p = self.power(around(k));
             ph += p;
             harmonic_levels.push(p.sqrt());
@@ -374,6 +382,22 @@ mod tests {
         assert!((20.0 * (d.harmonic_levels[1] / d.fundamental).log10() + 26.02).abs() < 0.5, "{d:?}");
         // without noise THD+N is the THD
         assert!((d.thd_n - d.thd).abs() < 0.002, "{d:?}");
+    }
+
+    #[test]
+    fn square_wave_thd_and_too_few_periods() {
+        // harmonics 3, 5, 7, 9 of 1/k: THD = sqrt(1/9 + 1/25 + 1/49 + 1/81) = 42.9 %
+        let rate = 1e6;
+        let square = |f: f64| (0..3850).map(|i| if (f * i as f64 / rate).fract() < 0.5 { 1.0 } else { -1.0 }).collect::<Vec<f64>>();
+        let s = Spectrum::compute(&square(5_000.0), rate, Window::Hann).unwrap();
+        let d = s.distortion().unwrap();
+        assert!((d.thd - 0.4288).abs() < 0.01, "{d:?}");
+        // even harmonics are absent: at least 25 dB below the fundamental
+        assert!(20.0 * (d.harmonic_levels[0] / d.fundamental).log10() < -25.0, "{d:?}");
+        // three periods on screen: the 2nd harmonic would fall in the fundamental's lobe
+        let s = Spectrum::compute(&square(800.0), rate, Window::Hann).unwrap();
+        assert!(s.distortion().is_none());
+        assert!((6..=12).contains(&s.min_periods()), "{}", s.min_periods());
     }
 
     #[test]

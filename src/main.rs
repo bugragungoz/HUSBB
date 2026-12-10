@@ -67,7 +67,7 @@ fn install_panic_hook() {
 
 fn native_options(backends: Backends) -> eframe::NativeOptions {
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title(format!("{} - Hantek {} USB Bridge", ui::APP_NAME, ui::MODEL))
+        .with_title(ui::window_title())
         .with_app_id(ui::APP_NAME)
         .with_inner_size([1440.0, 880.0])
         .with_min_inner_size([1180.0, 760.0]);

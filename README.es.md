@@ -122,6 +122,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Archivos de configuración:** los ajustes de análisis y los canales, base de tiempo, disparo,
   adquisición y generador del osciloscopio en un archivo de texto (una configuración cargada nunca
   enciende la salida del generador).
+- **Sesiones:** guarde todo el historial - cada registro con sus ajustes - en un solo archivo
+  `.husbb` comprimido y ábralo más tarde, en cualquier PC y sin el osciloscopio, para recorrerlo,
+  medir, decodificar y exportar; las estadísticas de medida y la tendencia abarcan entonces toda la
+  sesión. Arrastre un archivo `.husbb` o `.ron` a la ventana para abrirlo.
 
 **Seguro por diseño** - HUSBB solo envía comandos de una lista fija; los comandos de fábrica, EEPROM
 y calibración del firmware se rechazan en el código. El **modo demo** simula un DSO2D15, generador
@@ -221,6 +225,8 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set theme=bugra|bugra-light|lab
                              empezar con este tema
 --set setup=<archivo.ron>    abrir un archivo de configuración (la parte del osciloscopio se envía al conectar)
+--set session=<archivo.husbb> abrir una sesión guardada
+<archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
 --set bode=run               iniciar un barrido de respuesta en frecuencia
 ```
 
@@ -258,6 +264,7 @@ cargo test
 | `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
 | `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |
 | `src/setup.rs` | el estado del osciloscopio como configuración y los comandos que lo restauran |
+| `src/session.rs` | archivos de sesión: los registros del historial con sus ajustes, comprimidos |
 | `src/formats.rs` | salida TXT, JSON, NumPy y PDF |
 | `src/measure.rs` | mediciones, retardo y fase, formato de números |
 | `src/spectrum.rs` | FFT, ventanas, picos, THD / SNR / SINAD / ENOB |
@@ -266,7 +273,7 @@ cargo test
 | `src/chart.rs` | modelo de gráfica, ejes y marcas, estadísticas, exportación SVG / PNG / CSV |
 | `src/ui/` | ventana, pantallas (tiempo, FFT, XY), paneles, tabla de mediciones, tendencia |
 | `src/ui/graph.rs`, `plot.rs` | el espacio de gráficas y su gráfica interactiva |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | vista de Bode, prueba de máscara, archivos de configuración |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | vista de Bode, prueba de máscara, archivos de configuración y de sesión |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | los temas, el conjunto de iconos y los controles |
 | `installer/`, `tools/build_msi.ps1` | paquete de Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | lo que encontró el análisis del firmware |

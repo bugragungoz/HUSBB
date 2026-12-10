@@ -109,6 +109,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Setup files:** the analysis settings and the scope's channels, timebase, trigger, acquisition
   and generator in one text file, to bring a bench back to a known state (a recalled setup never
   switches the generator output on).
+- **Sessions:** save the whole history - every record with its settings - as one compressed
+  `.husbb` file, and open it later, on any PC and without the scope, to step through it, measure,
+  decode and export; the measurement statistics and the trend then cover the whole session. Drop a
+  `.husbb` or `.ron` file on the window to open it.
 
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
@@ -206,6 +210,8 @@ Command-line options, mainly for automation:
 --set theme=bugra|bugra-light|lab
                              start with this theme
 --set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)
+--set session=<file.husbb>   open a saved session
+<file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
 ```
 
@@ -243,6 +249,7 @@ cargo test
 | `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
 | `src/mask.rs` | pass/fail mask: band, test, CSV |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
+| `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/formats.rs` | TXT, JSON, NumPy and PDF output |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
@@ -251,7 +258,7 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode view, mask test, setup files |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode view, mask test, setup and session files |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |

@@ -718,6 +718,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         ui.horizontal(|ui| {
             if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
                 app.pipe.reset_stats();
+                super::session_file::reanalyse(app);
             }
             if widgets::button(ui, None, "Defaults").clicked() {
                 app.prefs.items = MeasItem::defaults();
@@ -776,23 +777,60 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
 
 fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let n = app.pipe.history.len();
-    widgets::section(ui, "history", "History", Some(&format!("{n} records")), true, |ui| {
-        widgets::row(ui, "Keep", |ui| {
-            let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
-            widgets::combo(ui, "hist_cap2", &mut app.prefs.history_cap, 130.0, &items);
-        });
-        ui.horizontal(|ui| {
-            if ui.add_enabled(n > 0, egui::Button::new("Browse")).on_hover_text("Hold, then step with the arrow keys").clicked() {
-                app.browse(0);
+    if let Some(s) = &app.session {
+        let (name, span, by, analysed) = (s.name.clone(), super::session_file::duration(s.span_s), s.written_by.clone(), s.analysed);
+        widgets::section(ui, "history", "Session", Some(&format!("{n} records")), true, |ui| {
+            widgets::value_row(ui, "File", &name, theme::p().ink);
+            widgets::value_row(ui, "Span", &span, theme::p().ink);
+            let stats = if analysed < n { format!("measuring {analysed} of {n}") } else { format!("all {n} records") };
+            widgets::value_row(ui, "Statistics", &stats, theme::p().muted);
+            if !by.is_empty() {
+                widgets::value_row(ui, "Saved by", &by, theme::p().muted);
             }
-            if ui.add_enabled(n > 0, egui::Button::new("Clear")).clicked() {
-                app.pipe.history.clear();
-                app.hold = None;
-                app.held_cache = None;
-            }
+            ui.horizontal(|ui| {
+                if widgets::button(ui, Some(Icon::Close), "Close session").clicked() {
+                    super::session_file::close(app);
+                }
+                if ui.add_enabled(app.session_job.is_none(), egui::Button::new("Save as...")).clicked() {
+                    super::session_file::save_dialog(app);
+                }
+            });
+            widgets::caption(
+                ui,
+                "A saved session, shown in place of the live scope: step through it with ← / →. The measurement table and the trend cover all of its records.",
+            );
         });
-        widgets::caption(ui, "Every new record is kept in memory. Hold the screen and step back with ← / → to find a glitch the scope has already drawn over.");
-    });
+    } else {
+        widgets::section(ui, "history", "History", Some(&format!("{n} records")), true, |ui| {
+            widgets::row(ui, "Keep", |ui| {
+                let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
+                widgets::combo(ui, "hist_cap2", &mut app.prefs.history_cap, 130.0, &items);
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(n > 0, egui::Button::new("Browse")).on_hover_text("Hold, then step with the arrow keys").clicked() {
+                    app.browse(0);
+                }
+                if ui.add_enabled(n > 0, egui::Button::new("Clear")).clicked() {
+                    app.pipe.history.clear();
+                    app.hold = None;
+                    app.held_cache = None;
+                }
+            });
+            ui.horizontal(|ui| {
+                let idle = app.session_job.is_none();
+                if ui.add_enabled(idle && n > 0, egui::Button::new("Save session...")).on_hover_text("All records with their settings, in one file").clicked() {
+                    super::session_file::save_dialog(app);
+                }
+                if ui.add_enabled(idle, egui::Button::new("Open session...")).clicked() {
+                    super::session_file::open_dialog(app);
+                }
+            });
+            widgets::caption(
+                ui,
+                "Every new record is kept in memory. Hold the screen and step back with ← / → to find a glitch the scope has already drawn over, or save them all as a session to look at later without the scope.",
+            );
+        });
+    }
 
     let dir = app.prefs.export_dir.clone();
     widgets::section(ui, "rec", "Waveform recording", Some(if app.wave_rec.is_some() { "recording" } else { "off" }), true, |ui| {

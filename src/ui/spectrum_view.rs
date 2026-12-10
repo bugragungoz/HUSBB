@@ -158,6 +158,10 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             }
             lines.push((format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), theme::p().ink));
         }
+        if d.distortion.is_none() && !peaks.is_empty() {
+            lines.push((String::new(), theme::p().ink));
+            lines.push((format!("THD: show {} periods or more", s.min_periods()), theme::p().faint));
+        }
         if let Some(dist) = &d.distortion {
             lines.push((String::new(), theme::p().ink));
             lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));

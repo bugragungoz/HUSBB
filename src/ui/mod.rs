@@ -12,6 +12,7 @@ mod icons;
 mod mask_test;
 mod plot;
 mod screen;
+mod session_file;
 mod setup_file;
 mod spectrum_view;
 pub mod theme;
@@ -150,6 +151,8 @@ pub struct Options {
     pub dock: Option<DockTab>,
     pub bottom: Option<BottomTab>,
     pub setup: Vec<String>,
+    /// Session or setup files to open (named on the command line, or "Open with" HUSBB).
+    pub open: Vec<PathBuf>,
 }
 
 /// What the screen shows while on hold.
@@ -200,6 +203,12 @@ pub struct HusbbApp {
     help_open: bool,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
+    /// A saved session shown in place of the live scope.
+    session: Option<session_file::OpenSession>,
+    /// A session being saved or opened in the background.
+    session_job: session_file::Jobs,
+    /// The window title as last set.
+    title: String,
 }
 
 impl HusbbApp {
@@ -302,10 +311,15 @@ impl HusbbApp {
                 .setup
                 .iter()
                 .filter(|s| {
-                    ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup=", "decodecsv="].iter().any(|k| s.starts_with(k))
+                    ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup=", "decodecsv=", "savesession="]
+                        .iter()
+                        .any(|k| s.starts_with(k))
                 })
                 .cloned()
                 .collect(),
+            session: None,
+            session_job: None,
+            title: window_title(),
         };
         // a setup file named on the command line
         if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("setup=")) {
@@ -313,6 +327,28 @@ impl HusbbApp {
                 Ok(f) => setup_file::apply(&mut app, f),
                 Err(e) => log::error!("setup: {e}"),
             }
+        }
+        // a session named on the command line opens before the first frame (automation waits for it)
+        if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("session=")) {
+            match husbb::session::read(Path::new(path)) {
+                Ok(s) => {
+                    session_file::install(&mut app, Path::new(path), s);
+                    // the command line wins over the session's own layout
+                    if let Some(v) = opts.view {
+                        app.prefs.view = v;
+                    }
+                    if let Some(b) = opts.bottom {
+                        app.prefs.bottom = b;
+                    }
+                    if let Some(d) = opts.dock {
+                        app.prefs.dock = d;
+                    }
+                }
+                Err(e) => log::error!("session {path}: {e}"),
+            }
+        }
+        for path in opts.open {
+            session_file::open_any(&mut app, path);
         }
         // automation: open a dialog for its screenshot
         for s in &opts.setup {
@@ -439,7 +475,9 @@ impl HusbbApp {
     }
 
     fn toggle_hold(&mut self) {
-        if self.hold.is_some() {
+        if self.session.is_some() {
+            // a session is always held; Close session goes back to live
+        } else if self.hold.is_some() {
             self.hold = None;
             self.held_cache = None;
         } else if let Some(d) = self.pipe.live.clone() {
@@ -550,7 +588,7 @@ impl HusbbApp {
             self.browse(if left { -1 } else { 1 });
         }
         if esc {
-            if self.hold.is_some() {
+            if self.hold.is_some() && self.session.is_none() {
                 self.hold = None;
                 self.held_cache = None;
             } else if graphs {
@@ -655,8 +693,24 @@ impl eframe::App for HusbbApp {
         let cfg = self.proc_cfg();
         self.pipe.history_cap = self.prefs.history_cap;
 
-        // new records: process, record, log
-        if let Some(ing) = self.pipe.update(shared.frame.as_ref(), &cfg, &self.prefs.items) {
+        session_file::poll(self);
+        let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        for path in dropped {
+            session_file::open_any(self, path);
+        }
+        // new records: process, record, log (not while a saved session is shown)
+        let ingest = if self.session.is_some() {
+            session_file::analyse(self, &ctx);
+            None
+        } else {
+            self.pipe.update(shared.frame.as_ref(), &cfg, &self.prefs.items)
+        };
+        if let Some(ing) = ingest {
             let d = &ing.derived;
             if let Some(rec) = &mut self.wave_rec {
                 let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
@@ -806,6 +860,7 @@ impl eframe::App for HusbbApp {
         self.scope_shot_window(&ctx);
         self.help_dialog(&ctx);
         self.apply_graph_auto(d.as_ref());
+        paint_drop_target(&ctx);
 
         if let Some((path, at)) = self.auto_shot.clone()
             && Instant::now() >= at
@@ -818,6 +873,12 @@ impl eframe::App for HusbbApp {
                     Some(("savesetup", p)) => {
                         if let Err(e) = setup_file::save(self, Path::new(p)) {
                             log::error!("setup {p}: {e}");
+                        }
+                        continue;
+                    }
+                    Some(("savesession", p)) => {
+                        if let Err(e) = husbb::session::write(Path::new(p), &session_file::snapshot(self)) {
+                            log::error!("session {p}: {e}");
                         }
                         continue;
                     }
@@ -854,7 +915,7 @@ impl eframe::App for HusbbApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if !self.ephemeral {
-            eframe::set_value(storage, eframe::APP_KEY, &self.prefs);
+            eframe::set_value(storage, eframe::APP_KEY, &session_file::prefs_to_keep(self));
         }
     }
 }
@@ -905,7 +966,11 @@ impl HusbbApp {
             );
             ui.add_space(2.0);
             let holding = self.hold.is_some();
-            if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), if holding { "Resume" } else { "Hold" }, true, holding)
+            if self.session.is_some() {
+                if widgets::button_ex(ui, Some(Icon::Close), "Close session", true, true).on_hover_text("Back to the live scope and the settings from before").clicked() {
+                    session_file::close(self);
+                }
+            } else if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), if holding { "Resume" } else { "Hold" }, true, holding)
                 .on_hover_text("Freeze the screen and browse the last records (H, arrow keys); the scope keeps running")
                 .clicked()
             {
@@ -1084,6 +1149,29 @@ impl HusbbApp {
             ui.close();
         }
         ui.separator();
+        let idle = self.session_job.is_none();
+        let n = self.pipe.history.len();
+        if ui
+            .add_enabled(idle && n > 0, egui::Button::new("Save session..."))
+            .on_hover_text(format!("The {n} records of the history with their settings, to browse and measure later without the scope"))
+            .clicked()
+        {
+            session_file::save_dialog(self);
+            ui.close();
+        }
+        if ui
+            .add_enabled(idle, egui::Button::new("Open session..."))
+            .on_hover_text("Shows a saved session in place of the live scope (you can also drop the file on the window)")
+            .clicked()
+        {
+            session_file::open_dialog(self);
+            ui.close();
+        }
+        if self.session.is_some() && ui.button("Close session").clicked() {
+            session_file::close(self);
+            ui.close();
+        }
+        ui.separator();
         if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
             if let Some(dir) = &self.prefs.export_dir {
                 open_folder(dir);
@@ -1156,6 +1244,30 @@ impl HusbbApp {
     }
 }
 
+pub fn window_title() -> String {
+    format!("{APP_NAME} - Hantek {MODEL} USB Bridge")
+}
+
+/// While files are dragged over the window: what dropping them does.
+fn paint_drop_target(ctx: &egui::Context) {
+    if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+        return;
+    }
+    let t = theme::p();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("husbb_drop")));
+    let r = ctx.content_rect();
+    painter.rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(150));
+    let inner = r.shrink(24.0);
+    painter.rect_stroke(inner, CornerRadius::same(t.r_field), Stroke::new(2.0, t.info), egui::StrokeKind::Inside);
+    painter.text(
+        inner.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drop a session (.husbb) or a setup (.ron) to open it",
+        FontId::new(20.0, theme::semibold()),
+        Color32::WHITE,
+    );
+}
+
 fn status_text(status: &Status) -> (Color32, String) {
     match status {
         Status::Starting => (theme::p().muted, "Starting...".into()),
@@ -1214,14 +1326,15 @@ impl HusbbApp {
             left_tags.push((format!("Persistence {}", self.prefs.persist.label()), theme::p().ink));
         }
         if let Some(pos) = self.history_position() {
-            left_tags.push((format!("Held {}/{}", pos + 1, self.pipe.history.len()), theme::p().info));
+            let what = if self.session.is_some() { "Session" } else { "Held" };
+            left_tags.push((format!("{what} {}/{}", pos + 1, self.pipe.history.len()), theme::p().info));
         } else if self.hold.is_some() {
             left_tags.push(("Held".into(), theme::p().info));
         }
         if let Some((text, failed)) = self.mask.tag() {
             left_tags.push((text, if failed { theme::p().stop } else { theme::p().run }));
         }
-        if self.acq.is_demo() {
+        if self.acq.is_demo() && self.session.is_none() {
             left_tags.push(("Demo".into(), theme::p().info));
         }
         let mut right_tags = vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)];
@@ -1316,21 +1429,30 @@ impl HusbbApp {
         let pos = self.history_position();
         if n > 1 {
             let mut idx = pos.unwrap_or(n - 1);
-            ui.spacing_mut().slider_width = (ui.available_width() - 360.0).max(120.0);
+            // room for the text and the button on the right (a session's time has the date)
+            let reserve = if self.session.is_some() { 470.0 } else { 360.0 };
+            ui.spacing_mut().slider_width = (ui.available_width() - reserve).max(120.0);
+            // the rail in the field colour would vanish on this bar
+            let t = theme::p();
+            ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(t.bg, t.ink, 0.16);
             if ui.add(egui::Slider::new(&mut idx, 0..=n - 1).show_value(false)).changed() {
                 self.hold = Some(Held::History(self.pipe.history[idx].frame.seq));
             }
         }
         let text = match pos {
             Some(i) => {
-                let at = self.pipe.history[i].at.format("%H:%M:%S%.3f");
+                let at = self.pipe.history[i].at.format(if self.session.is_some() { "%Y-%m-%d %H:%M:%S%.3f" } else { "%H:%M:%S%.3f" });
                 format!("record {} of {}   {at}", i + 1, n)
             }
             None => "held view".into(),
         };
         ui.label(RichText::new(text).font(theme::mono(11.5)).color(theme::p().ink));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::button(ui, Some(Icon::Play), "Back to live").on_hover_text("Esc").clicked() {
+            if self.session.is_some() {
+                if widgets::button(ui, Some(Icon::Close), "Close session").on_hover_text("Back to the live scope").clicked() {
+                    session_file::close(self);
+                }
+            } else if widgets::button(ui, Some(Icon::Play), "Back to live").on_hover_text("Esc").clicked() {
                 self.hold = None;
                 self.held_cache = None;
             }
@@ -1739,7 +1861,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
-        ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup" | "session" | "savesession", _) | ("mask", "ch1" | "ch2" | "math") => {}
         ("maskx", v) => p.mask.dx_div = v.parse().unwrap_or(p.mask.dx_div),
         ("masky", v) => p.mask.dy_div = v.parse().unwrap_or(p.mask.dy_div),
         ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),
@@ -1821,6 +1943,7 @@ pub fn options_from_args() -> Options {
         dock: None,
         bottom: None,
         setup: Vec::new(),
+        open: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -1874,6 +1997,7 @@ pub fn options_from_args() -> Options {
                     opts.setup.push(s);
                 }
             }
+            _ if !a.starts_with('-') => opts.open.push(PathBuf::from(a)),
             _ => eprintln!("ignoring unknown argument {a}"),
         }
     }

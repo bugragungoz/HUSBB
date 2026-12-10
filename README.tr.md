@@ -114,6 +114,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Kurulum dosyaları:** analiz ayarları ile osiloskobun kanal, zaman tabanı, tetik, örnekleme ve
   jeneratör ayarları tek bir metin dosyasında; tezgâhı bilinen bir duruma geri getirir (geri
   yüklenen kurulum jeneratör çıkışını asla açmaz).
+- **Oturumlar:** tüm geçmişi - her kaydı ayarlarıyla birlikte - sıkıştırılmış tek bir `.husbb`
+  dosyası olarak kaydedin; sonra herhangi bir PC'de, osiloskop olmadan açıp kayıtlar arasında
+  gezinin, ölçün, çözümleyin ve dışa aktarın. Ölçüm istatistikleri ve trend tüm oturumu kapsar.
+  Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın.
 
 **Güvenli tasarım** - HUSBB yalnızca sabit bir listedeki komutları gönderir; firmware'deki fabrika,
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
@@ -213,6 +217,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set theme=bugra|bugra-light|lab
                              bu temayla başla
 --set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)
+--set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
+<dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
 ```
 
@@ -250,6 +256,7 @@ cargo test
 | `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
 | `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |
 | `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |
+| `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
 | `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
@@ -258,7 +265,7 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode görünümü, maske testi, kurulum dosyaları |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode görünümü, maske testi, kurulum ve oturum dosyaları |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |

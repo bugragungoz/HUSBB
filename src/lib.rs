@@ -16,6 +16,7 @@ pub mod props;
 pub mod protocol;
 pub mod record;
 pub mod scope;
+pub mod session;
 pub mod setup;
 pub mod spectrum;
 pub mod visa;

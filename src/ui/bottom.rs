@@ -21,6 +21,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
                 app.pipe.reset_stats();
+                super::session_file::reanalyse(app);
             }
             let add = widgets::button(ui, Some(Icon::Plus), "Add");
             egui::Popup::menu(&add).width(300.0).show(|ui| {
@@ -30,6 +31,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             });
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
                 app.pipe.trend.clear();
+                super::session_file::reanalyse(app);
             }
             if app.prefs.bottom == BottomTab::Decode {
                 let has = d.is_some_and(|d| !d.decoded.is_empty());

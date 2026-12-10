@@ -118,6 +118,10 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - **Setup-Dateien:** Analyseeinstellungen und die Kanäle, Zeitbasis, Trigger, Erfassung und
   Generator des Oszilloskops in einer Textdatei (ein geladenes Setup schaltet den Generatorausgang
   nie ein).
+- **Sitzungen:** den ganzen Verlauf - jede Aufzeichnung mit ihren Einstellungen - als eine
+  komprimierte `.husbb`-Datei speichern und später auf jedem PC ohne Oszilloskop öffnen, um sie
+  durchzublättern, zu messen, zu dekodieren und zu exportieren; Messstatistik und Trend umfassen
+  dann die ganze Sitzung. Eine `.husbb`- oder `.ron`-Datei zum Öffnen einfach auf das Fenster ziehen.
 
 **Sicher gebaut** - HUSBB sendet nur Befehle aus einer festen Liste; die Werks-, EEPROM- und
 Kalibrierbefehle der Firmware werden im Code abgewiesen. Der **Demo-Modus** simuliert ein DSO2D15
@@ -217,6 +221,8 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set theme=bugra|bugra-light|lab
                              mit diesem Theme starten
 --set setup=<datei.ron>      Setup-Datei öffnen (der Oszilloskop-Teil wird nach dem Verbinden gesendet)
+--set session=<datei.husbb>  eine gespeicherte Sitzung öffnen
+<datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
 --set bode=run               einen Frequenzgang-Sweep starten
 ```
 
@@ -255,6 +261,7 @@ cargo test
 | `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
 | `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |
 | `src/setup.rs` | Oszilloskop-Zustand als Setup und die Befehle zum Wiederherstellen |
+| `src/session.rs` | Sitzungsdateien: die Aufzeichnungen des Verlaufs mit ihren Einstellungen, komprimiert |
 | `src/formats.rs` | TXT-, JSON-, NumPy- und PDF-Ausgabe |
 | `src/measure.rs` | Messungen, Verzögerung und Phase, Zahlenformat |
 | `src/spectrum.rs` | FFT, Fenster, Peaks, THD / SNR / SINAD / ENOB |
@@ -263,7 +270,7 @@ cargo test
 | `src/chart.rs` | Grafikmodell, Achsen und Teilung, Statistik, SVG- / PNG- / CSV-Export |
 | `src/ui/` | Fenster, Bildschirme (Zeit, FFT, XY), Seitenleisten, Messtabelle, Trend |
 | `src/ui/graph.rs`, `plot.rs` | der Grafik-Arbeitsbereich und sein interaktiver Plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs` | Bode-Ansicht, Maskentest, Setup-Dateien |
+| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode-Ansicht, Maskentest, Setup- und Sitzungsdateien |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | die Themes, der Icon-Satz und die Bedienelemente |
 | `installer/`, `tools/build_msi.ps1` | Windows-Installer-Paket (WiX) |
 | `docs/PROTOCOL.md` | Ergebnisse der Firmware-Analyse |

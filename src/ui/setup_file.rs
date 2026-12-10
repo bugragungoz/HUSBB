@@ -18,31 +18,52 @@ pub struct SetupFile {
     pub scope: Option<ScopeSetup>,
 }
 
-pub fn save(app: &HusbbApp, path: &Path) -> Result<(), String> {
+/// What wrote a file: this program and its version.
+pub fn written_by() -> String {
+    format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The current settings; `with_scope` adds the scope's state as the latest record shows it.
+pub fn current(app: &HusbbApp, with_scope: bool) -> SetupFile {
     let shared = app.acq.shared();
-    let file = SetupFile {
-        written_by: format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION")),
+    SetupFile {
+        written_by: written_by(),
         analysis: app.prefs.clone(),
-        scope: shared.frame.as_ref().map(|f| ScopeSetup::capture(f, &shared.props)),
-    };
-    let text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+        scope: if with_scope { shared.frame.as_ref().map(|f| ScopeSetup::capture(f, &shared.props)) } else { None },
+    }
+}
+
+pub fn to_text(file: &SetupFile) -> Result<String, String> {
+    ron::ser::to_string_pretty(file, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())
+}
+
+pub fn from_text(text: &str) -> Result<SetupFile, String> {
+    ron::from_str(text).map_err(|e| e.to_string())
+}
+
+pub fn save(app: &HusbbApp, path: &Path) -> Result<(), String> {
+    std::fs::write(path, to_text(&current(app, true))?).map_err(|e| e.to_string())
 }
 
 pub fn read(path: &Path) -> Result<SetupFile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    ron::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    from_text(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Takes the analysis settings of `file`, keeping what belongs to this PC (export folder, theme,
-/// panel layout). The scope part waits in `pending_setup` until the scope is ready.
-pub fn apply(app: &mut HusbbApp, file: SetupFile) {
-    let keep = app.prefs.clone();
-    let mut p = file.analysis;
-    p.export_dir = keep.export_dir;
+/// The analysis settings of `analysis` with what belongs to this PC (export folder, theme, panel
+/// layout) taken from `keep`.
+pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
+    let mut p = analysis;
+    p.export_dir.clone_from(&keep.export_dir);
     (p.export_png, p.export_csv, p.export_wav) = (keep.export_png, keep.export_csv, keep.export_wav);
     p.theme = keep.theme;
     (p.dock_visible, p.bottom_visible, p.graph_bottom) = (keep.dock_visible, keep.bottom_visible, keep.graph_bottom);
-    app.prefs = p;
+    p
+}
+
+/// Takes the analysis settings of `file`, keeping what belongs to this PC. The scope part waits
+/// in `pending_setup` until the scope is ready.
+pub fn apply(app: &mut HusbbApp, file: SetupFile) {
+    app.prefs = merged(&app.prefs, file.analysis);
     app.pending_setup = file.scope;
 }

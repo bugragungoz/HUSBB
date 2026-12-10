@@ -17,6 +17,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
   The scope part is sent once the scope is connected; a recalled setup never switches the generator
   output on. `--set setup=<file>` opens one at start.
+- **Sessions.** Save session / Open session (Export menu, Record tab) write the whole history -
+  every record with its settings and the analysis settings - to one compressed `.husbb` file, and
+  open it later without the scope: it replaces the live view until Close session, its records can
+  be stepped through, measured, decoded and exported, and the measurement statistics and the trend
+  are computed over all of them. Saving and opening run in the background. A `.husbb` or `.ron` file
+  dropped on the window or named on the command line is opened; `--set session=<file>` and
+  `--set savesession=<file>` for automation.
 - **CAN and LIN decoding.** CAN 2.0A and 2.0B from one line (CAN_H, CAN_L or a transceiver pin):
   stuff bits removed, CRC-15 and ACK checked, back-to-back frames, the bit rate detected or set.
   LIN: break and sync, the bit rate measured on every sync byte, identifier parity, classic and
@@ -38,6 +45,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 ### Fixed
 - The measurement log keeps the columns it started with when the measurement table changes.
 - Open folder and web links work on Linux and macOS too.
+- THD and the figures derived from it are no longer reported when the record holds too few periods
+  to separate the harmonics (a 3-period square wave read as 101 % THD); the spectrum says how many
+  periods are needed instead.
+- The rail of the history slider is visible in every theme.
 - Labels of vertical markers in exported graphs no longer overlap.
 - Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
   show the value alone; a marker's label is left out where it would run into the next item.

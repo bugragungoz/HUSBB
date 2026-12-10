@@ -835,16 +835,7 @@ impl Pipeline {
             self.records += 1;
             let d = self.process(f, cfg, true);
             let t = self.trend.start.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
-            for item in items {
-                if let Some(v) = d.value(item).filter(|v| v.is_finite()) {
-                    self.stats.entry(*item).or_default().push(v);
-                    let s = self.trend.series.entry(*item).or_default();
-                    if s.len() >= 200_000 {
-                        s.drain(..50_000);
-                    }
-                    s.push([t, v]);
-                }
-            }
+            self.add_values(&d, t, items);
             self.live = Some(d.clone());
             return Some(Ingest { derived: d });
         }
@@ -854,6 +845,20 @@ impl Pipeline {
             self.live = Some(d);
         }
         None
+    }
+
+    /// Adds the measurements of `d` to the statistics, and to the trend at `t` seconds.
+    pub fn add_values(&mut self, d: &Derived, t: f64, items: &[MeasItem]) {
+        for item in items {
+            if let Some(v) = d.value(item).filter(|v| v.is_finite()) {
+                self.stats.entry(*item).or_default().push(v);
+                let s = self.trend.series.entry(*item).or_default();
+                if s.len() >= 200_000 {
+                    s.drain(..50_000);
+                }
+                s.push([t, v]);
+            }
+        }
     }
 
     /// Feeds the visible live traces into the persistence grid.

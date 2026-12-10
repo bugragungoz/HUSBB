@@ -65,6 +65,7 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 - 将**每一条记录**保存为 CSV，或为长时间测试**记录测量日志**。
 - 一键**导出**（PNG、CSV、WAV、频谱 CSV），另存为 **TXT（Excel）、JSON、NumPy**、单页 **PDF 报告**，或**复制屏幕**（也可反色以便打印）。
 - **设置文件**：分析设置以及示波器的通道、时基、触发、采集和信号发生器设置保存在一个文本文件中（载入的设置绝不会打开信号发生器输出）。
+- **会话**：将整个历史（每条记录及其设置）保存为一个压缩的 `.husbb` 文件，之后可在任何电脑上、无需示波器打开，逐条浏览、测量、解码和导出；测量统计和趋势覆盖整个会话。将 `.husbb` 或 `.ron` 文件拖放到窗口即可打开。
 
 **安全设计** - HUSBB 只发送固定列表中的命令；固件中的出厂、EEPROM 和校准命令在代码中被拒绝。**演示模式**可模拟一台 DSO2D15（包括信号发生器）。
 
@@ -150,6 +151,8 @@ target\release\HUSBB.exe
 --set theme=bugra|bugra-light|lab
                              以此主题启动
 --set setup=<文件.ron>       打开设置文件（示波器部分在连接后发送）
+--set session=<文件.husbb>   打开已保存的会话
+<文件>                       打开会话（.husbb）或设置（.ron），与“打开方式”相同
 --set bode=run               开始频率响应扫频
 ```
 
@@ -186,6 +189,7 @@ cargo test
 | `src/bode.rs` | 频率响应扫频、增益和相位、带宽和裕度 |
 | `src/mask.rs` | 通过/失败模板：容差带、测试、CSV |
 | `src/setup.rs` | 将示波器状态保存为设置及其恢复命令 |
+| `src/session.rs` | 会话文件：历史记录及其设置（压缩） |
 | `src/formats.rs` | TXT、JSON、NumPy 和 PDF 输出 |
 | `src/measure.rs` | 测量、延迟与相位、数值格式化 |
 | `src/spectrum.rs` | FFT、窗函数、峰值、THD / SNR / SINAD / ENOB |
@@ -194,7 +198,7 @@ cargo test
 | `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
 | `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
 | `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
-| `src/ui/bode.rs`、`mask_test.rs`、`setup_file.rs` | 伯德图视图、模板测试、设置文件 |
+| `src/ui/bode.rs`、`mask_test.rs`、`setup_file.rs`、`session_file.rs` | 伯德图视图、模板测试、设置文件和会话文件 |
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | 主题、图标集与控件 |
 | `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |
