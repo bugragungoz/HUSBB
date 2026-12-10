@@ -71,18 +71,25 @@ pub fn dock_tab(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
         widgets::caption(ui, "Connect the DSO2D15 (or start the demo) to use its generator.");
     }
     let output = reply_on(props.get(&Prop::DdsOutput));
-    widgets::section(ui, "gen_out", "Output", Some(match output {
-        Some(true) => "ON",
-        Some(false) => "off",
-        None => "--",
-    }), true, |ui| {
-        widgets::row(ui, "Output", |ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
-            widgets::led(ui.painter(), r.center(), if output == Some(true) { theme::p().run } else { theme::p().faint }, 3.5);
-            controls::prop_control(ui, Prop::DdsOutput, props, acq, ready);
-        });
-        widgets::caption(ui, "Switches the generator output of the DSO2D15. Check what is connected to it before turning it on.");
-    });
+    widgets::section(
+        ui,
+        "gen_out",
+        "Output",
+        Some(match output {
+            Some(true) => "ON",
+            Some(false) => "off",
+            None => "--",
+        }),
+        true,
+        |ui| {
+            widgets::row(ui, "Output", |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+                widgets::led(ui.painter(), r.center(), if output == Some(true) { theme::p().run } else { theme::p().faint }, 3.5);
+                controls::prop_control(ui, Prop::DdsOutput, props, acq, ready);
+            });
+            widgets::caption(ui, "Switches the generator output of the DSO2D15. Check what is connected to it before turning it on.");
+        },
+    );
 
     let ty = current_word(Prop::DdsType, props).unwrap_or("SINE");
     widgets::section(ui, "gen_wave", "Waveform", Some(&controls::word_label(ty)), true, |ui| {
@@ -224,12 +231,8 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     // formula
     ui.horizontal(|ui| {
         ui.label(widgets::small_label("Formula"));
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut ed.formula)
-                .desired_width(420.0)
-                .font(theme::mono(12.5))
-                .hint_text("x runs 0..1, e.g. sin(2*pi*3*x) * exp(-2*x)"),
-        );
+        let resp =
+            ui.add(egui::TextEdit::singleline(&mut ed.formula).desired_width(420.0).font(theme::mono(12.5)).hint_text("x runs 0..1, e.g. sin(2*pi*3*x) * exp(-2*x)"));
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if widgets::button(ui, None, "Apply").clicked() || enter {
             match awg::formula(&ed.formula) {
@@ -247,7 +250,9 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     widgets::caption(ui, "Functions: sin cos tan exp ln sqrt abs sign min max pow, sq(x) tri(x) saw(x) with period 1, pi and e.");
     // import, capture, edit
     ui.horizontal_wrapped(|ui| {
-        if widgets::button(ui, Some(Icon::Folder), "Import...").on_hover_text("CSV/TXT (one value per line, or time,value), .arb from the scope or WaveEditor, WAV").clicked()
+        if widgets::button(ui, Some(Icon::Folder), "Import...")
+            .on_hover_text("CSV/TXT (one value per line, or time,value), .arb from the scope or WaveEditor, WAV")
+            .clicked()
             && let Some(path) = rfd::FileDialog::new().add_filter("Waveforms", &["csv", "txt", "arb", "wav"]).pick_file()
         {
             let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();

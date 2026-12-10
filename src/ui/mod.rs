@@ -25,8 +25,8 @@ use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Key, Layout, Marg
 use serde::{Deserialize, Serialize};
 
 use husbb::acquire::{Acquirer, Command, Shared, Status};
-use husbb::measure::si;
 use husbb::formats::{Table, write_pdf};
+use husbb::measure::si;
 use husbb::record::{MeasureLog, WaveRecorder, write_wav};
 use husbb::spectrum::db;
 
@@ -287,7 +287,12 @@ impl HusbbApp {
             },
             pending_setup: None,
             help_open: false,
-            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup="].iter().any(|k| s.starts_with(k))).cloned().collect(),
+            graph_auto: opts
+                .setup
+                .iter()
+                .filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup="].iter().any(|k| s.starts_with(k)))
+                .cloned()
+                .collect(),
         };
         // a setup file named on the command line
         if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("setup=")) {
@@ -504,9 +509,7 @@ impl HusbbApp {
         }
         if graphs {
             use plot::Tool;
-            let keys = ctx.input(|i| {
-                [Key::V, Key::Z, Key::M, Key::N, Key::A, Key::Backspace, Key::Delete, Key::C].map(|k| i.key_pressed(k) && i.modifiers.is_none())
-            });
+            let keys = ctx.input(|i| [Key::V, Key::Z, Key::M, Key::N, Key::A, Key::Backspace, Key::Delete, Key::C].map(|k| i.key_pressed(k) && i.modifiers.is_none()));
             for (k, tool) in [Tool::Pointer, Tool::Zoom, Tool::Markers, Tool::Note].into_iter().enumerate() {
                 if keys[k] {
                     self.prefs.graph.tool = tool;
@@ -617,12 +620,9 @@ fn write_spectrum_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
 fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, path: &Path) -> Result<(), String> {
     let [w, h] = img.size;
     let (x0, y0, x1, y1) = match crop {
-        Some(r) if r.is_positive() => (
-            ((r.min.x * ppp) as usize).min(w),
-            ((r.min.y * ppp) as usize).min(h),
-            ((r.max.x * ppp).ceil() as usize).min(w),
-            ((r.max.y * ppp).ceil() as usize).min(h),
-        ),
+        Some(r) if r.is_positive() => {
+            (((r.min.x * ppp) as usize).min(w), ((r.min.y * ppp) as usize).min(h), ((r.max.x * ppp).ceil() as usize).min(w), ((r.max.y * ppp).ceil() as usize).min(h))
+        }
         _ => (0, 0, w, h),
     };
     let mut out = image::RgbaImage::new((x1 - x0) as u32, (y1 - y0) as u32);
@@ -866,10 +866,7 @@ impl HusbbApp {
             if widgets::button_ex(ui, Some(Icon::Single), "Single", scope_ready, false).on_hover_text("One acquisition, then stop (S)").clicked() {
                 self.acq.send(Command::Single);
             }
-            if widgets::button_ex(ui, Some(Icon::Auto), "Auto", scope_ready, false)
-                .on_hover_text("Auto setup on the scope (changes every setting)")
-                .clicked()
-            {
+            if widgets::button_ex(ui, Some(Icon::Auto), "Auto", scope_ready, false).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
                 self.acq.send(Command::AutoSetup);
             }
             widgets::divider(ui, 24.0);
@@ -1049,7 +1046,11 @@ impl HusbbApp {
             }
             ui.close();
         }
-        if ui.button("Open setup...").on_hover_text("Loads the analysis settings; the scope settings are sent when the scope is connected (the generator output is left off)").clicked() {
+        if ui
+            .button("Open setup...")
+            .on_hover_text("Loads the analysis settings; the scope settings are sent when the scope is connected (the generator output is left off)")
+            .clicked()
+        {
             if let Some(path) = rfd::FileDialog::new().add_filter("HUSBB setup", &["ron"]).pick_file() {
                 match setup_file::read(&path) {
                     Ok(f) => {
@@ -1208,11 +1209,8 @@ impl HusbbApp {
             right_tags.insert(0, (format!("Zoom {:.1}x", full_span / (b - a)), theme::p().info));
         }
         let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
-        let overlay: Vec<(String, String, Color32)> = if self.prefs.overlay {
-            self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect()
-        } else {
-            Vec::new()
-        };
+        let overlay: Vec<(String, String, Color32)> =
+            if self.prefs.overlay { self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect() } else { Vec::new() };
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -1461,14 +1459,17 @@ impl HusbbApp {
             let groups: [(&str, &[(&str, &str)]); 4] = [
                 (
                     "Scope",
+                    &[("Space", "Run / Stop"), ("S", "Single acquisition"), ("H", "Hold the screen; ← → browse the history"), ("Esc", "Back to live; reset the zoom")],
+                ),
+                (
+                    "Window",
                     &[
-                        ("Space", "Run / Stop"),
-                        ("S", "Single acquisition"),
-                        ("H", "Hold the screen; ← → browse the history"),
-                        ("Esc", "Back to live; reset the zoom"),
+                        ("F", "Next view: Time, Time + FFT, FFT, XY, Graphs"),
+                        ("E", "Export (Graphs: the selected graph as PNG)"),
+                        ("F11", "Full screen"),
+                        ("F1", "This list"),
                     ],
                 ),
-                ("Window", &[("F", "Next view: Time, Time + FFT, FFT, XY, Graphs"), ("E", "Export (Graphs: the selected graph as PNG)"), ("F11", "Full screen"), ("F1", "This list")]),
                 (
                     "Graphs",
                     &[
@@ -1568,9 +1569,8 @@ impl HusbbApp {
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, inverted);
             let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
-            let r = arboard::Clipboard::new().and_then(|mut cb| {
-                cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba) })
-            });
+            let r = arboard::Clipboard::new()
+                .and_then(|mut cb| cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba) }));
             if let Err(e) = r {
                 log::error!("clipboard: {e}");
             }
@@ -1597,9 +1597,7 @@ impl HusbbApp {
                 }
             });
         });
-        if save
-            && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file()
-        {
+        if save && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file() {
             let r = image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, pixels.clone())
                 .ok_or_else(|| "bad image".to_string())
                 .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
@@ -1641,12 +1639,9 @@ fn record_meta(d: &Derived) -> Vec<(&'static str, String)> {
 fn crop_rgb(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, invert: bool) -> (Vec<u8>, u32, u32) {
     let [w, h] = img.size;
     let (x0, y0, x1, y1) = match crop {
-        Some(r) if r.is_positive() => (
-            ((r.min.x * ppp) as usize).min(w),
-            ((r.min.y * ppp) as usize).min(h),
-            ((r.max.x * ppp).ceil() as usize).min(w),
-            ((r.max.y * ppp).ceil() as usize).min(h),
-        ),
+        Some(r) if r.is_positive() => {
+            (((r.min.x * ppp) as usize).min(w), ((r.min.y * ppp) as usize).min(h), ((r.max.x * ppp).ceil() as usize).min(w), ((r.max.y * ppp).ceil() as usize).min(h))
+        }
         _ => (0, 0, w, h),
     };
     let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
@@ -1691,7 +1686,14 @@ fn waterfall_image(rows: &std::collections::VecDeque<Vec<f32>>, top: f64) -> Opt
 
 /// Dark blue, cyan, green, yellow, white.
 fn heat(t: f32) -> Color32 {
-    let stops = [(0.0, [8.0, 8.0, 24.0]), (0.3, [20.0, 60.0, 160.0]), (0.55, [20.0, 180.0, 170.0]), (0.75, [120.0, 220.0, 60.0]), (0.9, [250.0, 230.0, 60.0]), (1.0, [255.0, 255.0, 255.0])];
+    let stops = [
+        (0.0, [8.0, 8.0, 24.0]),
+        (0.3, [20.0, 60.0, 160.0]),
+        (0.55, [20.0, 180.0, 170.0]),
+        (0.75, [120.0, 220.0, 60.0]),
+        (0.9, [250.0, 230.0, 60.0]),
+        (1.0, [255.0, 255.0, 255.0]),
+    ];
     for w in stops.windows(2) {
         let (a, ca) = w[0];
         let (b, cb) = w[1];

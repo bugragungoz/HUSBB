@@ -55,16 +55,12 @@ impl Header {
 }
 
 fn field<'a>(raw: &'a [u8], range: std::ops::Range<usize>, name: &'static str) -> Result<&'a str, ProtocolError> {
-    raw.get(range)
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .ok_or_else(|| ProtocolError::BadField { field: name, text: String::from_utf8_lossy(raw).into() })
+    raw.get(range).and_then(|b| std::str::from_utf8(b).ok()).ok_or_else(|| ProtocolError::BadField { field: name, text: String::from_utf8_lossy(raw).into() })
 }
 
 fn number<T: std::str::FromStr>(raw: &[u8], range: std::ops::Range<usize>, name: &'static str) -> Result<T, ProtocolError> {
     let text = field(raw, range, name)?;
-    text.trim()
-        .parse()
-        .map_err(|_| ProtocolError::BadField { field: name, text: text.into() })
+    text.trim().parse().map_err(|_| ProtocolError::BadField { field: name, text: text.into() })
 }
 
 pub fn parse_header(raw: &[u8]) -> Result<Header, ProtocolError> {
@@ -182,10 +178,7 @@ impl Assembler {
             self.reset();
             return Err(ProtocolError::Overrun { pos, total });
         }
-        let channel = header
-            .enabled_channels()
-            .nth(self.traces.len())
-            .ok_or(ProtocolError::Overrun { pos, total })?;
+        let channel = header.enabled_channels().nth(self.traces.len()).ok_or(ProtocolError::Overrun { pos, total })?;
         self.received = pos + samples.len();
         self.traces.push(Trace { channel, samples });
         if self.received < total {

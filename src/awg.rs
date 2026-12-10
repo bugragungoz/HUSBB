@@ -537,8 +537,8 @@ impl<'a> Parser<'a> {
                 }
                 self.i += 1;
                 const KNOWN: &[&str] = &[
-                    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "ln", "log", "log10", "sqrt", "abs", "sign", "floor",
-                    "ceil", "round", "frac", "min", "max", "pow", "sq", "tri", "saw", "sinp",
+                    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "ln", "log", "log10", "sqrt", "abs", "sign", "floor", "ceil", "round",
+                    "frac", "min", "max", "pow", "sq", "tri", "saw", "sinp",
                 ];
                 if !KNOWN.contains(&name.as_str()) {
                     return Err(format!("unknown function '{name}'"));

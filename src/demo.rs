@@ -208,9 +208,7 @@ impl DemoScope {
 
     /// True while the generator plays a plain sine: the demo circuit's output is then on CH2.
     fn dut_on(&self) -> bool {
-        self.on(Prop::DdsOutput)
-            && !self.on(Prop::DdsModOn)
-            && self.props.get(&Prop::DdsType).is_some_and(|t| t.eq_ignore_ascii_case("SINE"))
+        self.on(Prop::DdsOutput) && !self.on(Prop::DdsModOn) && self.props.get(&Prop::DdsType).is_some_and(|t| t.eq_ignore_ascii_case("SINE"))
     }
 
     /// The demo circuit's output at time `t`: the generator's sine through [`dut_response`].
@@ -300,9 +298,7 @@ impl DemoScope {
             }
             Command::ChannelDisplay(ch, on) => self.enabled[ch - 1] = *on,
             Command::ChannelScale(ch, v) => self.vdiv[ch - 1] = v.clamp(1e-3, 100.0),
-            Command::ChannelOffset(ch, v) => {
-                self.offset[ch - 1] = (v / self.vdiv[ch - 1] * COUNTS_PER_DIV).round().clamp(-250.0, 250.0) as i32
-            }
+            Command::ChannelOffset(ch, v) => self.offset[ch - 1] = (v / self.vdiv[ch - 1] * COUNTS_PER_DIV).round().clamp(-250.0, 250.0) as i32,
             Command::Timebase(s) => self.timebase = s.clamp(5e-9, 50.0),
             Command::TriggerSource(ch) => self.trigger_source = *ch,
             Command::TriggerLevel(v) => self.trigger_level = *v,
@@ -352,10 +348,7 @@ impl DemoScope {
             trigger_slope: self.slope,
             trigger_sweep: self.sweep,
             probe: [self.num(Prop::Probe(1)).max(1.0), self.num(Prop::Probe(2)).max(1.0)],
-            coupling: [
-                self.props.get(&Prop::Coupling(1)).cloned().unwrap_or_default(),
-                self.props.get(&Prop::Coupling(2)).cloned().unwrap_or_default(),
-            ],
+            coupling: [self.props.get(&Prop::Coupling(1)).cloned().unwrap_or_default(), self.props.get(&Prop::Coupling(2)).cloned().unwrap_or_default()],
         }
     }
 

@@ -93,8 +93,7 @@ impl Api {
             let lib = found.ok_or_else(|| VisaError::Library(first_error.unwrap_or_default()))?;
             macro_rules! sym {
                 ($name:literal) => {
-                    *lib.get(concat!($name, "\0").as_bytes())
-                        .map_err(|e| VisaError::Library(format!("{}: {e}", $name)))?
+                    *lib.get(concat!($name, "\0").as_bytes()).map_err(|e| VisaError::Library(format!("{}: {e}", $name)))?
                 };
             }
             Ok(Self {

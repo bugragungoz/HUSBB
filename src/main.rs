@@ -76,11 +76,7 @@ fn native_options(backends: Backends) -> eframe::NativeOptions {
     }
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends;
-    eframe::NativeOptions {
-        viewport,
-        wgpu_options: WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() },
-        ..Default::default()
-    }
+    eframe::NativeOptions { viewport, wgpu_options: WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }, ..Default::default() }
 }
 
 fn run(backends: Backends) -> eframe::Result {

@@ -140,14 +140,7 @@ impl Spectrum {
         vrms[0] = mean.abs(); // DC, without the window's effect
         let oversample = nfft as f64 / n as f64;
         let enbw = n as f64 * w2sum / (wsum * wsum);
-        Some(Spectrum {
-            df: sample_rate / nfft as f64,
-            vrms,
-            window,
-            rbw: enbw * sample_rate / n as f64,
-            oversample,
-            enbw_bins: enbw * oversample,
-        })
+        Some(Spectrum { df: sample_rate / nfft as f64, vrms, window, rbw: enbw * sample_rate / n as f64, oversample, enbw_bins: enbw * oversample })
     }
 
     pub fn len(&self) -> usize {
@@ -253,10 +246,7 @@ impl Spectrum {
         let sinad_db = 10.0 * (p1 / (noise + ph).max(1e-30)).log10();
         let fundamental_lobe = around(k0);
         // band powers, not bin peaks: the result does not depend on where the tones fall between bins
-        let spur = (dc..n)
-            .filter(|i| !fundamental_lobe.contains(i))
-            .max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))
-            .map_or(0.0, |k| self.power(around(k)));
+        let spur = (dc..n).filter(|i| !fundamental_lobe.contains(i)).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b])).map_or(0.0, |k| self.power(around(k)));
         Some(Distortion {
             f0,
             fundamental: p1.sqrt(),

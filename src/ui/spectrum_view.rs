@@ -125,9 +125,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     }
 
     grid(&p, &ax);
-    if waterfall
-        && let Some(tex) = &st.waterfall_tex
-    {
+    if waterfall && let Some(tex) = &st.waterfall_tex {
         let r = Rect::from_min_max(pos2(plot.left(), plot.bottom() + BOTTOM), pos2(plot.right(), outer.bottom() - 6.0));
         let (u0, u1) = ((ax.f0 / nyq) as f32, (ax.f1 / nyq) as f32);
         p.image(tex.id(), r, Rect::from_min_max(pos2(u0, 0.0), pos2(u1, 1.0)), Color32::WHITE);
@@ -155,11 +153,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             let x = ax.x(pk.freq);
             if x >= plot.left() && x <= plot.right() {
                 let y = ax.y(db(pk.vrms));
-                clip.add(Shape::convex_polygon(
-                    vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)],
-                    theme::p().ink,
-                    Stroke::NONE,
-                ));
+                clip.add(Shape::convex_polygon(vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)], theme::p().ink, Stroke::NONE));
                 clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), theme::p().ink);
             }
             lines.push((format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), theme::p().ink));
@@ -168,13 +162,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             lines.push((String::new(), theme::p().ink));
             lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
             lines.push((format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), theme::p().ink));
-            let dbc: Vec<String> = dist
-                .harmonic_levels
-                .iter()
-                .take(4)
-                .enumerate()
-                .map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental)))
-                .collect();
+            let dbc: Vec<String> = dist.harmonic_levels.iter().take(4).enumerate().map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental))).collect();
             if !dbc.is_empty() {
                 lines.push((format!("dBc    {}", dbc.join("  ")), theme::p().muted));
             }

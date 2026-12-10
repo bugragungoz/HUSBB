@@ -108,10 +108,7 @@ pub fn num_entry(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, c
         u => si(v, u),
     });
     let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| shown.clone());
-    let resp = ui.add_enabled(
-        enabled,
-        egui::TextEdit::singleline(&mut text).desired_width(width).font(theme::mono(12.5)).align(egui::Align2::CENTER_CENTER),
-    );
+    let resp = ui.add_enabled(enabled, egui::TextEdit::singleline(&mut text).desired_width(width).font(theme::mono(12.5)).align(egui::Align2::CENTER_CENTER));
     let mut out = None;
     if resp.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
@@ -157,11 +154,15 @@ pub fn prop_control(ui: &mut Ui, p: Prop, props: &BTreeMap<Prop, String>, acq: &
             if widgets::toggle(ui, &mut on).changed() {
                 acq.send(Command::Set(p, Value::On(on)));
             }
-            ui.label(RichText::new(match reply_on(reply) {
-                Some(true) => "on",
-                Some(false) => "off",
-                None => "--",
-            }).size(12.0).color(theme::p().muted));
+            ui.label(
+                RichText::new(match reply_on(reply) {
+                    Some(true) => "on",
+                    Some(false) => "off",
+                    None => "--",
+                })
+                .size(12.0)
+                .color(theme::p().muted),
+            );
         }
         Kind::Number(unit) => {
             if let Some(v) = num_entry(ui, format!("{p:?}"), reply_num(reply), unit, 120.0, enabled) {

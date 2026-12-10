@@ -80,9 +80,7 @@ fn body(icon: Icon) -> String {
         Icon::ChevronDown => r#"<path d="M7 10l5 5 5-5"/>"#,
         Icon::Caret => r#"<path d="M8 10.5l4 4 4-4"/>"#,
         Icon::Eye => r#"<path d="M2.8 12C4.8 8 8 6 12 6s7.2 2 9.2 6c-2 4-5.2 6-9.2 6s-7.2-2-9.2-6z"/><circle cx="12" cy="12" r="2.8"/>"#,
-        Icon::EyeOff => {
-            r#"<path d="M2.8 12C4.8 8 8 6 12 6s7.2 2 9.2 6c-2 4-5.2 6-9.2 6s-7.2-2-9.2-6z"/><circle cx="12" cy="12" r="2.8"/><path d="M4.5 4.5l15 15"/>"#
-        }
+        Icon::EyeOff => r#"<path d="M2.8 12C4.8 8 8 6 12 6s7.2 2 9.2 6c-2 4-5.2 6-9.2 6s-7.2-2-9.2-6z"/><circle cx="12" cy="12" r="2.8"/><path d="M4.5 4.5l15 15"/>"#,
         Icon::Rising => r#"<path d="M3 18h6.5V6H21"/><path d="M7 11l2.5-2.5L12 11"/>"#,
         Icon::Falling => r#"<path d="M3 6h6.5v12H21"/><path d="M7 13l2.5 2.5L12 13"/>"#,
         Icon::Either => r#"<path d="M3 18h4.5V6h9v12H21"/><path d="M5 11l2.5-2.5L10 11M14 13l2.5 2.5L19 13"/>"#,

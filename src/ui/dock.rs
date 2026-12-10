@@ -7,8 +7,8 @@ use eframe::egui::{self, RichText, Ui, vec2};
 use husbb::acquire::{Command, Shared, Status};
 use husbb::decode::{Parity, STANDARD_BAUDS};
 use husbb::dsp::MathOp;
-use husbb::props::{Prop, Value};
 use husbb::measure::{ceil_125, ladder_125, si, step_125};
+use husbb::props::{Prop, Value};
 use husbb::record::{MeasureLog, WaveRecorder, Waveform};
 use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
@@ -198,18 +198,22 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         }
         ui.add_enabled_ui(editable, |ui| {
             if mode == "EDGE" {
-            widgets::row(ui, "Source", |ui| {
-                let mut src = s.trigger_source;
-                if widgets::segmented_with(ui, &mut src, &[(1, Seg::Colored("CH1", theme::p().ch1)), (2, Seg::Colored("CH2", theme::p().ch2))], None) {
-                    app.acq.send(Command::TriggerSource(src));
-                }
-            });
-            widgets::row(ui, "Slope", |ui| {
-                let mut sl = s.trigger_slope;
-                if widgets::segmented_icons(ui, &mut sl, &[(Slope::Rising, Icon::Rising, "Rising"), (Slope::Falling, Icon::Falling, "Falling"), (Slope::Either, Icon::Either, "Either")]) {
-                    app.acq.send(Command::TriggerSlope(sl));
-                }
-            });
+                widgets::row(ui, "Source", |ui| {
+                    let mut src = s.trigger_source;
+                    if widgets::segmented_with(ui, &mut src, &[(1, Seg::Colored("CH1", theme::p().ch1)), (2, Seg::Colored("CH2", theme::p().ch2))], None) {
+                        app.acq.send(Command::TriggerSource(src));
+                    }
+                });
+                widgets::row(ui, "Slope", |ui| {
+                    let mut sl = s.trigger_slope;
+                    if widgets::segmented_icons(
+                        ui,
+                        &mut sl,
+                        &[(Slope::Rising, Icon::Rising, "Rising"), (Slope::Falling, Icon::Falling, "Falling"), (Slope::Either, Icon::Either, "Either")],
+                    ) {
+                        app.acq.send(Command::TriggerSlope(sl));
+                    }
+                });
             }
             widgets::row(ui, "Mode", |ui| {
                 let mut sw = s.trigger_sweep;
@@ -220,21 +224,18 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             let src = if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 };
             let step = 0.2 * h.volts_per_div[s.trigger_source.clamp(1, 2) - 1];
             if mode == "EDGE" {
-            widgets::row(ui, "Level", |ui| {
-                let r = widgets::spin(ui, "level", &si(s.trigger_level, "V"), 140.0, None);
-                if r.step != 0 {
-                    app.acq.send(Command::TriggerLevel(s.trigger_level + step * r.step as f64));
-                }
-                let mid = d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0);
-                if ui
-                    .add_enabled(mid.is_some(), egui::Button::new("50%"))
-                    .on_hover_text("Level to the middle of the source signal (computed on the PC)")
-                    .clicked()
-                    && let Some(m) = mid
-                {
-                    app.acq.send(Command::TriggerLevel(m));
-                }
-            });
+                widgets::row(ui, "Level", |ui| {
+                    let r = widgets::spin(ui, "level", &si(s.trigger_level, "V"), 140.0, None);
+                    if r.step != 0 {
+                        app.acq.send(Command::TriggerLevel(s.trigger_level + step * r.step as f64));
+                    }
+                    let mid = d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0);
+                    if ui.add_enabled(mid.is_some(), egui::Button::new("50%")).on_hover_text("Level to the middle of the source signal (computed on the PC)").clicked()
+                        && let Some(m) = mid
+                    {
+                        app.acq.send(Command::TriggerLevel(m));
+                    }
+                });
             }
         });
         controls::prop_row(ui, "Holdoff", Prop::Holdoff, &shared.props, &app.acq, editable);
@@ -285,11 +286,14 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::combo(ui, "avg_n", &mut p.avg_n, 90.0, &items);
             });
         }
-        widgets::caption(ui, match p.mode {
-            AcqMode::Normal => "Each record as the scope sent it.",
-            AcqMode::Average => "Averages the last records on the PC: less noise, finer than 8 bits on a stable, triggered signal.",
-            AcqMode::Envelope => "Minimum and maximum of every sample since the last change: catches jitter and glitches.",
-        });
+        widgets::caption(
+            ui,
+            match p.mode {
+                AcqMode::Normal => "Each record as the scope sent it.",
+                AcqMode::Average => "Averages the last records on the PC: less noise, finer than 8 bits on a stable, triggered signal.",
+                AcqMode::Envelope => "Minimum and maximum of every sample since the last change: catches jitter and glitches.",
+            },
+        );
     });
 
     widgets::section(ui, "display", "Display", Some(p.persist.label()), true, |ui| {
@@ -309,7 +313,11 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::segmented_with(
                 ui,
                 &mut p.axis,
-                &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
+                &[
+                    (Source::Ch1, Seg::Colored("CH1", theme::p().ch1)),
+                    (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)),
+                    (Source::Math, Seg::Colored("M", theme::p().math)),
+                ],
                 None,
             );
         });
@@ -397,7 +405,11 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::segmented_with(
                 ui,
                 &mut p.fft.main,
-                &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
+                &[
+                    (Source::Ch1, Seg::Colored("CH1", theme::p().ch1)),
+                    (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)),
+                    (Source::Math, Seg::Colored("M", theme::p().math)),
+                ],
                 None,
             );
         });
@@ -445,7 +457,9 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         });
         let chans = [(1usize, Seg::Colored("CH1", theme::p().ch1)), (2usize, Seg::Colored("CH2", theme::p().ch2))];
         match dc.protocol {
-            Protocol::Off => widgets::caption(ui, "Decodes UART, I2C or SPI from the two channels on the PC; the bytes appear under the trace and in the Decode tab below."),
+            Protocol::Off => {
+                widgets::caption(ui, "Decodes UART, I2C or SPI from the two channels on the PC; the bytes appear under the trace and in the Decode tab below.")
+            }
             Protocol::Uart => {
                 widgets::row(ui, "Line", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
@@ -611,7 +625,11 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     widgets::segmented_with(
                         ui,
                         &mut c.source,
-                        &[(Source::Ch1, Seg::Colored("CH1", theme::p().ch1)), (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)), (Source::Math, Seg::Colored("M", theme::p().math))],
+                        &[
+                            (Source::Ch1, Seg::Colored("CH1", theme::p().ch1)),
+                            (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)),
+                            (Source::Math, Seg::Colored("M", theme::p().math)),
+                        ],
                         None,
                     );
                 });
@@ -653,7 +671,12 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             if app.time.markers.len() >= 2 {
                 let (a, b) = (app.time.markers[0], app.time.markers[1]);
                 let dt = d.time(b.index as f64) - d.time(a.index as f64);
-                widgets::value_row(ui, "M2 - M1", &format!("Δt {}  1/Δt {}", si(dt, "s"), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }), theme::p().ink);
+                widgets::value_row(
+                    ui,
+                    "M2 - M1",
+                    &format!("Δt {}  1/Δt {}", si(dt, "s"), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }),
+                    theme::p().ink,
+                );
             }
         }
         if let Some(n) = remove {

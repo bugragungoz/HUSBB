@@ -253,23 +253,9 @@ impl Snapshot {
     }
 }
 
-const SNAP_COLORS: [Rgb; 6] = [
-    Rgb(0xd8, 0xd4, 0xcc),
-    Rgb(0x9c, 0xc8, 0xff),
-    Rgb(0xff, 0x9e, 0x7a),
-    Rgb(0x7a, 0xe0, 0xd2),
-    Rgb(0xc9, 0xa6, 0xff),
-    Rgb(0xff, 0xd3, 0x7a),
-];
+const SNAP_COLORS: [Rgb; 6] = [Rgb(0xd8, 0xd4, 0xcc), Rgb(0x9c, 0xc8, 0xff), Rgb(0xff, 0x9e, 0x7a), Rgb(0x7a, 0xe0, 0xd2), Rgb(0xc9, 0xa6, 0xff), Rgb(0xff, 0xd3, 0x7a)];
 
-const TREND_COLORS: [Rgb; 6] = [
-    Rgb(0xff, 0xe0, 0x4a),
-    Rgb(0x4a, 0xe0, 0x8c),
-    Rgb(0x8a, 0xb8, 0xe8),
-    Rgb(0xff, 0x7a, 0xd8),
-    Rgb(0xff, 0x9a, 0x5a),
-    Rgb(0x9a, 0xe6, 0xe6),
-];
+const TREND_COLORS: [Rgb; 6] = [Rgb(0xff, 0xe0, 0x4a), Rgb(0x4a, 0xe0, 0x8c), Rgb(0x8a, 0xb8, 0xe8), Rgb(0xff, 0x7a, 0xd8), Rgb(0xff, 0x9a, 0x5a), Rgb(0x9a, 0xe6, 0xe6)];
 
 const MAX_SNAPSHOTS: usize = 24;
 
@@ -748,7 +734,10 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
     }
     widgets::divider(ui, 22.0);
     let gp = &mut app.prefs.graph;
-    if widgets::button_ex(ui, Some(Icon::Link), "Link", true, gp.link_x).on_hover_text("Zoom the time or frequency axis of all graphs of the same kind together").clicked() {
+    if widgets::button_ex(ui, Some(Icon::Link), "Link", true, gp.link_x)
+        .on_hover_text("Zoom the time or frequency axis of all graphs of the same kind together")
+        .clicked()
+    {
         gp.link_x = !gp.link_x;
     }
     for (label, flag, tip) in [
@@ -782,9 +771,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         let mut groups: Vec<u32> = app.graph.snapshots.iter().map(|s| s.group).collect();
         groups.dedup();
         let label = if groups.is_empty() { "Snapshot".to_string() } else { format!("Snapshot ({})", groups.len()) };
-        if widgets::button_ex(ui, Some(Icon::Camera), &label, d.is_some(), false)
-            .on_hover_text("Keep the traces on screen to compare with later records (C)")
-            .clicked()
+        if widgets::button_ex(ui, Some(Icon::Camera), &label, d.is_some(), false).on_hover_text("Keep the traces on screen to compare with later records (C)").clicked()
             && let Some(d) = d
         {
             let k = app.graph.capture(d, window);
@@ -904,7 +891,9 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
         }
         Some(Action::SaveCsv) => {
             let c = app.graph.views[i].apply(&built.chart);
-            if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_{}.csv", super::file_stem(), cfg.kind.file_tag())).add_filter("CSV", &["csv"]).save_file() {
+            if let Some(path) =
+                rfd::FileDialog::new().set_file_name(format!("{}_{}.csv", super::file_stem(), cfg.kind.file_tag())).add_filter("CSV", &["csv"]).save_file()
+            {
                 *snack = Some(match chart::write_csv(&c, &path) {
                     Ok(()) => format!("Saved {}", path.display()),
                     Err(e) => format!("Error: {e}"),

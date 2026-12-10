@@ -977,11 +977,8 @@ impl Pipeline {
         }
         let mut meas = HashMap::new();
         for t in &traces {
-            let finite: Vec<f64> = if t.volts.iter().all(|v| v.is_finite()) {
-                t.volts.clone()
-            } else {
-                t.volts.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect()
-            };
+            let finite: Vec<f64> =
+                if t.volts.iter().all(|v| v.is_finite()) { t.volts.clone() } else { t.volts.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect() };
             if let Some(mm) = measure::measure(&finite, rate, t.lsb) {
                 meas.insert(t.source, mm);
             }

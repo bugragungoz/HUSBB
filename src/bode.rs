@@ -456,8 +456,7 @@ fn cross(f0: f64, y0: f64, f1: f64, y1: f64, level: f64) -> Option<f64> {
 
 pub fn summary(points: &[Point]) -> Summary {
     let mut s = Summary::default();
-    let valid: Vec<(f64, f64, f64)> =
-        points.iter().zip(unwrapped_phase(points)).filter(|(p, _)| p.valid()).map(|(p, ph)| (p.freq, p.gain_db, ph)).collect();
+    let valid: Vec<(f64, f64, f64)> = points.iter().zip(unwrapped_phase(points)).filter(|(p, _)| p.valid()).map(|(p, ph)| (p.freq, p.gain_db, ph)).collect();
     let Some(&(fp, gp, _)) = valid.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return s };
     s.peak = Some((fp, gp));
     let ip = valid.iter().position(|v| v.0 == fp).unwrap_or(0);

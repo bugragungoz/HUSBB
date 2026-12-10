@@ -272,7 +272,13 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         m.freq = Some(1.0 / (p * dt));
     }
     // first whole period, between the first two rising (or falling) edges
-    let span = if e.rising.len() >= 2 { Some((e.rising[0], e.rising[1])) } else if e.falling.len() >= 2 { Some((e.falling[0], e.falling[1])) } else { None };
+    let span = if e.rising.len() >= 2 {
+        Some((e.rising[0], e.rising[1]))
+    } else if e.falling.len() >= 2 {
+        Some((e.falling[0], e.falling[1]))
+    } else {
+        None
+    };
     if let Some((a, b)) = span {
         let length = (b - a) * dt;
         let (a, b) = (a.ceil() as usize, (b.floor() as usize).min(volts.len()));
@@ -299,16 +305,9 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
     // 10-90 % transition times, searching at most half a period around each mid crossing
     let limit = period_samples.map_or(volts.len(), |p| (p / 2.0).ceil() as usize + 2);
     let (lo, hi) = (vbase + 0.1 * vamp, vbase + 0.9 * vamp);
-    let rises: Vec<f64> = e
-        .rising
-        .iter()
-        .filter_map(|&t| Some(crossing_from(volts, t, hi, true, 1, limit)? - crossing_from(volts, t, lo, true, -1, limit)?))
-        .collect();
-    let falls: Vec<f64> = e
-        .falling
-        .iter()
-        .filter_map(|&t| Some(crossing_from(volts, t, lo, false, 1, limit)? - crossing_from(volts, t, hi, false, -1, limit)?))
-        .collect();
+    let rises: Vec<f64> = e.rising.iter().filter_map(|&t| Some(crossing_from(volts, t, hi, true, 1, limit)? - crossing_from(volts, t, lo, true, -1, limit)?)).collect();
+    let falls: Vec<f64> =
+        e.falling.iter().filter_map(|&t| Some(crossing_from(volts, t, lo, false, 1, limit)? - crossing_from(volts, t, hi, false, -1, limit)?)).collect();
     m.rise = mean(&rises).map(|r| r.max(0.0) * dt);
     m.fall = mean(&falls).map(|f| f.max(0.0) * dt);
     Some(m)
@@ -364,8 +363,7 @@ pub fn pair(a: &[f64], b: &[f64], sample_rate: f64, lsb_a: f64, lsb_b: f64) -> P
     out
 }
 
-const PREFIXES: [(f64, &str); 7] =
-    [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
+const PREFIXES: [(f64, &str); 7] = [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
 
 /// Prefix for a magnitude; `round` (just under 1) moves values that would round up to 1000 into
 /// the next prefix.
@@ -390,7 +388,13 @@ pub fn si_sig(value: f64, unit: &str, sig: usize, trim: bool) -> String {
     let (scale, prefix) = prefix_for(value.abs(), round);
     let x = value / scale;
     // digits after the point so that `sig` digits show (x is in 1..1000)
-    let int_digits = if x.abs() >= 100.0 * round { 3 } else if x.abs() >= 10.0 * round { 2 } else { 1 };
+    let int_digits = if x.abs() >= 100.0 * round {
+        3
+    } else if x.abs() >= 10.0 * round {
+        2
+    } else {
+        1
+    };
     let digits = sig.saturating_sub(int_digits);
     let s = format!("{x:.digits$}");
     let s = if trim && s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };

@@ -189,21 +189,15 @@ impl Prop {
             Prop::AcqPoints => Kind::Values(&[4e3, 40e3, 400e3, 4e6, 8e6]),
             Prop::TbMode => Kind::Choice(&["MAIN", "XY", "ROLL"]),
             Prop::TrigMode => Kind::Choice(&["EDGE", "PULSe", "SLOPe", "TIMeout", "WINdow", "INTerval", "UNDerthrow", "TV"]),
-            Prop::PulseSource
-            | Prop::SlopeSource
-            | Prop::TimeoutSource
-            | Prop::WindowSource
-            | Prop::IntervalSource
-            | Prop::RuntSource
-            | Prop::TvSource => Kind::Choice(SOURCES),
+            Prop::PulseSource | Prop::SlopeSource | Prop::TimeoutSource | Prop::WindowSource | Prop::IntervalSource | Prop::RuntSource | Prop::TvSource => {
+                Kind::Choice(SOURCES)
+            }
             Prop::PulsePolarity | Prop::SlopePolarity | Prop::TimeoutPolarity | Prop::TvPolarity => Kind::Choice(POLARITY),
             // the firmware's table for this one is POSItive, FALLing, DOUBle (positive, negative, either)
             Prop::RuntPolarity => Kind::Choice(&["POSItive", "FALLing", "DOUBle"]),
             Prop::IntervalSlope => Kind::Choice(&["RISIng", "FALLing", "DOUBle"]),
             Prop::PulseWhen | Prop::SlopeWhen | Prop::IntervalWhen | Prop::RuntWhen => Kind::Choice(WHEN),
-            Prop::TbPosition | Prop::Holdoff | Prop::PulseWidth | Prop::SlopeWidth | Prop::TimeoutWidth | Prop::IntervalTime | Prop::RuntTime => {
-                Kind::Number("s")
-            }
+            Prop::TbPosition | Prop::Holdoff | Prop::PulseWidth | Prop::SlopeWidth | Prop::TimeoutWidth | Prop::IntervalTime | Prop::RuntTime => Kind::Number("s"),
             Prop::PulseLevel
             | Prop::SlopeHigh
             | Prop::SlopeLow
@@ -388,10 +382,22 @@ mod tests {
 
     #[test]
     fn allowlist() {
-        for ok in [":CHANnel1:SCALe 1.0", ":TRIGger:MODE PULSe", ":DDS:FREQ 1e3", "DDS:ARB:DAC16:BIN #508192", ":WAVeform:DATA:DISP?", "*IDN?", ":RUNning ON", ":AUToset", ":DISPlay:DATA?"] {
+        for ok in [
+            ":CHANnel1:SCALe 1.0",
+            ":TRIGger:MODE PULSe",
+            ":DDS:FREQ 1e3",
+            "DDS:ARB:DAC16:BIN #508192",
+            ":WAVeform:DATA:DISP?",
+            "*IDN?",
+            ":RUNning ON",
+            ":AUToset",
+            ":DISPlay:DATA?",
+        ] {
             assert!(allowed(ok), "{ok}");
         }
-        for bad in [":PRIVate:SET:SERIal 1", "PRIV:WRITE:EEPROM", ":CALibrate:STARt", ":DDS:CAL:AMP 1", "*RST", ":SYSTem:LOCKed OFF", ":SAVE:SETup", ":MASK:CREate", "FOO"] {
+        for bad in
+            [":PRIVate:SET:SERIal 1", "PRIV:WRITE:EEPROM", ":CALibrate:STARt", ":DDS:CAL:AMP 1", "*RST", ":SYSTem:LOCKed OFF", ":SAVE:SETup", ":MASK:CREate", "FOO"]
+        {
             assert!(!allowed(bad), "{bad}");
         }
     }

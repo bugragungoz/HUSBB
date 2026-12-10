@@ -371,10 +371,9 @@ impl Scope {
         })();
         let _ = self.session().map(|s| s.set_timeout(TIMEOUT_MS));
         let raw = r?;
-        block_payload(&raw).map(<[u8]>::to_vec).ok_or_else(|| ScopeError::BadReply {
-            cmd: ":DISPlay:DATA?".into(),
-            reply: String::from_utf8_lossy(&raw[..raw.len().min(32)]).into(),
-        })
+        block_payload(&raw)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| ScopeError::BadReply { cmd: ":DISPlay:DATA?".into(), reply: String::from_utf8_lossy(&raw[..raw.len().min(32)]).into() })
     }
 
     pub fn set_channel_display(&mut self, ch: usize, on: bool) -> Result<()> {

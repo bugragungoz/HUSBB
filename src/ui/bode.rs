@@ -163,10 +163,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
         if widgets::button_ex(ui, Some(Icon::Export), "Save PNG", has, false).on_hover_text("Gain and phase graphs as one picture").clicked() {
             save_png(app);
         }
-        if widgets::button_ex(ui, Some(Icon::SaveAs), "Save CSV", has, false)
-            .on_hover_text("Frequency, gain (dB), phase (°) and both amplitudes (V rms)")
-            .clicked()
-        {
+        if widgets::button_ex(ui, Some(Icon::SaveAs), "Save CSV", has, false).on_hover_text("Frequency, gain (dB), phase (°) and both amplitudes (V rms)").clicked() {
             save_csv(app);
         }
     });

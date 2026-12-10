@@ -2,9 +2,7 @@
 //! segmented selectors, spin boxes with a value list, groups (ruled in Bugra, cards in Lab),
 //! switches, checkboxes and chips.
 
-use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Chrome};
@@ -146,10 +144,9 @@ pub fn split_button(ui: &mut Ui, icon: Icon, label: &str) -> (Response, Response
     let cr = theme::ctl_radius(h);
     let hovered = main_resp.hovered() || caret_resp.hovered();
     let (_, stroke, fg) = outline_colors(true, hovered, false, false);
-    for (r, resp, round) in [
-        (main, &main_resp, CornerRadius { nw: cr.nw, sw: cr.sw, ne: 0, se: 0 }),
-        (caret, &caret_resp, CornerRadius { nw: 0, sw: 0, ne: cr.ne, se: cr.se }),
-    ] {
+    for (r, resp, round) in
+        [(main, &main_resp, CornerRadius { nw: cr.nw, sw: cr.sw, ne: 0, se: 0 }), (caret, &caret_resp, CornerRadius { nw: 0, sw: 0, ne: cr.ne, se: cr.se })]
+    {
         let fill = if resp.is_pointer_button_down_on() {
             t.selected
         } else if resp.hovered() {
@@ -695,9 +692,11 @@ fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
         })
         .collect();
     pa.line(square, Stroke::new(1.3, t.ch2));
-    let wave: Vec<Pos2> = (0..=n).map(|i| {
-        let u = i as f32 / n as f32;
-        pos2(s.left() + u * s.width(), s.top() + s.height() * (0.72 + 0.18 * (u * std::f32::consts::TAU * 1.5).sin()))
-    }).collect();
+    let wave: Vec<Pos2> = (0..=n)
+        .map(|i| {
+            let u = i as f32 / n as f32;
+            pos2(s.left() + u * s.width(), s.top() + s.height() * (0.72 + 0.18 * (u * std::f32::consts::TAU * 1.5).sin()))
+        })
+        .collect();
     pa.line(wave, Stroke::new(1.3, t.ch1));
 }

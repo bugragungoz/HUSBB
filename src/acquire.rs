@@ -57,10 +57,15 @@ pub enum Status {
     NoVisa(String),
     Searching,
     Connecting,
-    Connected { idn: String, resource: String },
+    Connected {
+        idn: String,
+        resource: String,
+    },
     Lost(String),
     /// Link switched off: nothing is sent; `since` is when the last command went out.
-    Manual { since: Instant },
+    Manual {
+        since: Instant,
+    },
     /// Simulated scope (demo mode), no hardware involved.
     Demo,
 }
@@ -121,22 +126,12 @@ impl Acquirer {
     fn start(resource: Option<String>, demo: bool, notify: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let status = if demo { Status::Demo } else { Status::Starting };
-        let shared = Arc::new(Mutex::new(Shared {
-            frame: None,
-            status,
-            records_per_s: 0.0,
-            last_error: None,
-            props: BTreeMap::new(),
-            notice: None,
-            screenshot: None,
-        }));
+        let shared = Arc::new(Mutex::new(Shared { frame: None, status, records_per_s: 0.0, last_error: None, props: BTreeMap::new(), notice: None, screenshot: None }));
         let stop = Arc::new(AtomicBool::new(false));
         let link = Arc::new(AtomicBool::new(true));
         let worker = Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), resource, demo, notify: Box::new(notify) };
-        let handle = std::thread::Builder::new()
-            .name(if demo { "acquisition-demo" } else { "acquisition" }.into())
-            .spawn(move || worker.run())
-            .expect("spawn acquisition thread");
+        let handle =
+            std::thread::Builder::new().name(if demo { "acquisition-demo" } else { "acquisition" }.into()).spawn(move || worker.run()).expect("spawn acquisition thread");
         Self { tx, shared, stop, link, handle: Some(handle), demo }
     }
 
@@ -443,9 +438,7 @@ impl Worker {
                 Ok(None) => self.sleep(Duration::from_millis(100)), // no display record yet
                 Err(ScopeError::Timeout) => self.set(|s| s.last_error = Some("the scope did not answer; retrying".into())),
                 Err(ScopeError::Protocol(e)) => self.set(|s| s.last_error = Some(e.to_string())),
-                Err(e @ (ScopeError::BadReply { .. } | ScopeError::Refused(_) | ScopeError::Invalid(_))) => {
-                    self.set(|s| s.last_error = Some(e.to_string()))
-                }
+                Err(e @ (ScopeError::BadReply { .. } | ScopeError::Refused(_) | ScopeError::Invalid(_))) => self.set(|s| s.last_error = Some(e.to_string())),
                 Err(e) => return End::Lost(e.to_string()),
             }
         }

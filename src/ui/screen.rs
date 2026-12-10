@@ -2,9 +2,7 @@
 //! references), envelope and persistence, histogram, cursors on real samples, markers, zoom and
 //! pan, hover readout, and the scope-style status line.
 
-use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use husbb::decode::{Annotation, Kind as DecodeKind};
@@ -530,19 +528,11 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
     }
     if g.t0 <= 0.0 && g.t1 >= 0.0 {
         let x = g.x(0.0);
-        p.add(Shape::convex_polygon(
-            vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)],
-            theme::p().trigger,
-            Stroke::NONE,
-        ));
+        p.add(Shape::convex_polygon(vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)], theme::p().trigger, Stroke::NONE));
     } else {
         // trigger point outside the zoomed window: an arrow on that side
         let (x, dir) = if g.t1 < 0.0 { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
-        p.add(Shape::convex_polygon(
-            vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())],
-            theme::p().trigger,
-            Stroke::NONE,
-        ));
+        p.add(Shape::convex_polygon(vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())], theme::p().trigger, Stroke::NONE));
     }
 }
 
@@ -779,12 +769,8 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
             }
         }
         if resp.secondary_clicked()
-            && let Some((i, _)) = list
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| Some((i, pos_of(m)?.distance(pt))))
-                .filter(|(_, dd)| *dd < 14.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
+            && let Some((i, _)) =
+                list.iter().enumerate().filter_map(|(i, m)| Some((i, pos_of(m)?.distance(pt)))).filter(|(_, dd)| *dd < 14.0).min_by(|a, b| a.1.total_cmp(&b.1))
         {
             list.remove(i);
         }
@@ -801,7 +787,14 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
         p.circle(pt, 4.5, Color32::TRANSPARENT, Stroke::new(1.5, theme::p().ink));
         p.circle_filled(pt, 2.0, m.source.color());
         let v = t.volts[m.index];
-        tag(p, pt + vec2(7.0, -7.0), Align2::LEFT_BOTTOM, &format!("M{} {} {}", n + 1, si(d.time(m.index as f64), "s"), si(v, t.unit)), theme::p().ink, theme::p().overlay);
+        tag(
+            p,
+            pt + vec2(7.0, -7.0),
+            Align2::LEFT_BOTTOM,
+            &format!("M{} {} {}", n + 1, si(d.time(m.index as f64), "s"), si(v, t.unit)),
+            theme::p().ink,
+            theme::p().overlay,
+        );
     }
 }
 
@@ -844,12 +837,7 @@ pub fn track_readout(d: &Derived, c: &Cursors, show: [bool; 3]) -> Option<TrackR
     }
     let ia = d.index_f(c.t[0]).round().clamp(0.0, (n - 1) as f64) as usize;
     let ib = d.index_f(c.t[1]).round().clamp(0.0, (n - 1) as f64) as usize;
-    let vals = d
-        .traces
-        .iter()
-        .filter(|t| show[t.source.index()])
-        .filter_map(|t| Some((t.source, [*t.volts.get(ia)?, *t.volts.get(ib)?], t.unit)))
-        .collect();
+    let vals = d.traces.iter().filter(|t| show[t.source.index()]).filter_map(|t| Some((t.source, [*t.volts.get(ia)?, *t.volts.get(ib)?], t.unit))).collect();
     Some(([d.time(ia as f64), d.time(ib as f64)], vals))
 }
 
@@ -883,19 +871,18 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
                 .volts
                 .iter()
                 .zip(&b.volts)
-                .map(|(&x, &y)| {
-                    pos2(
-                        plot.center().x + (a.y_div(x).clamp(-4.2, 4.2) as f32) * k,
-                        plot.center().y - (b.y_div(y).clamp(-4.2, 4.2) as f32) * k,
-                    )
-                })
+                .map(|(&x, &y)| pos2(plot.center().x + (a.y_div(x).clamp(-4.2, 4.2) as f32) * k, plot.center().y - (b.y_div(y).clamp(-4.2, 4.2) as f32) * k))
                 .collect();
             let c = theme::mix(theme::p().ch1, theme::p().ch2, 0.5);
             p.with_clip_rect(plot.expand(1.0)).line(pts, Stroke::new(1.1, c.gamma_multiply(0.85)));
             p.text(pos2(plot.right() + 8.0, plot.center().y), Align2::LEFT_CENTER, format!("X: CH1 {}/", si(a.vdiv, "V")), theme::mono(11.0), theme::p().ch1);
             p.text(pos2(plot.center().x, plot.top() - 4.0), Align2::CENTER_BOTTOM, format!("Y: CH2 {}/", si(b.vdiv, "V")), theme::mono(11.0), theme::p().ch2);
             if !readout.is_empty() {
-                let anchor = if plot.left() - outer.left() > 230.0 { (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP) } else { (plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM) };
+                let anchor = if plot.left() - outer.left() > 230.0 {
+                    (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP)
+                } else {
+                    (plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM)
+                };
                 text_panel(&p, anchor.0, anchor.1, readout);
             }
         }

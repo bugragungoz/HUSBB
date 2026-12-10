@@ -37,8 +37,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     }
 }
 
-const COLS: [(&str, f32); 8] =
-    [("Measurement", 150.0), ("Source", 72.0), ("Value", 96.0), ("Mean", 96.0), ("Min", 96.0), ("Max", 96.0), ("σ", 90.0), ("Count", 64.0)];
+const COLS: [(&str, f32); 8] = [("Measurement", 150.0), ("Source", 72.0), ("Value", 96.0), ("Mean", 96.0), ("Min", 96.0), ("Max", 96.0), ("σ", 90.0), ("Count", 64.0)];
 
 fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let row_h = 20.0;
@@ -96,7 +95,13 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     7 => theme::p().faint,
                     _ => theme::p().muted,
                 };
-                let f = if i == 0 { FontId::proportional(12.5) } else if i == 2 { FontId::new(12.5, theme::mono_bold()) } else { font.clone() };
+                let f = if i == 0 {
+                    FontId::proportional(12.5)
+                } else if i == 2 {
+                    FontId::new(12.5, theme::mono_bold())
+                } else {
+                    font.clone()
+                };
                 if i < 2 {
                     p.text(pos2(x, rr.center().y), Align2::LEFT_CENTER, text, f, color);
                 } else {
@@ -173,7 +178,11 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
                 ui.label(RichText::new(format!("{}", n + 1)).font(theme::mono(11.5)).color(theme::p().faint));
                 ui.label(RichText::new(husbb::measure::si(d.time(a.start), "s")).font(theme::mono(11.5)));
                 ui.label(RichText::new(format!("{:?}", a.kind)).size(12.0).color(theme::p().muted));
-                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, husbb::decode::Kind::Error | husbb::decode::Kind::Nack) { theme::p().stop } else { theme::p().ink }));
+                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, husbb::decode::Kind::Error | husbb::decode::Kind::Nack) {
+                    theme::p().stop
+                } else {
+                    theme::p().ink
+                }));
                 ui.end_row();
             }
         });

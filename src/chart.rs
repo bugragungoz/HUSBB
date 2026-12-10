@@ -184,20 +184,12 @@ impl Axis {
 
     /// Position of `v` along the axis: 0 at `min`, 1 at `max`.
     pub fn frac(&self, v: f64) -> f64 {
-        if self.logs() {
-            (v.max(f64::MIN_POSITIVE).log10() - self.min.log10()) / (self.max.log10() - self.min.log10())
-        } else {
-            (v - self.min) / (self.max - self.min)
-        }
+        if self.logs() { (v.max(f64::MIN_POSITIVE).log10() - self.min.log10()) / (self.max.log10() - self.min.log10()) } else { (v - self.min) / (self.max - self.min) }
     }
 
     /// The value at position `f` (inverse of [`Axis::frac`]).
     pub fn value(&self, f: f64) -> f64 {
-        if self.logs() {
-            10f64.powf(self.min.log10() + f * (self.max.log10() - self.min.log10()))
-        } else {
-            self.min + f * (self.max - self.min)
-        }
+        if self.logs() { 10f64.powf(self.min.log10() + f * (self.max.log10() - self.min.log10())) } else { self.min + f * (self.max - self.min) }
     }
 
     /// Title under or beside the axis; units that the tick labels do not carry go here.
@@ -253,7 +245,13 @@ impl Chart {
         let unsorted = self.series.iter().any(|s| !s.sorted);
         let bars = self.series.iter().filter(|s| s.style == Style::Bars).map(|s| s.bin_width()).fold(0.0, f64::max);
         let r = (r.0 - bars / 2.0, r.1 + bars / 2.0);
-        let margin = if unsorted { 0.05 } else if bars > 0.0 { 0.015 } else { 0.0 };
+        let margin = if unsorted {
+            0.05
+        } else if bars > 0.0 {
+            0.015
+        } else {
+            0.0
+        };
         Some(pad(r, margin, self.x.log))
     }
 
@@ -279,9 +277,7 @@ impl Chart {
 
 /// min and max of the finite values (positive only on a log axis).
 fn extent(values: impl Iterator<Item = f64>, log: bool) -> Option<(f64, f64)> {
-    let (lo, hi) = values
-        .filter(|v| v.is_finite() && (!log || *v > 0.0))
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let (lo, hi) = values.filter(|v| v.is_finite() && (!log || *v > 0.0)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
     (lo <= hi).then_some((lo, hi))
 }
 
