@@ -9,6 +9,7 @@ mod dock;
 mod generator;
 mod graph;
 mod icons;
+mod mask_test;
 mod plot;
 mod screen;
 mod spectrum_view;
@@ -94,6 +95,7 @@ pub struct Prefs {
     pub axis: Source,
     pub graph: graph::GraphPrefs,
     pub bode: husbb::bode::Config,
+    pub mask: mask_test::MaskCfg,
     /// The right dock and the bottom table; the graph view has its own bottom switch.
     pub dock_visible: bool,
     pub bottom_visible: bool,
@@ -127,6 +129,7 @@ impl Default for Prefs {
             axis: Source::Ch1,
             graph: graph::GraphPrefs::default(),
             bode: husbb::bode::Config::default(),
+            mask: mask_test::MaskCfg::default(),
             dock_visible: true,
             bottom_visible: true,
             graph_bottom: false,
@@ -190,6 +193,7 @@ pub struct HusbbApp {
     auto_pdf: Option<PathBuf>,
     graph: graph::Workspace,
     bode: bode::BodeState,
+    mask: mask_test::MaskTest,
     help_open: bool,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
@@ -269,6 +273,15 @@ impl HusbbApp {
             selected: None,
             graph: graph::Workspace::default(),
             bode: bode::BodeState::new(opts.setup.iter().any(|s| s == "bode=run")),
+            mask: mask_test::MaskTest {
+                auto: opts.setup.iter().find_map(|s| match s.as_str() {
+                    "mask=ch1" => Some(Source::Ch1),
+                    "mask=ch2" => Some(Source::Ch2),
+                    "mask=math" => Some(Source::Math),
+                    _ => None,
+                }),
+                ..Default::default()
+            },
             help_open: false,
             graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv="].iter().any(|k| s.starts_with(k))).cloned().collect(),
         };
@@ -635,6 +648,16 @@ impl eframe::App for HusbbApp {
                     self.log = None;
                     self.snack = Some((format!("Error: measurement log stopped: {e}"), Instant::now()));
                 }
+            }
+            if let Some(src) = self.mask.auto.take() {
+                let cfg = mask_test::MaskCfg { source: src, ..self.prefs.mask.clone() };
+                if let Err(e) = self.mask.create(&cfg, d) {
+                    log::error!("mask: {e}");
+                }
+            } else if self.mask.check(d) == Some(true) && self.prefs.mask.stop_on_fail && self.hold.is_none() {
+                self.acq.send(Command::Stop);
+                self.hold = Some(Held::Snapshot(Box::new(d.clone())));
+                self.snack = Some(("Mask test failed: the scope is stopped and the record held".to_string(), Instant::now()));
             }
             let tb = d.frame.settings.timebase.max(d.dt);
             if self.view_divs.1 > self.view_divs.0 {
@@ -1124,6 +1147,9 @@ impl HusbbApp {
         } else if self.hold.is_some() {
             left_tags.push(("Held".into(), theme::p().info));
         }
+        if let Some((text, failed)) = self.mask.tag() {
+            left_tags.push((text, if failed { theme::p().stop } else { theme::p().run }));
+        }
         if self.acq.is_demo() {
             left_tags.push(("Demo".into(), theme::p().info));
         }
@@ -1152,6 +1178,7 @@ impl HusbbApp {
             footer,
             hover: !self.ephemeral,
             decoded: &d.decoded,
+            mask: self.mask.mask.as_ref().map(|(m, src)| screen::MaskOverlay { mask: m, source: *src, failures: self.mask.failures(d.frame.seq) }),
         };
         match self.prefs.view {
             ViewMode::Time => {
@@ -1640,7 +1667,9 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
-        ("bode", "run") | ("bodepng" | "bodecsv", _) => {}
+        ("bode", "run") | ("bodepng" | "bodecsv", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        ("maskx", v) => p.mask.dx_div = v.parse().unwrap_or(p.mask.dx_div),
+        ("masky", v) => p.mask.dy_div = v.parse().unwrap_or(p.mask.dy_div),
         ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),
         ("bodestart", v) => p.bode.start = husbb::measure::parse_si(v, "Hz").unwrap_or(p.bode.start),
         ("bodestop", v) => p.bode.stop = husbb::measure::parse_si(v, "Hz").unwrap_or(p.bode.stop),

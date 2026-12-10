@@ -664,6 +664,8 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         }
     });
 
+    super::mask_test::section(app, ui, d);
+
     widgets::section(ui, "choose", "Measurements", Some(&format!("{} shown", app.prefs.items.len())), true, |ui| {
         measurement_matrix(ui, &mut app.prefs.items);
         ui.horizontal(|ui| {

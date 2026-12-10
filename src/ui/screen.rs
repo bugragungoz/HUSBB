@@ -106,6 +106,14 @@ pub struct TimeInput<'a> {
     pub hover: bool,
     /// Serial decoding to draw under the traces.
     pub decoded: &'a [Annotation],
+    pub mask: Option<MaskOverlay<'a>>,
+}
+
+/// A pass/fail mask on the screen: the band and the failing samples of the record shown.
+pub struct MaskOverlay<'a> {
+    pub mask: &'a husbb::mask::Mask,
+    pub source: Source,
+    pub failures: &'a [usize],
 }
 
 pub struct TimeOut {
@@ -326,6 +334,35 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
             clip.line(pts, Stroke::new(1.2, theme::p().refs[k].gamma_multiply(0.85)));
         }
     }
+    // mask band, one vertical span per pixel column
+    if let Some(mo) = &input.mask
+        && let Some(tr) = d.trace(mo.source)
+    {
+        let col = theme::p().info;
+        let (fill, edge) = (Stroke::new(1.0, col.gamma_multiply(0.13)), Stroke::new(1.0, col.gamma_multiply(0.6)));
+        let m = mo.mask;
+        let y = |v: f64| g.y((v / tr.vdiv + tr.offset_div).clamp(-4.6, 4.6));
+        let (mut upper, mut lower) = (Vec::new(), Vec::new());
+        for px in plot.left().floor() as i32..=plot.right().ceil() as i32 {
+            let x = px as f32 + 0.5;
+            let j = ((g.t(x) - m.t0) / m.dt).round();
+            if j < 0.0 || j >= m.len() as f64 {
+                continue;
+            }
+            let (lo, hi) = (m.lo[j as usize], m.hi[j as usize]);
+            if !(lo.is_finite() && hi.is_finite()) {
+                continue;
+            }
+            let (ya, yb) = (y(hi), y(lo));
+            clip.line_segment([pos2(x, ya), pos2(x, yb)], fill);
+            upper.push(pos2(x, ya));
+            lower.push(pos2(x, yb));
+        }
+        if upper.len() >= 2 {
+            clip.line(upper, edge);
+            clip.line(lower, edge);
+        }
+    }
     // traces: math under the channels, CH1 on top as on the scope
     let order = [Source::Math, Source::Ch2, Source::Ch1];
     for src in order {
@@ -347,6 +384,17 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
                 if v.is_finite() {
                     clip.circle_filled(pos2(g.x(d.time(i as f64)), g.y(t.y_div(v).clamp(-4.6, 4.6))), 2.0, src.color());
                 }
+            }
+        }
+    }
+    // samples outside the mask, over the traces
+    if let Some(mo) = &input.mask
+        && let Some(tr) = d.trace(mo.source)
+    {
+        for &i in mo.failures.iter().take(5000) {
+            let (Some(&v), t) = (tr.volts.get(i), d.time(i as f64)) else { continue };
+            if t >= g.t0 && t <= g.t1 {
+                clip.circle_filled(pos2(g.x(t), g.y((v / tr.vdiv + tr.offset_div).clamp(-4.6, 4.6))), 2.4, theme::p().stop);
             }
         }
     }

@@ -10,6 +10,7 @@ pub mod demo;
 pub mod dsp;
 pub mod export;
 pub mod formats;
+pub mod mask;
 pub mod measure;
 pub mod props;
 pub mod protocol;
