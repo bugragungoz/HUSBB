@@ -233,11 +233,11 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
         }
         let s = bode::summary(points);
         let text = |v: Option<String>| v.unwrap_or_else(|| "--".into());
-        widgets::value_row(ui, "Peak", &text(s.peak.map(|(f, g)| format!("{g:+.2} dB at {}", si(f, "Hz")))), t.ink);
+        widgets::value_row(ui, "Peak", &text(s.peak.map(|(f, g)| format!("{} at {}", db(g), si(f, "Hz")))), t.ink);
         let band: Vec<String> = [s.low_3db, s.high_3db].iter().flatten().map(|f| si(*f, "Hz")).collect();
         widgets::value_row(ui, "-3 dB", &text((!band.is_empty()).then(|| band.join(", "))), t.ink);
         if let (Some(shape), Some(r)) = (s.shape, s.reference) {
-            widgets::value_row(ui, "From", &format!("{r:+.2} dB, {}", shape.reference_name()), t.muted);
+            widgets::caption(ui, format!("-3 dB below the {}, {}", shape.reference_name(), db(r)));
         }
         widgets::value_row(ui, "Phase margin", &text(s.phase_margin.map(|(f, m)| format!("{m:.1}° at {}", si(f, "Hz")))), t.ink);
         widgets::value_row(ui, "Gain margin", &text(s.gain_margin.map(|(f, m)| format!("{m:.1} dB at {}", si(f, "Hz")))), t.ink);
@@ -252,8 +252,8 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
                 let cell = |s: String| RichText::new(s).font(theme::mono(11.5));
                 ui.label(cell(si(p.freq, "Hz")).color(t.ink));
                 if p.valid() {
-                    ui.label(cell(format!("{:+.2} dB", p.gain_db)).color(t.ch1));
-                    ui.label(cell(format!("{ph:.1}°")).color(t.ch2));
+                    ui.label(cell(db(p.gain_db)).color(t.ch1));
+                    ui.label(cell(format!("{:.1}°", unsigned_zero(ph, 0.05))).color(t.ch2));
                 } else {
                     ui.label(cell("--".into()).color(t.faint));
                     ui.label(cell("--".into()).color(t.faint));
@@ -357,11 +357,21 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
     (gain, phase)
 }
 
+/// A gain in dB with its sign, without a "-0.00" for a gain that rounds to zero.
+fn db(v: f64) -> String {
+    format!("{:+.2} dB", unsigned_zero(v, 0.005))
+}
+
+/// `v`, or a positive zero when it rounds to zero at the shown precision.
+fn unsigned_zero(v: f64, half_step: f64) -> f64 {
+    if v.abs() < half_step { 0.0 } else { v }
+}
+
 /// The summary as lines under an exported graph.
 fn footer(s: &Summary) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((f, g)) = s.peak {
-        out.push(format!("Peak {g:+.2} dB at {}", si(f, "Hz")));
+        out.push(format!("Peak {} at {}", db(g), si(f, "Hz")));
     }
     let band: Vec<String> = [s.low_3db, s.high_3db].iter().flatten().map(|f| si(*f, "Hz")).collect();
     if !band.is_empty() {
