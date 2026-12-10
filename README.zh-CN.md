@@ -44,6 +44,7 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 - CH1、CH2 和数学通道的**频谱（FFT）**：矩形、Hann、Hamming、Blackman-Harris 和平顶窗，dBV 刻度，线性或对数频率轴，平均或峰值保持，峰值列表，**THD、THD+N、SFDR、SNR、SINAD 和 ENOB**，以 dBc 表示的谐波电平，以及**频谱瀑布图**。
 - 使用内置信号发生器的**频率响应（伯德图）**：对数正弦扫频，每个频率自动设置时基和 V/div，由两个通道计算增益和相位，给出 **-3 dB 带宽、相位裕度和增益裕度**，可导出 CSV 和 PNG。
 - **模板测试（通过/失败）**：在波形周围生成容差带，逐条检查新记录，标出超出容差带的采样点，统计通过/失败次数，失败时可停止并保持，模板可保存和加载为 CSV。
+- **测量限值**：可为测量表中的任意测量设置下限和上限；数值以绿色或红色显示，按测量和按记录统计失败次数。记录失败时可蜂鸣（Windows）、停止示波器并保持该记录、保存为 CSV 和 PNG，并写入失败日志，适合无人值守的长时间测试。PDF 报告中会显示 PASS / FAIL。
 - **数学通道：** CH1 + CH2、CH1 - CH2、CH2 - CH1、CH1 × CH2、CH1 / CH2、反相、绝对值、微分、积分、零相位低通滤波、交流分量。
 - **串行协议解码：UART**（自动识别波特率）、**I2C**、**SPI**、**CAN**（标准帧和扩展帧、去除填充位、校验 CRC 和 ACK、自动识别位速率）和 **LIN**（由同步字节测量位速率、标识符奇偶校验、经典和增强校验和），显示在波形下方并以列表列出，列表可保存为 CSV。
 - 带 CH1 → CH2 相位的 **XY 模式**；**平均**（2-256 条记录）和**包络**、**余辉**、**电压直方图**、**缩放和平移**、**sin(x)/x**、两条**参考波形**。
@@ -152,6 +153,8 @@ target\release\HUSBB.exe
                              以此主题启动
 --set setup=<文件.ron>       打开设置文件（示波器部分在连接后发送）
 --set session=<文件.husbb>   打开已保存的会话
+--set limit=<行>:<下限>:<上限>
+                             测量表某一行的限值（1 = 第一行；其中一个边界可以为空）
 <文件>                       打开会话（.husbb）或设置（.ron），与“打开方式”相同
 --set bode=run               开始频率响应扫频
 ```
@@ -188,6 +191,7 @@ cargo test
 | `src/decode.rs` | UART、I2C、SPI、CAN 和 LIN 解码 |
 | `src/bode.rs` | 频率响应扫频、增益和相位、带宽和裕度 |
 | `src/mask.rs` | 通过/失败模板：容差带、测试、CSV |
+| `src/limits.rs` | 测量限值：边界、判定、失败日志 |
 | `src/setup.rs` | 将示波器状态保存为设置及其恢复命令 |
 | `src/session.rs` | 会话文件：历史记录及其设置（压缩） |
 | `src/formats.rs` | TXT、JSON、NumPy 和 PDF 输出 |
@@ -198,7 +202,7 @@ cargo test
 | `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
 | `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
 | `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
-| `src/ui/bode.rs`、`mask_test.rs`、`setup_file.rs`、`session_file.rs` | 伯德图视图、模板测试、设置文件和会话文件 |
+| `src/ui/bode.rs`、`mask_test.rs`、`limit_test.rs`、`setup_file.rs`、`session_file.rs` | 伯德图视图、模板测试、限值、设置文件和会话文件 |
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | 主题、图标集与控件 |
 | `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |

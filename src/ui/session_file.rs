@@ -10,6 +10,7 @@ use husbb::acquire::Frame;
 use husbb::session::{self, Record, Session, SessionError};
 
 use super::analysis::{MeasItem, Pipeline, ProcCfg, Stored};
+use super::limit_test::LimitCfg;
 use super::{Held, HusbbApp, Prefs, ViewMode, file_stem, setup_file};
 
 /// Opened records are numbered from here, far above the live ones.
@@ -22,9 +23,10 @@ pub struct OpenSession {
     pub written_by: String,
     /// The settings from before it was opened; they come back when it is closed.
     prefs_before: Box<Prefs>,
-    /// Records already in the statistics and the trend, and what they were measured with.
+    /// Records already in the statistics, the trend and the limit counts, and what they were
+    /// measured with.
     pub analysed: usize,
-    basis: Option<(ProcCfg, Vec<MeasItem>)>,
+    basis: Option<(ProcCfg, Vec<MeasItem>, LimitCfg)>,
     t0: chrono::DateTime<chrono::Local>,
 }
 
@@ -161,6 +163,7 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
     app.pipe = pipe;
     app.hold = Some(Held::History(SEQ_BASE));
     app.held_cache = None;
+    app.limits.reset_counts();
     let name = file_name(path);
     app.snack(format!("Opened {name}: {n} records over {}", duration(span_s)));
     app.session = Some(OpenSession { name, span_s, written_by: s.written_by, prefs_before, analysed: 0, basis: None, t0 });
@@ -174,6 +177,7 @@ pub fn close(app: &mut HusbbApp) {
     app.pipe.history_cap = app.prefs.history_cap;
     app.hold = None;
     app.held_cache = None;
+    app.limits.reset_counts();
     app.snack(format!("Closed {}; back to the live scope", s.name));
 }
 
@@ -190,12 +194,13 @@ pub fn prefs_to_keep(app: &HusbbApp) -> Prefs {
 pub fn analyse(app: &mut HusbbApp, ctx: &egui::Context) {
     let cfg = app.proc_cfg();
     let Some(s) = &mut app.session else { return };
-    let basis = (cfg, app.prefs.items.clone());
+    let basis = (cfg, app.prefs.items.clone(), app.prefs.limits.clone());
     if s.basis.as_ref() != Some(&basis) {
         s.basis = Some(basis);
         s.analysed = 0;
         app.pipe.reset_stats();
         app.pipe.trend.clear();
+        app.limits.reset_counts();
     }
     let start = Instant::now();
     while s.analysed < app.pipe.history.len() && start.elapsed() < Duration::from_millis(12) {
@@ -203,6 +208,7 @@ pub fn analyse(app: &mut HusbbApp, ctx: &egui::Context) {
         let (f, t) = (st.frame.clone(), session::seconds_between(s.t0, st.at));
         let d = app.pipe.derive_raw(&f, &cfg);
         app.pipe.add_values(&d, t, &app.prefs.items);
+        app.limits.count(&app.prefs.limits, &app.prefs.items, &d);
         s.analysed += 1;
     }
     if s.analysed < app.pipe.history.len() {

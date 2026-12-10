@@ -9,6 +9,7 @@ mod dock;
 mod generator;
 mod graph;
 mod icons;
+mod limit_test;
 mod mask_test;
 mod plot;
 mod screen;
@@ -98,6 +99,7 @@ pub struct Prefs {
     pub graph: graph::GraphPrefs,
     pub bode: husbb::bode::Config,
     pub mask: mask_test::MaskCfg,
+    pub limits: limit_test::LimitCfg,
     /// The right dock and the bottom table; the graph view has its own bottom switch.
     pub dock_visible: bool,
     pub bottom_visible: bool,
@@ -132,6 +134,7 @@ impl Default for Prefs {
             graph: graph::GraphPrefs::default(),
             bode: husbb::bode::Config::default(),
             mask: mask_test::MaskCfg::default(),
+            limits: limit_test::LimitCfg::default(),
             dock_visible: true,
             bottom_visible: true,
             graph_bottom: false,
@@ -198,6 +201,7 @@ pub struct HusbbApp {
     graph: graph::Workspace,
     bode: bode::BodeState,
     mask: mask_test::MaskTest,
+    limits: limit_test::LimitTest,
     /// The scope part of an opened setup, sent once the scope is ready.
     pending_setup: Option<husbb::setup::ScopeSetup>,
     help_open: bool,
@@ -305,6 +309,7 @@ impl HusbbApp {
                 }),
                 ..Default::default()
             },
+            limits: limit_test::LimitTest::default(),
             pending_setup: None,
             help_open: false,
             graph_auto: opts
@@ -737,6 +742,7 @@ impl eframe::App for HusbbApp {
                 self.hold = Some(Held::Snapshot(Box::new(d.clone())));
                 self.snack = Some(("Mask test failed: the scope is stopped and the record held".to_string(), Instant::now()));
             }
+            limit_test::on_record(self, &ctx, d);
             let tb = d.frame.settings.timebase.max(d.dt);
             if self.view_divs.1 > self.view_divs.0 {
                 self.pipe.persist(tb, self.view_divs, self.prefs.persist);
@@ -1334,6 +1340,9 @@ impl HusbbApp {
         if let Some((text, failed)) = self.mask.tag() {
             left_tags.push((text, if failed { theme::p().stop } else { theme::p().run }));
         }
+        if let Some((text, failed)) = self.limits.tag(&self.prefs.limits, &self.prefs.items) {
+            left_tags.push((text, if failed { theme::p().stop } else { theme::p().run }));
+        }
         if self.acq.is_demo() && self.session.is_none() {
             left_tags.push(("Demo".into(), theme::p().info));
         }
@@ -1681,14 +1690,23 @@ impl HusbbApp {
         lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, si(s.trigger_level, "V"), s.trigger_sweep.label()));
         for it in &self.prefs.items {
             let st = self.pipe.stats.get(it);
-            lines.push(format!(
+            let mut line = format!(
                 "{:<26} {:>12}   mean {:>12}  min {:>12}  max {:>12}",
                 it.label(),
                 format_value(d.value(it), d.unit_of(it)),
                 st.map_or("--".into(), |s| format_value(Some(s.mean), d.unit_of(it))),
                 st.map_or("--".into(), |s| format_value(Some(s.min), d.unit_of(it))),
                 st.map_or("--".into(), |s| format_value(Some(s.max), d.unit_of(it))),
-            ));
+            );
+            if let (Some(v), Some(b)) = (self.prefs.limits.verdict(it, d), self.prefs.limits.bounds(it)) {
+                let pass = v == Some(husbb::limits::Verdict::Pass);
+                line += &format!("   {}  {}", if pass { "PASS" } else { "FAIL" }, b.describe(d.unit_of(it)));
+            }
+            lines.push(line);
+        }
+        if self.prefs.limits.active(&self.prefs.items) {
+            let r = &self.limits.records;
+            lines.push(format!("Limits: {} of {} records failed", r.failed, r.tested));
         }
         lines.truncate(24);
         lines
@@ -1862,6 +1880,20 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
         ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup" | "session" | "savesession", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        // limit=<row>:<low>:<high> sets the limits of a row of the measurement table (1 = first)
+        ("limit", v) => {
+            let mut parts = v.split(':');
+            if let (Some(n), Some(lo), Some(hi)) = (parts.next().and_then(|n| n.parse::<usize>().ok()), parts.next(), parts.next())
+                && let Some(item) = n.checked_sub(1).and_then(|i| p.items.get(i)).copied()
+            {
+                let unit = item.kind.unit("V");
+                p.limits.set(item, husbb::limits::Bounds { lo: husbb::measure::parse_si(lo, unit), hi: husbb::measure::parse_si(hi, unit) });
+            }
+        }
+        ("limitstop", v) => p.limits.stop = v == "on",
+        ("limitlog", v) => p.limits.log = v == "on",
+        ("limitcsv", v) => p.limits.save_csv = v == "on",
+        ("exportdir", v) => p.export_dir = Some(PathBuf::from(v)),
         ("maskx", v) => p.mask.dx_div = v.parse().unwrap_or(p.mask.dx_div),
         ("masky", v) => p.mask.dy_div = v.parse().unwrap_or(p.mask.dy_div),
         ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),

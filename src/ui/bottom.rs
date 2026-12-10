@@ -52,6 +52,8 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
 }
 
 const COLS: [(&str, f32); 8] = [("Measurement", 150.0), ("Source", 72.0), ("Value", 96.0), ("Mean", 96.0), ("Min", 96.0), ("Max", 96.0), ("σ", 90.0), ("Count", 64.0)];
+/// Shown while a measurement of the table has a limit.
+const LIMIT_COLS: [(&str, f32); 2] = [("Limit", 176.0), ("Failed", 64.0)];
 
 fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let row_h = 20.0;
@@ -59,7 +61,9 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     // header
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     let mut x = hr.left() + 8.0;
-    for (i, (name, w)) in COLS.iter().enumerate() {
+    let limits_on = app.prefs.limits.active(&app.prefs.items);
+    let extra: &[(&str, f32)] = if limits_on { &LIMIT_COLS } else { &[] };
+    for (i, (name, w)) in COLS.iter().chain(extra).enumerate() {
         let (pos, align) = if i < 2 { (pos2(x, hr.center().y), Align2::LEFT_CENTER) } else { (pos2(x + w - 10.0, hr.center().y), Align2::RIGHT_CENTER) };
         ui.painter().text(pos, align, *name, FontId::new(11.5, theme::medium()), theme::p().muted);
         x += w;
@@ -100,12 +104,17 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 if st.count > 1 { super::analysis::format_sig(Some(st.std_dev()), unit, 3) } else { "--".into() },
                 st.count.to_string(),
             ];
+            let verdict = d.and_then(|d| app.prefs.limits.verdict(item, d));
             let mut x = rr.left() + 8.0;
             for (i, ((_, w), text)) in COLS.iter().zip(cells).enumerate() {
                 let color = match i {
                     0 => theme::p().ink,
                     1 => item.color(),
-                    2 => theme::p().ink,
+                    2 => match verdict {
+                        Some(Some(husbb::limits::Verdict::Pass)) => theme::p().run,
+                        Some(_) => theme::p().stop,
+                        None => theme::p().ink,
+                    },
                     7 => theme::p().faint,
                     _ => theme::p().muted,
                 };
@@ -122,6 +131,20 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     p.text(pos2(x + w - 10.0, rr.center().y), Align2::RIGHT_CENTER, text, f, color);
                 }
                 x += w;
+            }
+            if limits_on {
+                let (text, failed) = match app.prefs.limits.bounds(item) {
+                    Some(b) => {
+                        let c = app.limits.per_item.get(item).copied().unwrap_or_default();
+                        (b.describe(unit), c.failed.to_string())
+                    }
+                    None => (String::new(), String::new()),
+                };
+                let failing = failed.parse::<u64>().is_ok_and(|n| n > 0);
+                for ((_, w), (text, color)) in LIMIT_COLS.iter().zip([(text, theme::p().muted), (failed, if failing { theme::p().stop } else { theme::p().faint })]) {
+                    p.text(pos2(x + w - 10.0, rr.center().y), Align2::RIGHT_CENTER, text, font.clone(), color);
+                    x += w;
+                }
             }
             // the last values as a sparkline
             let spark = Rect::from_min_max(pos2(x + 12.0, rr.top() + 4.0), pos2((x + 260.0).min(rr.right() - 34.0), rr.bottom() - 4.0));

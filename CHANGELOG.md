@@ -17,6 +17,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
   The scope part is sent once the scope is connected; a recalled setup never switches the generator
   output on. `--set setup=<file>` opens one at start.
+- **Limits on measurements.** A low and a high limit for any measurement of the table (Measure tab,
+  Limits). Values turn green or red, failures are counted per measurement and per record (also over
+  an opened session), and a failing record can beep (Windows), stop the scope and hold the record,
+  be saved as CSV and PNG in the export folder, and be written to a CSV failure log. The PDF report
+  shows PASS / FAIL; `--set limit=<row>:<low>:<high>` for automation.
 - **Sessions.** Save session / Open session (Export menu, Record tab) write the whole history -
   every record with its settings and the analysis settings - to one compressed `.husbb` file, and
   open it later without the scope: it replaces the live view until Close session, its records can

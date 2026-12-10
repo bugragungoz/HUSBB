@@ -9,7 +9,7 @@ use crate::export::{time_axis, write_csv};
 use crate::protocol::Acquisition;
 use crate::scope::Settings;
 
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d_%H%M%S").to_string()
 }
 

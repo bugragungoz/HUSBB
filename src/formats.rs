@@ -91,6 +91,8 @@ fn pdf_text(s: &str) -> String {
             '°' => " deg".into(),
             'σ' => "s".into(),
             '→' => "->".into(),
+            '≤' => "<=".into(),
+            '≥' => ">=".into(),
             c if (' '..='~').contains(&c) => c.to_string(),
             _ => "?".into(),
         })

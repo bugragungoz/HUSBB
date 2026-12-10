@@ -76,6 +76,11 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Prueba de máscara (pasa/falla):** una banda alrededor de una traza; cada registro nuevo se
   comprueba, las muestras fuera de la banda se marcan, contadores, parada y retención al fallar,
   máscaras guardadas y cargadas como CSV.
+- **Límites en las medidas:** un límite inferior y uno superior para cualquier medida de la tabla;
+  los valores se ven en verde o rojo, los fallos se cuentan por medida y por registro, y un registro
+  que falla puede pitar (Windows), detener el osciloscopio y retener el registro, guardarse como CSV
+  y PNG y anotarse en un registro de fallos, para pruebas largas sin vigilancia. El informe PDF
+  muestra PASS / FAIL.
 - **Canal matemático:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, inversión, valor
   absoluto, derivada, integral, filtro paso bajo sin desfase, componente AC.
 - **Decodificación serie: UART** (con detección de baudios), **I2C**, **SPI**, **CAN** (tramas
@@ -226,6 +231,8 @@ Opciones de línea de comandos, sobre todo para automatización:
                              empezar con este tema
 --set setup=<archivo.ron>    abrir un archivo de configuración (la parte del osciloscopio se envía al conectar)
 --set session=<archivo.husbb> abrir una sesión guardada
+--set limit=<fila>:<mín>:<máx>
+                             límites de una fila de la tabla de medidas (1 = primera; un límite puede quedar vacío)
 <archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
 --set bode=run               iniciar un barrido de respuesta en frecuencia
 ```
@@ -263,6 +270,7 @@ cargo test
 | `src/decode.rs` | decodificadores UART, I2C, SPI, CAN y LIN |
 | `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
 | `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |
+| `src/limits.rs` | límites en las medidas: cotas, veredictos, registro de fallos |
 | `src/setup.rs` | el estado del osciloscopio como configuración y los comandos que lo restauran |
 | `src/session.rs` | archivos de sesión: los registros del historial con sus ajustes, comprimidos |
 | `src/formats.rs` | salida TXT, JSON, NumPy y PDF |
@@ -273,7 +281,7 @@ cargo test
 | `src/chart.rs` | modelo de gráfica, ejes y marcas, estadísticas, exportación SVG / PNG / CSV |
 | `src/ui/` | ventana, pantallas (tiempo, FFT, XY), paneles, tabla de mediciones, tendencia |
 | `src/ui/graph.rs`, `plot.rs` | el espacio de gráficas y su gráfica interactiva |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | vista de Bode, prueba de máscara, archivos de configuración y de sesión |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | vista de Bode, prueba de máscara, límites, archivos de configuración y de sesión |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | los temas, el conjunto de iconos y los controles |
 | `installer/`, `tools/build_msi.ps1` | paquete de Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | lo que encontró el análisis del firmware |

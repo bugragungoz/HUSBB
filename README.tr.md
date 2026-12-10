@@ -73,6 +73,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Maske testi (geçti/kaldı):** bir izin etrafında tolerans bandı; her yeni kayıt banda göre
   denetlenir, banttan çıkan örnekler işaretlenir, geçti/kaldı sayaçları, hatada durdurup dondurma,
   maskeyi CSV olarak kaydetme ve yükleme.
+- **Ölçüm limitleri:** tablodaki her ölçüm için alt ve üst limit; değerler yeşil ya da kırmızı
+  görünür, hatalar ölçüm ve kayıt başına sayılır. Limit dışı bir kayıtta bip sesi (Windows),
+  osiloskobu durdurup kaydı dondurma, kaydı CSV ve PNG olarak saklama ve hata günlüğüne yazma
+  seçilebilir - gözetimsiz uzun testler için. PDF raporu GEÇTİ / KALDI bilgisini de içerir.
 - **Math kanalı:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, ters çevirme, mutlak değer,
   türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen.
 - **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C**, **SPI**, **CAN** (standart ve
@@ -218,6 +222,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
                              bu temayla başla
 --set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)
 --set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
+--set limit=<satır>:<alt>:<üst>
+                             ölçüm tablosundaki bir satırın limitleri (1 = ilk satır; sınırlardan biri boş olabilir)
 <dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
 ```
@@ -255,6 +261,7 @@ cargo test
 | `src/decode.rs` | UART, I2C, SPI, CAN ve LIN çözücüler |
 | `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
 | `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |
+| `src/limits.rs` | ölçüm limitleri: sınırlar, kararlar, hata günlüğü |
 | `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |
 | `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
 | `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
@@ -265,7 +272,7 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode görünümü, maske testi, kurulum ve oturum dosyaları |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |

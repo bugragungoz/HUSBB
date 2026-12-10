@@ -73,6 +73,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **-3-dB-Bandbreite, Phasen- und Amplitudenreserve**, Export als CSV und PNG.
 - **Maskentest (Pass/Fail):** ein Toleranzband um eine Kurve, jede neue Aufnahme wird geprüft,
   fehlerhafte Punkte markiert, Zähler, Stopp und Halten bei Fehler, Masken als CSV speichern und laden.
+- **Grenzwerte für Messungen:** ein unterer und ein oberer Grenzwert für jede Messung der Tabelle;
+  Werte werden grün oder rot, Fehler je Messung und je Aufnahme gezählt, und eine fehlerhafte
+  Aufnahme kann piepen (Windows), das Oszilloskop stoppen und die Aufnahme halten, als CSV und PNG
+  gespeichert und in ein Fehlerprotokoll geschrieben werden - für unbeaufsichtigte Läufe. Der
+  PDF-Bericht zeigt PASS / FAIL.
 - **Mathe-Kanal:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, Invertieren, Betrag,
   Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil.
 - **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C**, **SPI**, **CAN** (Standard- und
@@ -222,6 +227,8 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
                              mit diesem Theme starten
 --set setup=<datei.ron>      Setup-Datei öffnen (der Oszilloskop-Teil wird nach dem Verbinden gesendet)
 --set session=<datei.husbb>  eine gespeicherte Sitzung öffnen
+--set limit=<zeile>:<unten>:<oben>
+                             Grenzwerte einer Zeile der Messtabelle (1 = erste; eine Grenze darf leer sein)
 <datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
 --set bode=run               einen Frequenzgang-Sweep starten
 ```
@@ -260,6 +267,7 @@ cargo test
 | `src/decode.rs` | UART-, I2C-, SPI-, CAN- und LIN-Dekoder |
 | `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
 | `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |
+| `src/limits.rs` | Grenzwerte für Messungen: Grenzen, Urteile, Fehlerprotokoll |
 | `src/setup.rs` | Oszilloskop-Zustand als Setup und die Befehle zum Wiederherstellen |
 | `src/session.rs` | Sitzungsdateien: die Aufzeichnungen des Verlaufs mit ihren Einstellungen, komprimiert |
 | `src/formats.rs` | TXT-, JSON-, NumPy- und PDF-Ausgabe |
@@ -270,7 +278,7 @@ cargo test
 | `src/chart.rs` | Grafikmodell, Achsen und Teilung, Statistik, SVG- / PNG- / CSV-Export |
 | `src/ui/` | Fenster, Bildschirme (Zeit, FFT, XY), Seitenleisten, Messtabelle, Trend |
 | `src/ui/graph.rs`, `plot.rs` | der Grafik-Arbeitsbereich und sein interaktiver Plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode-Ansicht, Maskentest, Setup- und Sitzungsdateien |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode-Ansicht, Maskentest, Grenzwerte, Setup- und Sitzungsdateien |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | die Themes, der Icon-Satz und die Bedienelemente |
 | `installer/`, `tools/build_msi.ps1` | Windows-Installer-Paket (WiX) |
 | `docs/PROTOCOL.md` | Ergebnisse der Firmware-Analyse |

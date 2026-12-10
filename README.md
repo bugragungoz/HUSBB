@@ -69,6 +69,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   **-3 dB bandwidth, phase and gain margins**, CSV and PNG export.
 - **Mask test (pass/fail):** a band around a trace, every new record checked against it, failing
   samples marked, pass/fail counts, stop and hold on failure, masks saved and loaded as CSV.
+- **Limits on measurements:** a low and a high limit for any measurement of the table; values turn
+  green or red, failures are counted per measurement and per record, and a failing record can
+  beep (Windows), stop the scope and hold the record, be saved as CSV and PNG, and be written to a
+  failure log - for unattended runs. The PDF report shows PASS / FAIL.
 - **Math channel:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, invert, absolute value,
   derivative, integral, zero-phase low-pass filter, AC part.
 - **Serial decoding: UART** (with baud rate detection), **I2C**, **SPI**, **CAN** (standard and
@@ -211,6 +215,8 @@ Command-line options, mainly for automation:
                              start with this theme
 --set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)
 --set session=<file.husbb>   open a saved session
+--set limit=<row>:<low>:<high>
+                             limits for a row of the measurement table (1 = first; a bound may be empty)
 <file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
 ```
@@ -248,6 +254,7 @@ cargo test
 | `src/decode.rs` | UART, I2C, SPI, CAN and LIN decoders |
 | `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
 | `src/mask.rs` | pass/fail mask: band, test, CSV |
+| `src/limits.rs` | limits on measurements: bounds, verdicts, failure log |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/formats.rs` | TXT, JSON, NumPy and PDF output |
@@ -258,7 +265,7 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `setup_file.rs`, `session_file.rs` | Bode view, mask test, setup and session files |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode view, mask test, limits, setup and session files |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |
