@@ -12,6 +12,7 @@ mod icons;
 mod mask_test;
 mod plot;
 mod screen;
+mod setup_file;
 mod spectrum_view;
 pub mod theme;
 mod widgets;
@@ -194,6 +195,8 @@ pub struct HusbbApp {
     graph: graph::Workspace,
     bode: bode::BodeState,
     mask: mask_test::MaskTest,
+    /// The scope part of an opened setup, sent once the scope is ready.
+    pending_setup: Option<husbb::setup::ScopeSetup>,
     help_open: bool,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
@@ -282,9 +285,17 @@ impl HusbbApp {
                 }),
                 ..Default::default()
             },
+            pending_setup: None,
             help_open: false,
-            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv="].iter().any(|k| s.starts_with(k))).cloned().collect(),
+            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup="].iter().any(|k| s.starts_with(k))).cloned().collect(),
         };
+        // a setup file named on the command line
+        if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("setup=")) {
+            match setup_file::read(Path::new(path)) {
+                Ok(f) => setup_file::apply(&mut app, f),
+                Err(e) => log::error!("setup: {e}"),
+            }
+        }
         // automation: open a dialog for its screenshot
         for s in &opts.setup {
             match s.as_str() {
@@ -713,6 +724,15 @@ impl eframe::App for HusbbApp {
         let connected = matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let scope_ready = linked && connected;
         bode::tick(self, &shared, scope_ready);
+        if scope_ready
+            && shared.frame.is_some()
+            && let Some(setup) = self.pending_setup.take()
+        {
+            for c in setup.commands() {
+                self.acq.send(c);
+            }
+            self.snack("Scope settings from the setup file sent");
+        }
         self.keyboard(&ctx, d.as_ref(), scope_ready);
 
         theme::paint_backdrop(&ctx);
@@ -782,6 +802,12 @@ impl eframe::App for HusbbApp {
                 let (all, path) = match kv.split_once('=') {
                     Some(("gexport", p)) => (false, p),
                     Some(("gexportall", p)) => (true, p),
+                    Some(("savesetup", p)) => {
+                        if let Err(e) = setup_file::save(self, Path::new(p)) {
+                            log::error!("setup {p}: {e}");
+                        }
+                        continue;
+                    }
                     Some((k @ ("bodepng" | "bodecsv"), p)) => {
                         if let Err(e) = bode::export_to(self, Path::new(p), k == "bodepng") {
                             log::error!("bode export {p}: {e}");
@@ -1010,6 +1036,29 @@ impl HusbbApp {
         if ui.add_enabled(ready, egui::Button::new("The DSO2D15's own screen...")).on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)").clicked() {
             self.acq.send(Command::Screenshot);
             self.snack("Fetching the scope's screen...");
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Save setup...").on_hover_text("Analysis settings and the scope's channels, timebase, trigger and generator in one file").clicked() {
+            if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_setup.ron", file_stem())).add_filter("HUSBB setup", &["ron"]).save_file() {
+                let msg = match setup_file::save(self, &path) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(e) => format!("Error: {e}"),
+                };
+                self.snack(msg);
+            }
+            ui.close();
+        }
+        if ui.button("Open setup...").on_hover_text("Loads the analysis settings; the scope settings are sent when the scope is connected (the generator output is left off)").clicked() {
+            if let Some(path) = rfd::FileDialog::new().add_filter("HUSBB setup", &["ron"]).pick_file() {
+                match setup_file::read(&path) {
+                    Ok(f) => {
+                        setup_file::apply(self, f);
+                        self.snack(format!("Setup opened: {}", path.display()));
+                    }
+                    Err(e) => self.snack(format!("Error: {e}")),
+                }
+            }
             ui.close();
         }
         ui.separator();
@@ -1667,7 +1716,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
-        ("bode", "run") | ("bodepng" | "bodecsv", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        ("bode", "run") | ("bodepng" | "bodecsv" | "setup" | "savesetup", _) | ("mask", "ch1" | "ch2" | "math") => {}
         ("maskx", v) => p.mask.dx_div = v.parse().unwrap_or(p.mask.dx_div),
         ("masky", v) => p.mask.dy_div = v.parse().unwrap_or(p.mask.dy_div),
         ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),

@@ -34,14 +34,14 @@ pub enum ScopeError {
 
 pub type Result<T> = std::result::Result<T, ScopeError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Slope {
     Rising,
     Falling,
     Either,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Sweep {
     Auto,
     Normal,
