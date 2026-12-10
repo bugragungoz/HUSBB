@@ -1,5 +1,6 @@
 //! Serial protocol decoding on the PC, from the analog records: UART (with baud rate detection),
-//! I2C (SDA and SCL on the two channels) and SPI (clock and one data line).
+//! I2C (SDA and SCL on the two channels), SPI (clock and one data line), CAN (one line: CAN_H,
+//! CAN_L or a transceiver pin) and LIN.
 //!
 //! Each channel is turned into logic levels at the middle of its swing with 10 % hysteresis.
 
@@ -13,6 +14,8 @@ pub enum Kind {
     Stop,
     Ack,
     Nack,
+    /// A protocol field other than data: a length, a sync byte, a CRC or a checksum.
+    Field,
     Error,
 }
 
@@ -311,6 +314,406 @@ pub fn spi(clk: &[f64], data: &[f64], cfg: &SpiCfg) -> Vec<Annotation> {
     out
 }
 
+/// Length of one bit in samples. Starts from the shortest run between level changes that at least
+/// two other runs agree with (so one glitch does not count), takes the mean of the one-bit runs
+/// around it (their lengths in whole samples scatter by one or two), then refines that over every
+/// run of up to `max_bits` whole bits.
+fn bit_length(bits: &[bool], max_bits: f64) -> Option<f64> {
+    let edges: Vec<usize> = (1..bits.len()).filter(|&i| bits[i] != bits[i - 1]).collect();
+    if edges.len() < 4 {
+        return None;
+    }
+    let mut runs: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    runs.sort_by(f64::total_cmp);
+    let near = |r: f64| runs.partition_point(|&q| q < 1.25 * r) - runs.partition_point(|&q| q <= 0.75 * r);
+    let mut unit = runs.iter().copied().filter(|&r| r >= 2.0).find(|&r| near(r) >= 3)?;
+    for _ in 0..3 {
+        let one: Vec<f64> = runs.iter().copied().filter(|&r| (r / unit - 1.0).abs() < 0.3).collect();
+        if one.is_empty() {
+            break;
+        }
+        unit = one.iter().sum::<f64>() / one.len() as f64;
+    }
+    let (mut sum, mut count) = (0.0, 0.0);
+    for &r in &runs {
+        let k = (r / unit).round();
+        if (1.0..=max_bits).contains(&k) && (r / (k * unit) - 1.0).abs() < 0.15 {
+            sum += r;
+            count += k;
+        }
+    }
+    (count > 0.0).then(|| sum / count)
+}
+
+/// `raw` moved to the nearest of `standard` when it is within the relative tolerance `tol`.
+fn snap(raw: f64, standard: &[f64], tol: f64) -> f64 {
+    standard.iter().copied().min_by(|a, b| (a / raw - 1.0).abs().total_cmp(&(b / raw - 1.0).abs())).filter(|s| (s / raw - 1.0).abs() < tol).unwrap_or(raw)
+}
+
+/// The fewest samples per bit CAN and LIN are decoded from.
+pub const MIN_SAMPLES_PER_BIT: f64 = 4.0;
+
+/// Bit rates CAN buses run at; a detected rate close to one of them is taken as that rate.
+pub const CAN_RATES: [f64; 11] = [10e3, 20e3, 33.333e3, 50e3, 83.333e3, 100e3, 125e3, 250e3, 500e3, 800e3, 1e6];
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CanCfg {
+    /// Bit rate in bit/s; `None` finds it from the lengths of the bits (with at least five
+    /// samples per bit).
+    pub bitrate: Option<f64>,
+    /// The dominant level is the high one: CAN_H, or CAN_H - CAN_L. Off for CAN_L and for the
+    /// transceiver's RX and TX pins.
+    pub dominant_high: bool,
+}
+
+/// Reads bits of a nominal length, moving the bit boundary to any edge within half a bit of it.
+struct BitClock<'a> {
+    /// `true` is recessive.
+    bits: &'a [bool],
+    /// Samples per bit.
+    tb: f64,
+    /// Where the next bit starts, in samples.
+    t: f64,
+}
+
+impl BitClock<'_> {
+    /// The next bit's level, start and end; `None` at the end of the record.
+    fn next(&mut self) -> Option<(bool, f64, f64)> {
+        let n = self.bits.len();
+        // an edge between samples k - 1 and k lies at k - 0.5
+        let lo = (self.t - 0.5 * self.tb + 0.5).ceil().max(1.0) as usize;
+        let hi = ((self.t + 0.5 * self.tb + 0.5).floor().max(0.0) as usize).min(n.saturating_sub(1));
+        let mut edge: Option<f64> = None;
+        for k in lo..=hi {
+            let e = k as f64 - 0.5;
+            if self.bits[k] != self.bits[k - 1] && edge.is_none_or(|b| (e - self.t).abs() < (b - self.t).abs()) {
+                edge = Some(e);
+            }
+        }
+        if let Some(e) = edge {
+            self.t = e;
+        }
+        let at = (self.t + 0.5 * self.tb).round();
+        if at < 0.0 || at as usize >= n {
+            return None;
+        }
+        let start = self.t;
+        self.t += self.tb;
+        Some((self.bits[at as usize], start, self.t))
+    }
+}
+
+/// Why a CAN frame stopped being read.
+enum CanStop {
+    /// The record ended.
+    End,
+    /// Six equal bits where a stuff bit belonged, at this bit.
+    Stuff(f64, f64),
+}
+
+/// CAN bits with the stuff bits taken out and the CRC-15 kept up to date.
+struct Destuff<'a> {
+    clk: BitClock<'a>,
+    /// Level and length of the run of equal bits on the line, stuff bits included.
+    level: bool,
+    run: usize,
+    crc: u32,
+}
+
+impl Destuff<'_> {
+    fn bit(&mut self) -> Result<(bool, f64, f64), CanStop> {
+        loop {
+            let (b, s, e) = self.clk.next().ok_or(CanStop::End)?;
+            let stuff = self.run == 5;
+            if b == self.level {
+                self.run += 1;
+            } else {
+                self.level = b;
+                self.run = 1;
+            }
+            if stuff {
+                if self.run != 1 {
+                    return Err(CanStop::Stuff(s, e));
+                }
+                continue;
+            }
+            return Ok((b, s, e));
+        }
+    }
+
+    /// `k` bits, the first one most significant, with where they start and end.
+    fn field(&mut self, k: usize) -> Result<(u32, f64, f64), CanStop> {
+        let (mut v, mut start, mut end) = (0u32, 0.0, 0.0);
+        for j in 0..k {
+            let (b, s, e) = self.bit()?;
+            let next = b ^ (self.crc >> 14 & 1 == 1);
+            self.crc = (self.crc << 1) & 0x7FFF;
+            if next {
+                self.crc ^= 0x4599;
+            }
+            v = (v << 1) | u32::from(b);
+            if j == 0 {
+                start = s;
+            }
+            end = e;
+        }
+        Ok((v, start, end))
+    }
+}
+
+/// Decodes classic CAN 2.0A and 2.0B frames: identifier (11 or 29 bits), remote flag, length,
+/// data, CRC (checked) and acknowledge, with the stuff bits removed. A CAN FD frame is marked and
+/// skipped. Returns the items and the bit rate used.
+pub fn can(v: &[f64], sample_rate: f64, cfg: &CanCfg) -> (Vec<Annotation>, Option<f64>) {
+    let Some(mut bits) = digitize(v) else { return (Vec::new(), None) };
+    if cfg.dominant_high {
+        bits.iter_mut().for_each(|b| *b = !*b);
+    }
+    // a run on a CAN bus is at most five bits long, stuff bits see to that
+    let Some(rate) = cfg.bitrate.or_else(|| bit_length(&bits, 5.0).map(|b| snap(sample_rate / b, &CAN_RATES, 0.08))) else { return (Vec::new(), None) };
+    let tb = sample_rate / rate;
+    if tb < MIN_SAMPLES_PER_BIT {
+        return (Vec::new(), Some(rate));
+    }
+    // a frame starts with a dominant bit after at least seven recessive ones (an end of frame),
+    // or right after a frame that ended cleanly (three bits of intermission)
+    let idle = (7.0 * tb) as usize;
+    let mut out = Vec::new();
+    let mut recessive = usize::from(bits[0]);
+    let mut i = 1;
+    while i < bits.len() {
+        if bits[i] {
+            recessive += 1;
+            i += 1;
+        } else if recessive >= idle {
+            let (end, clean) = can_frame(&bits, i, tb, &mut out);
+            i = end.max(i + 1);
+            recessive = if clean { idle } else { 0 };
+        } else {
+            recessive = 0;
+            i += 1;
+        }
+    }
+    (out, Some(rate))
+}
+
+/// Reads one frame from its start bit at sample `sof`. Returns the sample where it ended and
+/// whether it ended with a clean end of frame.
+fn can_frame(bits: &[bool], sof: usize, tb: f64, out: &mut Vec<Annotation>) -> (usize, bool) {
+    let mut rd = Destuff { clk: BitClock { bits, tb, t: sof as f64 - 0.5 }, level: true, run: 0, crc: 0 };
+    match can_fields(&mut rd, out) {
+        Ok((end, clean)) => (end.ceil() as usize, clean),
+        Err(CanStop::End) => (bits.len(), false),
+        Err(CanStop::Stuff(s, e)) => {
+            out.push(Annotation { start: s, end: e, text: "stuff error".into(), kind: Kind::Error, value: None });
+            (e.ceil() as usize, false)
+        }
+    }
+}
+
+fn can_fields(rd: &mut Destuff, out: &mut Vec<Annotation>) -> Result<(f64, bool), CanStop> {
+    let item = |start: f64, end: f64, text: String, kind: Kind| Annotation { start, end, text, kind, value: None };
+    let (_, sof, _) = rd.field(1)?;
+    out.push(item(sof, sof, "SOF".into(), Kind::Start));
+    let (base, id_start, _) = rd.field(11)?;
+    let (rtr_or_srr, _, after) = rd.field(1)?;
+    let (ide, _, _) = rd.field(1)?;
+    let (id, extended, remote, id_end) = if ide == 1 {
+        let (low, _, _) = rd.field(18)?;
+        let (rtr, _, e) = rd.field(1)?;
+        let (fdf, s, _) = rd.field(1)?;
+        if fdf == 1 {
+            out.push(item(s, s, "CAN FD, not decoded".into(), Kind::Error));
+            return Ok((s, false));
+        }
+        rd.field(1)?; // r0
+        ((base << 18) | low, true, rtr == 1, e)
+    } else {
+        let (fdf, s, _) = rd.field(1)?;
+        if fdf == 1 {
+            out.push(item(s, s, "CAN FD, not decoded".into(), Kind::Error));
+            return Ok((s, false));
+        }
+        (base, false, rtr_or_srr == 1, after)
+    };
+    let text = if extended { format!("ID {id:08X}") } else { format!("ID {id:03X}") };
+    out.push(Annotation { start: id_start, end: id_end, text: if remote { text + " RTR" } else { text }, kind: Kind::Address, value: Some(id) });
+    let (dlc, s, e) = rd.field(4)?;
+    out.push(item(s, e, format!("DLC {dlc}"), Kind::Field));
+    // a remote frame carries no data; lengths 9 to 15 mean 8 bytes in classic CAN
+    for _ in 0..if remote { 0 } else { dlc.min(8) } {
+        let (byte, s, e) = rd.field(8)?;
+        out.push(Annotation { start: s, end: e, text: format!("{byte:02X}"), kind: Kind::Data, value: Some(byte) });
+    }
+    let expect = rd.crc;
+    let (crc, s, e) = rd.field(15)?;
+    out.push(if crc == expect { item(s, e, format!("CRC {crc:04X}"), Kind::Field) } else { item(s, e, format!("CRC {crc:04X}, expected {expect:04X}"), Kind::Error) });
+    // a stuff bit can follow the last five equal bits of the CRC; nothing after it is stuffed
+    if rd.run == 5 {
+        let (b, s, e) = rd.clk.next().ok_or(CanStop::End)?;
+        if b == rd.level {
+            return Err(CanStop::Stuff(s, e));
+        }
+    }
+    let (delimiter, s, e) = rd.clk.next().ok_or(CanStop::End)?;
+    if !delimiter {
+        out.push(item(s, e, "CRC delimiter dominant".into(), Kind::Error));
+        return Ok((e, false));
+    }
+    let (ack, s, e) = rd.clk.next().ok_or(CanStop::End)?;
+    out.push(if ack { item(s, e, "no ACK".into(), Kind::Nack) } else { item(s, e, "ACK".into(), Kind::Ack) });
+    let mut end = e;
+    for k in 0..8 {
+        // the ACK delimiter, then seven bits of end of frame, all recessive
+        let (b, s, e) = rd.clk.next().ok_or(CanStop::End)?;
+        if !b {
+            out.push(item(s, e, if k == 0 { "ACK delimiter dominant".into() } else { "error frame".into() }, Kind::Error));
+            return Ok((e, false));
+        }
+        end = e;
+    }
+    out.push(item(end, end, "EOF".into(), Kind::Stop));
+    Ok((end, true))
+}
+
+/// One 8N1 byte whose start bit begins at sample `s`, at `t` samples per bit: the value (least
+/// significant bit first) and whether the stop bit is high. `None` past the end of the record.
+fn uart_byte(bits: &[bool], s: f64, t: f64) -> Option<(u32, bool)> {
+    let at = |k: f64| -> Option<bool> {
+        let i = (s + k * t).round();
+        (i >= 0.0 && (i as usize) < bits.len()).then(|| bits[i as usize])
+    };
+    let mut v = 0;
+    for b in 0..8 {
+        if at(1.5 + b as f64)? {
+            v |= 1 << b;
+        }
+    }
+    Some((v, at(9.5)?))
+}
+
+/// The LIN identifier with its two parity bits (the protected identifier).
+pub fn lin_pid(id: u32) -> u32 {
+    let b = |k: u32| id >> k & 1;
+    let p0 = b(0) ^ b(1) ^ b(2) ^ b(4);
+    let p1 = 1 ^ (b(1) ^ b(3) ^ b(4) ^ b(5));
+    (id & 0x3F) | p0 << 6 | p1 << 7
+}
+
+/// The LIN checksum: the inverted eight-bit sum with carry.
+pub fn lin_checksum(bytes: impl IntoIterator<Item = u32>) -> u32 {
+    let mut sum = 0;
+    for b in bytes {
+        sum += b & 0xFF;
+        if sum > 0xFF {
+            sum -= 0xFF;
+        }
+    }
+    !sum & 0xFF
+}
+
+/// Decodes LIN frames: break, sync (the bit rate is measured on it), identifier (parity checked),
+/// data and checksum (the enhanced and the classic form are both accepted). Returns the items and
+/// the bit rate of the last frame.
+pub fn lin(v: &[f64], sample_rate: f64) -> (Vec<Annotation>, Option<f64>) {
+    let Some(bits) = digitize(v) else { return (Vec::new(), None) };
+    let edges: Vec<usize> = (1..bits.len()).filter(|&i| bits[i] != bits[i - 1]).collect();
+    let item = |start: f64, end: f64, text: String, kind: Kind, value: Option<u32>| Annotation { start, end, text, kind, value };
+    let mut out = Vec::new();
+    let mut rate = None;
+    let mut k = 0;
+    while k + 1 < edges.len() {
+        let (fall, rise) = (edges[k], edges[k + 1]);
+        if bits[fall] {
+            k += 1;
+            continue;
+        }
+        // a break is a long low, then the sync byte 0x55: five falling edges two bits apart
+        let falls: Vec<usize> = edges[k + 1..].iter().copied().filter(|&e| !bits[e]).take(5).collect();
+        if falls.len() < 5 {
+            break;
+        }
+        let t = (falls[4] - falls[0]) as f64 / 8.0;
+        let even = falls.windows(2).all(|w| ((w[1] - w[0]) as f64 / (2.0 * t) - 1.0).abs() < 0.2);
+        // 13 bits nominal, from 11 a slave takes it as a break
+        if !even || t < MIN_SAMPLES_PER_BIT || ((rise - fall) as f64) < 10.5 * t || ((falls[0] - rise) as f64) > 14.0 * t {
+            k += 1;
+            continue;
+        }
+        rate = Some(sample_rate / t);
+        out.push(item(fall as f64 - 0.5, rise as f64 - 0.5, "Break".into(), Kind::Start, None));
+        // the bytes of the frame, each with where its start bit begins
+        let mut bytes: Vec<(u32, f64)> = Vec::new();
+        let mut framing = None;
+        let mut s = falls[0] as f64 - 0.5;
+        let mut end = s;
+        while bytes.len() < 11 {
+            let Some((b, stop)) = uart_byte(&bits, s, t) else { break };
+            if !stop {
+                // a low stop bit: the next break if the low goes on, otherwise a framing error
+                let low_from = s.ceil() as usize;
+                let low = bits[low_from..].iter().take_while(|b| !**b).count() as f64;
+                if low < 10.5 * t {
+                    framing = Some(item(s, s + 10.0 * t, format!("{b:02X} framing"), Kind::Error, Some(b)));
+                    end = s + 10.0 * t;
+                }
+                break;
+            }
+            bytes.push((b, s));
+            end = s + 10.0 * t;
+            // the next start bit, after a gap of at most a few bits
+            let from = (s + 9.5 * t).ceil() as usize;
+            match edges[edges.partition_point(|&e| e < from)..].iter().find(|&&e| !bits[e]) {
+                Some(&e) if (e as f64) < s + 10.0 * t + 14.0 * t => s = e as f64 - 0.5,
+                _ => break,
+            }
+        }
+        let span = |j: usize| (bytes[j].1, bytes[j].1 + 10.0 * t);
+        if let Some(&(sync, _)) = bytes.first() {
+            let (a, b) = span(0);
+            out.push(if sync == 0x55 { item(a, b, "Sync".into(), Kind::Field, None) } else { item(a, b, format!("sync {sync:02X}"), Kind::Error, None) });
+        }
+        if let Some(&(pid, _)) = bytes.get(1) {
+            let (a, b) = span(1);
+            let id = pid & 0x3F;
+            out.push(if lin_pid(id) == pid {
+                item(a, b, format!("ID {id:02X}"), Kind::Address, Some(id))
+            } else {
+                item(a, b, format!("ID {id:02X} parity"), Kind::Error, Some(id))
+            });
+            if bytes.len() == 2 {
+                if framing.is_none() {
+                    out.push(item(b, b, "no response".into(), Kind::Nack, None));
+                }
+            } else if bytes.len() == 3 {
+                let (a, b) = span(2);
+                out.push(item(a, b, format!("{:02X} short response", bytes[2].0), Kind::Error, Some(bytes[2].0)));
+            } else {
+                let last = bytes.len() - 1;
+                for &(byte, s) in &bytes[2..last] {
+                    out.push(item(s, s + 10.0 * t, format!("{byte:02X}"), Kind::Data, Some(byte)));
+                }
+                let data = bytes[2..last].iter().map(|b| b.0);
+                let (sum, (a, b)) = (bytes[last].0, span(last));
+                let enhanced = lin_checksum(std::iter::once(pid).chain(data.clone()));
+                out.push(if sum == enhanced {
+                    item(a, b, format!("CS {sum:02X}"), Kind::Field, None)
+                } else if sum == lin_checksum(data) {
+                    item(a, b, format!("CS {sum:02X} classic"), Kind::Field, None)
+                } else {
+                    item(a, b, format!("CS {sum:02X}, expected {enhanced:02X}"), Kind::Error, None)
+                });
+            }
+        }
+        // the byte that ended the frame with a framing error, in time order after the rest
+        out.extend(framing);
+        // carry on after the frame
+        k = edges.iter().position(|&e| e as f64 > end).unwrap_or(edges.len());
+    }
+    (out, rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,5 +804,189 @@ mod tests {
         let items = spi(&clk, &dat, &SpiCfg::default());
         let values: Vec<u32> = items.iter().filter_map(|a| a.value).collect();
         assert_eq!(values, vec![0xA5, 0x3C]);
+    }
+
+    /// Levels at `spb` samples per bit (`true` = `hi`), with edges of about two samples and a
+    /// little noise.
+    fn render(levels: &[bool], spb: f64, lo: f64, hi: f64) -> Vec<f64> {
+        let n = (levels.len() as f64 * spb) as usize;
+        let mut y = if levels[0] { hi } else { lo };
+        let mut seed = 0x1234_5678u32;
+        (0..n)
+            .map(|i| {
+                let target = if levels[((i as f64 / spb) as usize).min(levels.len() - 1)] { hi } else { lo };
+                y += 0.6 * (target - y);
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                y + (seed as f64 / u32::MAX as f64 - 0.5) * 0.04 * (hi - lo)
+            })
+            .collect()
+    }
+
+    /// A classic CAN frame as it is on the bus, stuff bits included, up to the end of the
+    /// intermission; `true` is recessive. The CRC is worked out by long division.
+    fn can_bits(id: u32, extended: bool, remote: bool, data: &[u8], ack: bool, corrupt_crc: bool) -> Vec<bool> {
+        let push = |b: &mut Vec<bool>, v: u32, n: usize| b.extend((0..n).rev().map(|k| v >> k & 1 == 1));
+        let mut b = vec![false];
+        if extended {
+            push(&mut b, id >> 18, 11);
+            b.extend([true, true]); // SRR, IDE
+            push(&mut b, id & 0x3FFFF, 18);
+            b.extend([remote, false, false]); // RTR, r1, r0
+        } else {
+            push(&mut b, id, 11);
+            b.extend([remote, false, false]); // RTR, IDE, r0
+        }
+        push(&mut b, data.len() as u32, 4);
+        if !remote {
+            for &d in data {
+                push(&mut b, u32::from(d), 8);
+            }
+        }
+        let mut rem = 0u32;
+        for bit in b.iter().copied().chain(std::iter::repeat_n(false, 15)) {
+            rem = (rem << 1) | u32::from(bit);
+            if rem & 0x8000 != 0 {
+                rem ^= 0xC599;
+            }
+        }
+        push(&mut b, if corrupt_crc { rem ^ 1 } else { rem }, 15);
+        let mut line = Vec::new();
+        let (mut level, mut run) = (true, 0);
+        for bit in b {
+            line.push(bit);
+            if bit == level {
+                run += 1;
+            } else {
+                (level, run) = (bit, 1);
+            }
+            if run == 5 {
+                line.push(!level);
+                (level, run) = (!level, 1);
+            }
+        }
+        line.extend([true, !ack]); // CRC delimiter, ACK slot
+        line.extend([true; 11]); // ACK delimiter, end of frame, intermission
+        line
+    }
+
+    #[test]
+    fn can_frames_back_to_back() {
+        let mut line = vec![true; 20];
+        line.extend(can_bits(0x123, false, false, &[0x11, 0x22], true, false));
+        line.extend(can_bits(0x18DA_F110, true, false, &[0xDE, 0xAD, 0xBE, 0xEF, 0, 0, 0, 0], true, false));
+        line.extend(can_bits(0x7FF, false, true, &[0, 0], false, false));
+        line.extend([true; 20]);
+        // CAN_H (dominant high), sent 1 % slow: only re-synchronising on the edges keeps the bits
+        let dominant: Vec<bool> = line.iter().map(|b| !b).collect();
+        let v = render(&dominant, 8.08, 2.5, 3.5);
+        let (items, rate) = can(&v, 2e6, &CanCfg { bitrate: None, dominant_high: true });
+        assert_eq!(rate, Some(250e3));
+        let texts: Vec<&str> = items.iter().map(|a| if a.text.starts_with("CRC ") && a.kind == Kind::Field { "CRC" } else { a.text.as_str() }).collect();
+        let expected = [
+            &["SOF", "ID 123", "DLC 2", "11", "22", "CRC", "ACK", "EOF"][..],
+            &["SOF", "ID 18DAF110", "DLC 8", "DE", "AD", "BE", "EF", "00", "00", "00", "00", "CRC", "ACK", "EOF"],
+            &["SOF", "ID 7FF RTR", "DLC 2", "CRC", "no ACK", "EOF"],
+        ]
+        .concat();
+        assert_eq!(texts, expected, "{items:?}");
+        // the CRC of the first frame, worked out independently
+        assert!(items.iter().any(|a| a.text == "CRC 04B7"), "{items:?}");
+        let ids: Vec<u32> = items.iter().filter(|a| a.kind == Kind::Address).filter_map(|a| a.value).collect();
+        assert_eq!(ids, vec![0x123, 0x18DA_F110, 0x7FF]);
+    }
+
+    #[test]
+    fn can_from_coarse_to_fine_sampling() {
+        let mut line = vec![true; 20];
+        line.extend(can_bits(0x2A5, false, false, &[0x00, 0xFF, 0x55, 0xAA, 0x0F], true, false));
+        line.extend([true; 20]);
+        for spb in [4.0, 4.4, 5.0, 5.3, 8.0, 12.5, 25.0, 49.7] {
+            let v = render(&line, spb * 1.005, 0.0, 3.3);
+            // the rate is found from five samples per bit; below that it has to be given
+            let bitrate = (spb < 5.0).then_some(250e3);
+            let (items, rate) = can(&v, 250e3 * spb, &CanCfg { bitrate, dominant_high: false });
+            assert_eq!(rate, Some(250e3), "{spb} samples per bit");
+            let data: Vec<u32> = items.iter().filter(|a| a.kind == Kind::Data).filter_map(|a| a.value).collect();
+            assert_eq!(data, vec![0x00, 0xFF, 0x55, 0xAA, 0x0F], "{spb} samples per bit: {items:?}");
+            assert!(items.iter().all(|a| a.kind != Kind::Error), "{spb} samples per bit: {items:?}");
+        }
+    }
+
+    #[test]
+    fn can_errors() {
+        let mut line = vec![true; 20];
+        line.extend(can_bits(0x0F0, false, false, &[0xA5], true, true));
+        // six dominant bits in the middle of a frame: an error flag, so a stuff error
+        let mut bad = can_bits(0x555, false, false, &[0x12, 0x34], true, false);
+        bad.splice(20..20, [false; 6]);
+        line.extend(bad);
+        line.extend([true; 20]);
+        let v = render(&line, 8.0, 0.0, 3.3);
+        let (items, _) = can(&v, 2e6, &CanCfg { bitrate: Some(250e3), dominant_high: false });
+        let errors: Vec<&str> = items.iter().filter(|a| a.kind == Kind::Error).map(|a| a.text.as_str()).collect();
+        assert_eq!(errors.len(), 2, "{items:?}");
+        assert!(errors[0].starts_with("CRC ") && errors[0].contains("expected"), "{errors:?}");
+        assert_eq!(errors[1], "stuff error");
+    }
+
+    /// A LIN frame (`true` = recessive): break, delimiter, sync and protected identifier, then
+    /// the data and the checksum after a response space; no response without a checksum.
+    fn lin_bits(pid: u32, data: &[u8], checksum: Option<u32>) -> Vec<bool> {
+        let byte = |l: &mut Vec<bool>, b: u32| {
+            l.push(false);
+            l.extend((0..8).map(|k| b >> k & 1 == 1));
+            l.push(true);
+        };
+        let mut l = vec![false; 13];
+        l.push(true);
+        byte(&mut l, 0x55);
+        byte(&mut l, pid);
+        if let Some(sum) = checksum {
+            l.extend([true; 2]);
+            for &d in data {
+                byte(&mut l, u32::from(d));
+                l.push(true);
+            }
+            byte(&mut l, sum);
+        }
+        l.extend([true; 6]);
+        l
+    }
+
+    #[test]
+    fn lin_frames() {
+        // protected identifiers from the LIN specification's table
+        assert_eq!([lin_pid(0x00), lin_pid(0x01), lin_pid(0x10), lin_pid(0x3C), lin_pid(0x3D)], [0x80, 0xC1, 0x50, 0x3C, 0x7D]);
+        // the specification's example of a classic checksum
+        assert_eq!(lin_checksum([0x4A, 0x55, 0x93, 0xE5]), 0xE6);
+        let mut line = vec![true; 10];
+        line.extend(lin_bits(0x50, &[0x01, 0x02, 0xFF], Some(0xAC))); // enhanced
+        line.extend(lin_bits(0x3C, &[0x4A, 0x55, 0x93, 0xE5], Some(0xE6))); // classic
+        line.extend(lin_bits(0xC1, &[], None));
+        // a response byte 0x52 whose stop bit is low: a framing error, not a break
+        let mut broken = lin_bits(0x80, &[], None);
+        broken.truncate(broken.len() - 6);
+        broken.extend([true, true, false]);
+        broken.extend((0..8).map(|k| 0x52 >> k & 1 == 1));
+        broken.extend([false, true, true, true, true, true, true]);
+        line.extend(broken);
+        line.extend([true; 30]);
+        let expected = [
+            &["Break", "Sync", "ID 10", "01", "02", "FF", "CS AC"][..],
+            &["Break", "Sync", "ID 3C", "4A", "55", "93", "E5", "CS E6 classic"],
+            &["Break", "Sync", "ID 01", "no response"],
+            &["Break", "Sync", "ID 00", "52 framing"],
+        ]
+        .concat();
+        // from 4.5 to 26 samples per bit
+        for rate in [86.4e3, 125e3, 250e3, 500e3] {
+            let v = render(&line, rate / 19200.0, 0.6, 12.0);
+            let (items, baud) = lin(&v, rate);
+            assert!(baud.is_some_and(|b| (b / 19200.0 - 1.0).abs() < 0.03), "{rate}: {baud:?}");
+            let texts: Vec<&str> = items.iter().map(|a| a.text.as_str()).collect();
+            assert_eq!(texts, expected, "{rate}: {items:?}");
+        }
     }
 }

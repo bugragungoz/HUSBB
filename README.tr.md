@@ -75,8 +75,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   maskeyi CSV olarak kaydetme ve yükleme.
 - **Math kanalı:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, ters çevirme, mutlak değer,
   türev, integral, faz kaydırmayan alçak geçiren filtre, AC bileşen.
-- **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C** ve **SPI**; izin altında ve liste
-  halinde.
+- **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C**, **SPI**, **CAN** (standart ve
+  genişletilmiş çerçeveler, bit doldurma, CRC ve ACK kontrolü, bit hızı tespiti) ve **LIN** (sync
+  baytından bit hızı, kimlik paritesi, klasik ve gelişmiş checksum); izin altında ve CSV olarak
+  kaydedilebilen bir liste halinde.
 - CH1 → CH2 fazıyla **XY modu**; **ortalama** (2-256 kayıt) ve **zarf**, **persistence**, **gerilim
   histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
 
@@ -244,7 +246,7 @@ cargo test
 | `src/demo.rs` | simüle DSO2D15 |
 | `src/props.rs` | osiloskop ve jeneratör ayarları, komut izin listesi |
 | `src/awg.rs` | keyfi dalgalar: şekiller, formül, dosyalar, yükleme formatı |
-| `src/decode.rs` | UART, I2C ve SPI çözücüler |
+| `src/decode.rs` | UART, I2C, SPI, CAN ve LIN çözücüler |
 | `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
 | `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |
 | `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |

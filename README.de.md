@@ -75,8 +75,10 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   fehlerhafte Punkte markiert, Zähler, Stopp und Halten bei Fehler, Masken als CSV speichern und laden.
 - **Mathe-Kanal:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, Invertieren, Betrag,
   Ableitung, Integral, phasenfreier Tiefpass, AC-Anteil.
-- **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C** und **SPI**, unter der Kurve und
-  als Liste.
+- **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C**, **SPI**, **CAN** (Standard- und
+  Extended-Frames, Stuff-Bits, CRC und ACK geprüft, Bitraten-Erkennung) und **LIN** (Bitrate aus dem
+  Sync-Byte, ID-Parität, klassische und erweiterte Prüfsumme), unter der Kurve und als Liste, die
+  sich als CSV speichern lässt.
 - **XY-Modus** mit der Phase CH1 → CH2; **Mittelung** (2-256 Datensätze) und **Hüllkurve**,
   **Nachleuchten**, **Spannungshistogramm**, **Zoomen und Verschieben**, **sin(x)/x**, zwei
   **Referenzkurven**.
@@ -249,7 +251,7 @@ cargo test
 | `src/demo.rs` | das simulierte DSO2D15 |
 | `src/props.rs` | Oszilloskop- und Generatoreinstellungen, die Befehlsliste |
 | `src/awg.rs` | freie Kurvenformen: Formen, Formel, Dateien, Ladeformat |
-| `src/decode.rs` | UART-, I2C- und SPI-Dekoder |
+| `src/decode.rs` | UART-, I2C-, SPI-, CAN- und LIN-Dekoder |
 | `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
 | `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |
 | `src/setup.rs` | Oszilloskop-Zustand als Setup und die Befehle zum Wiederherstellen |

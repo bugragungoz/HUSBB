@@ -610,7 +610,7 @@ fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
     let y0 = g.plot.bottom() - 22.0;
     let lane = Rect::from_min_max(pos2(g.plot.left(), y0), pos2(g.plot.right(), g.plot.bottom() - 2.0));
     p.rect_filled(lane, CornerRadius::ZERO, theme::p().overlay);
-    for a in items {
+    for (i, a) in items.iter().enumerate() {
         let (x0, x1) = (g.x(d.time(a.start)), g.x(d.time(a.end)));
         if x1 < g.plot.left() || x0 > g.plot.right() {
             continue;
@@ -619,21 +619,33 @@ fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
             DecodeKind::Data => theme::p().info,
             DecodeKind::Address => theme::p().decode,
             DecodeKind::Start | DecodeKind::Stop => theme::p().run,
-            DecodeKind::Ack => theme::p().muted,
+            DecodeKind::Ack | DecodeKind::Field => theme::p().muted,
             DecodeKind::Nack | DecodeKind::Error => theme::p().stop,
         };
         if x1 - x0 < 3.0 {
             p.line_segment([pos2(x0, lane.top() + 2.0), pos2(x0, lane.bottom() - 2.0)], Stroke::new(1.5, color));
-            if a.kind != DecodeKind::Ack {
-                p.text(pos2(x0 + 2.0, lane.top() + 1.0), Align2::LEFT_TOP, &a.text, theme::mono(9.5), color);
+            // the label, where it does not run into the next item
+            let galley = p.layout_no_wrap(a.text.clone(), theme::mono(9.5), color);
+            let room = items.get(i + 1).map_or(f32::INFINITY, |n| g.x(d.time(n.start)) - x0);
+            if a.kind != DecodeKind::Ack && galley.size().x + 4.0 < room {
+                p.galley(pos2(x0 + 2.0, lane.top() + 1.0), galley, color);
             }
             continue;
         }
         let r = Rect::from_min_max(pos2(x0, lane.top() + 3.0), pos2(x1, lane.bottom() - 3.0));
         p.rect(r, CornerRadius::same(3), color.gamma_multiply(0.18), Stroke::new(1.0, color), StrokeKind::Inside);
-        let galley = p.layout_no_wrap(a.text.clone(), theme::mono(10.5), theme::p().ink);
-        if galley.size().x + 6.0 < r.width() {
-            p.galley(r.center() - galley.size() / 2.0, galley, theme::p().ink);
+        // the whole text, else the short form: the value ("ID 123" -> "123"), or the text without
+        // its first word ("CRC 0C8B" -> "0C8B")
+        let short = match a.value {
+            Some(v) => Some(format!("{v:X}")),
+            None => a.text.split_once(' ').map(|(_, rest)| rest.to_string()),
+        };
+        for text in std::iter::once(a.text.clone()).chain(short) {
+            let galley = p.layout_no_wrap(text, theme::mono(10.5), theme::p().ink);
+            if galley.size().x + 6.0 < r.width() {
+                p.galley(r.center() - galley.size() / 2.0, galley, theme::p().ink);
+                break;
+            }
         }
     }
 }

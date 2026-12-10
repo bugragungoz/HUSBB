@@ -233,9 +233,20 @@ impl HusbbApp {
                 "gen" => Some(Command::Set(Prop::DdsOutput, Value::On(v == "on"))),
                 "gentype" => Some(Command::Set(Prop::DdsType, Value::Word(v.to_string()))),
                 "genfreq" => v.parse().ok().map(|f| Command::Set(Prop::DdsFreq, Value::Num(f))),
+                "timebase" => husbb::measure::parse_si(v, "s").map(Command::Timebase),
                 "trig" => Some(Command::Set(Prop::TrigMode, Value::Word(v.to_string()))),
                 "coupling1" => Some(Command::Set(Prop::Coupling(1), Value::Word(v.to_string()))),
-                "upload" => v.parse().ok().map(|slot| Command::UploadArb(slot, husbb::awg::generate(husbb::awg::Shape::Cardiac, 1.0, 0.5, 1))),
+                // upload=<slot> loads a preset shape, upload=<slot>:<file> a waveform file (CSV / TXT)
+                "upload" => match v.split_once(':') {
+                    Some((slot, file)) => match husbb::awg::load_text(Path::new(file)) {
+                        Ok(w) => slot.parse().ok().map(|slot| Command::UploadArb(slot, w)),
+                        Err(e) => {
+                            log::warn!("upload: {file}: {e}");
+                            None
+                        }
+                    },
+                    None => v.parse().ok().map(|slot| Command::UploadArb(slot, husbb::awg::generate(husbb::awg::Shape::Cardiac, 1.0, 0.5, 1))),
+                },
                 "scopeshot" => Some(Command::Screenshot),
                 _ => None,
             };
@@ -290,7 +301,9 @@ impl HusbbApp {
             graph_auto: opts
                 .setup
                 .iter()
-                .filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup="].iter().any(|k| s.starts_with(k)))
+                .filter(|s| {
+                    ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup=", "decodecsv="].iter().any(|k| s.starts_with(k))
+                })
                 .cloned()
                 .collect(),
         };
@@ -805,6 +818,14 @@ impl eframe::App for HusbbApp {
                     Some(("savesetup", p)) => {
                         if let Err(e) = setup_file::save(self, Path::new(p)) {
                             log::error!("setup {p}: {e}");
+                        }
+                        continue;
+                    }
+                    Some(("decodecsv", p)) => {
+                        if let Some(d) = d.as_ref()
+                            && let Err(e) = bottom::write_decode_csv(Path::new(p), d)
+                        {
+                            log::error!("decode export {p}: {e}");
                         }
                         continue;
                     }
@@ -1718,7 +1739,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
-        ("bode", "run") | ("bodepng" | "bodecsv" | "setup" | "savesetup", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup", _) | ("mask", "ch1" | "ch2" | "math") => {}
         ("maskx", v) => p.mask.dx_div = v.parse().unwrap_or(p.mask.dx_div),
         ("masky", v) => p.mask.dy_div = v.parse().unwrap_or(p.mask.dy_div),
         ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),
@@ -1742,10 +1763,12 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("log", v) => p.fft.log_freq = v == "on",
         ("hold", _) => {} // handled at run time
         ("waterfall", v) => p.fft.waterfall = v == "on",
-        ("gen" | "gentype" | "genfreq" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => {} // handled elsewhere
+        ("gen" | "gentype" | "genfreq" | "timebase" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => {} // handled elsewhere
         ("decode", "uart") => p.decode.protocol = analysis::Protocol::Uart,
         ("decode", "i2c") => p.decode.protocol = analysis::Protocol::I2c,
         ("decode", "spi") => p.decode.protocol = analysis::Protocol::Spi,
+        ("decode", "can") => p.decode.protocol = analysis::Protocol::Can,
+        ("decode", "lin") => p.decode.protocol = analysis::Protocol::Lin,
         ("decode", "off") => p.decode.protocol = analysis::Protocol::Off,
         ("tool", v) => {
             p.graph.tool = match v {

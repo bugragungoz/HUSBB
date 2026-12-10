@@ -17,6 +17,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
   The scope part is sent once the scope is connected; a recalled setup never switches the generator
   output on. `--set setup=<file>` opens one at start.
+- **CAN and LIN decoding.** CAN 2.0A and 2.0B from one line (CAN_H, CAN_L or a transceiver pin):
+  stuff bits removed, CRC-15 and ACK checked, back-to-back frames, the bit rate detected or set.
+  LIN: break and sync, the bit rate measured on every sync byte, identifier parity, classic and
+  enhanced checksums, missing responses.
+- The decoded items of a record save as CSV (Decode tab).
 - **14 new measurements** (39 per trace): ±slew rate, upper (90 %) and lower (10 %) level, area,
   cycle area, crest factor, time of max and min, burst width, ±pulse count, rising and falling edge
   count.
@@ -27,11 +32,15 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   view can be tried without hardware.
 - Continuous integration (format, clippy, tests on Windows and Linux) and a release workflow that
   builds the MSI for a version tag.
+- Automation: `--set upload=<slot>:<file>` loads a waveform file into an ARB slot,
+  `--set timebase=<s>` sets the time base, `--set decodecsv=<file>` saves the decoded items.
 
 ### Fixed
 - The measurement log keeps the columns it started with when the measurement table changes.
 - Open folder and web links work on Linux and macOS too.
 - Labels of vertical markers in exported graphs no longer overlap.
+- Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
+  show the value alone; a marker's label is left out where it would run into the next item.
 
 ### Changed
 - Code formatted with a checked-in `rustfmt.toml`; a duplicate number formatter and an unused

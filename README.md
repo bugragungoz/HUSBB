@@ -71,8 +71,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   samples marked, pass/fail counts, stop and hold on failure, masks saved and loaded as CSV.
 - **Math channel:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, invert, absolute value,
   derivative, integral, zero-phase low-pass filter, AC part.
-- **Serial decoding: UART** (with baud rate detection), **I2C** and **SPI**, under the trace and as a
-  list.
+- **Serial decoding: UART** (with baud rate detection), **I2C**, **SPI**, **CAN** (standard and
+  extended frames, stuff bits, CRC and ACK checked, bit rate detection) and **LIN** (bit rate from
+  the sync byte, identifier parity, classic and enhanced checksum), under the trace and as a list
+  that saves as CSV.
 - **XY mode** with the CH1 → CH2 phase; **average** (2-256 records) and **envelope**,
   **persistence**, a **voltage histogram**, **zoom and pan**, **sin(x)/x**, two **reference
   waveforms**.
@@ -237,7 +239,7 @@ cargo test
 | `src/demo.rs` | the simulated DSO2D15 |
 | `src/props.rs` | scope and generator settings, the command allowlist |
 | `src/awg.rs` | arbitrary waveforms: shapes, formula, files, upload format |
-| `src/decode.rs` | UART, I2C and SPI decoders |
+| `src/decode.rs` | UART, I2C, SPI, CAN and LIN decoders |
 | `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
 | `src/mask.rs` | pass/fail mask: band, test, CSV |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |

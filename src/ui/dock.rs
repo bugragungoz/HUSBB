@@ -5,7 +5,7 @@
 use eframe::egui::{self, RichText, Ui, vec2};
 
 use husbb::acquire::{Command, Shared, Status};
-use husbb::decode::{Parity, STANDARD_BAUDS};
+use husbb::decode::{CAN_RATES, Parity, STANDARD_BAUDS};
 use husbb::dsp::MathOp;
 use husbb::measure::{ceil_125, ladder_125, si, step_125};
 use husbb::props::{Prop, Value};
@@ -444,21 +444,17 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::caption(ui, "Wheel on the spectrum zooms frequency, Shift+wheel moves the dB scale, double-click resets.");
     });
 
-    let proto = match p.decode.protocol {
-        Protocol::Off => "off",
-        Protocol::Uart => "UART",
-        Protocol::I2c => "I2C",
-        Protocol::Spi => "SPI",
-    };
+    let proto = if p.decode.protocol == Protocol::Off { "off" } else { p.decode.protocol.label() };
     widgets::section(ui, "decode", "Serial decode", Some(proto), p.decode.protocol != Protocol::Off, |ui| {
         let dc = &mut p.decode;
         widgets::row(ui, "Protocol", |ui| {
-            widgets::segmented(ui, &mut dc.protocol, &[(Protocol::Off, "Off"), (Protocol::Uart, "UART"), (Protocol::I2c, "I2C"), (Protocol::Spi, "SPI")]);
+            let items: Vec<(Protocol, String)> = Protocol::ALL.iter().map(|&k| (k, k.label().to_string())).collect();
+            widgets::combo(ui, "decode_protocol", &mut dc.protocol, 120.0, &items);
         });
         let chans = [(1usize, Seg::Colored("CH1", theme::p().ch1)), (2usize, Seg::Colored("CH2", theme::p().ch2))];
         match dc.protocol {
             Protocol::Off => {
-                widgets::caption(ui, "Decodes UART, I2C or SPI from the two channels on the PC; the bytes appear under the trace and in the Decode tab below.")
+                widgets::caption(ui, "Decodes UART, I2C, SPI, CAN or LIN from the two channels on the PC; the bytes appear under the trace and in the Decode tab below.")
             }
             Protocol::Uart => {
                 widgets::row(ui, "Line", |ui| {
@@ -511,11 +507,39 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     widgets::segmented(ui, &mut dc.spi.bits, &[(8, "8 bit"), (16, "16 bit")]);
                 });
             }
+            Protocol::Can => {
+                widgets::row(ui, "Line", |ui| {
+                    widgets::segmented_with(ui, &mut dc.channel, &chans, None);
+                });
+                widgets::row(ui, "Bit rate", |ui| {
+                    let mut items: Vec<(Option<u64>, String)> = vec![(None, "Detect".into())];
+                    items.extend(CAN_RATES.iter().map(|&b| (Some(b.round() as u64), husbb::measure::si(b, "bit/s"))));
+                    let mut cur = dc.can.bitrate.map(|b| b.round() as u64);
+                    if widgets::combo(ui, "can_rate", &mut cur, 120.0, &items) {
+                        dc.can.bitrate = cur.map(|b| b as f64);
+                    }
+                });
+                widgets::row(ui, "Dominant", |ui| {
+                    widgets::segmented(ui, &mut dc.can.dominant_high, &[(false, "Low"), (true, "High")]);
+                });
+                widgets::caption(
+                    ui,
+                    "Low for a transceiver's RX or TX pin and for CAN_L, high for CAN_H. Standard and extended frames, CRC and ACK are checked; the bit rate is found from 5 samples per bit.",
+                );
+            }
+            Protocol::Lin => {
+                widgets::row(ui, "Line", |ui| {
+                    widgets::segmented_with(ui, &mut dc.channel, &chans, None);
+                });
+                widgets::caption(ui, "The bit rate is measured on each frame's sync byte; identifier parity and both checksum forms (classic and enhanced) are checked.");
+            }
         }
         if let Some(d) = d
             && !d.decode_info.is_empty()
         {
-            widgets::value_row(ui, "Result", &format!("{}  ({} items)", d.decode_info, d.decoded.len()), theme::p().ink);
+            // wraps, so a long note cannot widen the panel
+            ui.add_space(2.0);
+            ui.label(RichText::new(format!("{}, {} items", d.decode_info, d.decoded.len())).size(12.0).color(theme::p().ink));
         }
     });
 

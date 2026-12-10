@@ -78,8 +78,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   máscaras guardadas y cargadas como CSV.
 - **Canal matemático:** CH1 + CH2, CH1 - CH2, CH2 - CH1, CH1 × CH2, CH1 / CH2, inversión, valor
   absoluto, derivada, integral, filtro paso bajo sin desfase, componente AC.
-- **Decodificación serie: UART** (con detección de baudios), **I2C** y **SPI**, bajo la traza y en
-  una lista.
+- **Decodificación serie: UART** (con detección de baudios), **I2C**, **SPI**, **CAN** (tramas
+  estándar y extendidas, bits de relleno, CRC y ACK comprobados, detección de la velocidad) y
+  **LIN** (velocidad medida en el byte de sincronía, paridad del identificador, checksum clásico y
+  mejorado), bajo la traza y en una lista que se guarda como CSV.
 - **Modo XY** con la fase CH1 → CH2; **promedio** (2-256 registros) y **envolvente**,
   **persistencia**, **histograma de tensión**, **zoom y desplazamiento**, **sin(x)/x**, dos **formas
   de onda de referencia**.
@@ -252,7 +254,7 @@ cargo test
 | `src/demo.rs` | el DSO2D15 simulado |
 | `src/props.rs` | ajustes del osciloscopio y del generador, la lista de comandos |
 | `src/awg.rs` | ondas arbitrarias: formas, fórmula, archivos, formato de carga |
-| `src/decode.rs` | decodificadores UART, I2C y SPI |
+| `src/decode.rs` | decodificadores UART, I2C, SPI, CAN y LIN |
 | `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
 | `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |
 | `src/setup.rs` | el estado del osciloscopio como configuración y los comandos que lo restauran |

@@ -1,8 +1,12 @@
 //! The bottom dock: the measurement table with statistics, and the trend of one measurement
 //! over time.
 
+use std::io::Write;
+use std::path::Path;
+
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use husbb::decode::Kind;
 use husbb::measure::{ceil_125, si_step};
 
 use super::analysis::{Derived, MeasItem, format_value};
@@ -26,6 +30,14 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             });
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
                 app.pipe.trend.clear();
+            }
+            if app.prefs.bottom == BottomTab::Decode {
+                let has = d.is_some_and(|d| !d.decoded.is_empty());
+                if widgets::button_ex(ui, Some(Icon::SaveAs), "Save CSV", has, false).on_hover_text("Every decoded item of this record with its time").clicked()
+                    && let Some(d) = d
+                {
+                    save_decode_csv(app, d);
+                }
             }
         });
     });
@@ -160,13 +172,20 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
         return;
     };
     ui.label(RichText::new(&d.decode_info).size(12.0).color(theme::p().muted));
-    let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != husbb::decode::Kind::Ack).collect();
+    let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != Kind::Ack).collect();
     if items.is_empty() {
         widgets::caption(ui, "Nothing decoded in this record.");
         return;
     }
-    // the bytes as text, then a row per item
-    let text: String = d.decoded.iter().filter_map(|a| a.value).filter_map(char::from_u32).map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' }).collect();
+    // the data bytes as text, then a row per item
+    let text: String = d
+        .decoded
+        .iter()
+        .filter(|a| a.kind == Kind::Data)
+        .filter_map(|a| a.value)
+        .filter_map(char::from_u32)
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' })
+        .collect();
     ui.label(RichText::new(format!("ASCII: {text}")).font(theme::mono(12.0)).color(theme::p().ink));
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("decoded").num_columns(4).striped(true).spacing([18.0, 2.0]).show(ui, |ui| {
@@ -178,15 +197,34 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
                 ui.label(RichText::new(format!("{}", n + 1)).font(theme::mono(11.5)).color(theme::p().faint));
                 ui.label(RichText::new(husbb::measure::si(d.time(a.start), "s")).font(theme::mono(11.5)));
                 ui.label(RichText::new(format!("{:?}", a.kind)).size(12.0).color(theme::p().muted));
-                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, husbb::decode::Kind::Error | husbb::decode::Kind::Nack) {
-                    theme::p().stop
-                } else {
-                    theme::p().ink
-                }));
+                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, Kind::Error | Kind::Nack) { theme::p().stop } else { theme::p().ink }));
                 ui.end_row();
             }
         });
     });
+}
+
+fn save_decode_csv(app: &mut HusbbApp, d: &Derived) {
+    let mut dialog = rfd::FileDialog::new().set_file_name(format!("{}_decode.csv", super::file_stem())).add_filter("CSV", &["csv"]);
+    if let Some(dir) = &app.prefs.export_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(path) = dialog.save_file() else { return };
+    match write_decode_csv(&path, d) {
+        Ok(()) => app.snack(format!("Saved {}", path.display())),
+        Err(e) => app.snack(format!("Error: {e}")),
+    }
+}
+
+/// The decoded items of a record: start and end time, kind, value and text.
+pub(crate) fn write_decode_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    writeln!(f, "index,start_s,end_s,item,value_hex,text")?;
+    for (n, a) in d.decoded.iter().enumerate() {
+        let value = a.value.map(|v| format!("{v:X}")).unwrap_or_default();
+        writeln!(f, "{},{:.9e},{:.9e},{:?},{value},\"{}\"", n + 1, d.time(a.start), d.time(a.end), a.kind, a.text.replace('"', "\"\""))?;
+    }
+    f.flush()
 }
 
 fn trend(app: &mut HusbbApp, ui: &mut Ui) {

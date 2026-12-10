@@ -10,7 +10,7 @@ use eframe::egui::{Color32, ColorImage};
 use serde::{Deserialize, Serialize};
 
 use husbb::acquire::Frame;
-use husbb::decode::{self, Annotation, SpiCfg, UartCfg};
+use husbb::decode::{self, Annotation, CanCfg, SpiCfg, UartCfg};
 use husbb::dsp::{self, MathOp, Stats};
 use husbb::measure::{self, Measurements, PairMeasurements, ceil_125};
 use husbb::protocol::COUNTS_PER_DIV;
@@ -144,21 +144,39 @@ pub enum Protocol {
     Uart,
     I2c,
     Spi,
+    Can,
+    Lin,
+}
+
+impl Protocol {
+    pub const ALL: [Protocol; 6] = [Protocol::Off, Protocol::Uart, Protocol::I2c, Protocol::Spi, Protocol::Can, Protocol::Lin];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Protocol::Off => "Off",
+            Protocol::Uart => "UART",
+            Protocol::I2c => "I2C",
+            Protocol::Spi => "SPI",
+            Protocol::Can => "CAN",
+            Protocol::Lin => "LIN",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DecodeCfg {
     pub protocol: Protocol,
-    /// UART line, I2C SDA, or SPI clock (the other channel is SCL / data).
+    /// UART, CAN or LIN line, I2C SDA, or SPI clock (the other channel is SCL / data).
     pub channel: usize,
     pub uart: UartCfg,
     pub spi: SpiCfg,
+    pub can: CanCfg,
 }
 
 impl Default for DecodeCfg {
     fn default() -> Self {
-        Self { protocol: Protocol::Off, channel: 1, uart: UartCfg::default(), spi: SpiCfg::default() }
+        Self { protocol: Protocol::Off, channel: 1, uart: UartCfg::default(), spi: SpiCfg::default(), can: CanCfg::default() }
     }
 }
 
@@ -1054,5 +1072,31 @@ fn decode_record(cfg: &DecodeCfg, ch1: Option<&[f64]>, ch2: Option<&[f64]>, rate
             (Some(clk), Some(data)) => (decode::spi(clk, data, &cfg.spi), format!("SPI: clock CH{ch}, data CH{other}")),
             _ => (Vec::new(), "SPI needs both channels on".into()),
         },
+        Protocol::Can => {
+            let Some(line) = a else { return (Vec::new(), format!("CAN: CH{ch} is off")) };
+            let (items, bitrate) = decode::can(line, rate, &cfg.can);
+            let info = match bitrate {
+                Some(b) => {
+                    let how = if cfg.can.bitrate.is_none() { " (detected)" } else { "" };
+                    format!("CAN on CH{ch}, {}{how}{}", measure::si(b, "bit/s"), too_coarse(rate / b))
+                }
+                None => format!("CAN on CH{ch}: no data"),
+            };
+            (items, info)
+        }
+        Protocol::Lin => {
+            let Some(line) = a else { return (Vec::new(), format!("LIN: CH{ch} is off")) };
+            let (items, baud) = decode::lin(line, rate);
+            let info = match baud {
+                Some(b) => format!("LIN on CH{ch}, {} baud", b.round()),
+                None => format!("LIN on CH{ch}: no frame with a break and a sync byte"),
+            };
+            (items, info)
+        }
     }
+}
+
+/// A note when a record has too few samples per bit to decode.
+fn too_coarse(samples_per_bit: f64) -> String {
+    if samples_per_bit < decode::MIN_SAMPLES_PER_BIT { format!(": {samples_per_bit:.1} samples per bit, set a faster time base") } else { String::new() }
 }
