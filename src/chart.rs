@@ -723,6 +723,8 @@ fn body(s: &mut String, c: &Chart, ox: f64, oy: f64, w: f64, h: f64, t: &Theme, 
     for ser in &c.series {
         series_svg(s, ser, c, t, &sx, &sy, pw, (py, ph));
     }
+    // labels that would overlap go one row lower
+    let mut placed: Vec<(f64, f64, f64)> = Vec::new();
     for v in &c.vlines {
         let x = sx(v.x);
         let dash = if v.dashed { r#" stroke-dasharray="5 4""# } else { "" };
@@ -730,8 +732,14 @@ fn body(s: &mut String, c: &Chart, ox: f64, oy: f64, w: f64, h: f64, t: &Theme, 
         let _ = writeln!(s, r#"<path d="M{x:.1} {py:.1}V{:.1}" stroke="{}" stroke-width="1.2"{dash}/>"#, py + ph, col.hex());
         if !v.label.is_empty() {
             let tw = v.label.chars().count() as f64 * 6.2 + 10.0;
-            let _ = writeln!(s, r#"<rect x="{:.1}" y="{:.1}" width="{tw:.1}" height="16" rx="2" fill="{}"/>"#, x + 2.0, py + 2.0, col.hex());
-            text(s, x + 7.0, py + 14.0, 10.5, if t.light { Rgb(255, 255, 255) } else { Rgb(0x10, 0x10, 0x10) }, "start", SANS, 600, &v.label);
+            let (x0, x1) = (x + 2.0, x + 2.0 + tw);
+            let mut y = py + 2.0;
+            while placed.iter().any(|&(a, b, yy)| yy == y && a < x1 && x0 < b) {
+                y += 18.0;
+            }
+            placed.push((x0, x1, y));
+            let _ = writeln!(s, r#"<rect x="{x0:.1}" y="{y:.1}" width="{tw:.1}" height="16" rx="2" fill="{}"/>"#, col.hex());
+            text(s, x + 7.0, y + 12.0, 10.5, if t.light { Rgb(255, 255, 255) } else { Rgb(0x10, 0x10, 0x10) }, "start", SANS, 600, &v.label);
         }
     }
     for n in &c.notes {

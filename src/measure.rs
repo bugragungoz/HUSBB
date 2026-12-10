@@ -43,8 +43,45 @@ pub struct Measurements {
     pub fall: Option<f64>,
     pub rising_edges: usize,
     pub falling_edges: usize,
+    /// Complete high and low pulses (an edge followed by the opposite edge).
+    pub pos_pulses: usize,
+    pub neg_pulses: usize,
+    /// Time of the first maximum and minimum, from the first sample.
+    pub t_max: f64,
+    pub t_min: f64,
+    /// Integral over the record and over the first whole period (volt-seconds).
+    pub area: f64,
+    pub cycle_area: Option<f64>,
+    /// From the first to the last edge in the record.
+    pub burst_width: Option<f64>,
     /// Sample interval. Times shorter than about two samples are at the resolution limit.
     pub dt: f64,
+}
+
+impl Measurements {
+    /// 90 % and 10 % of the way from base to top: the levels rise and fall times are taken at.
+    pub fn upper(&self) -> f64 {
+        self.vbase + 0.9 * self.vamp
+    }
+
+    pub fn lower(&self) -> f64 {
+        self.vbase + 0.1 * self.vamp
+    }
+
+    /// Mean slope of the rising edges between the 10 % and 90 % levels.
+    pub fn slew_rise(&self) -> Option<f64> {
+        self.rise.filter(|r| *r > 0.0).map(|r| 0.8 * self.vamp / r)
+    }
+
+    /// Mean slope of the falling edges between the 90 % and 10 % levels (negative).
+    pub fn slew_fall(&self) -> Option<f64> {
+        self.fall.filter(|f| *f > 0.0).map(|f| -0.8 * self.vamp / f)
+    }
+
+    /// Peak over RMS: 1.414 for a sine, 1 for a symmetric square, larger for pulses and spikes.
+    pub fn crest(&self) -> Option<f64> {
+        (self.vrms > 0.0).then(|| self.vmax.abs().max(self.vmin.abs()) / self.vrms)
+    }
 }
 
 /// Mid-level crossings, as fractional sample indices.
@@ -153,9 +190,16 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         return None;
     }
     let (mut vmax, mut vmin, mut sum, mut sq) = (f64::MIN, f64::MAX, 0.0, 0.0);
-    for &v in volts {
-        vmax = vmax.max(v);
-        vmin = vmin.min(v);
+    let (mut imax, mut imin) = (0usize, 0usize);
+    for (i, &v) in volts.iter().enumerate() {
+        if v > vmax {
+            vmax = v;
+            imax = i;
+        }
+        if v < vmin {
+            vmin = v;
+            imin = i;
+        }
         sum += v;
         sq += v * v;
     }
@@ -192,6 +236,13 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         fall: None,
         rising_edges: 0,
         falling_edges: 0,
+        pos_pulses: 0,
+        neg_pulses: 0,
+        t_max: imax as f64 * dt,
+        t_min: imin as f64 * dt,
+        area: sum * dt,
+        cycle_area: None,
+        burst_width: None,
         dt,
     };
     if !(vpp > 0.0 && vpp >= 5.0 * lsb) {
@@ -202,6 +253,11 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
     let e = edges(volts, mid, hyst);
     m.rising_edges = e.rising.len();
     m.falling_edges = e.falling.len();
+    let first = e.rising.first().into_iter().chain(e.falling.first()).fold(f64::INFINITY, |a, &b| a.min(b));
+    let last = e.rising.last().into_iter().chain(e.falling.last()).fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+    if last > first {
+        m.burst_width = Some((last - first) * dt);
+    }
     let mean = |xs: &[f64]| (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64);
 
     let period_samples = if e.rising.len() >= 2 {
@@ -218,16 +274,21 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
     // first whole period, between the first two rising (or falling) edges
     let span = if e.rising.len() >= 2 { Some((e.rising[0], e.rising[1])) } else if e.falling.len() >= 2 { Some((e.falling[0], e.falling[1])) } else { None };
     if let Some((a, b)) = span {
+        let length = (b - a) * dt;
         let (a, b) = (a.ceil() as usize, (b.floor() as usize).min(volts.len()));
         if b > a + 1 {
             let c = &volts[a..b];
             let k = c.len() as f64;
-            m.cycle_mean = Some(c.iter().sum::<f64>() / k);
+            let cycle_mean = c.iter().sum::<f64>() / k;
+            m.cycle_mean = Some(cycle_mean);
             m.cycle_rms = Some((c.iter().map(|v| v * v).sum::<f64>() / k).sqrt());
+            m.cycle_area = Some(cycle_mean * length);
         }
     }
     let highs: Vec<f64> = e.rising.iter().filter_map(|&r| e.falling.iter().find(|&&f| f > r).map(|&f| f - r)).collect();
     let lows: Vec<f64> = e.falling.iter().filter_map(|&f| e.rising.iter().find(|&&r| r > f).map(|&r| r - f)).collect();
+    m.pos_pulses = highs.len();
+    m.neg_pulses = lows.len();
     m.pos_width = mean(&highs).map(|w| w * dt);
     m.neg_width = mean(&lows).map(|w| w * dt);
     if let Some(p) = m.period {
@@ -427,6 +488,40 @@ mod tests {
         assert!(m.overshoot.unwrap().abs() < 1.0);
         assert!((m.vmid - 1.0).abs() < 0.02);
         assert!((m.cycle_mean.unwrap() - 1.0).abs() < 0.02, "{:?}", m.cycle_mean);
+    }
+
+    #[test]
+    fn extended_measurements() {
+        // 1 kHz, 0..1 V, 25 % duty, 5 ms at 1 MSa/s: 5 periods
+        let v = square(1000.0, 1e6, 5000, 1.0, 0.0, 0.25);
+        let m = measure(&v, 1e6, 0.01).unwrap();
+        assert!((m.area - 5e-3 * 0.25).abs() < 2e-5, "area {}", m.area);
+        assert!((m.cycle_area.unwrap() - 1e-3 * 0.25).abs() < 5e-6, "{:?}", m.cycle_area);
+        assert_eq!((m.pos_pulses, m.neg_pulses), (4, 4));
+        assert!((m.upper() - 0.9).abs() < 0.02 && (m.lower() - 0.1).abs() < 0.02);
+        assert!((m.crest().unwrap() - 2.0).abs() < 0.02, "{:?}", m.crest());
+        // edges from the first fall (250 µs) to the last fall (4.25 ms)
+        assert!((m.burst_width.unwrap() - 4e-3).abs() < 2e-6, "{:?}", m.burst_width);
+        let ramp: Vec<f64> = (0..1000).map(|i| (i as f64 * 0.01).sin()).collect();
+        let r = measure(&ramp, 1e6, 0.001).unwrap();
+        // sin(x) peaks at x = pi/2 (sample 157) and is lowest at 3 pi/2 (sample 471)
+        assert!((r.t_max - 157e-6).abs() < 1.5e-6 && (r.t_min - 471e-6).abs() < 1.5e-6, "{} {}", r.t_max, r.t_min);
+    }
+
+    #[test]
+    fn slew_rate_of_a_ramp() {
+        // 0 -> 1 V in 100 µs: 10 kV/s
+        let v: Vec<f64> = (0..6000)
+            .map(|i| match i % 2000 {
+                ph @ 0..=99 => ph as f64 / 100.0,
+                100..=999 => 1.0,
+                ph @ 1000..=1099 => 1.0 - (ph - 1000) as f64 / 100.0,
+                _ => 0.0,
+            })
+            .collect();
+        let m = measure(&v, 1e6, 0.004).unwrap();
+        assert!((m.slew_rise().unwrap() - 1e4).abs() < 300.0, "{:?}", m.slew_rise());
+        assert!((m.slew_fall().unwrap() + 1e4).abs() < 300.0, "{:?}", m.slew_fall());
     }
 
     #[test]

@@ -16,6 +16,16 @@ pub const POINTS: usize = 3850;
 /// Divisions covered by the 3850-point record (as measured on the DSO2D15: 0.8 µs × 3850 at
 /// 200 µs/div).
 pub const RECORD_DIVS: f64 = 15.4;
+/// The circuit the demo generator drives (output on CH2 while it plays a sine): a second-order
+/// low-pass with a resonance.
+pub const DUT_F0: f64 = 5_000.0;
+pub const DUT_Q: f64 = 1.5;
+
+/// Complex gain of the demo circuit at `freq`.
+pub fn dut_response(freq: f64) -> rustfft::num_complex::Complex64 {
+    let s = rustfft::num_complex::Complex64::new(0.0, freq / DUT_F0);
+    (s * s + s / DUT_Q + 1.0).inv()
+}
 
 const F: f64 = 1000.0;
 const HIGH: f64 = 3.3;
@@ -196,6 +206,30 @@ impl DemoScope {
         s / 3.0
     }
 
+    /// True while the generator plays a plain sine: the demo circuit's output is then on CH2.
+    fn dut_on(&self) -> bool {
+        self.on(Prop::DdsOutput)
+            && !self.on(Prop::DdsModOn)
+            && self.props.get(&Prop::DdsType).is_some_and(|t| t.eq_ignore_ascii_case("SINE"))
+    }
+
+    /// The demo circuit's output at time `t`: the generator's sine through [`dut_response`].
+    fn dut(&self, t: f64) -> Option<f64> {
+        if !self.dut_on() {
+            return None;
+        }
+        let f = self.num(Prop::DdsFreq).max(1e-3);
+        let h = dut_response(f);
+        let amp = self.num(Prop::DdsAmp) / 2.0;
+        Some(self.num(Prop::DdsOffset) + amp * h.norm() * (std::f64::consts::TAU * f * t + h.arg()).sin())
+    }
+
+    /// Period of what a channel shows, for the trigger search.
+    fn source_period(&self, src: usize) -> f64 {
+        let generator = self.on(Prop::DdsOutput) && (src == 1 || self.dut_on());
+        if generator { 1.0 / self.num(Prop::DdsFreq).max(1e-3) } else { 1.0 / F }
+    }
+
     /// The simulated generator output at time `t`, if it is on.
     fn generator(&self, t: f64, noise: f64) -> Option<f64> {
         if !self.on(Prop::DdsOutput) {
@@ -327,12 +361,15 @@ impl DemoScope {
 
     /// One channel's value at `t`, after coupling and invert.
     fn channel(&self, ch: usize, t: f64, noise: f64) -> f64 {
-        let raw = if ch == 1 { self.generator(t, noise).unwrap_or_else(|| signals(t)[0]) } else { signals(t)[1] };
+        let raw = if ch == 1 { self.generator(t, noise).unwrap_or_else(|| signals(t)[0]) } else { self.dut(t).unwrap_or_else(|| signals(t)[1]) };
         let coupling = self.props.get(&Prop::Coupling(ch as u8)).map(|s| s.to_ascii_uppercase()).unwrap_or_default();
         let v = match coupling.as_str() {
             "GND" => 0.0,
             // the demo signals average about half their high level
-            "AC" => raw - if ch == 2 { HIGH / 2.0 } else { self.generator(t, 0.0).map_or(HIGH / 2.0, |_| self.num(Prop::DdsOffset)) },
+            "AC" => {
+                let generator = if ch == 2 { self.dut_on() } else { self.on(Prop::DdsOutput) };
+                raw - if generator { self.num(Prop::DdsOffset) } else { HIGH / 2.0 }
+            }
             _ => raw,
         };
         if self.on(Prop::Invert(ch as u8)) { -v } else { v }
@@ -341,7 +378,7 @@ impl DemoScope {
     /// Time (within one period) where the trigger source crosses the level, if it does.
     fn trigger_time(&self) -> Option<f64> {
         let src = self.trigger_source.clamp(1, 2);
-        let period = if src == 1 && self.on(Prop::DdsOutput) { 1.0 / self.num(Prop::DdsFreq).max(1e-3) } else { 1.0 / F };
+        let period = self.source_period(src);
         let steps = 4000;
         let dt = period / steps as f64;
         let wanted = |a: f64, b: f64| match self.slope {
@@ -367,7 +404,7 @@ impl DemoScope {
         let dx = settings.x_increment;
         let trig = self.trigger_time();
         self.clock += 0.5 + 0.1 * self.noise().abs();
-        let src_period = if self.trigger_source == 1 && self.on(Prop::DdsOutput) { 1.0 / self.num(Prop::DdsFreq).max(1e-3) } else { 1.0 / F };
+        let src_period = self.source_period(self.trigger_source.clamp(1, 2));
         let (t0, triggered) = match trig {
             Some(t) => (t + (self.clock / src_period).floor() * src_period, true),
             None if self.sweep == Sweep::Auto => (self.clock, false),

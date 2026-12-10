@@ -59,7 +59,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             widgets::caption(ui, text);
             ui.add_space(4.0);
             if matches!(shared.status, Status::NoVisa(_)) && widgets::button(ui, Some(Icon::Export), "Keysight IO Libraries download page").clicked() {
-                let _ = std::process::Command::new("explorer").arg("https://www.keysight.com/find/iosuite").spawn();
+                ui.ctx().open_url(egui::OpenUrl::new_tab("https://www.keysight.com/find/iosuite"));
             }
             if !app.acq.is_demo() && widgets::button(ui, Some(Icon::Play), "Try demo mode").on_hover_text("A simulated DSO2D15; nothing is sent over USB").clicked() {
                 app.set_demo(ctx, true);
@@ -795,7 +795,10 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                         })
                         .collect();
                     match MeasureLog::start(dir, &format!("{APP_NAME}_{MODEL}"), &cols) {
-                        Ok(l) => app.log = Some(l),
+                        Ok(l) => {
+                            app.log = Some(l);
+                            app.log_items = app.prefs.items.clone();
+                        }
                         Err(e) => app.snack(format!("Error: {e}")),
                     }
                 }

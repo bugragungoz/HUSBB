@@ -85,7 +85,7 @@ pub struct Peak {
     pub vrms: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Distortion {
     pub f0: f64,
     /// Fundamental, RMS volts.
@@ -97,6 +97,12 @@ pub struct Distortion {
     pub snr_db: f64,
     pub sinad_db: f64,
     pub enob: f64,
+    /// Harmonics plus noise over the fundamental, as a ratio.
+    pub thd_n: f64,
+    /// Fundamental over the strongest other component (harmonic or not), in dB.
+    pub sfdr_db: f64,
+    /// RMS volts of harmonics 2, 3, ... in order.
+    pub harmonic_levels: Vec<f64>,
 }
 
 pub fn db(vrms: f64) -> f64 {
@@ -225,6 +231,7 @@ impl Spectrum {
         let mut used: Vec<std::ops::Range<usize>> = vec![0..dc, around(k0)];
         let mut ph = 0.0;
         let mut harmonics = 0;
+        let mut harmonic_levels = Vec::new();
         for m in 2..=10 {
             let center = m as f64 * f0 / self.df;
             if center + lobe as f64 >= n as f64 {
@@ -233,7 +240,9 @@ impl Spectrum {
             let c = center.round() as usize;
             // the harmonic's own maximum near where it should be
             let k = (c.saturating_sub(lobe)..(c + lobe + 1).min(n)).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
-            ph += self.power(around(k));
+            let p = self.power(around(k));
+            ph += p;
+            harmonic_levels.push(p.sqrt());
             used.push(around(k));
             harmonics += 1;
         }
@@ -242,6 +251,12 @@ impl Spectrum {
         let noise: f64 = (dc..n).filter(|&i| !in_used(i)).map(|i| self.vrms[i] * self.vrms[i]).sum::<f64>() / self.enbw_bins;
         let noise = noise.max(1e-30).min(total);
         let sinad_db = 10.0 * (p1 / (noise + ph).max(1e-30)).log10();
+        let fundamental_lobe = around(k0);
+        // band powers, not bin peaks: the result does not depend on where the tones fall between bins
+        let spur = (dc..n)
+            .filter(|i| !fundamental_lobe.contains(i))
+            .max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))
+            .map_or(0.0, |k| self.power(around(k)));
         Some(Distortion {
             f0,
             fundamental: p1.sqrt(),
@@ -250,6 +265,9 @@ impl Spectrum {
             snr_db: 10.0 * (p1 / noise).log10(),
             sinad_db,
             enob: (sinad_db - 1.76) / 6.02,
+            thd_n: ((noise + ph) / p1).sqrt(),
+            sfdr_db: 10.0 * (p1 / spur.max(1e-30)).log10(),
+            harmonic_levels,
         })
     }
 }
@@ -360,6 +378,12 @@ mod tests {
         assert!((d.thd - 0.1118).abs() < 0.01, "{d:?}");
         assert!((d.fundamental - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.03, "{d:?}");
         assert!(d.snr_db > 60.0, "{d:?}");
+        // the 2nd harmonic is the largest spur: 20 dB below the fundamental
+        assert!((d.sfdr_db - 20.0).abs() < 0.5, "{d:?}");
+        assert!((20.0 * (d.harmonic_levels[0] / d.fundamental).log10() + 20.0).abs() < 0.5, "{d:?}");
+        assert!((20.0 * (d.harmonic_levels[1] / d.fundamental).log10() + 26.02).abs() < 0.5, "{d:?}");
+        // without noise THD+N is the THD
+        assert!((d.thd_n - d.thd).abs() < 0.002, "{d:?}");
     }
 
     #[test]

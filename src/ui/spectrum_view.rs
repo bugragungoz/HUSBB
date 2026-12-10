@@ -168,7 +168,19 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             lines.push((String::new(), theme::p().ink));
             lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
             lines.push((format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), theme::p().ink));
+            let dbc: Vec<String> = dist
+                .harmonic_levels
+                .iter()
+                .take(4)
+                .enumerate()
+                .map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental)))
+                .collect();
+            if !dbc.is_empty() {
+                lines.push((format!("dBc    {}", dbc.join("  ")), theme::p().muted));
+            }
             if dist.thd < 0.1 {
+                lines.push((format!("THD+N  {:.3}%", 100.0 * dist.thd_n), theme::p().ink));
+                lines.push((format!("SFDR   {:.1} dB", dist.sfdr_db), theme::p().ink));
                 lines.push((format!("SNR    {:.1} dB", dist.snr_db), theme::p().ink));
                 lines.push((format!("SINAD  {:.1} dB", dist.sinad_db), theme::p().ink));
                 lines.push((format!("ENOB   {:.2} bit", dist.enob), theme::p().ink));

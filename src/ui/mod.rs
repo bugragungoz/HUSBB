@@ -2,6 +2,7 @@
 //! (Scope / Analysis / Measure / Generator / Record), measurement table and trend, status bar.
 
 mod analysis;
+mod bode;
 mod bottom;
 mod controls;
 mod dock;
@@ -45,6 +46,8 @@ pub enum ViewMode {
     Graphs,
     /// The arbitrary waveform editor.
     Editor,
+    /// Frequency response with the built-in generator.
+    Bode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +93,7 @@ pub struct Prefs {
     pub bottom: BottomTab,
     pub axis: Source,
     pub graph: graph::GraphPrefs,
+    pub bode: husbb::bode::Config,
     /// The right dock and the bottom table; the graph view has its own bottom switch.
     pub dock_visible: bool,
     pub bottom_visible: bool,
@@ -122,6 +126,7 @@ impl Default for Prefs {
             bottom: BottomTab::Measurements,
             axis: Source::Ch1,
             graph: graph::GraphPrefs::default(),
+            bode: husbb::bode::Config::default(),
             dock_visible: true,
             bottom_visible: true,
             graph_bottom: false,
@@ -163,6 +168,8 @@ pub struct HusbbApp {
     refs: [Option<RefTrace>; 2],
     wave_rec: Option<WaveRecorder>,
     log: Option<MeasureLog>,
+    /// The measurements of the running log, in the order of its columns.
+    log_items: Vec<MeasItem>,
     screen_rect: Rect,
     view_divs: (f32, f32),
     settings_open: bool,
@@ -182,6 +189,7 @@ pub struct HusbbApp {
     /// Automation: also write a PDF report when the screenshot is taken.
     auto_pdf: Option<PathBuf>,
     graph: graph::Workspace,
+    bode: bode::BodeState,
     help_open: bool,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
@@ -244,6 +252,7 @@ impl HusbbApp {
             refs: [None, None],
             wave_rec: None,
             log: None,
+            log_items: Vec::new(),
             screen_rect: Rect::NOTHING,
             view_divs: (0.0, 0.0),
             settings_open: false,
@@ -259,8 +268,9 @@ impl HusbbApp {
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
             selected: None,
             graph: graph::Workspace::default(),
+            bode: bode::BodeState::new(opts.setup.iter().any(|s| s == "bode=run")),
             help_open: false,
-            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall="].iter().any(|k| s.starts_with(k))).cloned().collect(),
+            graph_auto: opts.setup.iter().filter(|s| ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv="].iter().any(|k| s.starts_with(k))).cloned().collect(),
         };
         // automation: open a dialog for its screenshot
         for s in &opts.setup {
@@ -349,7 +359,7 @@ impl HusbbApp {
                 }
             }
             if self.prefs.export_wav {
-                write_wav(&base.with_extension("wav"), &d.frame.acq, &d.frame.settings, &visible_channels(d, self.prefs.show))?;
+                write_wav(&base.with_extension("wav"), &d.frame.acq, &visible_channels(d, self.prefs.show))?;
                 saved.push("WAV");
             }
             Ok(())
@@ -464,7 +474,8 @@ impl HusbbApp {
                 ViewMode::Split => ViewMode::Fft,
                 ViewMode::Fft => ViewMode::Xy,
                 ViewMode::Xy => ViewMode::Graphs,
-                ViewMode::Graphs | ViewMode::Editor => ViewMode::Time,
+                ViewMode::Graphs => ViewMode::Bode,
+                ViewMode::Bode | ViewMode::Editor => ViewMode::Time,
             };
         }
         if graphs {
@@ -509,6 +520,20 @@ impl HusbbApp {
                 self.spec.window = None;
             }
         }
+    }
+}
+
+/// Opens a folder in the system's file manager.
+pub(crate) fn open_folder(dir: &std::path::Path) {
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if let Err(e) = std::process::Command::new(program).arg(dir).spawn() {
+        log::warn!("cannot open {}: {e}", dir.display());
     }
 }
 
@@ -604,7 +629,8 @@ impl eframe::App for HusbbApp {
                 }
             }
             if let Some(log) = &mut self.log {
-                let values: Vec<Option<f64>> = self.prefs.items.iter().map(|it| d.value(it)).collect();
+                // the columns were fixed when the log started: a later change of the table does not shift them
+                let values: Vec<Option<f64>> = self.log_items.iter().map(|it| d.value(it)).collect();
                 if let Err(e) = log.row(&values) {
                     self.log = None;
                     self.snack = Some((format!("Error: measurement log stopped: {e}"), Instant::now()));
@@ -663,13 +689,18 @@ impl eframe::App for HusbbApp {
         let linked = self.acq.link();
         let connected = matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let scope_ready = linked && connected;
+        bode::tick(self, &shared, scope_ready);
         self.keyboard(&ctx, d.as_ref(), scope_ready);
 
         theme::paint_backdrop(&ctx);
         let t = theme::p();
         let floating = theme::is_floating();
         let gap: i8 = if floating { 8 } else { 0 };
-        let show_bottom = if self.prefs.view == ViewMode::Graphs { self.prefs.graph_bottom } else { self.prefs.bottom_visible };
+        let show_bottom = match self.prefs.view {
+            ViewMode::Graphs => self.prefs.graph_bottom,
+            ViewMode::Bode => false,
+            _ => self.prefs.bottom_visible,
+        };
         let right_gap = if self.prefs.dock_visible { 0 } else { gap };
         egui::Panel::top("toolbar")
             .exact_size(if floating { 60.0 } else { 52.0 })
@@ -728,6 +759,12 @@ impl eframe::App for HusbbApp {
                 let (all, path) = match kv.split_once('=') {
                     Some(("gexport", p)) => (false, p),
                     Some(("gexportall", p)) => (true, p),
+                    Some((k @ ("bodepng" | "bodecsv"), p)) => {
+                        if let Err(e) = bode::export_to(self, Path::new(p), k == "bodepng") {
+                            log::error!("bode export {p}: {e}");
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
                 if let Err(e) = graph::export_to(self, d.as_ref(), Path::new(path), all) {
@@ -790,7 +827,14 @@ impl HusbbApp {
             widgets::segmented(
                 ui,
                 &mut self.prefs.view,
-                &[(ViewMode::Time, "Time"), (ViewMode::Split, "Time + FFT"), (ViewMode::Fft, "FFT"), (ViewMode::Xy, "XY"), (ViewMode::Graphs, "Graphs")],
+                &[
+                    (ViewMode::Time, "Time"),
+                    (ViewMode::Split, "Time + FFT"),
+                    (ViewMode::Fft, "FFT"),
+                    (ViewMode::Xy, "XY"),
+                    (ViewMode::Graphs, "Graphs"),
+                    (ViewMode::Bode, "Bode"),
+                ],
             );
             ui.add_space(2.0);
             let holding = self.hold.is_some();
@@ -877,7 +921,7 @@ impl HusbbApp {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("wav")).add_filter("WAV", &["wav"]).save_file()
             {
-                match write_wav(&path, &d.frame.acq, &d.frame.settings, &visible_channels(d, self.prefs.show)) {
+                match write_wav(&path, &d.frame.acq, &visible_channels(d, self.prefs.show)) {
                     Ok(()) => self.snack(format!("Saved {}", path.display())),
                     Err(e) => self.snack(format!("Error: {e}")),
                 }
@@ -948,7 +992,7 @@ impl HusbbApp {
         ui.separator();
         if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
             if let Some(dir) = &self.prefs.export_dir {
-                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                open_folder(dir);
             }
             ui.close();
         }
@@ -1046,6 +1090,13 @@ impl HusbbApp {
         // the history bar takes the bottom of the screen area while on hold
         let hist_h = if self.hold.is_some() { 36.0 } else { 0.0 };
         let screen_area = Rect::from_min_max(full.min, full.max - vec2(0.0, hist_h));
+        if self.prefs.view == ViewMode::Bode {
+            let ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(full));
+            self.screen_rect = bode::view(self, &mut child, shared, ready);
+            self.paint_snack(ui);
+            return;
+        }
         let Some(d) = d else {
             let (title, detail) = match &shared.status {
                 Status::Manual { .. } => ("Live link off".to_string(), "Turn the live link on to read the DSO2D15.".to_string()),
@@ -1135,6 +1186,8 @@ impl HusbbApp {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
                 self.screen_rect = generator::editor_view(self, &mut child, Some(d), ready);
             }
+            // drawn before the record check above
+            ViewMode::Bode => {}
             ViewMode::Xy => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
                 let mut readout = Vec::new();
@@ -1587,6 +1640,10 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("math", "lpf") => p.math.op = MathOp::LowPass,
         ("math", "diff") => p.math.op = MathOp::Derivative,
         ("math", "off") => p.math.op = MathOp::Off,
+        ("bode", "run") | ("bodepng" | "bodecsv", _) => {}
+        ("bodeppd", v) => p.bode.per_decade = v.parse().unwrap_or(p.bode.per_decade).clamp(1, 100),
+        ("bodestart", v) => p.bode.start = husbb::measure::parse_si(v, "Hz").unwrap_or(p.bode.start),
+        ("bodestop", v) => p.bode.stop = husbb::measure::parse_si(v, "Hz").unwrap_or(p.bode.stop),
         ("theme", v) => {
             if let Some(t) = theme::ThemeId::from_key(v) {
                 p.theme = t;
@@ -1688,6 +1745,7 @@ pub fn options_from_args() -> Options {
                     Some("xy") => Some(ViewMode::Xy),
                     Some("graphs") => Some(ViewMode::Graphs),
                     Some("editor") => Some(ViewMode::Editor),
+                    Some("bode") => Some(ViewMode::Bode),
                     _ => None,
                 }
             }

@@ -1,5 +1,6 @@
 //! Minimal VISA binding, loaded at run time from the system VISA library (`visa64.dll` on 64-bit
-//! Windows: the IVI shared-components router, which dispatches to whichever VISA is installed).
+//! Windows: the IVI shared-components router, which dispatches to whichever VISA is installed;
+//! NI, R&S or Keysight VISA on Linux and macOS). `HUSBB_VISA` names a library to use instead.
 //!
 //! Only what a USBTMC instrument session needs: find, open, write, read, clear, timeout.
 
@@ -25,10 +26,21 @@ const VI_ATTR_TMO_VALUE: ViAttr = 0x3FFF_001A;
 const VI_NULL: u32 = 0;
 const FIND_BUFLEN: usize = 256;
 
+/// Where the VISA library is looked for, in order. `HUSBB_VISA` (a path) comes first when set.
 #[cfg(windows)]
-const LIBRARY: &str = "visa64.dll";
-#[cfg(not(windows))]
-const LIBRARY: &str = "libvisa.so";
+const LIBRARIES: &[&str] = &["visa64.dll", "visa32.dll"];
+#[cfg(target_os = "macos")]
+const LIBRARIES: &[&str] = &["/Library/Frameworks/VISA.framework/VISA", "/Library/Frameworks/RsVisa.framework/RsVisa", "libvisa.dylib"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const LIBRARIES: &[&str] = &[
+    "libvisa.so",
+    "libvisa.so.0",
+    "/usr/local/vxipnp/linux/lib64/libvisa.so",
+    "librsvisa.so",
+    "/usr/lib/librsvisa.so",
+    "/opt/keysight/iolibs/libktvisa32.so",
+    "libiovisa.so",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum VisaError {
@@ -63,7 +75,22 @@ impl Api {
         // SAFETY: loading the vendor VISA library runs its initialisers; that is what every VISA
         // client does. The symbol types below follow the IVI VISA specification (visa.h).
         unsafe {
-            let lib = Library::new(LIBRARY).map_err(|e| VisaError::Library(format!("{LIBRARY}: {e}")))?;
+            let custom = std::env::var("HUSBB_VISA").ok().filter(|p| !p.trim().is_empty());
+            let mut first_error = None;
+            let mut found = None;
+            for name in custom.iter().map(String::as_str).chain(LIBRARIES.iter().copied()) {
+                match Library::new(name) {
+                    Ok(lib) => {
+                        log::info!("VISA library: {name}");
+                        found = Some(lib);
+                        break;
+                    }
+                    Err(e) => {
+                        first_error.get_or_insert_with(|| format!("{name}: {e}"));
+                    }
+                }
+            }
+            let lib = found.ok_or_else(|| VisaError::Library(first_error.unwrap_or_default()))?;
             macro_rules! sym {
                 ($name:literal) => {
                     *lib.get(concat!($name, "\0").as_bytes())

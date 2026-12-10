@@ -72,8 +72,7 @@ impl MeasureLog {
 
 /// 32-bit float WAV at the record's sample rate, one audio channel per scope channel. Full screen
 /// height (±4 divisions) is ±1.0, so audio tools show the trace as the scope did.
-pub fn write_wav(path: &Path, acq: &Acquisition, settings: &Settings, channels: &[usize]) -> io::Result<()> {
-    let _ = settings;
+pub fn write_wav(path: &Path, acq: &Acquisition, channels: &[usize]) -> io::Result<()> {
     let cols: Vec<Vec<f32>> = channels
         .iter()
         .filter_map(|&ch| {
@@ -177,7 +176,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("husbb_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.wav");
-        write_wav(&p, &acq(), &Settings::default(), &[1, 2]).unwrap();
+        write_wav(&p, &acq(), &[1, 2]).unwrap();
         let b = std::fs::read(&p).unwrap();
         assert_eq!(&b[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize, b.len() - 8);

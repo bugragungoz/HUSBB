@@ -3,6 +3,7 @@
 
 pub mod acquire;
 pub mod awg;
+pub mod bode;
 pub mod chart;
 pub mod decode;
 pub mod demo;

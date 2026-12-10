@@ -203,29 +203,48 @@ pub enum MeasKind {
     Dbv,
     Dbu,
     Dbm,
+    TMax,
+    TMin,
+    SlewRise,
+    SlewFall,
+    Upper,
+    Lower,
+    Area,
+    CycleArea,
+    Crest,
+    PosPulses,
+    NegPulses,
+    RisingEdges,
+    FallingEdges,
+    BurstWidth,
 }
 
 impl MeasKind {
-    pub const VOLTAGE: [MeasKind; 17] = [
+    pub const VOLTAGE: [MeasKind; 22] = [
         MeasKind::Vpp,
         MeasKind::Vmax,
         MeasKind::Vmin,
         MeasKind::Vtop,
         MeasKind::Vbase,
         MeasKind::Vamp,
+        MeasKind::Upper,
+        MeasKind::Middle,
+        MeasKind::Lower,
         MeasKind::Vavg,
         MeasKind::Vrms,
         MeasKind::Vac,
-        MeasKind::Overshoot,
-        MeasKind::Preshoot,
-        MeasKind::Middle,
         MeasKind::CycleMean,
         MeasKind::CycleRms,
+        MeasKind::Overshoot,
+        MeasKind::Preshoot,
+        MeasKind::Area,
+        MeasKind::CycleArea,
+        MeasKind::Crest,
         MeasKind::Dbv,
         MeasKind::Dbu,
         MeasKind::Dbm,
     ];
-    pub const TIME: [MeasKind; 8] = [
+    pub const TIME: [MeasKind; 17] = [
         MeasKind::Freq,
         MeasKind::Period,
         MeasKind::Duty,
@@ -234,6 +253,15 @@ impl MeasKind {
         MeasKind::NegWidth,
         MeasKind::Rise,
         MeasKind::Fall,
+        MeasKind::SlewRise,
+        MeasKind::SlewFall,
+        MeasKind::TMax,
+        MeasKind::TMin,
+        MeasKind::BurstWidth,
+        MeasKind::PosPulses,
+        MeasKind::NegPulses,
+        MeasKind::RisingEdges,
+        MeasKind::FallingEdges,
     ];
     pub const PAIR: [MeasKind; 2] = [MeasKind::Delay, MeasKind::Phase];
 
@@ -266,6 +294,20 @@ impl MeasKind {
             MeasKind::Dbv => "RMS in dBV",
             MeasKind::Dbu => "RMS in dBu",
             MeasKind::Dbm => "Power, dBm at 50 Ω",
+            MeasKind::TMax => "Time of max",
+            MeasKind::TMin => "Time of min",
+            MeasKind::SlewRise => "+Slew rate",
+            MeasKind::SlewFall => "-Slew rate",
+            MeasKind::Upper => "Upper (90 %)",
+            MeasKind::Lower => "Lower (10 %)",
+            MeasKind::Area => "Area",
+            MeasKind::CycleArea => "Cycle area",
+            MeasKind::Crest => "Crest factor",
+            MeasKind::PosPulses => "+Pulses",
+            MeasKind::NegPulses => "-Pulses",
+            MeasKind::RisingEdges => "Rising edges",
+            MeasKind::FallingEdges => "Falling edges",
+            MeasKind::BurstWidth => "Burst width",
         }
     }
 
@@ -277,7 +319,31 @@ impl MeasKind {
     pub fn unit(self, vunit: &'static str) -> &'static str {
         match self {
             MeasKind::Freq => "Hz",
-            MeasKind::Period | MeasKind::PosWidth | MeasKind::NegWidth | MeasKind::Rise | MeasKind::Fall | MeasKind::Delay => "s",
+            MeasKind::Period
+            | MeasKind::PosWidth
+            | MeasKind::NegWidth
+            | MeasKind::Rise
+            | MeasKind::Fall
+            | MeasKind::Delay
+            | MeasKind::TMax
+            | MeasKind::TMin
+            | MeasKind::BurstWidth => "s",
+            MeasKind::SlewRise | MeasKind::SlewFall => match vunit {
+                "V" => "V/s",
+                "V²" => "V²/s",
+                "Vs" => "V",
+                "V/s" => "V/s²",
+                _ => "/s",
+            },
+            MeasKind::Area | MeasKind::CycleArea => match vunit {
+                "V" => "Vs",
+                "V²" => "V²s",
+                "V/s" => "V",
+                "Vs" => "Vs²",
+                _ => "s",
+            },
+            MeasKind::Crest => "",
+            MeasKind::PosPulses | MeasKind::NegPulses | MeasKind::RisingEdges | MeasKind::FallingEdges => "#",
             MeasKind::Duty | MeasKind::NegDuty | MeasKind::Overshoot | MeasKind::Preshoot => "%",
             MeasKind::Phase => "°",
             MeasKind::Dbv => "dBV",
@@ -315,6 +381,20 @@ impl MeasKind {
             MeasKind::Dbv => (m.vrms > 0.0).then(|| 20.0 * m.vrms.log10()),
             MeasKind::Dbu => (m.vrms > 0.0).then(|| 20.0 * (m.vrms / 0.774_596_669).log10()),
             MeasKind::Dbm => (m.vrms > 0.0).then(|| 10.0 * (m.vrms * m.vrms / 50.0 / 1e-3).log10()),
+            MeasKind::TMax => Some(m.t_max),
+            MeasKind::TMin => Some(m.t_min),
+            MeasKind::SlewRise => m.slew_rise(),
+            MeasKind::SlewFall => m.slew_fall(),
+            MeasKind::Upper => Some(m.upper()),
+            MeasKind::Lower => Some(m.lower()),
+            MeasKind::Area => Some(m.area),
+            MeasKind::CycleArea => m.cycle_area,
+            MeasKind::Crest => m.crest(),
+            MeasKind::PosPulses => Some(m.pos_pulses as f64),
+            MeasKind::NegPulses => Some(m.neg_pulses as f64),
+            MeasKind::RisingEdges => Some(m.rising_edges as f64),
+            MeasKind::FallingEdges => Some(m.falling_edges as f64),
+            MeasKind::BurstWidth => m.burst_width,
             MeasKind::Delay | MeasKind::Phase => None,
         }
     }
@@ -372,7 +452,9 @@ pub fn format_sig(v: Option<f64>, unit: &str, sig: usize) -> String {
             u if u.starts_with("dB") => format!("{x:.2} {u}"),
             "%" => format!("{x:.2}%"),
             "°" => format!("{x:.2}°"),
-            "V/V" => format!("{x:.4}"),
+            "V/V" | "" => format!("{x:.4}"),
+            "#" if x.fract() == 0.0 => format!("{x:.0}"),
+            "#" => format!("{x:.2}"),
             u => measure::si_sig(x, u, sig, false),
         },
     }
@@ -444,6 +526,8 @@ impl Derived {
         match item.kind {
             MeasKind::Delay => self.pair.delay,
             MeasKind::Phase => self.pair.phase,
+            // times from the first sample on the time axis of the screen (0 = trigger)
+            MeasKind::TMax | MeasKind::TMin => Some(self.t0 + item.kind.of(self.meas.get(&item.source)?)?),
             k => k.of(self.meas.get(&item.source)?),
         }
     }

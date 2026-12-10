@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::props::{self, Prop, Value};
+use crate::props::{self, Prop, Value, sci};
 use crate::protocol::{Acquisition, Assembler, Feed, ProtocolError};
 use crate::visa::{ResourceManager, Session, VisaError};
 
@@ -126,18 +126,6 @@ impl Setting {
         Setting::Coupling(1),
         Setting::Coupling(2),
     ];
-}
-
-/// C `%.6e` formatting ("5.000000e-04"), the form the scope has been seen to accept.
-fn sci(v: f64) -> String {
-    let s = format!("{v:.6e}");
-    match s.split_once('e') {
-        Some((mantissa, exp)) => {
-            let exp: i32 = exp.parse().unwrap_or(0);
-            format!("{mantissa}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
-        }
-        None => s,
-    }
 }
 
 pub fn find(rm: &ResourceManager) -> Result<Vec<String>> {
@@ -452,8 +440,8 @@ mod tests {
 
     #[test]
     fn sci_matches_c() {
-        assert_eq!(super::sci(5e-4), "5.000000e-04");
-        assert_eq!(super::sci(2.5), "2.500000e+00");
-        assert_eq!(super::sci(-20.0), "-2.000000e+01");
+        assert_eq!(crate::props::sci(5e-4), "5.000000e-04");
+        assert_eq!(crate::props::sci(2.5), "2.500000e+00");
+        assert_eq!(crate::props::sci(-20.0), "-2.000000e+01");
     }
 }
