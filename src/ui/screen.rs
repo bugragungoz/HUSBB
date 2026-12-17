@@ -701,7 +701,7 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
             for kind in QUICK_MEASURE {
                 let on = input.items.contains(&MeasItem::new(kind, src));
                 let b = egui::Button::new(kind.name()).selected(on).right_text(if on { "in table" } else { "" });
-                let b = ui.add(b);
+                let b = ui.add(b).on_hover_text(kind.about());
                 if b.hovered() {
                     st.menu_hover = Some(MeasItem::new(kind, src));
                 }

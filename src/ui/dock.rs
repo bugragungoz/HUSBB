@@ -832,7 +832,7 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) -> Option<Meas
         }
         ui.end_row();
         for kind in MeasKind::TIME.iter().chain(MeasKind::VOLTAGE.iter()) {
-            ui.label(RichText::new(kind.name()).size(12.0).color(theme::p().ink));
+            ui.label(RichText::new(kind.name()).size(12.0).color(theme::p().ink)).on_hover_text(kind.about());
             for s in Source::ALL {
                 let it = MeasItem::new(*kind, s);
                 let mut on = items.contains(&it);
@@ -847,7 +847,7 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) -> Option<Meas
             ui.end_row();
         }
         for kind in MeasKind::PAIR {
-            ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::p().ink));
+            ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::p().ink)).on_hover_text(kind.about());
             let it = MeasItem::new(kind, Source::Ch1);
             let mut on = items.contains(&it);
             let r = widgets::check(ui, &mut on, "");

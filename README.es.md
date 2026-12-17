@@ -114,6 +114,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
   reales; marcadores. **Copie la tabla** (o una fila) a una hoja de cálculo, con formato o como
   números simples con unidad; clic derecho en una fila para su tendencia, sus límites o quitarla.
+  Arrastre las filas para ordenarlas; Supr quita la seleccionada. Cada medición tiene una
+  definición de una línea: apunte a su nombre en la pestaña Measure.
 - **Medir una parte del registro**: todo el registro, lo que muestra la pantalla (zoom) o el
   tramo entre los cursores de tiempo, con el resto de la pantalla atenuado. Las **estadísticas por
   ciclo** cuentan cada ciclo del registro en periodo, frecuencia, anchos, ciclo de trabajo, subida y
@@ -230,9 +232,10 @@ el portátil y el osciloscopio lo solucionó.** `tools/idle_watch.ps1` reproduce
 | F11 | pantalla completa |
 | F | siguiente vista (tiempo, tiempo + FFT, FFT, XY, gráficas) |
 | Esc | volver al directo, deseleccionar la medida, restablecer el zoom |
+| Supr | quitar la medida seleccionada |
 | F1 | todas las teclas y acciones del ratón |
 | Ctrl+K | buscar y ejecutar una orden |
-| Ctrl+Z | deshacer el último cambio: ajuste arrastrado, ajuste automático, medida o marca quitada |
+| Ctrl+Z | deshacer el último cambio: ajuste arrastrado, ajuste automático, medida quitada o movida, marca quitada |
 | Ctrl + / Ctrl - / Ctrl 0 | interfaz más grande / más pequeña / 100 % |
 | Arrastrar 1, 2, M, T, ▼ | mover una traza, el nivel de disparo, el punto de disparo |
 | Rueda, arrastrar | zoom y desplazamiento del tiempo (espectro: frecuencia; Mayús+rueda: escala dB) |

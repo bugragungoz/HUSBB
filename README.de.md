@@ -109,6 +109,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
   Die **Tabelle kopieren** (oder eine Zeile) für eine Tabellenkalkulation, formatiert oder als
   reine Zahlen mit Einheit; Rechtsklick auf eine Zeile für Trend, Grenzwerte oder Entfernen.
+  Zeilen per Ziehen umsortieren; Entf entfernt die ausgewählte. Jede Messung hat eine kurze
+  Definition: mit dem Zeiger auf ihren Namen im Tab Measure zeigen.
 - **Einen Teil der Aufzeichnung messen**: die ganze Aufzeichnung, den sichtbaren Ausschnitt
   (Zoom) oder den Bereich zwischen den Zeitcursorn; der Rest des Bildschirms wird abgedunkelt.
   **Statistik pro Periode** zählt bei Periode, Frequenz, Pulsbreiten, Tastgrad, Anstiegs- und
@@ -227,9 +229,10 @@ Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert de
 | F11 | Vollbild |
 | F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken) |
 | Esc | zurück zu live, Messung abwählen, Zoom zurücksetzen |
+| Entf | ausgewählte Messung entfernen |
 | F1 | alle Tasten und Mausaktionen |
 | Strg+K | Befehl suchen und ausführen |
-| Strg+Z | letzte Änderung rückgängig: gezogene Einstellung, Auto-Setup, entfernte Messung oder Markierung |
+| Strg+Z | letzte Änderung rückgängig: gezogene Einstellung, Auto-Setup, entfernte oder verschobene Messung, entfernte Markierung |
 | Strg + / Strg - / Strg 0 | Oberfläche größer / kleiner / 100 % |
 | 1, 2, M, T, ▼ ziehen | Kurve, Triggerpegel, Triggerzeitpunkt verschieben |
 | Mausrad, Ziehen | Zeitachse zoomen und verschieben (Spektrum: Frequenz; Umschalt+Mausrad: dB-Skala) |

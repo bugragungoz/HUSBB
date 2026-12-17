@@ -239,6 +239,8 @@ pub struct HusbbApp {
     selected: Option<MeasItem>,
     /// The measurement row under the pointer this frame: the screen shows where it is taken.
     hover_item: Option<MeasItem>,
+    /// The measurement row being dragged to another place in the table.
+    row_drag: Option<usize>,
     /// The decoded item under the pointer in the decode table this frame, and the one last
     /// clicked there: times on the screen, shown on it.
     hover_decode: Option<(f64, f64)>,
@@ -367,6 +369,7 @@ impl HusbbApp {
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
             selected: None,
             hover_item: None,
+            row_drag: None,
             hover_decode: None,
             decode_sel: None,
             graph: graph::Workspace::default(),
@@ -760,6 +763,12 @@ impl HusbbApp {
             } else {
                 undo::undo(self);
             }
+        }
+        if self.prefs.view != ViewMode::Graphs
+            && ctx.input(|i| i.key_pressed(Key::Delete) && i.modifiers.is_none())
+            && let Some(item) = self.selected
+        {
+            undo::remove_item(self, item);
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             self.fullscreen = !self.fullscreen;
@@ -2170,7 +2179,7 @@ impl HusbbApp {
             ui.add_space(6.0);
             // the first HELP_LEFT groups go in the left column
             const HELP_LEFT: usize = 3;
-            let groups: [(&str, &[(&str, &str)]); 5] = [
+            let groups: [(&str, &[(&str, &str)]); 6] = [
                 (
                     "Scope",
                     &[
@@ -2178,7 +2187,7 @@ impl HusbbApp {
                         ("S", "Single acquisition"),
                         ("H", "Hold the screen; ← → browse the history"),
                         ("Esc", "Back to live; unselect the measurement; reset the zoom"),
-                        ("Ctrl+Z", "Undo a drag on the screen, auto setup, a removed row or marker"),
+                        ("Ctrl+Z", "Undo a screen drag, auto setup, a row or marker change"),
                     ],
                 ),
                 (
@@ -2205,8 +2214,17 @@ impl HusbbApp {
                         ("Right-click a marker", "Remove it"),
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),
-                        ("Point at a measurement", "In the table: the screen shows where it is taken (click: keep it shown)"),
-                        ("Click a decoded item", "In the Decode list: hold the record and zoom to the item"),
+                    ],
+                ),
+                (
+                    "Measurements and decode list",
+                    &[
+                        ("Point at a row", "The screen shows where the value is taken"),
+                        ("Click a row", "Keep the marks shown (Esc: unselect)"),
+                        ("Double-click a row", "Its trend"),
+                        ("Drag a row", "Move it in the table"),
+                        ("Delete", "Remove the selected measurement"),
+                        ("Click a decoded item", "Hold the record and zoom to the item"),
                     ],
                 ),
                 (

@@ -161,8 +161,10 @@ commands are refused in code.
 - Right-click the scope screen: **Measure** adds one for the trace under the pointer.
 - Ctrl+K: type "meas rise ch2" and press Enter.
 
-Remove a row with its × (shown when the pointer is over it) or from its right-click menu;
-Ctrl+Z brings it back.
+Remove a row with its × (shown when the pointer is over it), from its right-click menu or with
+**Delete** when it is selected; Ctrl+Z brings it back. **Drag a row** to put it elsewhere in the
+table: a line shows where it goes. Not sure what a measurement means? Point at its name in the
+Measure tab (or in the screen's menu) for a one-line definition.
 
 ### The table
 

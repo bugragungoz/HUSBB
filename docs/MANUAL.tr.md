@@ -166,7 +166,10 @@ komutları kodda reddedilir.
 - Osiloskop ekranına sağ tıklayın: **Measure**, işaretçinin altındaki iz için ölçüm ekler.
 - Ctrl+K: "meas rise ch2" yazıp Enter'a basın.
 
-Bir satırı, üzerine gelince görünen × ile ya da sağ tık menüsünden kaldırın; Ctrl+Z geri getirir.
+Bir satırı, üzerine gelince görünen × ile, sağ tık menüsünden ya da seçiliyken **Delete** ile
+kaldırın; Ctrl+Z geri getirir. Satırın yerini değiştirmek için **satırı sürükleyin**: bir çizgi
+nereye gideceğini gösterir. Bir ölçümün ne anlama geldiğinden emin değil misiniz? Measure
+sekmesinde (ya da ekranın sağ tık menüsünde) adının üzerine gelin; tek satırlık tanımı görünür.
 
 ### Tablo
 

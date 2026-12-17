@@ -489,6 +489,53 @@ impl MeasKind {
         }
     }
 
+    /// What the measurement is, in a line.
+    pub fn about(self) -> &'static str {
+        match self {
+            MeasKind::Freq => "1 / period: rising edge to rising edge at 50 % of base to top",
+            MeasKind::Period => "From one rising edge to the next, at 50 % of base to top",
+            MeasKind::Vpp => "Highest minus lowest sample",
+            MeasKind::Vmax => "Highest sample",
+            MeasKind::Vmin => "Lowest sample",
+            MeasKind::Vtop => "Flat top of a pulse (the most common value of its upper half); the maximum for other shapes",
+            MeasKind::Vbase => "Flat base of a pulse (the most common value of its lower half); the minimum for other shapes",
+            MeasKind::Vamp => "Top minus base",
+            MeasKind::Vavg => "Mean of every sample: the DC value",
+            MeasKind::Vrms => "RMS of every sample, DC included",
+            MeasKind::Vac => "RMS with the mean removed",
+            MeasKind::Duty => "High time over the period, percent",
+            MeasKind::NegDuty => "Low time over the period, percent",
+            MeasKind::PosWidth => "High time: rising to falling edge at 50 %",
+            MeasKind::NegWidth => "Low time: falling to rising edge at 50 %",
+            MeasKind::Rise => "10 % to 90 % of base to top on the rising edges",
+            MeasKind::Fall => "90 % to 10 % of base to top on the falling edges",
+            MeasKind::Overshoot => "How far the trace goes above the top, percent of the amplitude",
+            MeasKind::Preshoot => "How far the trace goes below the base, percent of the amplitude",
+            MeasKind::Delay => "CH1 rising edge to the nearest CH2 rising edge (positive: CH2 later)",
+            MeasKind::Phase => "How far CH2 lags CH1 at CH1's frequency, degrees",
+            MeasKind::Middle => "50 % of the way from base to top",
+            MeasKind::CycleMean => "Mean over the first whole period",
+            MeasKind::CycleRms => "RMS over the first whole period",
+            MeasKind::Dbv => "RMS in dB relative to 1 V",
+            MeasKind::Dbu => "RMS in dB relative to 0.775 V (1 mW in 600 Ω)",
+            MeasKind::Dbm => "Power into 50 Ω in dB relative to 1 mW",
+            MeasKind::TMax => "Time of the first highest sample, from the trigger",
+            MeasKind::TMin => "Time of the first lowest sample, from the trigger",
+            MeasKind::SlewRise => "Slope of the rising edges: 80 % of the amplitude over the rise time",
+            MeasKind::SlewFall => "Slope of the falling edges: 80 % of the amplitude over the fall time",
+            MeasKind::Upper => "90 % of the way from base to top",
+            MeasKind::Lower => "10 % of the way from base to top",
+            MeasKind::Area => "Integral of the trace over the record: above 0 counts plus, below minus",
+            MeasKind::CycleArea => "Integral of the trace over the first whole period",
+            MeasKind::Crest => "Peak over RMS: 1.41 for a sine, 1 for a symmetric square",
+            MeasKind::PosPulses => "Complete high pulses in the record",
+            MeasKind::NegPulses => "Complete low pulses in the record",
+            MeasKind::RisingEdges => "Rising edges at 50 % of base to top",
+            MeasKind::FallingEdges => "Falling edges at 50 % of base to top",
+            MeasKind::BurstWidth => "From the first to the last edge",
+        }
+    }
+
     pub fn is_pair(self) -> bool {
         matches!(self, MeasKind::Delay | MeasKind::Phase)
     }

@@ -24,6 +24,10 @@ decoding and a user manual in English and Turkish.
   a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
   peak-peak, top, base, mean or RMS, the delay between the channels - with a line on how it is
   measured. A selected row keeps its marks; Esc unselects it.
+- **A tidier measurement table.** Rows are dragged into any order (a line shows where the row
+  goes, and the list scrolls at its edges); Delete removes the selected row; both can be undone.
+  Every measurement has a one-line definition, shown when the pointer is on its name in the
+  Measure tab or in the screen's menu.
 - **Undo (Ctrl+Z).** A channel or math position, trigger level or trigger point dragged (or
   double-clicked) on the screen, an auto setup, a measurement added or removed, the default
   measurements and markers taken away are put back, newest first, up to 20 steps. The confirmation

@@ -106,6 +106,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
   işaretçiler. Tablo (ya da tek satırı) hesap tablosuna **kopyalanır**: biçimli değerler ya da
   birimli düz sayılar olarak; satıra sağ tıklayınca trendi, sınırları ve silme gelir.
+  Satırlar sürüklenerek istenen sıraya dizilir; Delete seçili satırı siler. Her ölçümün tek
+  satırlık bir tanımı var: Measure sekmesinde adının üzerine gelin.
 - **Kaydın bir bölümünü ölçme**: tüm kayıt, ekranda görünen bölüm (yakınlaştırarak) ya da iki
   zaman imleci arası; ölçülmeyen kısım soluk gösterilir. **Çevrim başına istatistik** açıkken
   periyot, frekans, darbe genişlikleri, doluluk oranı, yükselme ve düşme süresinde kayıttaki her
@@ -219,9 +221,10 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | F11 | tam ekran |
 | F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler) |
 | Esc | canlıya dön, ölçüm seçimini kaldır, zoom'u sıfırla |
+| Delete | seçili ölçümü kaldır |
 | F1 | tüm tuşlar ve fare işlemleri |
 | Ctrl+K | komut bul ve çalıştır |
-| Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ölçüm veya işaret |
+| Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ya da taşınan ölçüm, kaldırılan işaret |
 | Ctrl + / Ctrl - / Ctrl 0 | arayüzü büyüt / küçült / %100 |
 | 1, 2, M, T, ▼ sürükle | izi, tetik seviyesini, tetik konumunu kaydır |
 | Tekerlek, sürükleme | zamanda zoom ve kaydırma (spektrumda frekans; Shift+tekerlek: dB ölçeği) |

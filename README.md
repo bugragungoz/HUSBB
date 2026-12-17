@@ -101,7 +101,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - A table with **statistics** (value, mean, min, max, σ, count) and a sparkline per row; a **trend**
   chart of any measurement; **time and voltage cursors** on real samples; markers. **Copy the
   table** (or one row) into a spreadsheet, formatted or as plain numbers with units; right-click a
-  row for its trend, limits or removal.
+  row for its trend, limits or removal. Drag the rows into any order; Delete removes the selected
+  one. Every measurement has a one-line definition: point at its name in the Measure tab.
 - **Measure a part of the record**: over the whole record, what the screen shows (zoom in) or
   between the time cursors, with the rest of the screen dimmed. **Statistics per cycle** count
   every cycle of a record for period, frequency, widths, duty, rise and fall, so min, max and σ
@@ -210,9 +211,10 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | F11 | full screen |
 | F | next view (time, time + FFT, FFT, XY, graphs) |
 | Esc | back to live, unselect the measurement, reset zoom |
+| Delete | remove the selected measurement |
 | F1 | all keys and mouse actions |
 | Ctrl+K | find and run any command |
-| Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a removed measurement or marker |
+| Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a measurement removed or moved, a removed marker |
 | Ctrl + / Ctrl - / Ctrl 0 | interface bigger / smaller / 100 % |
 | Drag 1, 2, M, T, ▼ | move a trace, the trigger level, the trigger point |
 | Wheel, drag | zoom and pan time (spectrum: frequency; Shift+wheel: dB scale) |

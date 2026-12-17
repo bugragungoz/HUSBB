@@ -94,9 +94,23 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let mut remove = None;
     let mut select = None;
     let mut row_menu: Option<(RowAct, MeasItem)> = None;
+    // a row dragged to another place: from, to (the index it goes before)
+    let mut moved: Option<(usize, usize)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let mut rows: Vec<Rect> = Vec::new();
+        let mut dropped = None;
         for (k, item) in app.prefs.items.iter().enumerate() {
-            let (rr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+            let (rr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
+            rows.push(rr);
+            if resp.drag_started() {
+                app.row_drag = Some(k);
+            }
+            if resp.drag_stopped() {
+                dropped = Some(k);
+            }
+            if resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
             resp.context_menu(|ui| {
                 ui.set_min_width(190.0);
                 for (act, label) in [
@@ -227,7 +241,45 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 app.prefs.bottom = BottomTab::Trend;
             }
         }
+        // where a dragged row would go: a line between the rows
+        if let (Some(from), Some(ptr)) = (app.row_drag, ui.ctx().pointer_latest_pos())
+            && let (Some(first), Some(last)) = (rows.first(), rows.last())
+        {
+            // near the top or bottom edge the list scrolls on by itself
+            let clip = ui.clip_rect();
+            let dy = if ptr.y < clip.top() + 14.0 {
+                4.0
+            } else if ptr.y > clip.bottom() - 14.0 {
+                -4.0
+            } else {
+                0.0
+            };
+            if dy != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, dy));
+                ui.ctx().request_repaint();
+            }
+            let to = rows.iter().position(|r| ptr.y < r.center().y).unwrap_or(rows.len());
+            if to != from && to != from + 1 {
+                let y = rows.get(to).map_or(last.bottom(), |r| r.top());
+                ui.painter().hline(first.x_range(), y, Stroke::new(2.0, theme::p().accent));
+            }
+            if let Some(k) = dropped {
+                app.row_drag = None;
+                if k == from && to != from && to != from + 1 {
+                    moved = Some((from, to));
+                }
+            }
+        }
+        if dropped.is_some() {
+            app.row_drag = None;
+        }
     });
+    if let Some((from, to)) = moved {
+        let before = super::undo::items(app);
+        let item = app.prefs.items.remove(from);
+        app.prefs.items.insert(if to > from { to - 1 } else { to }, item);
+        app.undo.push(format!("moving {} of {}", item.kind.name(), item.source_label()), before);
+    }
     if let Some(it) = remove.and_then(|k| app.prefs.items.get(k).copied()) {
         super::undo::remove_item(app, it);
     }
