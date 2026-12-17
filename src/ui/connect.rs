@@ -379,6 +379,7 @@ fn mark(p: &egui::Painter, ctx: &egui::Context, c: egui::Pos2, m: Mark, color: C
 const TIPS: &[(&str, &str)] = &[
     ("Drag 1 2 M", "move a trace; drag T for the trigger level, ▼ for the trigger point"),
     ("Right-click", "measure the trace under the pointer, cursors, hold, copy"),
+    ("Point at a row", "of the measurements: the screen shows where it is taken"),
     ("Wheel, drag", "zoom and pan time; Esc shows the whole record again"),
     ("Ctrl+K", "find any command by its name"),
     ("Space S H", "run/stop, single, hold - then ← → step through the history"),

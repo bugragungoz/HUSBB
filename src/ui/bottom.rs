@@ -26,7 +26,9 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             let add = widgets::button(ui, Some(Icon::Plus), "Add");
             egui::Popup::menu(&add).width(300.0).show(|ui| {
                 egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    dock::measurement_matrix(ui, &mut app.prefs.items);
+                    if let Some(it) = dock::measurement_matrix(ui, &mut app.prefs.items) {
+                        app.hover_item = Some(it);
+                    }
                 });
             });
             if app.prefs.bottom == BottomTab::Measurements
@@ -117,6 +119,9 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     }
                 }
             });
+            if resp.hovered() {
+                app.hover_item = Some(*item);
+            }
             let p = ui.painter();
             let selected = app.selected == Some(*item);
             let fill = if selected {

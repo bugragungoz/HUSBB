@@ -214,6 +214,45 @@ fn part_of_periods(starts: &[f64], ends: &[f64]) -> Vec<f64> {
 
 /// The measurements of `measure` and the values of each cycle they are the mean of.
 pub fn measure_cycles(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Measurements, Cycles)> {
+    analyse(volts, sample_rate, lsb).map(|(m, c, _)| (m, c))
+}
+
+/// Where the measurements of a record are taken, to show them over the trace: sample positions
+/// (fractional indices from the first sample measured).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Landmarks {
+    /// Mid-level crossings, the edges timing measurements are taken between.
+    pub rising: Vec<f64>,
+    pub falling: Vec<f64>,
+    /// The 10 % and 90 % crossings of each rising edge, the 90 % and 10 % crossings of each
+    /// falling edge (the edges where both were found).
+    pub rises: Vec<(f64, f64)>,
+    pub falls: Vec<(f64, f64)>,
+    /// First maximum and minimum.
+    pub imax: usize,
+    pub imin: usize,
+}
+
+impl Landmarks {
+    /// The edges periods are measured between: rising, or falling when there is only one rising
+    /// edge.
+    pub fn period_edges(&self) -> &[f64] {
+        if self.rising.len() >= 2 { &self.rising } else { &self.falling }
+    }
+}
+
+/// The measurements of `measure` with the places they are taken at.
+pub fn landmarks(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Measurements, Landmarks)> {
+    analyse(volts, sample_rate, lsb).map(|(m, _, l)| (m, l))
+}
+
+/// The edge of `others` nearest to `at`, when it is less than `within` away.
+pub fn nearest_edge(at: f64, others: &[f64], within: f64) -> Option<f64> {
+    let b = others.iter().copied().min_by(|x, y| (x - at).abs().total_cmp(&(y - at).abs()))?;
+    ((b - at).abs() <= within).then_some(b)
+}
+
+fn analyse(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Measurements, Cycles, Landmarks)> {
     if volts.is_empty() || sample_rate.is_nan() || sample_rate <= 0.0 {
         return None;
     }
@@ -273,8 +312,9 @@ pub fn measure_cycles(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Meas
         burst_width: None,
         dt,
     };
+    let mut marks = Landmarks { imax, imin, ..Landmarks::default() };
     if !(vpp > 0.0 && vpp >= 5.0 * lsb) {
-        return Some((m, Cycles::default()));
+        return Some((m, Cycles::default(), marks));
     }
     let mid = (vtop + vbase) / 2.0;
     let hyst = (0.1 * vpp).max(1.5 * lsb);
@@ -333,9 +373,12 @@ pub fn measure_cycles(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Meas
     // 10-90 % transition times, searching at most half a period around each mid crossing
     let limit = period_samples.map_or(volts.len(), |p| (p / 2.0).ceil() as usize + 2);
     let (lo, hi) = (vbase + 0.1 * vamp, vbase + 0.9 * vamp);
-    let rises: Vec<f64> = e.rising.iter().filter_map(|&t| Some(crossing_from(volts, t, hi, true, 1, limit)? - crossing_from(volts, t, lo, true, -1, limit)?)).collect();
-    let falls: Vec<f64> =
-        e.falling.iter().filter_map(|&t| Some(crossing_from(volts, t, lo, false, 1, limit)? - crossing_from(volts, t, hi, false, -1, limit)?)).collect();
+    let rise_at: Vec<(f64, f64)> =
+        e.rising.iter().filter_map(|&t| Some((crossing_from(volts, t, lo, true, -1, limit)?, crossing_from(volts, t, hi, true, 1, limit)?))).collect();
+    let fall_at: Vec<(f64, f64)> =
+        e.falling.iter().filter_map(|&t| Some((crossing_from(volts, t, hi, false, -1, limit)?, crossing_from(volts, t, lo, false, 1, limit)?))).collect();
+    let rises: Vec<f64> = rise_at.iter().map(|(a, b)| b - a).collect();
+    let falls: Vec<f64> = fall_at.iter().map(|(a, b)| b - a).collect();
     m.rise = mean(&rises).map(|r| r.max(0.0) * dt);
     m.fall = mean(&falls).map(|f| f.max(0.0) * dt);
     let times = |xs: &[f64]| xs.iter().map(|x| x.max(0.0) * dt).collect::<Vec<f64>>();
@@ -349,7 +392,11 @@ pub fn measure_cycles(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Meas
         rises: times(&rises),
         falls: times(&falls),
     };
-    Some((m, cycles))
+    marks.rises = rise_at;
+    marks.falls = fall_at;
+    marks.rising = e.rising;
+    marks.falling = e.falling;
+    Some((m, cycles, marks))
 }
 
 /// Two-channel timing, B relative to A.
@@ -376,14 +423,7 @@ pub fn pair(a: &[f64], b: &[f64], sample_rate: f64, lsb_a: f64, lsb_b: f64) -> P
     let ea = edges(a, (ma.vtop + ma.vbase) / 2.0, (0.1 * ma.vpp).max(1.5 * lsb_a));
     let eb = edges(b, (mb.vtop + mb.vbase) / 2.0, (0.1 * mb.vpp).max(1.5 * lsb_b));
     let half = period * sample_rate / 2.0;
-    let delays: Vec<f64> = ea
-        .rising
-        .iter()
-        .filter_map(|&ta| {
-            let tb = eb.rising.iter().min_by(|x, y| (*x - ta).abs().total_cmp(&(*y - ta).abs()))?;
-            ((tb - ta).abs() <= half).then_some(tb - ta)
-        })
-        .collect();
+    let delays: Vec<f64> = ea.rising.iter().filter_map(|&ta| Some(nearest_edge(ta, &eb.rising, half)? - ta)).collect();
     if !delays.is_empty() {
         out.delay = Some(delays.iter().sum::<f64>() / delays.len() as f64 / sample_rate);
     }
@@ -597,6 +637,35 @@ mod tests {
         assert!(c.neg_duty.iter().all(|d| (d - 70.0).abs() < 0.3 || (d - 75.0).abs() < 0.3), "{:?}", c.neg_duty);
         // a flat trace has no cycles
         assert_eq!(measure_cycles(&[0.5; 100], 1e6, 0.01).unwrap().1, Cycles::default());
+    }
+
+    #[test]
+    fn landmarks_are_where_the_values_are_taken() {
+        // 0 -> 1 V ramps of 100 samples every 2000 samples, high for 1000
+        let v: Vec<f64> = (0..6000)
+            .map(|i| match i % 2000 {
+                ph @ 0..=99 => ph as f64 / 100.0,
+                100..=999 => 1.0,
+                ph @ 1000..=1099 => 1.0 - (ph - 1000) as f64 / 100.0,
+                _ => 0.0,
+            })
+            .collect();
+        let (m, l) = landmarks(&v, 1e6, 0.001).unwrap();
+        assert_eq!(l.rising.len(), 3, "{:?}", l.rising);
+        assert_eq!(l.period_edges(), &l.rising[..]);
+        // the 50 % crossing of each ramp, its 10 % and 90 % crossings around it
+        assert!((l.rising[1] - 2050.0).abs() < 1.0, "{:?}", l.rising);
+        let (a, b) = l.rises[1];
+        assert!((a - 2010.0).abs() < 1.0 && (b - 2090.0).abs() < 1.0, "{a} {b}");
+        // the mean of the spans is the rise time
+        let mean = l.rises.iter().map(|(a, b)| b - a).sum::<f64>() / l.rises.len() as f64;
+        assert!((m.rise.unwrap() - mean * 1e-6).abs() < 1e-12);
+        assert_eq!(l.falls.len(), 3);
+        assert!(l.falls.iter().all(|(a, b)| b > a));
+        assert_eq!((l.imax, v[l.imin]), (100, 0.0));
+        // the nearest edge within reach
+        assert_eq!(nearest_edge(2100.0, &l.rising, 60.0), Some(l.rising[1]));
+        assert_eq!(nearest_edge(3000.0, &l.rising, 60.0), None);
     }
 
     #[test]

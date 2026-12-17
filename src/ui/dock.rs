@@ -788,7 +788,9 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 "One value per record: the mean over its cycles."
             },
         );
-        measurement_matrix(ui, &mut app.prefs.items);
+        if let Some(it) = measurement_matrix(ui, &mut app.prefs.items) {
+            app.hover_item = Some(it);
+        }
         ui.horizontal(|ui| {
             if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
                 app.pipe.reset_stats();
@@ -813,8 +815,9 @@ fn cell_row(ui: &mut Ui, name: &str, cells: [String; 3], color: egui::Color32) {
     ui.end_row();
 }
 
-/// Rows of measurement kinds, a check per source.
-pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
+/// Rows of measurement kinds, a check per source. Returns the one under the pointer.
+pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) -> Option<MeasItem> {
+    let mut hovered = None;
     let toggle = |items: &mut Vec<MeasItem>, it: MeasItem, on: bool| {
         if on && !items.contains(&it) {
             items.push(it);
@@ -833,8 +836,12 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
             for s in Source::ALL {
                 let it = MeasItem::new(*kind, s);
                 let mut on = items.contains(&it);
-                if widgets::check(ui, &mut on, "").changed() {
+                let r = widgets::check(ui, &mut on, "");
+                if r.changed() {
                     toggle(items, it, on);
+                }
+                if r.hovered() {
+                    hovered = Some(it);
                 }
             }
             ui.end_row();
@@ -843,12 +850,17 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) {
             ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::p().ink));
             let it = MeasItem::new(kind, Source::Ch1);
             let mut on = items.contains(&it);
-            if widgets::check(ui, &mut on, "").changed() {
+            let r = widgets::check(ui, &mut on, "");
+            if r.changed() {
                 toggle(items, it, on);
+            }
+            if r.hovered() {
+                hovered = Some(it);
             }
             ui.end_row();
         }
     });
+    hovered
 }
 
 // --- Record --------------------------------------------------------------------------------------

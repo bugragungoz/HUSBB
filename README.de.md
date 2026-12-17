@@ -113,6 +113,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Statistik pro Periode** zählt bei Periode, Frequenz, Pulsbreiten, Tastgrad, Anstiegs- und
   Abfallzeit jede Periode einer Aufzeichnung, sodass Min, Max und σ den Jitter von Periode zu
   Periode zeigen. Die Schaltfläche über der Tabelle stellt beides um.
+- **Sehen, woher ein Wert kommt**: Zeigen Sie auf eine Messung in der Tabelle - oder vor dem
+  Hinzufügen im Bildschirmmenü -, und der Bildschirm markiert die Pegel, Flanken und Abschnitte, an
+  denen sie genommen wird (10-%- und 90-%-Pegel und die Flanke einer Anstiegszeit, eine Periode, die
+  Verzögerung zwischen den Kanälen), mit einer Zeile dazu, wie gemessen wird. Ein Klick auf die
+  Zeile hält die Markierungen fest; Esc entfernt sie.
 - **Namen für die Kurven** (Vin, Vout, ...) an ihren Markern auf dem Bildschirm, in der Tabelle, den
   Grafiken und dem Bericht; Dateien und Befehle behalten CH1, CH2 und MATH.
 
@@ -220,7 +225,7 @@ Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert de
 | E | exportieren (Grafiken: die gewählte Grafik als PNG) |
 | F11 | Vollbild |
 | F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken) |
-| Esc | zurück zu live, Zoom zurücksetzen |
+| Esc | zurück zu live, Messung abwählen, Zoom zurücksetzen |
 | F1 | alle Tasten und Mausaktionen |
 | Strg+K | Befehl suchen und ausführen |
 | Strg+Z | letzte Änderung rückgängig: gezogene Einstellung, Auto-Setup, entfernte Messung oder Markierung |

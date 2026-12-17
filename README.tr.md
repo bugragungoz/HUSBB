@@ -110,6 +110,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   periyot, frekans, darbe genişlikleri, doluluk oranı, yükselme ve düşme süresinde kayıttaki her
   çevrim ayrı sayılır; böylece min, maks ve σ çevrimden çevrime jitter'ı gösterir. İkisi de
   tablonun üstündeki düğmeden seçilir.
+- **Değerin nereden geldiğini görme**: tablodaki bir ölçümün (ya da eklemeden önce ekran
+  menüsündekinin) üzerine gelince ekran, ölçümün alındığı seviyeleri, kenarları ve aralıkları
+  işaretler (yükselme süresinde %10 ve %90 seviyeleri ile kenar, bir periyot, kanallar arası
+  gecikme) ve nasıl ölçüldüğünü bir satırda yazar. Satıra tıklayınca işaretler kalır; Esc kaldırır.
 - **İzlere ad verme** (Vin, Vout, ...): ekranda işaretçinin yanında, tabloda, grafiklerde ve raporda
   görünür; dosyalar ve komutlar CH1, CH2 ve MATH adlarını korur.
 
@@ -213,7 +217,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | E | dışa aktar (Grafikler: seçili grafik PNG olarak) |
 | F11 | tam ekran |
 | F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler) |
-| Esc | canlıya dön, zoom'u sıfırla |
+| Esc | canlıya dön, ölçüm seçimini kaldır, zoom'u sıfırla |
 | F1 | tüm tuşlar ve fare işlemleri |
 | Ctrl+K | komut bul ve çalıştır |
 | Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ölçüm veya işaret |

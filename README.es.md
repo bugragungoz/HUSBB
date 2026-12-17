@@ -118,6 +118,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   ciclo** cuentan cada ciclo del registro en periodo, frecuencia, anchos, ciclo de trabajo, subida y
   bajada, de modo que mín, máx y σ muestran el jitter de un ciclo a otro. El botón sobre la tabla
   cambia ambas cosas.
+- **Ver de dónde sale un valor**: al pasar el puntero sobre una medida de la tabla - o del menú
+  de la pantalla, antes de añadirla - la pantalla marca los niveles, flancos y tramos en los que se
+  toma (los niveles del 10 % y 90 % y el flanco de un tiempo de subida, un periodo, el retardo entre
+  canales) con una línea sobre cómo se mide. Un clic en la fila deja las marcas; Esc las quita.
 - **Nombres para las trazas** (Vin, Vout, ...) junto a sus marcadores en la pantalla, en la tabla,
   las gráficas y el informe; los archivos y las órdenes conservan CH1, CH2 y MATH.
 
@@ -224,7 +228,7 @@ el portátil y el osciloscopio lo solucionó.** `tools/idle_watch.ps1` reproduce
 | E | exportar (Gráficas: la gráfica seleccionada como PNG) |
 | F11 | pantalla completa |
 | F | siguiente vista (tiempo, tiempo + FFT, FFT, XY, gráficas) |
-| Esc | volver al directo, restablecer el zoom |
+| Esc | volver al directo, deseleccionar la medida, restablecer el zoom |
 | F1 | todas las teclas y acciones del ratón |
 | Ctrl+K | buscar y ejecutar una orden |
 | Ctrl+Z | deshacer el último cambio: ajuste arrastrado, ajuste automático, medida o marca quitada |

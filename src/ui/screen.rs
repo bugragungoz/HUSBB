@@ -12,6 +12,7 @@ use husbb::record::Waveform;
 use husbb::scope::Slope;
 
 use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source, TraceData};
+use super::meas_marks::{Mark, Marks};
 use super::{theme, widgets};
 
 pub const V_DIVS: f32 = 8.0;
@@ -82,6 +83,8 @@ pub struct TimeView {
     grab: Option<Grab>,
     /// The trace the right-click menu measures (nearest to where it was opened).
     menu_source: Option<Source>,
+    /// The measurement under the pointer in that menu: the screen shows where it would be taken.
+    pub menu_hover: Option<MeasItem>,
 }
 
 /// A marker at the edge of the screen being dragged; sent to the scope on release.
@@ -175,6 +178,9 @@ pub struct TimeInput<'a> {
     /// (dimmed outside).
     pub gate: Gate,
     pub gate_span: Option<(f64, f64)>,
+    /// Where the measurement under the pointer in the table (or the selected one) is taken, in
+    /// its colour.
+    pub marks: Option<(&'a Marks, Color32)>,
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -484,6 +490,9 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     if let Some(span) = input.gate_span {
         gate_shade(&clip, &g, span);
     }
+    if let Some((marks, color)) = input.marks {
+        meas_marks(&clip, &g, d, marks, color);
+    }
     level_markers(&painter, &g, d, input.show, st.grab);
     tags(&painter, outer, &g, &input.tags);
     if input.footer {
@@ -492,6 +501,8 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
 
     let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors) || st.grab.is_some();
     let removed = markers(&resp, &painter, &g, d, input.show, &mut st.markers);
+    // the menu sets it again while a measurement in it is under the pointer
+    let menu_hover = st.menu_hover.take();
     // right-click: a menu (unless the click removed a marker)
     if let Some((n, m)) = removed {
         action = Some(ScreenAction::MarkerRemoved(n, m));
@@ -505,6 +516,10 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
                 action = Some(a);
             }
         });
+    }
+    if st.menu_hover != menu_hover {
+        // the marks follow on the next frame
+        ui.ctx().request_repaint();
     }
     if !input.overlay.is_empty() {
         let lines: Vec<(String, Color32)> = input.overlay.iter().map(|(k, v, c)| (format!("{k:<18}{v:>10}"), *c)).collect();
@@ -681,7 +696,11 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
             for kind in QUICK_MEASURE {
                 let on = input.items.contains(&MeasItem::new(kind, src));
                 let b = egui::Button::new(kind.name()).selected(on).right_text(if on { "in table" } else { "" });
-                if ui.add(b).clicked() {
+                let b = ui.add(b);
+                if b.hovered() {
+                    st.menu_hover = Some(MeasItem::new(kind, src));
+                }
+                if b.clicked() {
                     action = Some(ScreenAction::Measure(kind, src));
                     ui.close();
                 }
@@ -1114,6 +1133,100 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
 }
 
 /// Dims the screen outside the measured span, with a bracket at each end of it.
+/// Where a measurement is taken: its levels, edges and spans over the traces, and a line on how
+/// it is taken at the top left.
+fn meas_marks(p: &egui::Painter, g: &Geom, d: &Derived, marks: &Marks, color: Color32) {
+    let pal = theme::p();
+    let r = g.plot;
+    let y_of = |src: Source, v: f64| -> Option<f32> {
+        let div = d.trace(src)?.y_div(v);
+        (div.is_finite() && div.abs() <= 4.2).then(|| g.y(div))
+    };
+    let in_x = |t: f64| t >= g.t0 && t <= g.t1;
+    // (anchor, align, text, filled with the colour)
+    let mut labels: Vec<(Pos2, Align2, String, bool)> = Vec::new();
+    for m in &marks.marks {
+        match m {
+            Mark::Time { t, label } if in_x(*t) => {
+                let x = g.x(*t);
+                p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, color.gamma_multiply(0.6)), 4.0, 3.0));
+                if let Some(l) = label {
+                    labels.push((pos2(x + 4.0, r.top() + 30.0), Align2::LEFT_TOP, l.clone(), true));
+                }
+            }
+            Mark::Level { source, v, label } => {
+                if let Some(y) = y_of(*source, *v) {
+                    p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, color.gamma_multiply(0.9)), 6.0, 4.0));
+                    labels.push((pos2(r.right() - 6.0, y - 3.0), Align2::RIGHT_BOTTOM, label.clone(), true));
+                }
+            }
+            _ => {}
+        }
+    }
+    let ink = Stroke::new(1.5, pal.ink);
+    for m in &marks.marks {
+        match m {
+            Mark::Span { source, a, b, v, label } => {
+                let Some(y) = y_of(*source, *v) else { continue };
+                let (a, b) = (a.min(*b), a.max(*b));
+                if b < g.t0 || a > g.t1 {
+                    continue;
+                }
+                let (xa, xb) = (g.x(a).max(r.left()), g.x(b).min(r.right()));
+                p.line_segment([pos2(xa, y), pos2(xb, y)], ink);
+                if xb - xa > 16.0 {
+                    for (x, t, dir) in [(xa, a, -1.0), (xb, b, 1.0)] {
+                        if in_x(t) {
+                            let base = x - dir * 7.0;
+                            p.add(Shape::convex_polygon(vec![pos2(x, y), pos2(base, y - 3.5), pos2(base, y + 3.5)], pal.ink, Stroke::NONE));
+                        }
+                    }
+                }
+                labels.push((pos2((xa + xb) / 2.0, y - 5.0), Align2::CENTER_BOTTOM, label.clone(), false));
+            }
+            Mark::Line { source, a, b } => {
+                if let (Some(ya), Some(yb)) = (y_of(*source, a.1), y_of(*source, b.1)) {
+                    p.line_segment([pos2(g.x(a.0), ya), pos2(g.x(b.0), yb)], ink);
+                }
+            }
+            _ => {}
+        }
+    }
+    for m in &marks.marks {
+        if let Mark::Point { source, t, v } = m
+            && in_x(*t)
+            && let Some(y) = y_of(*source, *v)
+        {
+            p.circle(pos2(g.x(*t), y), 3.5, pal.screen, Stroke::new(1.5, color));
+        }
+    }
+    // the labels last, moved down past the ones already placed, kept on the screen
+    let font = FontId::new(11.0, theme::mono_bold());
+    let mut placed: Vec<Rect> = Vec::new();
+    let note = (!marks.note.is_empty()).then(|| (r.left_top() + vec2(6.0, 6.0), Align2::LEFT_TOP, marks.note.clone(), false));
+    for (pos, align, text, filled) in note.into_iter().chain(labels) {
+        let (fg, bg) = if filled { (pal.screen, color) } else { (pal.ink, pal.overlay) };
+        let galley = p.layout_no_wrap(text, font.clone(), fg);
+        let mut rect = align.anchor_size(pos, galley.size() + vec2(12.0, 6.0));
+        rect = rect.translate(vec2((r.left() + 2.0 - rect.left()).max(0.0) + (r.right() - 2.0 - rect.right()).min(0.0), (r.top() + 2.0 - rect.top()).max(0.0)));
+        for _ in 0..8 {
+            match placed.iter().find(|q| q.expand(1.0).intersects(rect)) {
+                Some(q) => rect = rect.translate(vec2(0.0, q.bottom() + 2.0 - rect.top())),
+                None => break,
+            }
+        }
+        p.rect(
+            rect,
+            CornerRadius::same(if pal.pill { (rect.height() / 2.0) as u8 } else { 3 }),
+            bg,
+            if filled { Stroke::NONE } else { Stroke::new(1.0, pal.line_strong) },
+            StrokeKind::Inside,
+        );
+        p.galley(rect.min + vec2(6.0, 3.0), galley, fg);
+        placed.push(rect);
+    }
+}
+
 fn gate_shade(p: &egui::Painter, g: &Geom, (a, b): (f64, f64)) {
     let pal = theme::p();
     let r = g.plot;

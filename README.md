@@ -105,6 +105,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   between the time cursors, with the rest of the screen dimmed. **Statistics per cycle** count
   every cycle of a record for period, frequency, widths, duty, rise and fall, so min, max and σ
   show the jitter from cycle to cycle. The button above the table switches both.
+- **See where a value comes from**: point at a measurement in the table - or in the screen's menu,
+  before adding it - and the screen marks the levels, edges and spans it is taken at (the 10 % and
+  90 % levels and the edge of a rise time, one period, the delay between the channels) with a line
+  on how it is measured. Click the row to keep the marks; Esc takes them away.
 - **Names for the traces** (Vin, Vout, ...) at their markers on the screen and in the table, the
   graphs and the report; files and commands keep CH1, CH2 and MATH.
 
@@ -204,7 +208,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | E | export (Graphs: the selected graph as PNG) |
 | F11 | full screen |
 | F | next view (time, time + FFT, FFT, XY, graphs) |
-| Esc | back to live, reset zoom |
+| Esc | back to live, unselect the measurement, reset zoom |
 | F1 | all keys and mouse actions |
 | Ctrl+K | find and run any command |
 | Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a removed measurement or marker |

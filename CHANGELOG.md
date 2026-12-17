@@ -38,6 +38,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
   harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
   number of listed peaks, copy the screen or export.
+- **Where a value comes from.** Pointing at a measurement in the table, in the Measure tab or in
+  the screen's menu marks on the screen the levels, edges and spans it is taken at - one period,
+  a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
+  peak-peak, top, base, mean or RMS, the delay between the channels - with a line on how it is
+  measured. A selected row keeps its marks; Esc unselects it.
 - **1-Wire decoder.** Resets and presence pulses, ROM commands, ROM codes with their CRC, searches
   (the code found), overdrive after an overdrive ROM command, the DS18B20 family's function
   commands and status slots; a thermometer's scratchpad reads as °C with its CRC checked. Decoding

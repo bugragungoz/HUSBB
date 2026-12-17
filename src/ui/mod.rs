@@ -12,6 +12,7 @@ mod graph;
 mod icons;
 mod limit_test;
 mod mask_test;
+mod meas_marks;
 mod palette;
 mod plot;
 mod remote_ctl;
@@ -233,6 +234,8 @@ pub struct HusbbApp {
     undo: undo::History,
     auto_shot: Option<(PathBuf, Instant)>,
     selected: Option<MeasItem>,
+    /// The measurement row under the pointer this frame: the screen shows where it is taken.
+    hover_item: Option<MeasItem>,
     /// Automated runs (screenshots) do not save their settings over the user's.
     ephemeral: bool,
     /// Automation: hold and step back this many records once enough have arrived.
@@ -356,6 +359,7 @@ impl HusbbApp {
             auto_pdf: opts.setup.iter().find_map(|s| s.strip_prefix("pdf=").map(PathBuf::from)),
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
             selected: None,
+            hover_item: None,
             graph: graph::Workspace::default(),
             bode: bode::BodeState::new(opts.setup.iter().any(|s| s == "bode=run")),
             mask: mask_test::MaskTest {
@@ -806,6 +810,8 @@ impl HusbbApp {
             if self.hold.is_some() && self.session.is_none() {
                 self.hold = None;
                 self.held_cache = None;
+            } else if self.selected.is_some() && !graphs {
+                self.selected = None;
             } else if graphs {
                 self.graph.fit_all();
             } else {
@@ -977,6 +983,7 @@ impl eframe::App for HusbbApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let shared = self.acq.shared();
+        self.hover_item = None;
         let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -1705,6 +1712,13 @@ impl HusbbApp {
         let live = self.hold.is_none() && self.session.is_none();
         let edge = controls::current_word(husbb::props::Prop::TrigMode, &shared.props).is_none_or(|m| m == "EDGE");
         let gate_span = self.gate_span();
+        // where the measurement under the pointer in the table or the screen's menu (or the
+        // selected one) is taken
+        let marked = self.hover_item.or(self.time.menu_hover).or(self.selected.filter(|it| self.prefs.items.contains(it)));
+        let marks = marked.map(|it| {
+            let full = (d.time(0.0), d.time(d.points().saturating_sub(1) as f64));
+            (meas_marks::marks(d, &it, self.time.zoom.window.unwrap_or(full)), it.color())
+        });
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -1727,6 +1741,7 @@ impl HusbbApp {
             items: &self.prefs.items,
             gate: self.prefs.gate,
             gate_span,
+            marks: marks.as_ref().map(|(m, c)| (m, *c)),
         };
         let mut screen_action = None;
         match self.prefs.view {
@@ -2128,7 +2143,7 @@ impl HusbbApp {
                         ("Space", "Run / Stop"),
                         ("S", "Single acquisition"),
                         ("H", "Hold the screen; ← → browse the history"),
-                        ("Esc", "Back to live; reset the zoom"),
+                        ("Esc", "Back to live; unselect the measurement; reset the zoom"),
                         ("Ctrl+Z", "Undo: a setting dragged on the screen, auto setup, a removed measurement or marker"),
                     ],
                 ),
@@ -2156,6 +2171,7 @@ impl HusbbApp {
                         ("Right-click a marker", "Remove it"),
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),
+                        ("Point at a measurement", "In the table: the screen shows where it is taken (click: keep it shown)"),
                     ],
                 ),
                 (

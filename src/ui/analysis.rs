@@ -692,6 +692,8 @@ pub struct Derived {
     /// Serial decoding of this record, and a line about it (protocol, baud rate).
     pub decoded: Vec<Annotation>,
     pub decode_info: String,
+    /// The samples measured: the whole record or the gate (none when the gate holds too few).
+    pub measured: Option<(usize, usize)>,
 }
 
 impl Derived {
@@ -1249,7 +1251,23 @@ impl Pipeline {
         }
         let distortion = spectra.iter().find(|(s, _)| *s == cfg.fft.main).and_then(|(_, s)| s.distortion());
         let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
-        Derived { frame: f.clone(), dt, t0, traces, meas, cycles, pair, spectra, distortion, averaged: 0, spectra_averaged: 0, raw: false, decoded, decode_info }
+        Derived {
+            frame: f.clone(),
+            dt,
+            t0,
+            traces,
+            meas,
+            cycles,
+            pair,
+            spectra,
+            distortion,
+            averaged: 0,
+            spectra_averaged: 0,
+            raw: false,
+            decoded,
+            decode_info,
+            measured: span,
+        }
     }
 
     /// The math trace's scale: kept while the trace fits, refitted when it leaves the screen or
