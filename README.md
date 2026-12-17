@@ -119,6 +119,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   `.husbb` file, and open it later, on any PC and without the scope, to step through it, measure,
   decode and export; the measurement statistics and the trend then cover the whole session. Drop a
   `.husbb` or `.ron` file on the window to open it.
+- **Remote control** (off until switched on in Settings): scripts on the same computer - Python,
+  MATLAB, LabVIEW - send SCPI-style commands over TCP to read measurements and waveforms, change the
+  scope and generator settings and save files while HUSBB shows the scope. Only local programs can
+  connect; see [docs/REMOTE.md](docs/REMOTE.md) and [examples/remote.py](examples/remote.py).
 
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
@@ -219,6 +223,7 @@ Command-line options, mainly for automation:
 --set session=<file.husbb>   open a saved session
 --set limit=<row>:<low>:<high>
                              limits for a row of the measurement table (1 = first; a bound may be empty)
+--set remote=on|<port>       let scripts on this computer control HUSBB over TCP (docs/REMOTE.md)
 --set mathf=<formula>        math channel from a formula, e.g. "ch1 * ch2"
 --set mathunit=<unit>        its unit: V, A, W, Ω, V², V/V, dB, °, %
 <file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
@@ -262,6 +267,7 @@ cargo test
 | `src/limits.rs` | limits on measurements: bounds, verdicts, failure log |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
+| `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | TXT, JSON, NumPy and PDF output |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
@@ -270,10 +276,11 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode view, mask test, limits, setup and session files |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode view, mask test, limits, setup and session files, remote commands |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |
+| `docs/REMOTE.md`, `examples/remote.py` | the remote-control commands, and a Python client |
 
 ## How it was made
 

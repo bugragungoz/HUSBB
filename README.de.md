@@ -129,6 +129,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   komprimierte `.husbb`-Datei speichern und später auf jedem PC ohne Oszilloskop öffnen, um sie
   durchzublättern, zu messen, zu dekodieren und zu exportieren; Messstatistik und Trend umfassen
   dann die ganze Sitzung. Eine `.husbb`- oder `.ron`-Datei zum Öffnen einfach auf das Fenster ziehen.
+- **Fernsteuerung** (aus, bis sie in den Einstellungen eingeschaltet wird): Skripte auf demselben
+  Rechner - Python, MATLAB, LabVIEW - senden SCPI-artige Befehle über TCP, lesen Messwerte und
+  Kurven, ändern Oszilloskop- und Generatoreinstellungen und speichern Dateien, während HUSBB das
+  Oszilloskop zeigt. Nur lokale Programme können sich verbinden; siehe [docs/REMOTE.md](docs/REMOTE.md)
+  und [examples/remote.py](examples/remote.py).
 
 **Sicher gebaut** - HUSBB sendet nur Befehle aus einer festen Liste; die Werks-, EEPROM- und
 Kalibrierbefehle der Firmware werden im Code abgewiesen. Der **Demo-Modus** simuliert ein DSO2D15
@@ -231,6 +236,7 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set session=<datei.husbb>  eine gespeicherte Sitzung öffnen
 --set limit=<zeile>:<unten>:<oben>
                              Grenzwerte einer Zeile der Messtabelle (1 = erste; eine Grenze darf leer sein)
+--set remote=on|<port>       Skripte auf diesem Rechner dürfen HUSBB über TCP steuern (docs/REMOTE.md)
 --set mathf=<formel>         Mathe-Kanal aus einer Formel, z. B. "ch1 * ch2"
 --set mathunit=<einheit>     ihre Einheit: V, A, W, Ω, V², V/V, dB, °, %
 <datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
@@ -275,6 +281,7 @@ cargo test
 | `src/limits.rs` | Grenzwerte für Messungen: Grenzen, Urteile, Fehlerprotokoll |
 | `src/setup.rs` | Oszilloskop-Zustand als Setup und die Befehle zum Wiederherstellen |
 | `src/session.rs` | Sitzungsdateien: die Aufzeichnungen des Verlaufs mit ihren Einstellungen, komprimiert |
+| `src/remote.rs` | Fernsteuerung: SCPI-Befehle, der lokale TCP-Server |
 | `src/formats.rs` | TXT-, JSON-, NumPy- und PDF-Ausgabe |
 | `src/measure.rs` | Messungen, Verzögerung und Phase, Zahlenformat |
 | `src/spectrum.rs` | FFT, Fenster, Peaks, THD / SNR / SINAD / ENOB |
@@ -283,10 +290,11 @@ cargo test
 | `src/chart.rs` | Grafikmodell, Achsen und Teilung, Statistik, SVG- / PNG- / CSV-Export |
 | `src/ui/` | Fenster, Bildschirme (Zeit, FFT, XY), Seitenleisten, Messtabelle, Trend |
 | `src/ui/graph.rs`, `plot.rs` | der Grafik-Arbeitsbereich und sein interaktiver Plot |
-| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode-Ansicht, Maskentest, Grenzwerte, Setup- und Sitzungsdateien |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode-Ansicht, Maskentest, Grenzwerte, Setup- und Sitzungsdateien, Fernsteuerbefehle |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | die Themes, der Icon-Satz und die Bedienelemente |
 | `installer/`, `tools/build_msi.ps1` | Windows-Installer-Paket (WiX) |
 | `docs/PROTOCOL.md` | Ergebnisse der Firmware-Analyse |
+| `docs/REMOTE.md`, `examples/remote.py` | die Fernsteuerbefehle und ein Python-Client |
 
 ## Wie es entstanden ist
 

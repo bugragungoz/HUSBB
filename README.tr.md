@@ -124,6 +124,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   dosyası olarak kaydedin; sonra herhangi bir PC'de, osiloskop olmadan açıp kayıtlar arasında
   gezinin, ölçün, çözümleyin ve dışa aktarın. Ölçüm istatistikleri ve trend tüm oturumu kapsar.
   Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın.
+- **Uzaktan kontrol** (Ayarlar'dan açılana kadar kapalı): aynı bilgisayardaki betikler - Python,
+  MATLAB, LabVIEW - TCP üzerinden SCPI tarzı komutlar göndererek ölçümleri ve dalga biçimlerini
+  okur, osiloskop ve jeneratör ayarlarını değiştirir ve dosya kaydeder; HUSBB bu sırada osiloskobu
+  göstermeye devam eder. Yalnızca yerel programlar bağlanabilir; bkz. [docs/REMOTE.md](docs/REMOTE.md)
+  ve [examples/remote.py](examples/remote.py).
 
 **Güvenli tasarım** - HUSBB yalnızca sabit bir listedeki komutları gönderir; firmware'deki fabrika,
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
@@ -226,6 +231,7 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
 --set limit=<satır>:<alt>:<üst>
                              ölçüm tablosundaki bir satırın limitleri (1 = ilk satır; sınırlardan biri boş olabilir)
+--set remote=on|<port>       bu bilgisayardaki betiklerin HUSBB'yi TCP ile kontrol etmesine izin ver (docs/REMOTE.md)
 --set mathf=<formül>         formülden math kanalı, ör. "ch1 * ch2"
 --set mathunit=<birim>       birimi: V, A, W, Ω, V², V/V, dB, °, %
 <dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
@@ -269,6 +275,7 @@ cargo test
 | `src/limits.rs` | ölçüm limitleri: sınırlar, kararlar, hata günlüğü |
 | `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |
 | `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
+| `src/remote.rs` | uzaktan kontrol: SCPI komutları, yerel TCP sunucusu |
 | `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
@@ -277,10 +284,11 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
-| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları, uzaktan komutlar |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |
+| `docs/REMOTE.md`, `examples/remote.py` | uzaktan kontrol komutları ve bir Python istemcisi |
 
 ## Nasıl yapıldı
 

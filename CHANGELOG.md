@@ -29,6 +29,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   are computed over all of them. Saving and opening run in the background. A `.husbb` or `.ron` file
   dropped on the window or named on the command line is opened; `--set session=<file>` and
   `--set savesession=<file>` for automation.
+- **Remote control.** Scripts on the same computer (Python, MATLAB, LabVIEW...) can drive HUSBB
+  over TCP with SCPI-style commands: read measurements, statistics and waveforms, wait for the next
+  record, change the scope and generator settings (with the DSO2D15's own command names and the
+  same checks as the window), set analysis options and save CSV, PNG, setup and session files. Off
+  until switched on in Settings; it listens on 127.0.0.1 only and closes connections that start
+  like a web request. `--set remote=on|<port>`; commands in `docs/REMOTE.md`, a client in
+  `examples/remote.py`.
 - **Formula math channel.** The math channel can be any formula of CH1, CH2 and t (seconds from the
   trigger) with its own unit: `+ - * / ^`, trigonometric, hyperbolic, exponential and logarithmic
   functions, `min`, `max`, `pow`, `hypot`, `clamp`, rounding, `pi` and `e`. A formula that does not

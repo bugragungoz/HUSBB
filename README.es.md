@@ -134,6 +134,11 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   `.husbb` comprimido y ábralo más tarde, en cualquier PC y sin el osciloscopio, para recorrerlo,
   medir, decodificar y exportar; las estadísticas de medida y la tendencia abarcan entonces toda la
   sesión. Arrastre un archivo `.husbb` o `.ron` a la ventana para abrirlo.
+- **Control remoto** (apagado hasta que se enciende en Ajustes): scripts en el mismo ordenador -
+  Python, MATLAB, LabVIEW - envían comandos de estilo SCPI por TCP para leer medidas y formas de
+  onda, cambiar los ajustes del osciloscopio y del generador y guardar archivos mientras HUSBB
+  muestra el osciloscopio. Solo pueden conectarse programas locales; vea
+  [docs/REMOTE.md](docs/REMOTE.md) y [examples/remote.py](examples/remote.py).
 
 **Seguro por diseño** - HUSBB solo envía comandos de una lista fija; los comandos de fábrica, EEPROM
 y calibración del firmware se rechazan en el código. El **modo demo** simula un DSO2D15, generador
@@ -236,6 +241,7 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set session=<archivo.husbb> abrir una sesión guardada
 --set limit=<fila>:<mín>:<máx>
                              límites de una fila de la tabla de medidas (1 = primera; un límite puede quedar vacío)
+--set remote=on|<puerto>     permitir que los scripts de este ordenador controlen HUSBB por TCP (docs/REMOTE.md)
 --set mathf=<fórmula>        canal matemático a partir de una fórmula, p. ej. "ch1 * ch2"
 --set mathunit=<unidad>      su unidad: V, A, W, Ω, V², V/V, dB, °, %
 <archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
@@ -279,6 +285,7 @@ cargo test
 | `src/limits.rs` | límites en las medidas: cotas, veredictos, registro de fallos |
 | `src/setup.rs` | el estado del osciloscopio como configuración y los comandos que lo restauran |
 | `src/session.rs` | archivos de sesión: los registros del historial con sus ajustes, comprimidos |
+| `src/remote.rs` | control remoto: comandos SCPI, el servidor TCP local |
 | `src/formats.rs` | salida TXT, JSON, NumPy y PDF |
 | `src/measure.rs` | mediciones, retardo y fase, formato de números |
 | `src/spectrum.rs` | FFT, ventanas, picos, THD / SNR / SINAD / ENOB |
@@ -287,10 +294,11 @@ cargo test
 | `src/chart.rs` | modelo de gráfica, ejes y marcas, estadísticas, exportación SVG / PNG / CSV |
 | `src/ui/` | ventana, pantallas (tiempo, FFT, XY), paneles, tabla de mediciones, tendencia |
 | `src/ui/graph.rs`, `plot.rs` | el espacio de gráficas y su gráfica interactiva |
-| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs` | vista de Bode, prueba de máscara, límites, archivos de configuración y de sesión |
+| `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | vista de Bode, prueba de máscara, límites, archivos de configuración y de sesión, comandos remotos |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | los temas, el conjunto de iconos y los controles |
 | `installer/`, `tools/build_msi.ps1` | paquete de Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | lo que encontró el análisis del firmware |
+| `docs/REMOTE.md`, `examples/remote.py` | los comandos de control remoto y un cliente en Python |
 
 ## Cómo se hizo
 

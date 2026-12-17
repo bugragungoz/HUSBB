@@ -12,6 +12,7 @@ mod icons;
 mod limit_test;
 mod mask_test;
 mod plot;
+mod remote_ctl;
 mod screen;
 mod session_file;
 mod setup_file;
@@ -92,6 +93,9 @@ pub struct Prefs {
     /// The math channel's formula (over ch1, ch2 and t) and its unit.
     pub math_formula: String,
     pub math_unit: String,
+    /// Remote control over TCP (127.0.0.1 only), off unless switched on.
+    pub remote: bool,
+    pub remote_port: u16,
     pub fft: FftCfg,
     pub decode: DecodeCfg,
     pub items: Vec<MeasItem>,
@@ -129,6 +133,8 @@ impl Default for Prefs {
             math: MathCfg::default(),
             math_formula: "ch1 - ch2".into(),
             math_unit: "V".into(),
+            remote: false,
+            remote_port: husbb::remote::DEFAULT_PORT,
             fft: FftCfg::default(),
             decode: DecodeCfg::default(),
             items: MeasItem::defaults(),
@@ -219,6 +225,8 @@ pub struct HusbbApp {
     session_job: session_file::Jobs,
     /// The window title as last set.
     title: String,
+    /// Remote control: the server and its state.
+    remote: remote_ctl::RemoteCtl,
 }
 
 impl HusbbApp {
@@ -331,6 +339,7 @@ impl HusbbApp {
             session: None,
             session_job: None,
             title: window_title(),
+            remote: remote_ctl::RemoteCtl::default(),
         };
         // a setup file named on the command line
         if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("setup=")) {
@@ -769,6 +778,7 @@ impl HusbbApp {
             }
             self.snack("Scope settings from the setup file sent");
         }
+        remote_ctl::poll(self, ctx, &shared);
     }
 }
 
@@ -1240,6 +1250,10 @@ impl HusbbApp {
                 }
             }
             ui.label(small(format!("history {}", self.pipe.history.len()), muted));
+            if let Some((port, n)) = self.remote.listening() {
+                let text = if n > 0 { format!("remote :{port}, {n} connected") } else { format!("remote :{port}") };
+                ui.label(small(text, if n > 0 { t.run } else { muted })).on_hover_text("Remote control is on (Settings): scripts on this computer can control HUSBB");
+            }
             let busy = |ui: &mut Ui, s: String| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -1559,6 +1573,9 @@ impl HusbbApp {
                 }
             });
             ui.add_space(4.0);
+            ui.label(widgets::small_label("Remote control"));
+            self.remote_settings(ui);
+            ui.add_space(4.0);
             ui.label(widgets::small_label("Keys"));
             widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
             ui.add_space(6.0);
@@ -1578,6 +1595,40 @@ impl HusbbApp {
 }
 
 impl HusbbApp {
+    /// Settings: the remote-control switch, its port and what the server is doing.
+    fn remote_settings(&mut self, ui: &mut Ui) {
+        let t = theme::p();
+        ui.horizontal(|ui| {
+            widgets::toggle(ui, &mut self.prefs.remote).on_hover_text("Let programs on this computer control HUSBB with SCPI commands over TCP");
+            ui.label(RichText::new("Scripts may control HUSBB").size(12.5));
+            ui.add_space(12.0);
+            ui.label(widgets::small_label("Port"));
+            let mut text = self.remote.port_edit.clone().unwrap_or_else(|| self.prefs.remote_port.to_string());
+            let r = ui.add_sized([62.0, 24.0], egui::TextEdit::singleline(&mut text).font(theme::mono(12.0)).char_limit(5));
+            if r.changed() {
+                self.remote.port_edit = Some(text.clone());
+            }
+            if r.lost_focus() {
+                if let Ok(n) = text.trim().parse::<u16>()
+                    && n >= 1024
+                {
+                    self.prefs.remote_port = n;
+                }
+                self.remote.port_edit = None;
+            }
+        });
+        let (line, color) = match (self.prefs.remote, self.remote.listening(), &self.remote.error) {
+            (true, Some((port, n)), _) => (format!("Listening on 127.0.0.1:{port}: {n} connected, {} commands answered.", self.remote.served), t.run),
+            (true, None, Some(e)) => (format!("Not listening: {e}. Choose another port (1024-65535)."), t.stop),
+            (true, None, None) => ("Starting...".to_string(), t.muted),
+            (false, ..) => (
+                "Off. Python, MATLAB or LabVIEW on this computer can then read measurements and waveforms and change settings; commands in docs/REMOTE.md.".to_string(),
+                t.muted,
+            ),
+        };
+        ui.label(RichText::new(line).size(11.5).color(color));
+    }
+
     /// E in the graph view: the selected graph as PNG into the export folder.
     fn export_graph_now(&mut self, d: Option<&Derived>) {
         match self.prefs.export_dir.clone() {
@@ -1900,11 +1951,12 @@ fn heat(t: f32) -> Color32 {
     Color32::WHITE
 }
 
-/// `--set key=value` for automation (screenshots, tests).
-fn apply_setup(p: &mut Prefs, kv: &str) {
+/// `--set key=value` for automation (screenshots, tests, remote control). False when `kv` is no
+/// setting (or one acted on elsewhere, at start or at run time).
+fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
     use husbb::dsp::MathOp;
     use husbb::spectrum::{Combine, Window};
-    let Some((k, v)) = kv.split_once('=') else { return };
+    let Some((k, v)) = kv.split_once('=') else { return false };
     match (k, v) {
         ("math", "sub") => p.math.op = MathOp::Sub,
         ("math", "add") => p.math.op = MathOp::Add,
@@ -1918,7 +1970,18 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
             p.math_formula = v.to_string();
         }
         ("mathunit", v) => p.math_unit = analysis::math_unit(v).to_string(),
-        ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup" | "session" | "savesession", _) | ("mask", "ch1" | "ch2" | "math") => {}
+        ("bode", "run") | ("bodepng" | "bodecsv" | "decodecsv" | "setup" | "savesetup" | "session" | "savesession", _) | ("mask", "ch1" | "ch2" | "math") => {
+            return false;
+        }
+        ("remote", "on") => p.remote = true,
+        ("remote", "off") => p.remote = false,
+        ("remote", port) => match port.parse::<u16>() {
+            Ok(n) if n >= 1024 => {
+                p.remote = true;
+                p.remote_port = n;
+            }
+            _ => return false,
+        },
         // limit=<row>:<low>:<high> sets the limits of a row of the measurement table (1 = first)
         ("limit", v) => {
             let mut parts = v.split(':');
@@ -1954,9 +2017,9 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
         ("overlay", v) => p.overlay = v == "on",
         ("histogram", v) => p.histogram = v == "on",
         ("log", v) => p.fft.log_freq = v == "on",
-        ("hold", _) => {} // handled at run time
+        ("hold", _) => return false, // handled at run time
         ("waterfall", v) => p.fft.waterfall = v == "on",
-        ("gen" | "gentype" | "genfreq" | "timebase" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => {} // handled elsewhere
+        ("gen" | "gentype" | "genfreq" | "timebase" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => return false, // handled elsewhere
         ("decode", "uart") => p.decode.protocol = analysis::Protocol::Uart,
         ("decode", "i2c") => p.decode.protocol = analysis::Protocol::I2c,
         ("decode", "spi") => p.decode.protocol = analysis::Protocol::Spi,
@@ -1998,9 +2061,13 @@ fn apply_setup(p: &mut Prefs, kv: &str) {
             p.bottom_visible = v == "on";
             p.graph_bottom = v == "on";
         }
-        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open", _) => {} // handled at run time
-        _ => eprintln!("ignoring --set {kv}"),
+        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open", _) => return false, // handled at run time
+        _ => {
+            eprintln!("ignoring --set {kv}");
+            return false;
+        }
     }
+    true
 }
 
 pub fn options_from_args() -> Options {

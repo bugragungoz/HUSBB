@@ -67,6 +67,7 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 - 一键**导出**（PNG、CSV、WAV、频谱 CSV），另存为 **TXT（Excel）、JSON、NumPy**、单页 **PDF 报告**，或**复制屏幕**（也可反色以便打印）。
 - **设置文件**：分析设置以及示波器的通道、时基、触发、采集和信号发生器设置保存在一个文本文件中（载入的设置绝不会打开信号发生器输出）。
 - **会话**：将整个历史（每条记录及其设置）保存为一个压缩的 `.husbb` 文件，之后可在任何电脑上、无需示波器打开，逐条浏览、测量、解码和导出；测量统计和趋势覆盖整个会话。将 `.husbb` 或 `.ron` 文件拖放到窗口即可打开。
+- **远程控制**（在设置中开启前保持关闭）：同一台电脑上的脚本（Python、MATLAB、LabVIEW）可通过 TCP 发送 SCPI 风格的命令，读取测量值和波形、修改示波器和信号发生器设置并保存文件，同时 HUSBB 继续显示示波器画面。只有本机程序可以连接；参见 [docs/REMOTE.md](docs/REMOTE.md) 和 [examples/remote.py](examples/remote.py)。
 
 **安全设计** - HUSBB 只发送固定列表中的命令；固件中的出厂、EEPROM 和校准命令在代码中被拒绝。**演示模式**可模拟一台 DSO2D15（包括信号发生器）。
 
@@ -155,6 +156,7 @@ target\release\HUSBB.exe
 --set session=<文件.husbb>   打开已保存的会话
 --set limit=<行>:<下限>:<上限>
                              测量表某一行的限值（1 = 第一行；其中一个边界可以为空）
+--set remote=on|<端口>       允许本机脚本通过 TCP 控制 HUSBB（docs/REMOTE.md）
 --set mathf=<公式>           由公式计算数学通道，例如 "ch1 * ch2"
 --set mathunit=<单位>        其单位：V、A、W、Ω、V²、V/V、dB、°、%
 <文件>                       打开会话（.husbb）或设置（.ron），与“打开方式”相同
@@ -197,6 +199,7 @@ cargo test
 | `src/limits.rs` | 测量限值：边界、判定、失败日志 |
 | `src/setup.rs` | 将示波器状态保存为设置及其恢复命令 |
 | `src/session.rs` | 会话文件：历史记录及其设置（压缩） |
+| `src/remote.rs` | 远程控制：SCPI 命令、本地 TCP 服务器 |
 | `src/formats.rs` | TXT、JSON、NumPy 和 PDF 输出 |
 | `src/measure.rs` | 测量、延迟与相位、数值格式化 |
 | `src/spectrum.rs` | FFT、窗函数、峰值、THD / SNR / SINAD / ENOB |
@@ -205,10 +208,11 @@ cargo test
 | `src/chart.rs` | 图表模型、坐标轴与刻度、统计、SVG / PNG / CSV 导出 |
 | `src/ui/` | 窗口、屏幕（时域、FFT、XY）、侧栏、测量表、趋势 |
 | `src/ui/graph.rs`、`plot.rs` | 图表工作区及交互式绘图 |
-| `src/ui/bode.rs`、`mask_test.rs`、`limit_test.rs`、`setup_file.rs`、`session_file.rs` | 伯德图视图、模板测试、限值、设置文件和会话文件 |
+| `src/ui/bode.rs`、`mask_test.rs`、`limit_test.rs`、`setup_file.rs`、`session_file.rs`、`remote_ctl.rs` | 伯德图视图、模板测试、限值、设置文件和会话文件、远程命令 |
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | 主题、图标集与控件 |
 | `installer/`、`tools/build_msi.ps1` | Windows 安装包（WiX） |
 | `docs/PROTOCOL.md` | 固件分析的结果 |
+| `docs/REMOTE.md`、`examples/remote.py` | 远程控制命令和 Python 客户端 |
 
 ## 如何做出来的
 

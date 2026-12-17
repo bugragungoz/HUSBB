@@ -307,6 +307,59 @@ impl MeasKind {
     ];
     pub const PAIR: [MeasKind; 2] = [MeasKind::Delay, MeasKind::Phase];
 
+    /// Every kind, in the order of the lists above.
+    pub fn all() -> impl Iterator<Item = MeasKind> {
+        MeasKind::VOLTAGE.into_iter().chain(MeasKind::TIME).chain(MeasKind::PAIR)
+    }
+
+    /// The name in remote commands, SCPI style: the short form in capitals (`FREQuency` takes
+    /// `FREQ` and `FREQUENCY`).
+    pub fn scpi(self) -> &'static str {
+        match self {
+            MeasKind::Freq => "FREQuency",
+            MeasKind::Period => "PERiod",
+            MeasKind::Vpp => "VPP",
+            MeasKind::Vmax => "VMAX",
+            MeasKind::Vmin => "VMIN",
+            MeasKind::Vtop => "VTOP",
+            MeasKind::Vbase => "VBASe",
+            MeasKind::Vamp => "VAMPlitude",
+            MeasKind::Vavg => "VAVerage",
+            MeasKind::Vrms => "VRMS",
+            MeasKind::Vac => "VACRms",
+            MeasKind::Duty => "PDUTy",
+            MeasKind::NegDuty => "NDUTy",
+            MeasKind::PosWidth => "PWIDth",
+            MeasKind::NegWidth => "NWIDth",
+            MeasKind::Rise => "RTIMe",
+            MeasKind::Fall => "FTIMe",
+            MeasKind::Overshoot => "OVERshoot",
+            MeasKind::Preshoot => "PREShoot",
+            MeasKind::Delay => "DELay",
+            MeasKind::Phase => "PHASe",
+            MeasKind::Middle => "VMID",
+            MeasKind::CycleMean => "CMEan",
+            MeasKind::CycleRms => "CRMS",
+            MeasKind::Dbv => "DBV",
+            MeasKind::Dbu => "DBU",
+            MeasKind::Dbm => "DBM",
+            MeasKind::TMax => "TVMAX",
+            MeasKind::TMin => "TVMIN",
+            MeasKind::SlewRise => "PSLew",
+            MeasKind::SlewFall => "NSLew",
+            MeasKind::Upper => "VUPPer",
+            MeasKind::Lower => "VLOWer",
+            MeasKind::Area => "AREA",
+            MeasKind::CycleArea => "CARea",
+            MeasKind::Crest => "CRESt",
+            MeasKind::PosPulses => "PPULses",
+            MeasKind::NegPulses => "NPULses",
+            MeasKind::RisingEdges => "REDGes",
+            MeasKind::FallingEdges => "FEDGes",
+            MeasKind::BurstWidth => "BWIDth",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             MeasKind::Freq => "Frequency",
@@ -1220,6 +1273,20 @@ mod tests {
         let d = pipe.derive_raw(&f, &cfg(MathOp::Formula, "ch3 + 1", "V"));
         assert!(d.traces.iter().all(|t| t.source != Source::Math));
         assert!(matches!(&pipe.formula, Some(Err(e)) if e.contains("ch3")));
+
+        // every remote name is told apart by its short and its long form
+        let mut forms = Vec::new();
+        for k in MeasKind::all() {
+            let long = k.scpi().to_ascii_uppercase();
+            let short: String = k.scpi().chars().take_while(|c| !c.is_ascii_lowercase()).collect();
+            if short != long {
+                forms.push(short);
+            }
+            forms.push(long);
+        }
+        let distinct: std::collections::HashSet<&String> = forms.iter().collect();
+        assert_eq!(distinct.len(), forms.len());
+        assert_eq!(MeasKind::all().count(), 41);
 
         assert_eq!(math_unit("Ω"), "Ω");
         assert_eq!(math_unit("parsecs"), "V");

@@ -17,6 +17,7 @@ pub mod measure;
 pub mod props;
 pub mod protocol;
 pub mod record;
+pub mod remote;
 pub mod scope;
 pub mod session;
 pub mod setup;

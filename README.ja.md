@@ -67,6 +67,7 @@ DSO2D15 のファームウェアをリバースエンジニアリングした結
 - ワンクリック**エクスポート**（PNG、CSV、WAV、スペクトル CSV）、名前を付けて保存で **TXT（Excel）、JSON、NumPy**、1 ページの **PDF レポート**、**画面のコピー**（印刷用に反転も可）。
 - **セットアップファイル**：解析設定と、オシロスコープのチャンネル・タイムベース・トリガー・取り込み・ジェネレーター設定を 1 つのテキストファイルに保存（読み込んだセットアップがジェネレーター出力をオンにすることはありません）。
 - **セッション**：履歴全体（各レコードとその設定）を圧縮された 1 つの `.husbb` ファイルに保存し、後でどの PC でもオシロスコープなしで開いて、レコードを順に見たり、測定・デコード・エクスポートしたりできます。測定統計とトレンドはセッション全体を対象にします。`.husbb` または `.ron` ファイルをウィンドウにドロップすると開きます。
+- **リモート制御**（設定でオンにするまでオフ）：同じ PC 上のスクリプト（Python、MATLAB、LabVIEW）が TCP 経由で SCPI 形式のコマンドを送り、測定値と波形を読み取り、オシロスコープとジェネレーターの設定を変更し、ファイルを保存できます。その間も HUSBB はオシロスコープを表示し続けます。接続できるのはローカルのプログラムだけです。[docs/REMOTE.md](docs/REMOTE.md) と [examples/remote.py](examples/remote.py) を参照。
 
 **安全設計** - HUSBB は固定リストにあるコマンドだけを送ります。ファームウェアにある工場出荷用・EEPROM・校正コマンドはコードで拒否されます。**デモモード**はジェネレーターを含めて DSO2D15 を模擬します。
 
@@ -156,6 +157,7 @@ target\release\HUSBB.exe
 --set session=<ファイル.husbb> 保存したセッションを開く
 --set limit=<行>:<下限>:<上限>
                              測定表の行のリミット（1 = 先頭行。どちらかの境界は空でも可）
+--set remote=on|<ポート>     この PC 上のスクリプトに TCP 経由での HUSBB の制御を許可（docs/REMOTE.md）
 --set mathf=<数式>           数式による演算チャンネル（例："ch1 * ch2"）
 --set mathunit=<単位>        その単位：V、A、W、Ω、V²、V/V、dB、°、%
 <ファイル>                   セッション（.husbb）またはセットアップ（.ron）を開く（「プログラムから開く」と同じ）
@@ -198,6 +200,7 @@ cargo test
 | `src/limits.rs` | 測定値のリミット：境界、判定、不合格ログ |
 | `src/setup.rs` | オシロスコープの状態のセットアップ化と復元コマンド |
 | `src/session.rs` | セッションファイル：履歴のレコードとその設定（圧縮） |
+| `src/remote.rs` | リモート制御：SCPI コマンド、ローカル TCP サーバー |
 | `src/formats.rs` | TXT、JSON、NumPy、PDF 出力 |
 | `src/measure.rs` | 測定、遅延と位相、数値の書式 |
 | `src/spectrum.rs` | FFT、窓関数、ピーク、THD / SNR / SINAD / ENOB |
@@ -206,10 +209,11 @@ cargo test
 | `src/chart.rs` | グラフモデル、軸と目盛り、統計、SVG / PNG / CSV 出力 |
 | `src/ui/` | ウィンドウ、画面（時間、FFT、XY）、パネル、測定表、トレンド |
 | `src/ui/graph.rs`、`plot.rs` | グラフワークスペースと対話型プロット |
-| `src/ui/bode.rs`、`mask_test.rs`、`limit_test.rs`、`setup_file.rs`、`session_file.rs` | ボード線図ビュー、マスクテスト、リミット、セットアップファイルとセッションファイル |
+| `src/ui/bode.rs`、`mask_test.rs`、`limit_test.rs`、`setup_file.rs`、`session_file.rs`、`remote_ctl.rs` | ボード線図ビュー、マスクテスト、リミット、セットアップファイルとセッションファイル、リモートコマンド |
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | テーマ、アイコンセット、コントロール |
 | `installer/`、`tools/build_msi.ps1` | Windows インストーラーパッケージ（WiX） |
 | `docs/PROTOCOL.md` | ファームウェア解析の結果 |
+| `docs/REMOTE.md`、`examples/remote.py` | リモート制御コマンドと Python クライアント |
 
 ## 作り方
 
