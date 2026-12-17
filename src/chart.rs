@@ -245,7 +245,7 @@ pub struct Chart {
 impl Chart {
     /// Range covering all x values (with a margin for XY plots).
     pub fn auto_x(&self) -> Option<(f64, f64)> {
-        let r = extent(self.series.iter().flat_map(|s| s.xs[..s.len()].iter().copied()), self.x.log)?;
+        let r = self.series.iter().filter_map(|s| x_extent(s, self.x.log)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
         let unsorted = self.series.iter().any(|s| !s.sorted);
         let bars = self.series.iter().filter(|s| s.style == Style::Bars).map(|s| s.bin_width()).fold(0.0, f64::max);
         let r = (r.0 - bars / 2.0, r.1 + bars / 2.0);
@@ -285,16 +285,33 @@ fn extent(values: impl Iterator<Item = f64>, log: bool) -> Option<(f64, f64)> {
     (lo <= hi).then_some((lo, hi))
 }
 
+/// x range of a series; a sorted one is bounded by its first and last values.
+fn x_extent(s: &Series, log: bool) -> Option<(f64, f64)> {
+    let xs = &s.xs[..s.len()];
+    let usable = |v: &&f64| v.is_finite() && (!log || **v > 0.0);
+    if s.sorted
+        && let (Some(&a), Some(&b)) = (xs.iter().find(usable), xs.iter().rfind(usable))
+        && a <= b
+    {
+        return Some((a, b));
+    }
+    extent(xs.iter().copied(), log)
+}
+
 /// y range of the points with x in `x`.
 pub fn y_extent(series: &[Series], x: (f64, f64), log: bool) -> Option<(f64, f64)> {
     let (x0, x1) = (x.0.min(x.1), x.0.max(x.1));
-    extent(
-        series.iter().flat_map(|s| {
-            let r = s.span(x0, x1);
-            r.filter(move |&i| s.xs[i] >= x0 && s.xs[i] <= x1).map(move |i| s.ys[i])
-        }),
-        log,
-    )
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for s in series {
+        for i in s.span(x0, x1) {
+            let (px, y) = (s.xs[i], s.ys[i]);
+            if px >= x0 && px <= x1 && y.is_finite() && (!log || y > 0.0) {
+                lo = if y < lo { y } else { lo };
+                hi = if y > hi { y } else { hi };
+            }
+        }
+    }
+    (lo <= hi).then_some((lo, hi))
 }
 
 /// Widens `r` by `frac` of its span on both ends (in decades on a log axis); an empty span
@@ -469,8 +486,18 @@ pub fn decimate(s: &Series, x: &Axis, columns: usize) -> Vec<(f64, f64)> {
             }
         }
     };
-    for i in range {
+    // the column of a value, as x.frac(v) * columns, and the value where a column starts
+    let logs = x.logs();
+    let (a, k) = if logs { (x.min.log10(), columns as f64 / (x.max.log10() - x.min.log10())) } else { (x.min, columns as f64 / (x.max - x.min)) };
+    let column = |v: f64| ((if logs { v.max(f64::MIN_POSITIVE).log10() } else { v } - a) * k).floor() as i64;
+    let column_start = |c: i64| {
+        let f = a + c as f64 / k;
+        if logs { 10f64.powf(f) } else { f }
+    };
+    let mut i = range.start;
+    while i < range.end {
         let (px, py) = (s.xs[i], s.ys[i]);
+        i += 1;
         if !py.is_finite() || !px.is_finite() {
             if let Some((_, b)) = cur.take() {
                 flush(&mut out, b);
@@ -478,23 +505,37 @@ pub fn decimate(s: &Series, x: &Axis, columns: usize) -> Vec<(f64, f64)> {
             out.push((px, f64::NAN));
             continue;
         }
-        let col = (x.frac(px) * columns as f64).floor() as i64;
-        match &mut cur {
+        let col = column(px);
+        let b = match &mut cur {
             Some((c, b)) if *c == col => {
                 if py < b[1].1 {
-                    b[1] = (i, py);
+                    b[1] = (i - 1, py);
                 }
                 if py > b[2].1 {
-                    b[2] = (i, py);
+                    b[2] = (i - 1, py);
                 }
-                b[3] = (i, py);
+                b[3] = (i - 1, py);
+                b
             }
             _ => {
                 if let Some((_, b)) = cur.take() {
                     flush(&mut out, b);
                 }
-                cur = Some((col, [(i, py); 4]));
+                &mut cur.insert((col, [(i - 1, py); 4])).1
             }
+        };
+        // the next points short of the next column join this one without working out theirs
+        let next = column_start(col + 1);
+        while i < range.end && s.xs[i] < next && s.xs[i].is_finite() && s.ys[i].is_finite() {
+            let py = s.ys[i];
+            if py < b[1].1 {
+                b[1] = (i, py);
+            }
+            if py > b[2].1 {
+                b[2] = (i, py);
+            }
+            b[3] = (i, py);
+            i += 1;
         }
     }
     if let Some((_, b)) = cur {
@@ -1066,6 +1107,38 @@ mod tests {
         assert!(pts.len() <= 500 * 4 + 4);
         assert!(pts.iter().any(|p| p.1 == 5.0) && pts.iter().any(|p| p.1 == -3.0));
         assert!(pts.windows(2).all(|w| w[1].0 >= w[0].0));
+    }
+
+    #[test]
+    fn decimation_on_a_log_axis_keeps_peaks_and_gaps() {
+        let n = 100_000;
+        let xs: Vec<f64> = (0..n).map(|i| 10f64.powf(1.0 + 4.0 * i as f64 / n as f64)).collect();
+        let mut ys = vec![0.0; n];
+        ys[54_321] = 5.0;
+        ys[99_000] = -2.0;
+        ys[20] = f64::NAN;
+        let s = line(xs, ys);
+        let mut a = Axis::new("f", "Hz").log(true);
+        a.set((10.0, 1e5));
+        let pts = decimate(&s, &a, 500);
+        assert!(pts.len() <= 500 * 4 + 8, "{} points", pts.len());
+        assert!(pts.iter().any(|p| p.1 == 5.0) && pts.iter().any(|p| p.1 == -2.0));
+        assert!(pts.iter().any(|p| p.1.is_nan()), "the gap stays");
+        assert!(pts.windows(2).all(|w| w[1].0 >= w[0].0));
+    }
+
+    #[test]
+    fn x_range_of_sorted_and_unsorted_series() {
+        let mut c = Chart::default();
+        c.series.push(line(vec![f64::NAN, -1.0, 0.0, 2.0, 5.0, f64::NAN], vec![1.0; 6]));
+        assert_eq!(c.auto_x(), Some((-1.0, 5.0)));
+        c.x.log = true;
+        let (lo, hi) = c.auto_x().unwrap();
+        assert!((lo - 2.0).abs() < 1e-9 && (hi - 5.0).abs() < 1e-9, "{lo} {hi}");
+        c.x.log = false;
+        c.series = vec![line(vec![3.0, -4.0, 1.0], vec![1.0; 3])];
+        let (lo, hi) = c.auto_x().unwrap();
+        assert!(lo < -4.0 && hi > 3.0, "an unsorted series gets a margin: {lo} {hi}");
     }
 
     #[test]

@@ -43,7 +43,7 @@ Usage: HUSBB [options] [file]
   --help, --version            this text, the version
 
 Environment: HUSBB_VISA=<path> selects the VISA library; WGPU_BACKEND=vulkan|dx12|metal|gl
-selects the graphics.";
+selects the graphics; HUSBB_PERF=1 logs the frame times every 5 seconds.";
 
 /// The text for `--help` or `--version`, when one of them is given.
 fn info_text() -> Option<String> {

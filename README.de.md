@@ -297,7 +297,8 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 ```
 
 `HUSBB_VISA=<Pfad>` wählt die VISA-Bibliothek ausdrücklich (unter Linux und macOS sucht HUSBB
-auch NI-, R&S- und Keysight-VISA an den üblichen Orten).
+auch NI-, R&S- und Keysight-VISA an den üblichen Orten). `HUSBB_PERF=1` schreibt alle 5 Sekunden
+die Bildrate und die Zeit pro Bild ins Protokoll (`husbb.log`).
 
 Hardwaretests (mit angeschlossenem DSO2D15):
 

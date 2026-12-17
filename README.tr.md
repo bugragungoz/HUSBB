@@ -289,7 +289,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 ```
 
 `HUSBB_VISA=<yol>` VISA kütüphanesini açıkça seçer (Linux ve macOS'ta HUSBB, NI, R&S ve Keysight
-VISA'yı olağan yerlerinde de arar).
+VISA'yı olağan yerlerinde de arar). `HUSBB_PERF=1` kare hızını ve kare başına süreyi 5 saniyede bir
+günlüğe (`husbb.log`) yazar.
 
 Donanım testleri (DSO2D15 bağlıyken):
 

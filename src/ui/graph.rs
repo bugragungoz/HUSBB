@@ -58,7 +58,7 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelCfg {
     pub kind: Kind,
@@ -268,6 +268,20 @@ pub struct Workspace {
     export_open: bool,
     /// Charts and statistics of the last frame, for export.
     built: [Option<Built>; 4],
+    /// What the trends and distributions among them were built from.
+    keys: [Option<BuildKey>; 4],
+}
+
+/// What a trend or a distribution is built from. While it stays the same the panel keeps its
+/// chart: a trend of hours is long to copy at every frame.
+#[derive(PartialEq)]
+struct BuildKey {
+    cfg: PanelCfg,
+    /// [`super::analysis::Trend::version`].
+    version: u64,
+    theme: super::theme::ThemeId,
+    /// The measurements, with their names and units.
+    items: Vec<(MeasItem, String, &'static str)>,
 }
 
 struct Built {
@@ -868,7 +882,15 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     let mut action = panel_header(app, &mut child, i);
 
     let cfg = app.prefs.graph.panels[i].clone();
-    let mut built = build(&cfg, d, &app.pipe, &app.prefs.items, &app.graph.snapshots);
+    let key = matches!(cfg.kind, Kind::Trend | Kind::Distribution).then(|| BuildKey {
+        cfg: cfg.clone(),
+        version: app.pipe.trend.version,
+        theme: app.prefs.theme,
+        items: app.prefs.items.iter().map(|it| (*it, it.label(), d.map_or_else(|| it.kind.unit("V"), |d| d.unit_of(it)))).collect(),
+    });
+    let kept = if key.is_some() && app.graph.keys[i] == key { app.graph.built[i].take() } else { None };
+    let mut built = kept.unwrap_or_else(|| build(&cfg, d, &app.pipe, &app.prefs.items, &app.graph.snapshots));
+    app.graph.keys[i] = key;
     built.chart.grid = app.prefs.graph.grid;
     built.chart.legend = app.prefs.graph.legend;
 

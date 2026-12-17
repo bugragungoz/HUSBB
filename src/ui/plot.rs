@@ -231,7 +231,13 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     };
     let xr = view.x.unwrap_or(auto_x);
     let empty_y = chart.y_home.filter(|r| valid(*r, log_y)).unwrap_or(if log_y { (1.0, 10.0) } else { (-1.0, 1.0) });
-    let yr = view.y.or_else(|| chart.auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(empty_y);
+    // the data's y range over an x range; worked out again only when that changes
+    let mut auto_y_at: Option<(Range, Option<Range>)> = None;
+    let mut auto_y = |x: Range| match auto_y_at {
+        Some((at, r)) if at == x => r,
+        _ => auto_y_at.insert((x, chart.auto_y(x))).1,
+    };
+    let yr = view.y.or_else(|| auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(empty_y);
     let mut xa: Axis = chart.x.clone();
     xa.set(xr);
     let mut ya: Axis = chart.y.clone();
@@ -412,7 +418,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     out.x_changed = view.x != before_x;
     // the ranges may have changed: draw with the new ones
     let xr = view.x.unwrap_or(auto_x);
-    let yr = view.y.or_else(|| chart.auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(yr);
+    let yr = view.y.or_else(|| auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(yr);
     xa.set(xr);
     ya.set(yr);
     view.shown = (xr, yr);

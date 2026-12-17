@@ -953,12 +953,21 @@ fn stroke(g: &mut [f32], x0: f64, y0: f64, x1: f64, y1: f64) {
 pub struct Trend {
     pub start: Option<Instant>,
     pub series: HashMap<MeasItem, Vec<[f64; 2]>>,
+    /// Changes with the trend, and differs from that of every other trend, so that views built
+    /// from it know when to build again.
+    pub version: u64,
 }
 
 impl Trend {
     pub fn clear(&mut self) {
         self.start = None;
         self.series.clear();
+        self.touch();
+    }
+
+    fn touch(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.version = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1120,6 +1129,7 @@ impl Pipeline {
                 s.push([t, v]);
             }
         }
+        self.trend.touch();
     }
 
     /// Feeds the visible live traces into the persistence grid.
@@ -1524,5 +1534,72 @@ mod tests {
         assert_eq!(math_unit("Ω"), "Ω");
         assert_eq!(math_unit("parsecs"), "V");
         assert_eq!(clip("abcdefghij", 6), "abc...");
+    }
+}
+
+/// Time per record of the analysis, with demo records: `cargo test --release --bin HUSBB --
+/// --ignored --nocapture pipeline_speed`.
+#[cfg(test)]
+mod speed {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn frames(n: usize) -> Vec<Frame> {
+        let mut scope = husbb::demo::DemoScope::default();
+        (0..n)
+            .map(|k| {
+                let (acq, settings) = scope.acquire();
+                Frame { acq: Arc::new(acq), settings, changed_at: Instant::now() + Duration::from_millis(k as u64), seq: k as u64 }
+            })
+            .collect()
+    }
+
+    fn cfg() -> ProcCfg {
+        ProcCfg {
+            gate: None,
+            per_cycle: false,
+            mode: AcqMode::Normal,
+            avg_n: 16,
+            math: MathCfg::default(),
+            formula: 0,
+            formula_unit: "",
+            fft: FftCfg::default(),
+            need_fft: false,
+            decode: DecodeCfg::default(),
+        }
+    }
+
+    fn run(name: &str, frames: &[Frame], cfg: &ProcCfg) {
+        let items = MeasItem::defaults();
+        let mut pipe = Pipeline::default();
+        let mut worst = Duration::ZERO;
+        let start = Instant::now();
+        for f in frames {
+            let t = Instant::now();
+            assert!(pipe.update(Some(f), cfg, &items).is_some());
+            worst = worst.max(t.elapsed());
+        }
+        let per = start.elapsed() / frames.len() as u32;
+        println!("{name:<34} {:>8.3} ms per record, worst {:>7.3} ms", per.as_secs_f64() * 1e3, worst.as_secs_f64() * 1e3);
+    }
+
+    #[test]
+    #[ignore]
+    fn pipeline_speed() {
+        let frames = frames(60);
+        println!("{} points per trace", frames[0].acq.points());
+        run("time view", &frames, &cfg());
+        run("with the spectrum", &frames, &ProcCfg { need_fft: true, ..cfg() });
+        run("statistics per cycle", &frames, &ProcCfg { per_cycle: true, ..cfg() });
+        run("average of 16", &frames, &ProcCfg { mode: AcqMode::Average, ..cfg() });
+        run("envelope", &frames, &ProcCfg { mode: AcqMode::Envelope, ..cfg() });
+        let mut uart = cfg();
+        uart.decode.protocol = Protocol::Uart;
+        run("UART decoding", &frames, &uart);
+        let mut math = cfg();
+        math.math.op = husbb::dsp::MathOp::Sub;
+        run("math CH1 - CH2", &frames, &math);
     }
 }

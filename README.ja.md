@@ -197,7 +197,7 @@ target\release\HUSBB.exe
 --help, --version            このオプション一覧、バージョン
 ```
 
-`HUSBB_VISA=<パス>` で VISA ライブラリを明示的に指定できます（Linux と macOS では NI、R&S、Keysight の VISA も通常の場所から探します）。
+`HUSBB_VISA=<パス>` で VISA ライブラリを明示的に指定できます（Linux と macOS では NI、R&S、Keysight の VISA も通常の場所から探します）。`HUSBB_PERF=1` を設定すると、フレームレートと 1 フレームあたりの時間を 5 秒ごとにログ（`husbb.log`）に書き出します。
 
 ハードウェアの確認（DSO2D15 接続時）：
 

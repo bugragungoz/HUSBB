@@ -241,6 +241,8 @@ pub struct HusbbApp {
     hover_item: Option<MeasItem>,
     /// The measurement row being dragged to another place in the table.
     row_drag: Option<usize>,
+    /// Frame times, logged when HUSBB_PERF is set.
+    perf: Perf,
     /// The decoded item under the pointer in the decode table this frame, and the one last
     /// clicked there: times on the screen, shown on it.
     hover_decode: Option<(f64, f64)>,
@@ -370,6 +372,7 @@ impl HusbbApp {
             selected: None,
             hover_item: None,
             row_drag: None,
+            perf: Perf::default(),
             hover_decode: None,
             decode_sel: None,
             graph: graph::Workspace::default(),
@@ -1021,7 +1024,22 @@ impl eframe::App for HusbbApp {
         self.process(ctx);
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let started = Instant::now();
+        self.draw(ui);
+        self.perf.frame(started.elapsed(), frame.info().cpu_usage, self.pipe.records);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if !self.ephemeral {
+            eframe::set_value(storage, eframe::APP_KEY, &session_file::prefs_to_keep(self));
+        }
+    }
+}
+
+impl HusbbApp {
+    /// The whole window, once per frame.
+    fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let shared = self.acq.shared();
         self.hover_item = None;
@@ -1217,15 +1235,22 @@ impl eframe::App for HusbbApp {
             }
             self.save_png(&ctx, path, None, true);
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
+        ctx.request_repaint_after(self.idle_wait(&shared));
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if !self.ephemeral {
-            eframe::set_value(storage, eframe::APP_KEY, &session_file::prefs_to_keep(self));
-        }
+    /// How soon to draw again when nothing new comes: soon while the status bar counts tenths of
+    /// a second since the last change, or a sweep or a timed action waits for its moment; once a
+    /// second otherwise (the scope stopped or away), for the clocks. Records, input and the
+    /// remote control wake the window at once.
+    fn idle_wait(&self, shared: &Shared) -> Duration {
+        let live = matches!(shared.status, Status::Connected { .. } | Status::Demo);
+        let fresh = live && shared.frame.as_ref().is_some_and(|f| f.changed_at.elapsed() < FRESH);
+        if fresh || self.bode.running() || self.auto_shot.is_some() { Duration::from_millis(100) } else { Duration::from_secs(1) }
     }
 }
+
+/// How long after a change the status bar counts tenths of a second.
+const FRESH: Duration = Duration::from_secs(10);
 
 // --- toolbar -------------------------------------------------------------------------------------
 
@@ -1555,7 +1580,9 @@ impl HusbbApp {
             if matches!(shared.status, Status::Connected { .. } | Status::Demo) {
                 ui.label(small(format!("{:.1} records/s", shared.records_per_s), muted));
                 if let Some(f) = &shared.frame {
-                    ui.label(small(format!("last change {:.1} s ago", f.changed_at.elapsed().as_secs_f32()), muted));
+                    let age = f.changed_at.elapsed();
+                    let text = if age < FRESH { format!("last change {:.1} s ago", age.as_secs_f32()) } else { format!("last change {} s ago", age.as_secs()) };
+                    ui.label(small(text, muted));
                 }
             }
             ui.label(small(format!("history {}", self.pipe.history.len()), muted));
@@ -2613,6 +2640,65 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
     }
     true
+}
+
+/// Frame times and records, logged every 5 s when the HUSBB_PERF environment variable is set.
+struct Perf {
+    on: bool,
+    since: Instant,
+    frames: u32,
+    /// The time spent building the frames, and the worst one.
+    total: Duration,
+    worst: Duration,
+    /// The whole time of the frames, with drawing them on the screen, as eframe counts it.
+    cpu: f64,
+    cpu_worst: f64,
+    records: u64,
+}
+
+impl Default for Perf {
+    fn default() -> Self {
+        Self {
+            on: std::env::var_os("HUSBB_PERF").is_some(),
+            since: Instant::now(),
+            frames: 0,
+            total: Duration::ZERO,
+            worst: Duration::ZERO,
+            cpu: 0.0,
+            cpu_worst: 0.0,
+            records: 0,
+        }
+    }
+}
+
+impl Perf {
+    /// Counts a frame that took `took` to build; `cpu`: the whole time of the previous frame.
+    fn frame(&mut self, took: Duration, cpu: Option<f32>, records: u64) {
+        if !self.on {
+            return;
+        }
+        self.frames += 1;
+        self.total += took;
+        self.worst = self.worst.max(took);
+        let cpu = f64::from(cpu.unwrap_or(0.0)) * 1e3;
+        self.cpu += cpu;
+        self.cpu_worst = self.cpu_worst.max(cpu);
+        let span = self.since.elapsed();
+        if span >= Duration::from_secs(5) {
+            let ms = |d: Duration| d.as_secs_f64() * 1e3;
+            let n = f64::from(self.frames);
+            log::info!(
+                "perf: {:.1} frames/s; per frame {:.2} ms to build (worst {:.2} ms), {:.2} ms in all (worst {:.2} ms); {:.1} records/s",
+                n / span.as_secs_f64(),
+                ms(self.total) / n,
+                ms(self.worst),
+                self.cpu / n,
+                self.cpu_worst,
+                (records - self.records) as f64 / span.as_secs_f64()
+            );
+            *self = Self { on: true, since: Instant::now(), records, ..Self::default() };
+        }
+    }
 }
 
 pub fn options_from_args() -> Options {

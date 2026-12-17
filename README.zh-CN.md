@@ -193,7 +193,7 @@ target\release\HUSBB.exe
 --help, --version            本选项列表、版本号
 ```
 
-`HUSBB_VISA=<路径>` 可显式指定 VISA 库（在 Linux 和 macOS 上，HUSBB 也会在常见位置查找 NI、R&S 和 Keysight 的 VISA）。
+`HUSBB_VISA=<路径>` 可显式指定 VISA 库（在 Linux 和 macOS 上，HUSBB 也会在常见位置查找 NI、R&S 和 Keysight 的 VISA）。设置 `HUSBB_PERF=1` 后，每 5 秒将帧率和每帧耗时写入日志（`husbb.log`）。
 
 硬件检查（连接 DSO2D15 时）：
 

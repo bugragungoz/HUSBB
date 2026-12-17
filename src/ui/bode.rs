@@ -34,7 +34,7 @@ impl BodeState {
         self.sweep.as_ref().map_or(&[], |s| &s.points)
     }
 
-    fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         self.sweep.as_ref().is_some_and(Sweep::running)
     }
 }

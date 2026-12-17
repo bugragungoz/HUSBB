@@ -300,7 +300,8 @@ Opciones de línea de comandos, sobre todo para automatización:
 ```
 
 `HUSBB_VISA=<ruta>` elige la biblioteca VISA de forma explícita (en Linux y macOS HUSBB también
-busca NI, R&S y Keysight VISA en sus ubicaciones habituales).
+busca NI, R&S y Keysight VISA en sus ubicaciones habituales). `HUSBB_PERF=1` escribe cada 5 segundos
+en el registro (`husbb.log`) los fotogramas por segundo y el tiempo por fotograma.
 
 Pruebas de hardware (con el DSO2D15 conectado):
 

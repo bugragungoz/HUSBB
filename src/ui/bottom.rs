@@ -509,14 +509,14 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let plot = Rect::from_min_max(outer.min + vec2(70.0, 8.0), outer.max - vec2(12.0, 20.0));
     p.rect_stroke(plot, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
-    let empty = Vec::new();
-    let pts = app.pipe.trend.series.get(&item).unwrap_or(&empty);
-    if pts.len() < 2 {
+    let all = app.pipe.trend.series.get(&item).map_or(&[][..], Vec::as_slice);
+    if all.len() < 2 {
         p.text(plot.center(), Align2::CENTER_CENTER, "Waiting for records...", FontId::proportional(12.5), theme::p().muted);
         return;
     }
     let unit = app.pipe.live.as_ref().map_or_else(|| item.kind.unit("V"), |d| d.unit_of(&item));
-    let (t0, t1) = (pts[0][0], pts[pts.len() - 1][0].max(pts[0][0] + 1e-3));
+    let (t0, t1) = (all[0][0], all[all.len() - 1][0].max(all[0][0] + 1e-3));
+    let pts = thin(all, t0, t1, plot.width().max(1.0) as usize);
     let (mut lo, mut hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[1]), b.max(q[1])));
     if hi - lo < 1e-12 {
         let pad = lo.abs().max(1e-9) * 0.01;
@@ -565,6 +565,43 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
     }
 }
 
+/// The points of a trend to draw in `columns` pixel columns from `t0` to `t1`: the first,
+/// lowest, highest and last point of each column, in their order. A run of hours draws as fast as
+/// a short one, and looks the same.
+fn thin(pts: &[[f64; 2]], t0: f64, t1: f64, columns: usize) -> Vec<[f64; 2]> {
+    if pts.len() <= columns * 4 {
+        return pts.to_vec();
+    }
+    let scale = columns as f64 / (t1 - t0);
+    let column = |q: &[f64; 2]| ((q[0] - t0) * scale).floor();
+    let mut out = Vec::with_capacity(columns * 4 + 4);
+    let mut start = 0;
+    while start < pts.len() {
+        let col = column(&pts[start]);
+        let (mut lo, mut hi, mut end) = (start, start, start + 1);
+        while end < pts.len() && column(&pts[end]) == col {
+            if pts[end][1] < pts[lo][1] {
+                lo = end;
+            }
+            if pts[end][1] > pts[hi][1] {
+                hi = end;
+            }
+            end += 1;
+        }
+        let mut keep = [start, lo, hi, end - 1];
+        keep.sort_unstable();
+        let mut last = usize::MAX;
+        for k in keep {
+            if k != last {
+                out.push(pts[k]);
+                last = k;
+            }
+        }
+        start = end;
+    }
+    out
+}
+
 fn elapsed(t: f64) -> String {
     if t < 120.0 {
         format!("{t:.0} s")
@@ -584,5 +621,22 @@ mod tests {
         assert_eq!(super::plain(1001.2014417300761), "1001.201442");
         assert_eq!(super::plain(-36.805652114793034), "-36.80565211");
         assert_eq!(super::plain(0.0), "0");
+    }
+
+    #[test]
+    fn a_long_trend_keeps_its_extremes() {
+        let pts: Vec<[f64; 2]> = (0..100_000).map(|k| [k as f64 * 0.1, (k as f64 * 0.01).sin() + if k == 54_321 { 5.0 } else { 0.0 }]).collect();
+        let (t0, t1) = (pts[0][0], pts[pts.len() - 1][0]);
+        let thin = super::thin(&pts, t0, t1, 500);
+        assert!(thin.len() <= 4 * 501, "{} points", thin.len());
+        assert_eq!(thin.first(), pts.first());
+        assert_eq!(thin.last(), pts.last());
+        assert!(thin.windows(2).all(|w| w[1][0] > w[0][0]), "in order, without repeats");
+        let max = |p: &[[f64; 2]]| p.iter().map(|q| q[1]).fold(f64::NEG_INFINITY, f64::max);
+        let min = |p: &[[f64; 2]]| p.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min);
+        assert_eq!(max(&thin), max(&pts));
+        assert_eq!(min(&thin), min(&pts));
+        // a short trend is drawn as it is
+        assert_eq!(super::thin(&pts[..1000], t0, pts[999][0], 500), &pts[..1000]);
     }
 }

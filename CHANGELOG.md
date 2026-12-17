@@ -171,6 +171,13 @@ decoding and a user manual in English and Turkish.
   port of this one.
 
 ### Changed
+- Faster with long runs, lighter when idle. The Trend tab draws a run of hours (up to 200,000
+  points a measurement) as fast as a short one, by drawing the first, lowest, highest and last
+  point of each pixel column: about 11 ms a frame instead of 50 ms with 190,000 points. Trend and
+  distribution graphs are built again only when a record comes, and graphs find their ranges and
+  thin their lines in fewer passes (Graphs with two long trends: 13 ms a frame to build instead of
+  28 ms). The window redraws once a second instead of ten times while the scope is stopped or
+  away. `HUSBB_PERF=1` logs the frame times.
 - The measurement table is hidden while there is no record yet, which leaves the screen to the
   connection help; it comes back with the first record.
 - Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar

@@ -299,7 +299,8 @@ target\release\HUSBB.exe
 ```
 
 `HUSBB_VISA=<путь>` явно задаёт библиотеку VISA (в Linux и macOS HUSBB также ищет NI, R&S и
-Keysight VISA в обычных местах).
+Keysight VISA в обычных местах). `HUSBB_PERF=1` каждые 5 секунд пишет в журнал (`husbb.log`)
+частоту кадров и время на кадр.
 
 Проверка с оборудованием (при подключённом DSO2D15):
 

@@ -279,7 +279,8 @@ Command-line options, mainly for automation:
 ```
 
 `HUSBB_VISA=<path>` selects the VISA library explicitly (on Linux and macOS HUSBB also looks for
-NI, R&S and Keysight VISA in their usual places).
+NI, R&S and Keysight VISA in their usual places). `HUSBB_PERF=1` writes the frame rate and the
+time per frame to the log (`husbb.log`) every 5 seconds.
 
 Hardware checks (with the DSO2D15 connected):
 
