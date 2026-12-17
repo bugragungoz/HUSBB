@@ -15,7 +15,7 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB'yi indir</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB'yi indir</b></a> · <a href="docs/MANUAL.tr.md">Kullanım kılavuzu</a></p>
 
 ![HUSBB: CH1 ve CH2, zaman imleçleri, istatistikli ölçüm tablosu (demo modu)](docs/screenshot-scope.png)
 
@@ -329,6 +329,7 @@ cargo test
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |
+| `docs/MANUAL.md`, `docs/MANUAL.tr.md` | kullanım kılavuzu, İngilizce ve Türkçe |
 | `docs/REMOTE.md`, `examples/remote.py` | uzaktan kontrol komutları ve bir Python istemcisi |
 
 ## Nasıl yapıldı

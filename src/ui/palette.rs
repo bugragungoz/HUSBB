@@ -55,6 +55,7 @@ pub enum Act {
     OpenRecent(usize),
     Settings,
     Help,
+    Manual(bool),
     Tips,
     Theme(theme::ThemeId),
     Demo(bool),
@@ -163,6 +164,8 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     }
     v.push(Entry::new("Settings", "", Act::Settings, true));
     v.push(Entry::new("Keys and mouse", "F1", Act::Help, true));
+    v.push(Entry::new("User manual (online)", "", Act::Manual(false), true));
+    v.push(Entry::new("Kullanım kılavuzu (Türkçe, online)", "", Act::Manual(true), true));
     v.push(Entry::new("Getting started tips", "", Act::Tips, app.prefs.tips_seen));
     for id in theme::ThemeId::ALL {
         v.push(Entry::new(format!("Theme: {}", id.label()), "", Act::Theme(id), app.prefs.theme != id));
@@ -327,6 +330,7 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         }
         Act::Settings => app.settings_open = true,
         Act::Help => app.help_open = true,
+        Act::Manual(tr) => ctx.open_url(egui::OpenUrl::new_tab(if tr { super::MANUAL_TR_URL } else { super::MANUAL_URL })),
         Act::Tips => {
             app.prefs.tips_seen = false;
             if !matches!(app.prefs.view, ViewMode::Time | ViewMode::Split) {

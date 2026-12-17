@@ -15,7 +15,7 @@
   <b>Русский</b>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>Скачать HUSBB</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>Скачать HUSBB</b></a> · <a href="docs/MANUAL.md">Руководство пользователя (на английском)</a></p>
 
 ![HUSBB: CH1 и CH2, курсоры времени, таблица измерений со статистикой (демо-режим)](docs/screenshot-scope.png)
 
@@ -339,6 +339,7 @@ cargo test
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | темы, набор значков и элементы управления |
 | `installer/`, `tools/build_msi.ps1` | пакет Windows Installer (WiX) |
 | `docs/PROTOCOL.md` | что показал анализ прошивки |
+| `docs/MANUAL.md`, `docs/MANUAL.tr.md` | руководство пользователя на английском и турецком |
 | `docs/REMOTE.md`, `examples/remote.py` | команды удалённого управления и клиент на Python |
 
 ## Как это сделано

@@ -15,7 +15,7 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
-<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB をダウンロード</b></a></p>
+<p align="center"><a href="https://github.com/bugragungoz/HUSBB/releases/latest"><b>HUSBB をダウンロード</b></a> · <a href="docs/MANUAL.md">ユーザーマニュアル（英語）</a></p>
 
 ![HUSBB：CH1 と CH2、時間カーソル、統計付きの測定表（デモモード）](docs/screenshot-scope.png)
 
@@ -239,6 +239,7 @@ cargo test
 | `src/ui/theme.rs`、`icons.rs`、`widgets.rs` | テーマ、アイコンセット、コントロール |
 | `installer/`、`tools/build_msi.ps1` | Windows インストーラーパッケージ（WiX） |
 | `docs/PROTOCOL.md` | ファームウェア解析の結果 |
+| `docs/MANUAL.md`、`docs/MANUAL.tr.md` | ユーザーマニュアル（英語とトルコ語） |
 | `docs/REMOTE.md`、`examples/remote.py` | リモート制御コマンドと Python クライアント |
 
 ## 作り方

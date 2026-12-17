@@ -43,6 +43,9 @@ use screen::{CursorMode, Interp, RefTrace, ScreenAction, Tags, TimeInput, TimeVi
 use spectrum_view::SpecView;
 
 pub const APP_NAME: &str = "HUSBB";
+/// The user manual online, in English and in Turkish.
+const MANUAL_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/MANUAL.md";
+const MANUAL_TR_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/MANUAL.tr.md";
 pub const MODEL: &str = "DSO2D15";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2175,7 +2178,7 @@ impl HusbbApp {
                         ("S", "Single acquisition"),
                         ("H", "Hold the screen; ← → browse the history"),
                         ("Esc", "Back to live; unselect the measurement; reset the zoom"),
-                        ("Ctrl+Z", "Undo: a setting dragged on the screen, auto setup, a removed measurement or marker"),
+                        ("Ctrl+Z", "Undo a drag on the screen, auto setup, a removed row or marker"),
                     ],
                 ),
                 (
@@ -2248,10 +2251,15 @@ impl HusbbApp {
                     }
                 });
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, None, "Close").clicked() {
-                    done = true;
-                }
+            ui.horizontal(|ui| {
+                ui.hyperlink_to(RichText::new("User manual").size(12.5), MANUAL_URL).on_hover_text("Every panel and task, step by step (opens in the browser)");
+                ui.label(RichText::new("·").color(theme::p().faint));
+                ui.hyperlink_to(RichText::new("Kullanım kılavuzu (Türkçe)").size(12.5), MANUAL_TR_URL);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, None, "Close").clicked() {
+                        done = true;
+                    }
+                });
             });
         });
         if done || resp.should_close() {

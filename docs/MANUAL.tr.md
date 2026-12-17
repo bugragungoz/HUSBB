@@ -1,0 +1,377 @@
+# HUSBB kullanım kılavuzu
+
+HUSBB, Hantek DSO2D15'i bilgisayarda gösterir ve kayıtlarını orada inceler: istatistikli ölçümler,
+spektrum, matematik kanalı, seri protokol çözümleme, sinyal üreteci, frekans yanıtı, geçti/kaldı
+testleri, kayıt ve raporlar. Bu kılavuz pencereyi ve sık yapılan işleri anlatır. Programın arayüzü
+İngilizcedir; düğme ve menü adları burada da programdaki gibi **kalın** ve İngilizce yazılmıştır.
+Tüm tuş ve fare işlemleri programda **F1** ile listelenir, **Ctrl+K** ise her komutu adıyla bulur.
+
+[English manual](MANUAL.md)
+
+**İçindekiler**
+
+1. [Başlamadan önce](#1-başlamadan-önce)
+2. [Programı ilk açma](#2-programı-ilk-açma)
+3. [Pencere](#3-pencere)
+4. [Osiloskop ekranında çalışma](#4-osiloskop-ekranında-çalışma)
+5. [Osiloskobu ayarlama](#5-osiloskobu-ayarlama)
+6. [Ölçümler](#6-ölçümler)
+7. [Bilgisayarda analiz](#7-bilgisayarda-analiz)
+8. [Sinyal üreteci](#8-sinyal-üreteci)
+9. [Kayıtlar, dosyalar ve raporlar](#9-kayıtlar-dosyalar-ve-raporlar)
+10. [Grafikler](#10-grafikler)
+11. [Frekans yanıtı (Bode)](#11-frekans-yanıtı-bode)
+12. [Geçti/kaldı testleri: limitler ve maskeler](#12-geçtikaldı-testleri-limitler-ve-maskeler)
+13. [Uzaktan kontrol](#13-uzaktan-kontrol)
+14. [Sorun giderme](#14-sorun-giderme)
+
+## 1. Başlamadan önce
+
+Gerekenler:
+
+- Bir Hantek **DSO2D15** ve **arka** USB portuna takılan bir USB A-B kablosu.
+- Windows 10 veya 11 (64 bit). HUSBB Linux'ta da derlenir.
+- Hantek'in kendi yazılımında olduğu gibi USBTMC destekleyen bir **VISA** kütüphanesi: **Keysight IO
+  Libraries Suite** (kurulum dosyası Hantek CD'sinde `Driver/IOLibSuite_*.exe` altındadır) veya
+  **R&S VISA**. VISA kurulunca osiloskop Aygıt Yöneticisi'nde *USB Test and Measurement Devices*
+  altında görünür.
+
+Bütün portları USB 3 olan bir dizüstü bilgisayarda, bilgisayarla osiloskop arasına bir **USB 2.0
+hub** takın: hub olmadan DSO2D15 birkaç dakika sonra bağlantıdan düşebilir
+([ayrıntılar](#14-sorun-giderme)).
+
+Osiloskop yanınızda değil mi? HUSBB'yi **demo modunda** başlatın (açılış ekranında ya da
+Settings'te): üreteci de çalışan, benzetimi yapılmış bir DSO2D15. Programı öğrenmek için idealdir.
+
+## 2. Programı ilk açma
+
+HUSBB'yi açın ve osiloskobu takın. Osiloskop yanıt verene kadar ekran bağlantının nereye kadar
+geldiğini - VISA kütüphanesi, USB, oturum - ve her adımda ne denenebileceğini gösterir: VISA
+bulunamazsa indirme bağlantısını, osiloskop beklenirken USB ipuçlarını. Bağlanınca osiloskobun
+modeli ve seri numarası durum çubuğunda görünür ve izler gelmeye başlar; saniyede yaklaşık 1,5 kayıt
+(bu, DSO2D15'in USB üzerinden kendi sınırıdır).
+
+HUSBB bağlıyken osiloskobun ön panel tuşları kilitlidir. Sağ üstteki **Live link** anahtarı
+osiloskobu serbest bırakır: kapalıyken HUSBB hiçbir şey göndermez ve tuşlar yaklaşık 5 saniye sonra
+açılır; açıkken HUSBB kontrolü yeniden alır.
+
+İlk çalıştırmada küçük bir kart, ekranda fareyle neler yapılabildiğini gösterir; bir kez
+kapattığınızda bir daha çıkmaz.
+
+## 3. Pencere
+
+![HUSBB penceresi: araç çubuğu, osiloskop ekranı, yan panel ve ölçüm tablosu (demo modu)](screenshot-scope.png)
+
+**Araç çubuğu** (üstte):
+
+- **Run / Stop** (Space), **Single** (S) ve **Auto** (osiloskopta otomatik ayar; Ctrl+Z bütün
+  ayarları geri getirir).
+- Görünümler: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F tuşu sırayla
+  geçer).
+- **Hold** (H): osiloskop çalışmaya devam ederken ekranı dondurur; ok tuşları ve ekranın altındaki
+  kaydırıcı son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
+- **Live link**, **Export** (E, geçerli görünümü tek tıkla dışa aktarma klasörüne kaydeder;
+  yanındaki ok farklı kaydet, kopyala, rapor, ayar dosyaları ve oturumları açar), yan panel ve tablo
+  düğmeleri, **Find a command** (Ctrl+K), **Keys and mouse** (F1) ve **Settings**.
+
+**Osiloskop ekranı** (ortada): osiloskobun renklerinde izler (CH1 sarı, CH2 yeşil, matematik
+pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (▼); üstte durum
+(Running, Triggered, Held, Demo), örnekleme hızı ve kayıt uzunluğu.
+
+**Yan panel** (sağda), beş sekme:
+
+| Sekme | İçindekiler |
+|---|---|
+| **Scope** | kanallar, yatay eksen, osiloskobun kendi edinim ayarları, tetik |
+| **Analysis** | bilgisayarda edinim (ortalama, zarf), görüntü, matematik, spektrum, seri çözümleme, referanslar |
+| **Measure** | imleçler, işaretler, maske testi, limitler, gösterilecek ölçümler |
+| **Generator** | çıkış, dalga şekli, modülasyon, burst, keyfi dalga şekilleri ve dalga düzenleyici |
+| **Record** | geçmiş, oturumlar, dalga şekli kaydı, ölçüm günlüğü |
+
+**Ölçüm tablosu** (altta), üç sekme: **Measurements**, **Trend** ve **Decode**. Büyütmek için üst
+kenarını sürükleyin.
+
+**Durum çubuğu**: kaynak (osiloskop veya demo), saniyedeki kayıt sayısı, kaydın en son ne zaman
+değiştiği, geçmişin uzunluğu ve uzaktan kontrol açıkken `remote :port`.
+
+**Settings** (dişli simgesi): tema (**Bugra**, **Bugra light** - iyi yazdırılan beyaz ekran - ve
+**Lab**), arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), dışa aktarma klasörü ve tek
+tıkla dışa aktarmanın neleri kaydedeceği, geçmiş uzunluğu, demo modu ve uzaktan kontrol.
+
+Küçük dizüstü ekranlarında araç çubuğu yazıları simgelere dönüşür; adını görmek için simgenin
+üzerine gelin.
+
+## 4. Osiloskop ekranında çalışma
+
+**Sürükleyerek ayarlayın**, tıpkı osiloskobun düğmeleri gibi:
+
+- Bir kanalın işaretçisini (**1**, **2** veya **M**) yukarı aşağı sürükleyerek izini kaydırın.
+- Sağ kenardaki **T**'yi sürükleyerek tetik seviyesini ayarlayın.
+- Üstteki **▼**'yi sürükleyerek tetik konumunu ayarlayın.
+
+İz, bir kılavuz çizgisi ve değeriyle birlikte işaretçiyi izler; ayar, fareyi bıraktığınızda
+osiloskoba gider. İşaretçiye çift tıklamak onu ortalar (T için: sinyalin ortası). **Ctrl+Z** veya
+ekranın altındaki mesajda çıkan **Undo** bağlantısı değişikliği geri alır.
+
+**Kaydı yakınlaştırma ve kaydırma**: fare tekerleği işaretçinin olduğu yere yakınlaştırır, arka
+planı sürüklemek yakınlaştırılmış kaydı kaydırır, Esc veya eksenlere çift tıklamak bütün kaydı
+yeniden gösterir. Yakınlaştırma yalnızca bilgisayardadır: osiloskobun time/div ayarı değişmez.
+
+**Sağ tık** ekran menüsünü açar: işaretçinin altındaki izi **Measure** ile ölçün (frekans, periyot,
+tepeden tepeye, yükselme süresi ve daha fazlası - bir ölçümü eklemeden önce üzerine gelerek nerede
+ölçüleceğini görebilirsiniz), imleçler, ölçümlerin hangi aralıkta alınacağı, bütün kayıt,
+işaretleri temizleme, tutma (hold), ekranı kopyalama, dışa aktarma ve otomatik ayar.
+
+**İmleçler** (Measure sekmesi veya ekran menüsü): **Time** imleçleri A ve B gerçek örneklere
+yapışır, her izin iki noktadaki değerini Δt ve 1/Δt ile birlikte okur; **Voltage** imleçleri bir
+iz üzerinde iki seviyedir. Kesikli çizgileri sürükleyin.
+
+**İşaretler**: bir örneği işaretlemek için ize çift tıklayın (zamanı ve değeri ekranda kalır);
+kaldırmak için işarete sağ tıklayın.
+
+**Tutma ve geçmiş**: H ekranı tutar; ← ve → son kayıtlar arasında gezer, ekranın altındaki
+kaydırıcı herhangi birine atlar, **Back to live** (veya Esc) geri döner. Osiloskobun üzerine çoktan
+yenisini çizdiği bir aksaklığı yakalamak için kullanın.
+
+## 5. Osiloskobu ayarlama
+
+Bunların hepsi **Scope** sekmesindedir. Her değer, değişiklikten sonra osiloskoptan geri okunur;
+böylece panel her zaman osiloskobun gerçekte ne yaptığını gösterir.
+
+- **Channel 1 / Channel 2**: osiloskopta açık/kapalı, yalnızca HUSBB'de göster/gizle (göz simgesi),
+  ize bir **ad** (Vin, Vout... işaretçisinin yanında, tabloda, grafiklerde ve raporda görünür),
+  **Scale** (V/div), **Position**, **Coupling** (DC, AC, GND), **Probe** (1x-1000x), **20 MHz
+  limit** ve **Invert**. Listeden seçmek için ölçek değerine tıklayın ya da − ve + kullanın.
+- **Horizontal**: **Time/div**, **Position** (0, tetik noktasını ortaya geri getirir), **Mode** (YT,
+  XY, Roll), örnekleme hızı ve kayıt uzunluğu, ayrıca bilgisayardaki yakınlaştırma ve **Reset**.
+- **Acquisition (scope)**: osiloskobun kendi edinim **Type** ayarı - normal, ortalama, tepe algılama
+  (yavaş time/div'de dar darbeleri korur), yüksek çözünürlük - ve **Memory** derinliği.
+- **Trigger**: sekiz tür - kenar, darbe genişliği, eğim, zaman aşımı, pencere, aralık, runt ve video
+  - kaynak, eğim, mod (Auto, Normal, Single), **Level** (**50%** düğmesi seviyeyi sinyalin ortasına
+  ayarlar), holdoff, gürültü bastırma ve **Force trigger** ile.
+
+Araç çubuğundaki **Auto**, osiloskobun otomatik ayarını çalıştırır; bütün ayarları değiştirir ve
+**Ctrl+Z** hepsini geri getirir.
+
+HUSBB yalnızca sabit bir listedeki komutları gönderir: firmware'in fabrika, EEPROM ve kalibrasyon
+komutları kodda reddedilir.
+
+## 6. Ölçümler
+
+### Ekleme ve kaldırma
+
+- **Measure** sekmesi, iz başına 39 ölçümü ve kanallar arası iki ölçümü listeler; her birinde
+  kaynak başına (CH1, CH2, MATH) bir onay kutusu vardır.
+- Tablonun üstündeki **+ Add** aynı listeyi açar.
+- Osiloskop ekranına sağ tıklayın: **Measure**, işaretçinin altındaki iz için ölçüm ekler.
+- Ctrl+K: "meas rise ch2" yazıp Enter'a basın.
+
+Bir satırı, üzerine gelince görünen × ile ya da sağ tık menüsünden kaldırın; Ctrl+Z geri getirir.
+
+### Tablo
+
+Her satır, ekrandaki kaydın değerini ve son sıfırlamadan bu yana istatistikleri gösterir:
+**mean (ortalama), min, max, σ ve count (sayı)**, son değerlerin küçük bir çizgi grafiğiyle.
+**Reset statistics** istatistikleri yeniden başlatır (bir ayar değiştiğinde de yeniden başlarlar).
+Bir satırın **trendini** görmek için ona çift tıklayın.
+
+**Değerin nereden geldiğini görün**: bir satırın üzerine gelince ekran, değerin neyden alındığını
+işaretler - seviyeler (top, base, %10, %50, %90, max, min, ortalama, RMS), kenarlar ve aralıklar
+(bir periyot, bir darbe genişliği, bir yükselme süresi, kanallar arası gecikme) - ve sol üstteki bir
+satır nasıl ölçüldüğünü anlatır. Çalışırken işaretlerin kalması için satıra tıklayın; kaldırmak
+için yeniden tıklayın veya Esc'ye basın.
+
+**Copy** tabloyu sekmeyle ayrılmış olarak panoya koyar, bir hesap tablosuna yapıştırabilirsiniz;
+bir satırın sağ tık menüsü tek bir değeri veya satırı ya da tabloyu temel birimlerde (Hz, s, V)
+birim sütunuyla düz sayılar olarak kopyalar.
+
+### Kaydın bir kısmı ve döngü başına istatistik
+
+Tablonun üstündeki düğme (başta **Whole record** yazar) neyin ölçüleceğini seçer:
+
+- **Whole record** - bütün örnekler;
+- **Screen** - yakınlaştırılmışken ekranın gösterdiği kısım;
+- **Between the cursors** - A ve B zaman imleçlerinin arası (bu seçimle imleçler açılır).
+
+Ölçülen kısmın dışı ekranda karartılır. Aynı düğme **Statistics** ayarını **Per record** (kayıt
+başına bir değer: döngülerinin ortalaması) ile **Per cycle** (her kaydın her periyodu, genişliği,
+doluluk oranı, yükselmesi ve düşmesi sayılır; böylece min, max ve σ döngüden döngüye titreşimi
+(jitter) gösterir) arasında değiştirir.
+
+### Ölçümler nasıl alınır
+
+- **Top ve base**, bir darbenin düz seviyeleridir (üst ve alt yarısının en sık değeri); sinüs veya
+  üçgende bunlar max ve min'dir.
+- **Kenarlar**, base ile top arasındaki %50 seviyesinin geçişleridir; gürültüye karşı %10
+  histerezis kullanılır. Periyot ve frekans yükselen kenarlardan ölçülür (tek yükselen kenar varsa
+  düşen kenarlardan).
+- **Yükselme ve düşme süreleri**, base'den top'a %10 ile %90 arasıdır ve kayıttaki kenarların
+  ortalamasıdır.
+- Yaklaşık iki örnekten kısa süreler çözünürlük sınırındadır: daha hızlı bir time/div kullanın.
+
+### Trend ve günlük
+
+**Trend** sekmesi bir ölçümü zamana karşı çizer (seçili satır, yoksa ilk satır). **Measurement
+log** (Record sekmesi) her yeni kayıt için zamanı ve tablodaki bütün ölçümleri içeren bir CSV satırı
+yazar - uzun süreli testler için uygundur.
+
+## 7. Bilgisayarda analiz
+
+Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
+
+- **Acquisition (PC)**: **Normal** (her kayıt geldiği gibi), **Average** (2-256 kayıt: daha az
+  gürültü, kararlı ve tetiklenmiş bir sinyalde 8 bitten daha ince çözünürlük), **Envelope** (son
+  değişiklikten bu yana her örneğin min ve max'ı: titreşimi ve aksaklıkları yakalar).
+- **Display**: **Persistence** (kalıcılık: kapalı, kısa, orta, uzun, sonsuz), çizim (**Linear**,
+  **Sin(x)/x**, **Step**), eksen etiketlerinin hangi kanalı izleyeceği, örnek noktaları, voltaj
+  histogramı ve ölçümlerin ekranda bir kutu olarak gösterilmesi.
+- **Math**: CH1+CH2, CH1−CH2, CH2−CH1, CH1×CH2, CH1÷CH2, ters çevirme, mutlak değer, türev, integral,
+  sıfır fazlı alçak geçiren filtre, AC kısmı veya kendi birimiyle `ch1`, `ch2` ve `t`'den oluşan bir
+  **formül** - W cinsinden `ch1 * ch2`, 0,1 Ω şönt üzerinden A cinsinden `ch2 / 0.1`, dB cinsinden
+  `20 * log10(abs(ch2 / ch1))`. Matematik izini kaydırmak için **M** işaretçisini sürükleyin;
+  **Auto** ölçeğini yeniden sığdırır.
+- **Spectrum (FFT)**: pencere (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen
+  bir izin tepeleri, ortalama veya tepe tutma, doğrusal veya logaritmik frekans, bir
+  **spektrogram** ve THD, THD+N ile sinüs dalgaları için SNR, SINAD ve ENOB içeren bir **tepe
+  listesi**. Spektrumda tekerlek frekansı yakınlaştırır, Shift+tekerlek dB ölçeğini kaydırır, çift
+  tık sıfırlar; menüsü için sağ tıklayın (harmoniklere yakınlaştırma, pencere, ortalama...).
+- **Serial decode**: iki kanal üzerinde **UART** (baud hızı algılamayla), **I2C**, **SPI**, **CAN**,
+  **LIN** ve **1-Wire**. Baytlar izlerin altındaki bir şeritte ve tablonun **Decode** sekmesinde
+  görünür; metin ASCII olarak gösterilir, **Save CSV** ile kaydedilir. Listedeki bir öğenin üzerine
+  gelince ekranda gösterilir; tıklayınca kayıt tutulur ve ekran o öğeye yakınlaşır. Çözümleme bit
+  başına birkaç örnek ister: time/div çok yavaşsa listenin üstündeki not bunu söyler. 1-Wire için
+  reset darbesinde (yaklaşık 480 µs'lik bir düşük seviye) tetikleyin.
+- **Reference waveforms**: bir izi referans 1 veya 2 olarak saklayın, bir CSV yükleyin (s cinsinden
+  zaman, değer), gösterin veya gizleyin, CSV olarak kaydedin. Referanslar kendi zaman ve voltaj
+  ölçeklerini korur.
+
+## 8. Sinyal üreteci
+
+**Generator** sekmesi DSO2D15'in dahili sinyal üretecini kullanır.
+
+- **Output**: açık/kapalı. Açmadan önce çıkışa neyin bağlı olduğunu kontrol edin.
+- **Waveform**: sinüs, kare, rampa, üstel, gürültü, DC ve dört keyfi dalga yuvası ARB1-ARB4; frekans,
+  genlik (tepeden tepeye), ofset, doluluk oranı veya simetri ile.
+- **Modulation** (AM, FM) ve **Burst** (N döngü veya sonsuz; harici ya da elle tetiklenir).
+- **Arbitrary waveform**: şekillerden, bir **formülden** (bir periyot üzerinde `sin`, `sq`, `tri`,
+  `saw`, `exp`...), içe aktarılan bir dosyadan (CSV/TXT, osiloskobun `.arb` dosyası, WAV) veya
+  **ekrandaki kayıttan** dalga oluşturmak için **Open the wave editor**; ters çevirme, tersine
+  oynatma, ±1'e sığdırma, yumuşatma, geri alma; `.arb` veya `.csv` olarak kaydetme. **Load into ARBn
+  on the DSO2D15** dalgayı bir yuvaya gönderir (osiloskop kapatılınca da saklar) ve seçer.
+
+## 9. Kayıtlar, dosyalar ve raporlar
+
+**History** (Record sekmesi): son 100-5000 kayıt bellekte tutulur (**Keep**). **Browse** ekranı
+tutar, böylece ok tuşlarıyla kayıtlar arasında gezilebilir; **Clear** geçmişi boşaltır.
+
+**Oturumlar**: **Save session...** bütün geçmişi - her kaydı ayarlarıyla birlikte - sıkıştırılmış
+tek bir `.husbb` dosyasına yazar. **Open session...** (veya dosyayı pencereye sürükleyip bırakmak)
+onu canlı osiloskobun yerine gösterir; herhangi bir bilgisayarda ve osiloskop olmadan kayıtlar
+arasında gezebilir, ölçebilir, çözümleyebilir ve dışa aktarabilirsiniz; istatistikler ve trend bütün
+oturumu kapsar. **Close session** canlı osiloskoba ve önceki ayarlara döner.
+
+**Ayar dosyaları** (Export menüsü): **Save setup...** analiz ayarlarını ve osiloskobun kanallarını,
+zaman tabanını, tetiğini, edinim ayarlarını ve üretecini tek bir metin dosyasına yazar; **Open
+setup...** düzeneği o duruma geri getirir. Geri yüklenen bir ayar dosyası üreteç çıkışını asla
+açmaz.
+
+**Waveform recording** (Record sekmesi): **Record every record**, siz durdurana kadar her kayıt için
+yeni bir klasöre bir CSV (zaman, volt cinsinden CH1, CH2) yazar.
+
+**Dışa aktarma**: Settings'te bir **export folder** seçin; sonra **E** veya Export düğmesi geçerli
+görünümü tek tıkla kaydeder (PNG, CSV, WAV, spektrum CSV - Settings'te seçildiği gibi), adı
+`HUSBB_DSO2D15_<tarih>_<saat>` olur. Export'un yanındaki ok şunları sunar:
+
+- ekranı PNG, verileri CSV, WAV, TXT (Excel), JSON veya NumPy, spektrumu CSV olarak kaydetme;
+- **Report as PDF**: ekran, ayarlar ve ölçümler tek sayfada;
+- bir belgeye yapıştırmak için **Copy screen** (yazdırma için ters renkli olarak da);
+- **The DSO2D15's own screen**: osiloskobun kendi ekranının görüntüsü;
+- ayar dosyaları, oturumlar, **Open recent** ve **Open export folder**.
+
+## 10. Grafikler
+
+**Graphs** görünümü kayıtları yakından incelemek için bir çalışma alanıdır: bir, iki veya dört
+grafik; her biri kendi kaynaklarıyla dalga şekli, spektrum, XY, histogram, ölçüm trendi veya
+dağılım olabilir.
+
+- Araçlar: **V** inceleme, **Z** kutu yakınlaştırma, **M** A ve B işaretleri, **N** not. Tekerlek x
+  eksenini (Shift: y, Ctrl: ikisi) yakınlaştırır, sürüklemek kaydırır, **A** bütün grafikleri
+  sığdırır, Backspace bir yakınlaştırmayı geri alır.
+- A ve B işaretleri aralarındaki tabloyu gösterir: A ve B'deki değerler, B − A, min, max, ortalama,
+  RMS, tepeden tepeye, σ, Δt ve 1/Δt.
+- **C** izleri, sonraki kayıtları karşılaştırmak için bir anlık görüntü (snapshot) olarak saklar
+  (kesikli çizilir).
+- Logaritmik eksenler, temizleme, kopyalama ve dışa aktarma için grafiğe sağ tıklayın: **PNG** (4K'ya
+  kadar), **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle.
+
+## 11. Frekans yanıtı (Bode)
+
+**Bode** görünümü dahili üreteci frekans üzerinde tarar ve bir devrenin kazancını ve fazını ölçer.
+
+1. Üreteç çıkışını devrenin girişine ve giriş kanalına, devrenin çıkışını diğer kanala bağlayın
+   (panel hangisi olduğunu gösterir). DC öngerilimli bir devre için AC kuplaj kullanın.
+2. **Start** ve **Stop** frekanslarını, onluk başına **Points** sayısını (5-50) ve **Amplitude**
+   değerini ayarlayın; **Auto range** her frekansta V/div'i sinüs ekranı dolduracak şekilde ayarlar,
+   **Average** her frekansta birkaç kayıt alır.
+3. **Start sweep**. Time/div ve V/div frekansı izler.
+
+Sonuç; kazanç (dB) ve faz (°) grafiklerini −3 dB bant genişliği, tepe, kazanç ve faz paylarıyla
+gösterir; **Save PNG** ve **Save CSV** bunları kaydeder.
+
+## 12. Geçti/kaldı testleri: limitler ve maskeler
+
+**Limits** (Measure sekmesi veya bir satıra sağ tık > Set limits...): bir ölçüme alt ve/veya üst
+limit verin (`1.5k`, `20m`, `3.3` gibi değerler; boş alan limit yok demektir). Limiti olan bir ölçüm
+limit dışındaysa veya ölçülemiyorsa kayıt kalır. **When a record fails** ile HUSBB bip sesi
+verebilir, osiloskobu durdurup kaydı tutabilir, kaydı (CSV) ve ekranı (PNG) kaydedebilir, kalan
+değerleri günlüğe (CSV) yazabilir; dosyalar dışa aktarma klasörüne gider. Tablo her limiti ve kaç
+kaydın o limitten kaldığını gösterir; ekrandaki bir etiket de kalanları sayar.
+
+**Mask test** (Measure sekmesi): **Make from CH1** (veya CH2, MATH) ekrandaki izin çevresinde,
+**Tolerance X** (kenarların zamanda kaymasına izin verir) ve **Tolerance Y** (seviyenin kaymasına
+izin verir) kadar genişletilmiş bir bant oluşturur; ikisi de bölme (division) cinsindendir. Bandın
+dışına çıkan kayıtlar kalır; bandın dışındaki örnekleri kırmızı gösterilir. **On failure: stop and
+hold** kalan kaydı tutar. Maskeler dosya olarak kaydedilip yüklenebilir.
+
+## 13. Uzaktan kontrol
+
+Betikler (Python, MATLAB, LabVIEW, bir test sıralayıcı), HUSBB osiloskoba bağlıyken onu TCP
+üzerinden SCPI tarzı komutlarla yönetebilir: ölçümleri ve dalga şekillerini okumak, ayarları
+değiştirmek, dosya kaydetmek. **Settings > Remote control** ile açın; yalnızca bu bilgisayardan
+bağlantı kabul eder. Komutlar için [REMOTE.md](REMOTE.md), örnek bir betik için
+[examples/remote.py](../examples/remote.py) dosyasına bakın.
+
+## 14. Sorun giderme
+
+**"No VISA library"** - Keysight IO Libraries Suite veya R&S VISA kurun (açılış ekranında bağlantısı
+vardır); HUSBB kurulumdan birkaç saniye sonra onu bulur, yeniden başlatmak gerekmez.
+
+**Osiloskop bulunamıyor** - arka USB portunu kullanın; Aygıt Yöneticisi'nde osiloskobun *USB Test
+and Measurement Devices* altında olup olmadığına bakın; osiloskopla konuşan diğer programları
+(örneğin Hantek'in kendi yazılımını) kapatın.
+
+**DSO2D15 sürekli bağlantıdan düşüyor** - yalnızca USB 3 portu olan dizüstü bilgisayarlarda
+osiloskop 30 saniye ile 5 dakika arasında bağlantıdan düştü (Windows, Kernel-PnP olay 1010
+kaydeder). Bilgisayarla osiloskop arasına takılan basit bir USB 2.0 hub sorunu çözdü.
+
+**Osiloskobun tuşları çalışmıyor** - live link açıkken HUSBB osiloskobu kontrol eder. **Live link**
+anahtarını kapatın; tuşlar yaklaşık 5 saniye sonra açılır.
+
+**Saniyede yalnızca yaklaşık 1,5 kayıt** - DSO2D15 kayıtlarını USB üzerinden bu hızda gönderir. Bir
+kaydı yakından incelemek için **Hold** ve geçmişi, sinyali zaman içinde daha iyi görmek için
+**Average** veya **Envelope** kullanın.
+
+**Bir ölçüm "--" gösteriyor** - kayıtta sinyalden yeterince yok: periyot için iki kenar, genişlik için
+bir darbe gerekir. Time/div'i değiştirin ya da HUSBB'nin ekranda ne bulduğunu görmek için satırın
+üzerine gelin.
+
+**Çözümleme hiçbir şey göstermiyor** - protokol ayarlarını ve çözümlenen hattı kontrol edin; daha
+hızlı bir time/div seçin (bit başına örnek az olduğunda listenin üstündeki not bunu söyler); 1-Wire
+için reset darbesinde tetikleyin.
+
+**Windows SmartScreen açılışta soru soruyor** - HUSBB kod imzalı değildir: *Ek bilgi* > *Yine de
+çalıştır*.
+
+**Pencere siyah ya da program açılışta kapanıyor** - ekran kartı sürücüsü. HUSBB Direct3D 12
+kullanır, olmazsa Vulkan'a geçer; Vulkan'ı zorlamak için `WGPU_BACKEND=vulkan` ortam değişkenini
+ayarlayın.

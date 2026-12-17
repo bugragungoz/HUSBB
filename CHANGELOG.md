@@ -38,6 +38,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
   harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
   number of listed peaks, copy the screen or export.
+- **User manual** in English and Turkish ([docs/MANUAL.md](docs/MANUAL.md),
+  [docs/MANUAL.tr.md](docs/MANUAL.tr.md)): the window, every panel and the common tasks step by
+  step, how measurements are taken, and troubleshooting. Linked from the Keys and mouse list (F1),
+  Ctrl+K and the READMEs.
 - **Where a value comes from.** Pointing at a measurement in the table, in the Measure tab or in
   the screen's menu marks on the screen the levels, edges and spans it is taken at - one period,
   a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
