@@ -4,7 +4,14 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 
 ## [0.4.0] - 2026-12-10
 
+HUSBB 0.4.0 makes the scope screen the place to work - drag the traces and the trigger, right-click
+to measure, see where each value is taken, undo a drag or an auto setup with Ctrl+Z - and adds
+frequency response (Bode), pass/fail tests, sessions, setups, remote control, CAN, LIN and 1-Wire
+decoding and a user manual in English and Turkish.
+
 ### Added
+
+#### On the screen and in the window
 - **Direct manipulation on the scope screen.** Drag a channel's marker to move its trace (math
   too), the T marker for the trigger level and the trigger point at the top for the horizontal
   position: the trace follows the pointer with a guide line and the value, and the setting goes to
@@ -12,6 +19,17 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the signal). A **right-click menu** adds a measurement of the trace under the pointer (ticked
   when it is already in the table) and offers cursors, whole record, clear markers, hold, copy,
   export and auto setup, with their keys.
+- **Where a value comes from.** Pointing at a measurement in the table, in the Measure tab or in
+  the screen's menu marks on the screen the levels, edges and spans it is taken at - one period,
+  a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
+  peak-peak, top, base, mean or RMS, the delay between the channels - with a line on how it is
+  measured. A selected row keeps its marks; Esc unselects it.
+- **Undo (Ctrl+Z).** A channel or math position, trigger level or trigger point dragged (or
+  double-clicked) on the screen, an auto setup, a measurement added or removed, the default
+  measurements and markers taken away are put back, newest first, up to 20 steps. The confirmation
+  at the bottom of the screen has an Undo button and stays while the pointer is on it; Ctrl+K lists
+  the next step. Undoing an auto setup sends the settings the scope had before it. Opening a setup
+  or session, or switching between the demo and the scope, starts a new list.
 - **Command search (Ctrl+K).** One search box over every action - run/stop, views, a measurement of
   each trace ("meas rise ch2"), cursors, export, setup and session files, theme, interface size,
   remote control - with its key; Enter runs the selected one. The magnifier in the toolbar opens it
@@ -20,42 +38,34 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   every row: copy the value, the row or the table, show the trend, set limits, remove. The table
   goes to the clipboard as tab-separated text that pastes into a spreadsheet, formatted as on
   screen or as plain numbers with a unit column.
-- **Interface size** from 90 to 150 % in Settings, or Ctrl + and Ctrl - (Ctrl 0 resets); it is kept
-  between runs.
+- **Decode list linked to the screen.** Pointing at an item in the decode list marks it on the
+  screen; clicking it holds the record (live records would move it away), zooms so the item takes
+  about a sixth of the screen and keeps it marked. Esc goes back to live. The list draws only the
+  rows in view, so long records scroll smoothly.
+- **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
+  harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
+  number of listed peaks, copy the screen or export.
+- **Names for the traces.** CH1, CH2 and MATH can be named (Vin, Vout, ...) in their settings; the
+  name is shown at the trace's marker on the screen and used in the measurement table, the copied
+  table, the trend and graphs, the cursor readouts, the peak list and the PDF report. Files,
+  commands and the remote control keep CH1, CH2 and MATH. Names travel with setup and session
+  files; `--set name1=<name>`, `name2`, `namem`.
 - **Connection help on the screen.** Until the first record arrives, the screen shows how far the
   connection got - VISA driver (and which library), the DSO2D15 on USB (and the other USB
   instruments VISA lists, if the scope is not among them), the session (and why the last try
   failed) - with tips for each case and buttons for the VISA download, the demo, a saved session
   and the key list. A short card on the first run shows what the mouse does on the scope screen;
   Ctrl+K "Getting started tips" brings it back. `--set link=off` starts with the live link off.
-- **Names for the traces.** CH1, CH2 and MATH can be named (Vin, Vout, ...) in their settings; the
-  name is shown at the trace's marker on the screen and used in the measurement table, the copied
-  table, the trend and graphs, the cursor readouts, the peak list and the PDF report. Files,
-  commands and the remote control keep CH1, CH2 and MATH. Names travel with setup and session
-  files; `--set name1=<name>`, `name2`, `namem`.
+- **Interface size** from 90 to 150 % in Settings, or Ctrl + and Ctrl - (Ctrl 0 resets); it is kept
+  between runs.
 - **Recent files.** The last eight sessions and setups opened or saved: Export menu, Open recent;
   "Open recent" in Ctrl+K; and one click on the connection page for the latest sessions.
-- **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
-  harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
-  number of listed peaks, copy the screen or export.
 - **User manual** in English and Turkish ([docs/MANUAL.md](docs/MANUAL.md),
   [docs/MANUAL.tr.md](docs/MANUAL.tr.md)): the window, every panel and the common tasks step by
   step, how measurements are taken, and troubleshooting. Linked from the Keys and mouse list (F1),
   Ctrl+K and the READMEs.
-- **Where a value comes from.** Pointing at a measurement in the table, in the Measure tab or in
-  the screen's menu marks on the screen the levels, edges and spans it is taken at - one period,
-  a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
-  peak-peak, top, base, mean or RMS, the delay between the channels - with a line on how it is
-  measured. A selected row keeps its marks; Esc unselects it.
-- **Decode list linked to the screen.** Pointing at an item in the decode list marks it on the
-  screen; clicking it holds the record (live records would move it away), zooms so the item takes
-  about a sixth of the screen and keeps it marked. Esc goes back to live. The list draws only the
-  rows in view, so long records scroll smoothly.
-- **1-Wire decoder.** Resets and presence pulses, ROM commands, ROM codes with their CRC, searches
-  (the code found), overdrive after an overdrive ROM command, the DS18B20 family's function
-  commands and status slots; a thermometer's scratchpad reads as °C with its CRC checked. Decoding
-  starts at a reset: the note says to trigger on it when none is in the record.
-  `--set decode=onewire`.
+
+#### Measurements and analysis
 - **Measure a part of the record.** The measurements (and the limits, the log and the remote
   control) can be taken over the whole record, over what the screen shows when zoomed in, or
   between the time cursors, with the rest of the screen dimmed; the statistics start again when
@@ -65,43 +75,22 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Statistics per cycle.** Period, frequency, widths, duty, rise and fall can count every cycle of
   a record in the statistics and the trend, instead of the record's mean, so min, max and σ show
   the jitter from cycle to cycle. `--set cycles=on`, `:MEASure:STATistics:MODE CYCLe`.
-- **Undo (Ctrl+Z).** A channel or math position, trigger level or trigger point dragged (or
-  double-clicked) on the screen, an auto setup, a measurement added or removed, the default
-  measurements and markers taken away are put back, newest first, up to 20 steps. The confirmation
-  at the bottom of the screen has an Undo button and stays while the pointer is on it; Ctrl+K lists
-  the next step. Undoing an auto setup sends the settings the scope had before it. Opening a setup
-  or session, or switching between the demo and the scope, starts a new list.
-- **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
-  frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
-  measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
-  averaging, unwrapped phase, -3 dB bandwidth (low-pass, high-pass and band-pass), phase and gain
-  margins, a result table, CSV and PNG export, `--view bode` and `--set bode=run`.
-- **Mask test (pass/fail).** A band around a reference trace with tolerances in divisions of time
-  and level; every new record is checked, failing samples are marked on the screen, pass/fail counts
-  are kept, and the scope can stop and hold the failing record. Masks are saved and loaded as CSV.
-- **Setup files.** Save setup / Open setup (Export menu) write and read one text file (RON) with the
-  analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
-  The scope part is sent once the scope is connected; a recalled setup never switches the generator
-  output on. `--set setup=<file>` opens one at start.
+- **14 new measurements** (39 per trace): ±slew rate, upper (90 %) and lower (10 %) level, area,
+  cycle area, crest factor, time of max and min, burst width, ±pulse count, rising and falling edge
+  count.
 - **Limits on measurements.** A low and a high limit for any measurement of the table (Measure tab,
   Limits). Values turn green or red, failures are counted per measurement and per record (also over
   an opened session), and a failing record can beep (Windows), stop the scope and hold the record,
   be saved as CSV and PNG in the export folder, and be written to a CSV failure log. The PDF report
   shows PASS / FAIL; `--set limit=<row>:<low>:<high>` for automation.
-- **Sessions.** Save session / Open session (Export menu, Record tab) write the whole history -
-  every record with its settings and the analysis settings - to one compressed `.husbb` file, and
-  open it later without the scope: it replaces the live view until Close session, its records can
-  be stepped through, measured, decoded and exported, and the measurement statistics and the trend
-  are computed over all of them. Saving and opening run in the background. A `.husbb` or `.ron` file
-  dropped on the window or named on the command line is opened; `--set session=<file>` and
-  `--set savesession=<file>` for automation.
-- **Remote control.** Scripts on the same computer (Python, MATLAB, LabVIEW...) can drive HUSBB
-  over TCP with SCPI-style commands: read measurements, statistics and waveforms, wait for the next
-  record, change the scope and generator settings (with the DSO2D15's own command names and the
-  same checks as the window), set analysis options and save CSV, PNG, setup and session files. Off
-  until switched on in Settings; it listens on 127.0.0.1 only and closes connections that start
-  like a web request. `--set remote=on|<port>`; commands in `docs/REMOTE.md`, a client in
-  `examples/remote.py`.
+- **Mask test (pass/fail).** A band around a reference trace with tolerances in divisions of time
+  and level; every new record is checked, failing samples are marked on the screen, pass/fail counts
+  are kept, and the scope can stop and hold the failing record. Masks are saved and loaded as CSV.
+- **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
+  frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
+  measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
+  averaging, unwrapped phase, -3 dB bandwidth (low-pass, high-pass and band-pass), phase and gain
+  margins, a result table, CSV and PNG export, `--view bode` and `--set bode=run`.
 - **Formula math channel.** The math channel can be any formula of CH1, CH2 and t (seconds from the
   trigger) with its own unit: `+ - * / ^`, trigonometric, hyperbolic, exponential and logarithmic
   functions, `min`, `max`, `pow`, `hypot`, `clamp`, rounding, `pi` and `e`. A formula that does not
@@ -109,15 +98,37 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   phase and gain are one click away. Measurements, the FFT and exports use it like any other math
   trace. `--set mathf=<formula>` and `--set mathunit=<unit>`. The generator's formula uses the same
   parser and gains the new functions.
+- **Spectrum:** THD+N, SFDR and the levels of H2-H5 in dBc.
 - **CAN and LIN decoding.** CAN 2.0A and 2.0B from one line (CAN_H, CAN_L or a transceiver pin):
   stuff bits removed, CRC-15 and ACK checked, back-to-back frames, the bit rate detected or set.
   LIN: break and sync, the bit rate measured on every sync byte, identifier parity, classic and
   enhanced checksums, missing responses.
+- **1-Wire decoder.** Resets and presence pulses, ROM commands, ROM codes with their CRC, searches
+  (the code found), overdrive after an overdrive ROM command, the DS18B20 family's function
+  commands and status slots; a thermometer's scratchpad reads as °C with its CRC checked. Decoding
+  starts at a reset: the note says to trigger on it when none is in the record.
+  `--set decode=onewire`.
 - The decoded items of a record save as CSV (Decode tab).
-- **14 new measurements** (39 per trace): ±slew rate, upper (90 %) and lower (10 %) level, area,
-  cycle area, crest factor, time of max and min, burst width, ±pulse count, rising and falling edge
-  count.
-- **Spectrum:** THD+N, SFDR and the levels of H2-H5 in dBc.
+
+#### Files and automation
+- **Sessions.** Save session / Open session (Export menu, Record tab) write the whole history -
+  every record with its settings and the analysis settings - to one compressed `.husbb` file, and
+  open it later without the scope: it replaces the live view until Close session, its records can
+  be stepped through, measured, decoded and exported, and the measurement statistics and the trend
+  are computed over all of them. Saving and opening run in the background. A `.husbb` or `.ron` file
+  dropped on the window or named on the command line is opened; `--set session=<file>` and
+  `--set savesession=<file>` for automation.
+- **Setup files.** Save setup / Open setup (Export menu) write and read one text file (RON) with the
+  analysis settings and the scope's channels, timebase, trigger, acquisition and generator settings.
+  The scope part is sent once the scope is connected; a recalled setup never switches the generator
+  output on. `--set setup=<file>` opens one at start.
+- **Remote control.** Scripts on the same computer (Python, MATLAB, LabVIEW...) can drive HUSBB
+  over TCP with SCPI-style commands: read measurements, statistics and waveforms, wait for the next
+  record, change the scope and generator settings (with the DSO2D15's own command names and the
+  same checks as the window), set analysis options and save CSV, PNG, setup and session files. Off
+  until switched on in Settings; it listens on 127.0.0.1 only and closes connections that start
+  like a web request. `--set remote=on|<port>`; commands in `docs/REMOTE.md`, a client in
+  `examples/remote.py`.
 - **VISA on Linux and macOS:** the usual NI, R&S and Keysight library names and paths are searched;
   `HUSBB_VISA=<path>` selects a library explicitly.
 - The demo generator drives a simulated resonant low-pass filter whose output is on CH2, so the Bode
