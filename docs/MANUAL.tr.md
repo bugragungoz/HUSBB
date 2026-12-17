@@ -184,6 +184,8 @@ işaretler - seviyeler (top, base, %10, %50, %90, max, min, ortalama, RMS), kena
 satır nasıl ölçüldüğünü anlatır. Çalışırken işaretlerin kalması için satıra tıklayın; kaldırmak
 için yeniden tıklayın veya Esc'ye basın.
 
+![CH1'in yükselme süresi seçili: %10 ve %90 seviyeleri ve ölçülen kenar (demo modu)](screenshot-marks.png)
+
 **Copy** tabloyu sekmeyle ayrılmış olarak panoya koyar, bir hesap tablosuna yapıştırabilirsiniz;
 bir satırın sağ tık menüsü tek bir değeri veya satırı ya da tabloyu temel birimlerde (Hz, s, V)
 birim sütunuyla düz sayılar olarak kopyalar.

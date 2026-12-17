@@ -178,6 +178,8 @@ period, a pulse width, a rise time, the delay between the channels) - and a line
 says how it is measured. Click the row to keep the marks while you work; click it again or press
 Esc to remove them.
 
+![Rise time of CH1 selected: the 10 % and 90 % levels and the edge it is taken on (demo mode)](screenshot-marks.png)
+
 **Copy** puts the table on the clipboard, tab-separated, to paste into a spreadsheet; the
 right-click menu of a row copies one value or row, or the table as plain numbers in base units
 (Hz, s, V) with a unit column.

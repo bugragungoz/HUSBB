@@ -180,6 +180,8 @@ muestra lo que el ratón puede hacer en la pantalla. **Ctrl+Z** deshace un ajust
 pantalla, un ajuste automático y una medida o marca quitada; la confirmación al pie de la pantalla
 también tiene un botón **Undo** (deshacer).
 
+![De dónde sale un valor: tiempo de subida de CH1 seleccionado en la tabla, sus niveles del 10 % y 90 % y el flanco medido marcados en la pantalla (modo demo)](docs/screenshot-marks.png)
+
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
 ![Tiempo y espectro: picos, THD, ajustes de matemáticas y FFT (modo demo)](docs/screenshot-fft.png)
@@ -230,7 +232,7 @@ el portátil y el osciloscopio lo solucionó.** `tools/idle_watch.ps1` reproduce
 | H, ← / → | congelar, recorrer el historial |
 | E | exportar (Gráficas: la gráfica seleccionada como PNG) |
 | F11 | pantalla completa |
-| F | siguiente vista (tiempo, tiempo + FFT, FFT, XY, gráficas) |
+| F | siguiente vista (tiempo, tiempo + FFT, FFT, XY, gráficas, Bode) |
 | Esc | volver al directo, deseleccionar la medida, restablecer el zoom |
 | Supr | quitar la medida seleccionada |
 | F1 | todas las teclas y acciones del ratón |

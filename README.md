@@ -160,6 +160,8 @@ try at each step; on the first run a short card shows what the mouse can do on t
 **Ctrl+Z** undoes a setting dragged on the screen, an auto setup, and a measurement or marker taken
 away; the confirmation at the bottom of the screen has an **Undo** button as well.
 
+![Where a value comes from: Rise time of CH1 selected in the table, its 10 % and 90 % levels and the edge it is taken on marked on the screen (demo mode)](docs/screenshot-marks.png)
+
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
 ![Time and spectrum: peaks, THD, math and FFT settings (demo mode)](docs/screenshot-fft.png)
@@ -209,7 +211,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | H, ← / → | hold, step through the history |
 | E | export (Graphs: the selected graph as PNG) |
 | F11 | full screen |
-| F | next view (time, time + FFT, FFT, XY, graphs) |
+| F | next view (time, time + FFT, FFT, XY, graphs, Bode) |
 | Esc | back to live, unselect the measurement, reset zoom |
 | Delete | remove the selected measurement |
 | F1 | all keys and mouse actions |

@@ -169,6 +169,8 @@ denenebileceğini gösterir; ilk açılışta kısa bir kart ekranda fareyle nel
 **Ctrl+Z** ekranda sürüklenerek değiştirilen ayarı, otomatik ayarı (Auto) ve kaldırılan ölçümü ya da
 işareti geri alır; ekranın altındaki onay mesajında da bir **Undo** (geri al) düğmesi bulunur.
 
+![Bir değerin nereden geldiği: tabloda CH1'in yükselme süresi seçili; %10 ve %90 seviyeleri ile ölçülen kenar ekranda işaretli (demo modu)](docs/screenshot-marks.png)
+
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
 ![Zaman ve spektrum: tepeler, THD, math ve FFT ayarları (demo modu)](docs/screenshot-fft.png)
@@ -219,7 +221,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | H, ← / → | dondur, geçmişte gez |
 | E | dışa aktar (Grafikler: seçili grafik PNG olarak) |
 | F11 | tam ekran |
-| F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler) |
+| F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler, Bode) |
 | Esc | canlıya dön, ölçüm seçimini kaldır, zoom'u sıfırla |
 | Delete | seçili ölçümü kaldır |
 | F1 | tüm tuşlar ve fare işlemleri |

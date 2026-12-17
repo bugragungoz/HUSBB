@@ -2193,7 +2193,7 @@ impl HusbbApp {
                 (
                     "Window",
                     &[
-                        ("F", "Next view: Time, Time + FFT, FFT, XY, Graphs"),
+                        ("F", "Next view: Time, Time + FFT, FFT, XY, Graphs, Bode"),
                         ("E", "Export (Graphs: the selected graph as PNG)"),
                         ("Ctrl+K", "Find a command by name"),
                         ("Ctrl +  Ctrl -  Ctrl 0", "Interface larger, smaller, 100 %"),

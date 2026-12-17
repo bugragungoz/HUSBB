@@ -179,7 +179,10 @@ decoding and a user manual in English and Turkish.
   and peak numbers that would overlap are left out; a short scope screen labels every other
   division; the measurement table starts at about a quarter of the window height.
 - The Bode graphs show the sweep's frequency range from the start, and the sweep fills it.
-- The key list (F1) also lists the mouse actions on the scope screen.
+- The key list (F1) also lists the mouse actions on the scope screen, and has a group for the
+  measurement and decode tables.
+- The screenshots in the READMEs and the manual show this version, with a new one of the marks
+  a measurement row puts on the screen.
 - Code formatted with a checked-in `rustfmt.toml`; a duplicate number formatter and an unused
   argument of the WAV writer removed.
 

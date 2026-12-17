@@ -177,6 +177,8 @@ ersten Start erklärt eine kurze Karte, was die Maus auf dem Bildschirm kann.
 Messung oder Markierung rückgängig; die Bestätigung unten im Bildschirm hat dafür auch eine
 Schaltfläche **Undo**.
 
+![Woher ein Wert kommt: Anstiegszeit von CH1 in der Tabelle gewählt, ihre 10-%- und 90-%-Pegel und die gemessene Flanke auf dem Bildschirm markiert (Demo-Modus)](docs/screenshot-marks.png)
+
 ![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
 
 ![Zeit und Spektrum: Peaks, THD, Mathe- und FFT-Einstellungen (Demo-Modus)](docs/screenshot-fft.png)
@@ -227,7 +229,7 @@ Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert de
 | H, ← / → | anhalten, im Verlauf blättern |
 | E | exportieren (Grafiken: die gewählte Grafik als PNG) |
 | F11 | Vollbild |
-| F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken) |
+| F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken, Bode) |
 | Esc | zurück zu live, Messung abwählen, Zoom zurücksetzen |
 | Entf | ausgewählte Messung entfernen |
 | F1 | alle Tasten und Mausaktionen |
