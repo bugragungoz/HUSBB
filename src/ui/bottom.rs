@@ -29,6 +29,13 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     dock::measurement_matrix(ui, &mut app.prefs.items);
                 });
             });
+            if app.prefs.bottom == BottomTab::Measurements
+                && widgets::button_ex(ui, Some(Icon::Copy), "Copy", !app.prefs.items.is_empty(), false)
+                    .on_hover_text("The table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
+                    .clicked()
+            {
+                copy_table(app, d, false);
+            }
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
                 app.pipe.trend.clear();
                 super::session_file::reanalyse(app);
@@ -74,9 +81,32 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     }
     let mut remove = None;
     let mut select = None;
+    let mut row_menu: Option<(RowAct, MeasItem)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         for (k, item) in app.prefs.items.iter().enumerate() {
             let (rr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+            resp.context_menu(|ui| {
+                ui.set_min_width(190.0);
+                for (act, label) in [
+                    (RowAct::CopyValue, "Copy value"),
+                    (RowAct::CopyRow, "Copy row"),
+                    (RowAct::CopyTable, "Copy table"),
+                    (RowAct::CopyNumbers, "Copy table as numbers"),
+                    (RowAct::Trend, "Show the trend"),
+                    (RowAct::Limits, "Set limits..."),
+                    (RowAct::Remove, "Remove"),
+                ] {
+                    if matches!(act, RowAct::Trend | RowAct::Remove) {
+                        ui.separator();
+                    }
+                    let b = ui.button(label);
+                    let b = if act == RowAct::CopyNumbers { b.on_hover_text("Plain numbers in base units (Hz, s, V) with a unit column, for calculations") } else { b };
+                    if b.clicked() {
+                        row_menu = Some((act, *item));
+                        ui.close();
+                    }
+                }
+            });
             let p = ui.painter();
             let selected = app.selected == Some(*item);
             let fill = if selected {
@@ -189,6 +219,106 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     if let Some(it) = select {
         app.selected = if app.selected == Some(it) { None } else { Some(it) };
     }
+    if let Some((act, item)) = row_menu {
+        row_action(app, d, act, item);
+    }
+}
+
+/// The right-click menu of a measurement row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RowAct {
+    CopyValue,
+    CopyRow,
+    CopyTable,
+    CopyNumbers,
+    Trend,
+    Limits,
+    Remove,
+}
+
+fn row_action(app: &mut HusbbApp, d: Option<&Derived>, act: RowAct, item: MeasItem) {
+    let copy = |app: &mut HusbbApp, text: String, what: &str| match super::clipboard_text(text) {
+        Ok(()) => app.snack(format!("Copied {what}")),
+        Err(e) => app.snack(format!("Error: clipboard: {e}")),
+    };
+    match act {
+        RowAct::CopyValue => {
+            let unit = d.map_or_else(|| item.kind.unit("V"), |d| d.unit_of(&item));
+            let text = format_value(d.and_then(|d| d.value(&item)), unit);
+            copy(app, text.clone(), &format!("{} {text}", item.kind.name()));
+        }
+        RowAct::CopyRow => {
+            let text = table_text(app, d, Some(item), false);
+            copy(app, text, &format!("the {} row", item.kind.name()));
+        }
+        RowAct::CopyTable => copy_table(app, d, false),
+        RowAct::CopyNumbers => copy_table(app, d, true),
+        RowAct::Trend => {
+            app.selected = Some(item);
+            app.prefs.bottom = BottomTab::Trend;
+        }
+        RowAct::Limits => {
+            app.selected = Some(item);
+            app.prefs.dock = super::DockTab::Measure;
+            app.prefs.dock_visible = true;
+        }
+        RowAct::Remove => app.prefs.items.retain(|i| *i != item),
+    }
+}
+
+/// The measurement table on the clipboard, tab-separated: it pastes as columns into a
+/// spreadsheet and as a table into a document. `numbers`: plain numbers in base units with a
+/// unit column, in place of the values as shown.
+pub(crate) fn copy_table(app: &mut HusbbApp, d: Option<&Derived>, numbers: bool) {
+    let n = app.prefs.items.len();
+    match super::clipboard_text(table_text(app, d, None, numbers)) {
+        Ok(()) => app.snack(format!("Copied {n} measurement{}: paste into a spreadsheet or a document", if n == 1 { "" } else { "s" })),
+        Err(e) => app.snack(format!("Error: clipboard: {e}")),
+    }
+}
+
+/// A number for a spreadsheet: ten significant digits, without the binary noise of the last
+/// places (3.28, not 3.2800000000000002).
+fn plain(v: f64) -> String {
+    format!("{v:.9e}").parse::<f64>().map_or_else(|_| v.to_string(), |r| r.to_string())
+}
+
+/// The table (or one row of it) as tab-separated lines with a header.
+fn table_text(app: &HusbbApp, d: Option<&Derived>, only: Option<MeasItem>, numbers: bool) -> String {
+    let mut lines = vec![["Measurement", "Source", "Value", "Mean", "Min", "Max", "Std dev", "Count"].join("\t") + if numbers { "\tUnit" } else { "" }];
+    for item in app.prefs.items.iter().filter(|i| only.is_none_or(|o| o == **i)) {
+        let unit = d.map_or_else(|| item.kind.unit("V"), |d| d.unit_of(item));
+        let value = d.and_then(|d| d.value(item));
+        let st = app.pipe.stats.get(item).copied().unwrap_or_default();
+        let (sd, has, has2) = (st.std_dev(), st.count > 0, st.count > 1);
+        let cell = |v: Option<f64>| match (v.filter(|v| v.is_finite()), numbers) {
+            (Some(v), true) => plain(v),
+            (Some(v), false) => format_value(Some(v), unit),
+            (None, true) => String::new(),
+            (None, false) => "--".to_string(),
+        };
+        let mut row = vec![
+            item.kind.name().to_string(),
+            item.source_label().to_string(),
+            cell(value),
+            cell(has.then_some(st.mean)),
+            cell(has.then_some(st.min)),
+            cell(has.then_some(st.max)),
+            if numbers {
+                cell(has2.then_some(sd))
+            } else if has2 {
+                super::analysis::format_sig(Some(sd), unit, 3)
+            } else {
+                "--".into()
+            },
+            st.count.to_string(),
+        ];
+        if numbers {
+            row.push(unit.to_string());
+        }
+        lines.push(row.join("\t"));
+    }
+    lines.join("\n") + "\n"
 }
 
 fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
@@ -330,5 +460,17 @@ fn elapsed(t: f64) -> String {
         format!("{:.0}:{:02.0}", (t / 60.0).floor(), t % 60.0)
     } else {
         format!("{:.1} h", t / 3600.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plain_numbers_drop_binary_noise() {
+        assert_eq!(super::plain(3.2800000000000002), "3.28");
+        assert_eq!(super::plain(0.0002454400000000001), "0.00024544");
+        assert_eq!(super::plain(1001.2014417300761), "1001.201442");
+        assert_eq!(super::plain(-36.805652114793034), "-36.80565211");
+        assert_eq!(super::plain(0.0), "0");
     }
 }

@@ -96,7 +96,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   **burst width**, **±pulse and edge counts**, RMS in dBV / dBu, power in dBm at 50 Ω - plus
   CH1 → CH2 **delay and phase**.
 - A table with **statistics** (value, mean, min, max, σ, count) and a sparkline per row; a **trend**
-  chart of any measurement; **time and voltage cursors** on real samples; markers.
+  chart of any measurement; **time and voltage cursors** on real samples; markers. **Copy the
+  table** (or one row) into a spreadsheet, formatted or as plain numbers with units; right-click a
+  row for its trend, limits or removal.
 
 **Graphs** - a workspace for looking at records closely on the PC
 - One, two or four graphs side by side: **waveform, spectrum, XY, histogram, measurement trend and
@@ -134,6 +136,10 @@ calibration commands are refused in code. **Demo mode** simulates a DSO2D15, gen
 **Three themes**, switched in Settings: **Bugra** (default) - warm black, one green accent, rounded
 controls; **Bugra light** - warm paper with a white screen that prints well; **Lab** - slate panes on
 deep blue with channel cards.
+
+**Quick to work with** - **Ctrl+K** finds any command from a few letters ("meas rise ch2",
+"export", "xy") and runs it with Enter; the **interface size** goes from 90 to 150 % in Settings or
+with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons.
 
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
@@ -187,8 +193,11 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | F | next view (time, time + FFT, FFT, XY, graphs) |
 | Esc | back to live, reset zoom |
 | F1 | all keys and mouse actions |
+| Ctrl+K | find and run any command |
+| Ctrl + / Ctrl - / Ctrl 0 | interface bigger / smaller / 100 % |
+| Drag 1, 2, M, T, ▼ | move a trace, the trigger level, the trigger point |
 | Wheel, drag | zoom and pan time (spectrum: frequency; Shift+wheel: dB scale) |
-| Double-click / right-click | add / remove a marker |
+| Double-click / right-click | add a marker / remove it or open the screen menu |
 | Graphs: V Z M N | inspect, zoom box, markers A/B, note |
 | Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
 | Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |

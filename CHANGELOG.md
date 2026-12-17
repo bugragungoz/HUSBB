@@ -12,6 +12,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the signal). A **right-click menu** adds a measurement of the trace under the pointer (ticked
   when it is already in the table) and offers cursors, whole record, clear markers, hold, copy,
   export and auto setup, with their keys.
+- **Command search (Ctrl+K).** One search box over every action - run/stop, views, a measurement of
+  each trace ("meas rise ch2"), cursors, export, setup and session files, theme, interface size,
+  remote control - with its key; Enter runs the selected one. The magnifier in the toolbar opens it
+  too; `--set open=commands` and `--set commands=<query>` for automation.
+- **Copy the measurement table.** A Copy button on the Measurements tab and a right-click menu on
+  every row: copy the value, the row or the table, show the trend, set limits, remove. The table
+  goes to the clipboard as tab-separated text that pastes into a spreadsheet, formatted as on
+  screen or as plain numbers with a unit column.
+- **Interface size** from 90 to 150 % in Settings, or Ctrl + and Ctrl - (Ctrl 0 resets); it is kept
+  between runs.
 - **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
   frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
   measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
@@ -83,6 +93,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - Labels of vertical markers in exported graphs no longer overlap.
 - Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
   show the value alone; a marker's label is left out where it would run into the next item.
+- On Linux, a copied screen or graph stays on the clipboard after the copy instead of vanishing
+  with it.
 
 ### Changed
 - Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar

@@ -105,6 +105,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   Flankenanzahl**.
 - Eine Tabelle mit **Statistik** (Wert, Mittel, Min, Max, σ, Anzahl) und Mini-Kurve pro Zeile; ein
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
+  Die **Tabelle kopieren** (oder eine Zeile) für eine Tabellenkalkulation, formatiert oder als
+  reine Zahlen mit Einheit; Rechtsklick auf eine Zeile für Trend, Grenzwerte oder Entfernen.
 
 **Grafiken** - ein Arbeitsbereich, um Aufzeichnungen am PC genau anzusehen
 - Eine, zwei oder vier Grafiken nebeneinander: **Kurvenform, Spektrum, XY, Histogramm, Messtrend
@@ -147,6 +149,11 @@ samt Generator.
 **Drei Themes**, umschaltbar in den Einstellungen: **Bugra** (Standard) - warmes Schwarz, ein grüner
 Akzent, runde Bedienelemente; **Bugra light** - warmes Papierweiß mit weißem Bildschirm, gut zum
 Drucken; **Lab** - schiefergraue Flächen auf tiefem Blau mit Kanalkarten.
+
+**Schnell bedient** - **Strg+K** findet jeden Befehl über ein paar Buchstaben ("meas rise ch2",
+"export", "xy") und führt ihn mit Enter aus; die **Oberflächengröße** reicht in den Einstellungen
+oder mit Strg + und Strg - von 90 bis 150 %, und auf kleinen Laptop-Bildschirmen werden die
+Werkzeugleisten zu Symbolen.
 
 ![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
 
@@ -201,8 +208,11 @@ Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert de
 | F | nächste Ansicht (Zeit, Zeit + FFT, FFT, XY, Grafiken) |
 | Esc | zurück zu live, Zoom zurücksetzen |
 | F1 | alle Tasten und Mausaktionen |
+| Strg+K | Befehl suchen und ausführen |
+| Strg + / Strg - / Strg 0 | Oberfläche größer / kleiner / 100 % |
+| 1, 2, M, T, ▼ ziehen | Kurve, Triggerpegel, Triggerzeitpunkt verschieben |
 | Mausrad, Ziehen | Zeitachse zoomen und verschieben (Spektrum: Frequenz; Umschalt+Mausrad: dB-Skala) |
-| Doppelklick / Rechtsklick | Marker setzen / entfernen |
+| Doppelklick / Rechtsklick | Marker setzen / entfernen oder Bildschirmmenü öffnen |
 | Grafiken: V Z M N | Ansehen, Rechteck-Zoom, Marker A/B, Notiz |
 | Grafiken: A, Rücktaste, Entf, C | alle einpassen, Zoom rückgängig, Marker und Notizen löschen, Schnappschuss |
 | Grafiken: Mausrad, Umschalt / Strg + Mausrad | Zoom x, y, beide; Rechtsklick für das Grafikmenü |

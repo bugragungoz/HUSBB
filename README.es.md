@@ -109,7 +109,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   **número de ±pulsos y flancos**.
 - Una tabla con **estadísticas** (valor, media, mín, máx, σ, cuenta) y una minigráfica por fila; un
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
-  reales; marcadores.
+  reales; marcadores. **Copie la tabla** (o una fila) a una hoja de cálculo, con formato o como
+  números simples con unidad; clic derecho en una fila para su tendencia, sus límites o quitarla.
 
 **Gráficas** - un espacio de trabajo para examinar los registros en el PC
 - Una, dos o cuatro gráficas a la vez: **forma de onda, espectro, XY, histograma, tendencia y
@@ -152,6 +153,11 @@ incluido.
 **Tres temas**, se cambian en Ajustes: **Bugra** (predeterminado) - negro cálido, un solo acento verde,
 controles redondeados; **Bugra light** - papel cálido con pantalla blanca, ideal para imprimir;
 **Lab** - paneles pizarra sobre azul profundo con tarjetas de canal.
+
+**Rápido de usar** - **Ctrl+K** encuentra cualquier orden con unas pocas letras ("meas rise ch2",
+"export", "xy") y la ejecuta con Intro; el **tamaño de la interfaz** va de 90 a 150 % en Ajustes o
+con Ctrl + y Ctrl -, y en pantallas pequeñas de portátil las barras de herramientas se reducen a
+iconos.
 
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
@@ -206,8 +212,11 @@ el portátil y el osciloscopio lo solucionó.** `tools/idle_watch.ps1` reproduce
 | F | siguiente vista (tiempo, tiempo + FFT, FFT, XY, gráficas) |
 | Esc | volver al directo, restablecer el zoom |
 | F1 | todas las teclas y acciones del ratón |
+| Ctrl+K | buscar y ejecutar una orden |
+| Ctrl + / Ctrl - / Ctrl 0 | interfaz más grande / más pequeña / 100 % |
+| Arrastrar 1, 2, M, T, ▼ | mover una traza, el nivel de disparo, el punto de disparo |
 | Rueda, arrastrar | zoom y desplazamiento del tiempo (espectro: frecuencia; Mayús+rueda: escala dB) |
-| Doble clic / clic derecho | añadir / quitar un marcador |
+| Doble clic / clic derecho | añadir / quitar un marcador o abrir el menú de la pantalla |
 | Gráficas: V Z M N | inspeccionar, zoom de recuadro, marcadores A/B, nota |
 | Gráficas: A, Retroceso, Supr, C | ajustar todo, deshacer zoom, borrar marcadores y notas, instantánea |
 | Gráficas: rueda, Mayús / Ctrl + rueda | zoom en x, y, ambos; clic derecho para el menú de la gráfica |

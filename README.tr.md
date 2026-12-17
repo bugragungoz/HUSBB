@@ -100,7 +100,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
 - **İstatistikli** tablo (değer, ortalama, min, maks, σ, sayı) ve her satırda küçük trend çizgisi;
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
-  işaretçiler.
+  işaretçiler. Tablo (ya da tek satırı) hesap tablosuna **kopyalanır**: biçimli değerler ya da
+  birimli düz sayılar olarak; satıra sağ tıklayınca trendi, sınırları ve silme gelir.
 
 **Grafikler** - kayıtları PC'de yakından incelemek için bir çalışma alanı
 - Yan yana bir, iki veya dört grafik: **dalga şekli, spektrum, XY, histogram, ölçüm trendi ve
@@ -141,6 +142,10 @@ simüle eder.
 Ayarlar'dan değiştirilen **üç tema**: **Bugra** (varsayılan) - sıcak siyah, tek yeşil vurgu,
 yuvarlak kontroller; **Bugra light** - baskıya uygun beyaz ekranlı sıcak kâğıt tonu; **Lab** - koyu
 mavi zemin üzerinde arduvaz paneller ve kanal kartları.
+
+**Hızlı kullanım** - **Ctrl+K** her komutu birkaç harften bulur ("meas rise ch2", "export", "xy")
+ve Enter ile çalıştırır; **arayüz boyutu** Ayarlar'dan ya da Ctrl + ve Ctrl - ile %90-%150 arası
+ayarlanır; küçük dizüstü ekranlarında araç çubukları simgelere dönüşür.
 
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
@@ -195,8 +200,11 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler) |
 | Esc | canlıya dön, zoom'u sıfırla |
 | F1 | tüm tuşlar ve fare işlemleri |
+| Ctrl+K | komut bul ve çalıştır |
+| Ctrl + / Ctrl - / Ctrl 0 | arayüzü büyüt / küçült / %100 |
+| 1, 2, M, T, ▼ sürükle | izi, tetik seviyesini, tetik konumunu kaydır |
 | Tekerlek, sürükleme | zamanda zoom ve kaydırma (spektrumda frekans; Shift+tekerlek: dB ölçeği) |
-| Çift tık / sağ tık | işaretçi ekle / sil |
+| Çift tık / sağ tık | işaretçi ekle / sil ya da ekran menüsünü aç |
 | Grafikler: V Z M N | inceleme, kutu zoom, A/B işaretçileri, not |
 | Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
 | Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |

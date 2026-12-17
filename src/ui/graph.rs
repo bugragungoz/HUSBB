@@ -1207,9 +1207,7 @@ fn copy_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<(
     }
     let (svg, scale) = figure_svg(&charts, cols, cfg);
     let (rgba, w, h) = chart::render(&svg, scale)?;
-    arboard::Clipboard::new()
-        .and_then(|mut cb| cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba) }))
-        .map_err(|e| e.to_string())
+    super::clipboard_image(w as usize, h as usize, rgba)
 }
 
 fn save_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path) -> Result<(), String> {

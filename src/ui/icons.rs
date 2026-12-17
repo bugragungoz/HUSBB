@@ -51,6 +51,7 @@ pub enum Icon {
     BottomPanel,
     Help,
     Check,
+    Search,
     Logo,
 }
 
@@ -114,6 +115,7 @@ fn body(icon: Icon) -> String {
         }
         Icon::Help => r#"<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.4"/><circle cx="12" cy="16.7" r=".5" fill="white"/>"#,
         Icon::Check => r#"<path d="M5.5 12.5l4.2 4.2L18.5 8"/>"#,
+        Icon::Search => r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/>"#,
         Icon::Logo => r#"<rect x="2.5" y="4.5" width="19" height="15" rx="3.5"/><path d="M5.5 13.5h2.4l1.9-4.6 3 7.2 2-5.2 1.2 2.6h2.5"/>"#,
     };
     s.to_string()
@@ -168,7 +170,7 @@ pub fn paint_logo(p: &Painter, rect: Rect) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 43] = [
+    const ALL: [Icon; 44] = [
         Icon::Play,
         Icon::Stop,
         Icon::Single,
@@ -211,6 +213,7 @@ mod tests {
         Icon::BottomPanel,
         Icon::Help,
         Icon::Check,
+        Icon::Search,
         Icon::Logo,
     ];
 

@@ -11,6 +11,7 @@ mod graph;
 mod icons;
 mod limit_test;
 mod mask_test;
+mod palette;
 mod plot;
 mod remote_ctl;
 mod screen;
@@ -217,6 +218,10 @@ pub struct HusbbApp {
     /// The scope part of an opened setup, sent once the scope is ready.
     pending_setup: Option<husbb::setup::ScopeSetup>,
     help_open: bool,
+    /// The command palette (Ctrl+K), when open.
+    palette: Option<palette::Palette>,
+    /// The interface zoom last seen, to tell the user when Ctrl +/- changed it.
+    last_zoom: f32,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
     /// A saved session shown in place of the live scope.
@@ -326,6 +331,8 @@ impl HusbbApp {
             limits: limit_test::LimitTest::default(),
             pending_setup: None,
             help_open: false,
+            palette: None,
+            last_zoom: 0.0,
             graph_auto: opts
                 .setup
                 .iter()
@@ -376,6 +383,8 @@ impl HusbbApp {
                 "open=help" => app.help_open = true,
                 "open=settings" => app.settings_open = true,
                 "open=export" => app.graph.open_export(),
+                "open=commands" => app.palette = Some(palette::Palette::default()),
+                kv if kv.starts_with("commands=") => app.palette = Some(palette::Palette::with_query(&kv["commands=".len()..])),
                 _ => {}
             }
         }
@@ -542,7 +551,10 @@ impl HusbbApp {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context, d: Option<&Derived>, scope_ready: bool) {
-        if ctx.memory(|m| m.focused().is_some()) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K)) {
+            self.palette = if self.palette.is_some() { None } else { Some(palette::Palette::default()) };
+        }
+        if self.palette.is_some() || ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
@@ -910,6 +922,26 @@ impl eframe::App for HusbbApp {
         self.settings_dialog(&ctx);
         self.scope_shot_window(&ctx);
         self.help_dialog(&ctx);
+        if let Some(mut p) = self.palette.take() {
+            let all = palette::entries(self, d.as_ref(), scope_ready, ctx.zoom_factor());
+            let mut open = true;
+            let act = palette::show(&ctx, &mut p, &all, &mut open);
+            if open {
+                self.palette = Some(p);
+            }
+            if let Some(a) = act {
+                palette::run(self, &ctx, d.as_ref(), a);
+            }
+        }
+        // Ctrl +/- zoom the whole interface (egui keeps the factor between runs)
+        let zoom = ctx.zoom_factor();
+        if (zoom - self.last_zoom).abs() > 0.001 {
+            // the settings dialog shows the size itself
+            if self.last_zoom > 0.0 && !self.settings_open {
+                self.snack(format!("Interface at {:.0} % (Ctrl 0: 100 %)", zoom * 100.0));
+            }
+            self.last_zoom = zoom;
+        }
         self.apply_graph_auto(d.as_ref());
         paint_drop_target(&ctx);
 
@@ -1055,6 +1087,9 @@ impl HusbbApp {
                 if widgets::icon_button(ui, Icon::Help, "Keys and mouse (F1)", t.control_h).clicked() {
                     self.help_open = true;
                 }
+                if widgets::icon_button(ui, Icon::Search, "Find a command (Ctrl+K)", t.control_h).clicked() {
+                    self.palette = Some(palette::Palette::default());
+                }
                 widgets::divider(ui, 24.0);
                 let graphs = self.prefs.view == ViewMode::Graphs;
                 let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
@@ -1197,13 +1232,7 @@ impl HusbbApp {
         }
         ui.separator();
         if ui.button("Save setup...").on_hover_text("Analysis settings and the scope's channels, timebase, trigger and generator in one file").clicked() {
-            if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_setup.ron", file_stem())).add_filter("HUSBB setup", &["ron"]).save_file() {
-                let msg = match setup_file::save(self, &path) {
-                    Ok(()) => format!("Saved {}", path.display()),
-                    Err(e) => format!("Error: {e}"),
-                };
-                self.snack(msg);
-            }
+            self.save_setup_dialog();
             ui.close();
         }
         if ui
@@ -1211,15 +1240,7 @@ impl HusbbApp {
             .on_hover_text("Loads the analysis settings; the scope settings are sent when the scope is connected (the generator output is left off)")
             .clicked()
         {
-            if let Some(path) = rfd::FileDialog::new().add_filter("HUSBB setup", &["ron"]).pick_file() {
-                match setup_file::read(&path) {
-                    Ok(f) => {
-                        setup_file::apply(self, f);
-                        self.snack(format!("Setup opened: {}", path.display()));
-                    }
-                    Err(e) => self.snack(format!("Error: {e}")),
-                }
-            }
+            self.open_setup_dialog();
             ui.close();
         }
         ui.separator();
@@ -1251,6 +1272,28 @@ impl HusbbApp {
                 open_folder(dir);
             }
             ui.close();
+        }
+    }
+
+    fn save_setup_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_setup.ron", file_stem())).add_filter("HUSBB setup", &["ron"]).save_file() {
+            let msg = match setup_file::save(self, &path) {
+                Ok(()) => format!("Saved {}", path.display()),
+                Err(e) => format!("Error: {e}"),
+            };
+            self.snack(msg);
+        }
+    }
+
+    fn open_setup_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("HUSBB setup", &["ron"]).pick_file() {
+            match setup_file::read(&path) {
+                Ok(f) => {
+                    setup_file::apply(self, f);
+                    self.snack(format!("Setup opened: {}", path.display()));
+                }
+                Err(e) => self.snack(format!("Error: {e}")),
+            }
         }
     }
 
@@ -1623,6 +1666,21 @@ impl HusbbApp {
                     theme::apply(ctx, self.prefs.theme);
                 }
                 ui.add_space(4.0);
+                ui.label(widgets::small_label("Interface size"));
+                ui.horizontal(|ui| {
+                    let zoom = ctx.zoom_factor();
+                    let sizes = [0.9f32, 1.0, 1.1, 1.25, 1.5];
+                    let mut pick = sizes.iter().copied().min_by(|a, b| (a - zoom).abs().total_cmp(&(b - zoom).abs())).unwrap_or(1.0);
+                    let items: Vec<(u32, String)> = sizes.iter().map(|z| ((z * 100.0).round() as u32, format!("{:.0} %", z * 100.0))).collect();
+                    let mut key = (pick * 100.0).round() as u32;
+                    let labels: Vec<(u32, &str)> = items.iter().map(|(k, l)| (*k, l.as_str())).collect();
+                    if widgets::segmented(ui, &mut key, &labels) {
+                        pick = key as f32 / 100.0;
+                        ctx.set_zoom_factor(pick);
+                    }
+                    widgets::caption(ui, "Ctrl + and Ctrl - too; Ctrl 0 resets");
+                });
+                ui.add_space(4.0);
                 ui.label(widgets::small_label("Export folder"));
                 ui.horizontal(|ui| {
                     let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
@@ -1669,7 +1727,7 @@ impl HusbbApp {
                 self.remote_settings(ui);
                 ui.add_space(4.0);
                 ui.label(widgets::small_label("Keys"));
-                widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
+                widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   Ctrl+K commands   F1 all keys and mouse actions");
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1797,6 +1855,8 @@ impl HusbbApp {
                     &[
                         ("F", "Next view: Time, Time + FFT, FFT, XY, Graphs"),
                         ("E", "Export (Graphs: the selected graph as PNG)"),
+                        ("Ctrl+K", "Find a command by name"),
+                        ("Ctrl +  Ctrl -  Ctrl 0", "Interface larger, smaller, 100 %"),
                         ("F11", "Full screen"),
                         ("F1", "This list"),
                     ],
@@ -1927,9 +1987,7 @@ impl HusbbApp {
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, inverted);
             let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
-            let r = arboard::Clipboard::new()
-                .and_then(|mut cb| cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba) }));
-            if let Err(e) = r {
+            if let Err(e) = clipboard_image(w as usize, h as usize, rgba) {
                 log::error!("clipboard: {e}");
             }
         });
@@ -2253,4 +2311,30 @@ pub fn options_from_args() -> Options {
         }
     }
     opts
+}
+
+thread_local! {
+    /// The system clipboard, kept open: on Linux what was copied lives as long as this object.
+    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_clipboard(f: impl FnOnce(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> Result<(), String> {
+    CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+        }
+        let Some(cb) = c.as_mut() else { return Err("no clipboard".to_string()) };
+        f(cb).map_err(|e| e.to_string())
+    })
+}
+
+/// Puts text on the system clipboard.
+pub(crate) fn clipboard_text(text: String) -> Result<(), String> {
+    with_clipboard(|cb| cb.set_text(text))
+}
+
+/// Puts an RGBA image on the system clipboard.
+pub(crate) fn clipboard_image(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
+    with_clipboard(|cb| cb.set_image(arboard::ImageData { width, height, bytes: std::borrow::Cow::Owned(rgba) }))
 }
