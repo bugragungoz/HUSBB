@@ -491,7 +491,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                 c.series.push(Series::new("CH2 vs CH1", "V", rgb(theme::p().accent), a.volts.clone(), b.volts.clone()));
                 let mut tb = Table::default();
                 if let Some(ph) = d.pair.phase {
-                    tb.header = format!("Phase CH1→CH2  {ph:.1}°");
+                    tb.header = format!("Phase {}→{}  {ph:.1}°", Source::Ch1.display(), Source::Ch2.display());
                 }
                 table = Some(tb);
             }

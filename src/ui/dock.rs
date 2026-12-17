@@ -2,7 +2,7 @@
 //! math, spectrum, references), Measure (cursors, markers, measurement choice) and Record
 //! (history, recording, measurement log).
 
-use eframe::egui::{self, RichText, Ui, vec2};
+use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
 
 use husbb::acquire::{Command, Shared, Status};
 use husbb::decode::{CAN_RATES, Parity, STANDARD_BAUDS};
@@ -178,7 +178,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         });
         widgets::row(ui, "Position", |ui| {
             controls::prop_control(ui, Prop::TbPosition, &shared.props, &app.acq, editable);
-            if ui.add_enabled(editable, egui::Button::new("0")).on_hover_text("Trigger point back to the middle").clicked() {
+            if widgets::button_ex(ui, None, "0", editable, false).on_hover_text("Trigger point back to the middle").clicked() {
                 app.acq.send(Command::Set(Prop::TbPosition, Value::Num(0.0)));
             }
         });
@@ -188,7 +188,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         widgets::row(ui, "PC zoom", |ui| {
             let z = app.time.zoom.window.map(|(a, b)| d.dt * d.points().saturating_sub(1) as f64 / (b - a));
             ui.label(RichText::new(z.map_or("1.0x".into(), |z| format!("{z:.1}x"))).font(theme::mono(12.5)));
-            if ui.add_enabled(z.is_some(), egui::Button::new("Reset")).on_hover_text("Esc; the mouse wheel on the screen zooms").clicked() {
+            if widgets::button_ex(ui, Some(Icon::Reset), "Reset", z.is_some(), false).on_hover_text("Esc; the mouse wheel on the screen zooms").clicked() {
                 app.time.zoom.window = None;
             }
         });
@@ -253,7 +253,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                         app.acq.send(Command::TriggerLevel(s.trigger_level + step * r.step as f64));
                     }
                     let mid = d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0);
-                    if ui.add_enabled(mid.is_some(), egui::Button::new("50%")).on_hover_text("Level to the middle of the source signal (computed on the PC)").clicked()
+                    if widgets::button_ex(ui, None, "50%", mid.is_some(), false).on_hover_text("Level to the middle of the source signal (computed on the PC)").clicked()
                         && let Some(m) = mid
                     {
                         app.acq.send(Command::TriggerLevel(m));
@@ -265,7 +265,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         widgets::row(ui, "Noise reject", |ui| {
             controls::prop_control(ui, Prop::NReject, &shared.props, &app.acq, editable);
             ui.add_space(8.0);
-            if ui.add_enabled(editable, egui::Button::new("Force trigger")).on_hover_text("One acquisition now, without waiting for the trigger").clicked() {
+            if widgets::button_ex(ui, None, "Force trigger", editable, false).on_hover_text("One acquisition now, without waiting for the trigger").clicked() {
                 app.acq.send(Command::ForceTrigger);
             }
         });
@@ -319,13 +319,14 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         );
     });
 
-    widgets::section(ui, "display", "Display", Some(p.persist.label()), true, |ui| {
+    let display_summary = if p.persist == Persist::Off { String::new() } else { format!("persistence {}", p.persist.label().to_lowercase()) };
+    widgets::section(ui, "display", "Display", Some(&display_summary), true, |ui| {
         widgets::row(ui, "Persistence", |ui| {
             let items: Vec<(Persist, String)> = Persist::ALL.iter().map(|&x| (x, x.label().to_string())).collect();
             if widgets::combo(ui, "persist", &mut p.persist, 110.0, &items) {
                 app.pipe.persistence.clear();
             }
-            if p.persist != Persist::Off && ui.button("Clear").clicked() {
+            if p.persist != Persist::Off && widgets::button(ui, Some(Icon::Trash), "Clear").clicked() {
                 app.pipe.persistence.clear();
             }
         });
@@ -413,7 +414,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                         app.pipe.math_scale = Some((vdiv, off + 0.2 * r.step as f64));
                         app.pipe.math_auto = false;
                     }
-                    if ui.add_enabled(!app.pipe.math_auto, egui::Button::new("Auto")).on_hover_text("Fit the trace again").clicked() {
+                    if widgets::button_ex(ui, Some(Icon::Auto), "Auto", !app.pipe.math_auto, false).on_hover_text("Fit the trace again").clicked() {
                         app.pipe.math_scale = None;
                         app.pipe.math_auto = true;
                     }
@@ -881,7 +882,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 if widgets::button(ui, Some(Icon::Close), "Close session").clicked() {
                     super::session_file::close(app);
                 }
-                if ui.add_enabled(app.session_job.is_none(), egui::Button::new("Save as...")).clicked() {
+                if widgets::button_ex(ui, Some(Icon::SaveAs), "Save as...", app.session_job.is_none(), false).clicked() {
                     super::session_file::save_dialog(app);
                 }
             });
@@ -897,10 +898,10 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::combo(ui, "hist_cap2", &mut app.prefs.history_cap, 130.0, &items);
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(n > 0, egui::Button::new("Browse")).on_hover_text("Hold, then step with the arrow keys").clicked() {
+                if widgets::button_ex(ui, Some(Icon::Left), "Browse", n > 0, false).on_hover_text("Hold the screen, then step with ← / →").clicked() {
                     app.browse(0);
                 }
-                if ui.add_enabled(n > 0, egui::Button::new("Clear")).clicked() {
+                if widgets::button_ex(ui, Some(Icon::Trash), "Clear", n > 0, false).on_hover_text("Forget the records kept in memory").clicked() {
                     app.pipe.history.clear();
                     app.hold = None;
                     app.held_cache = None;
@@ -908,10 +909,13 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             });
             ui.horizontal(|ui| {
                 let idle = app.session_job.is_none();
-                if ui.add_enabled(idle && n > 0, egui::Button::new("Save session...")).on_hover_text("All records with their settings, in one file").clicked() {
+                if widgets::button_ex(ui, Some(Icon::SaveAs), "Save session...", idle && n > 0, false)
+                    .on_hover_text("All records with their settings, in one file")
+                    .clicked()
+                {
                     super::session_file::save_dialog(app);
                 }
-                if ui.add_enabled(idle, egui::Button::new("Open session...")).clicked() {
+                if widgets::button_ex(ui, Some(Icon::Folder), "Open session...", idle, false).clicked() {
                     super::session_file::open_dialog(app);
                 }
             });
@@ -922,9 +926,9 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         });
     }
 
-    let dir = app.prefs.export_dir.clone();
     widgets::section(ui, "rec", "Waveform recording", Some(if app.wave_rec.is_some() { "recording" } else { "off" }), true, |ui| {
-        widgets::value_row(ui, "Folder", &dir.as_ref().map_or("set one in Settings".into(), |p| p.display().to_string()), theme::p().muted);
+        folder_row(app, ui);
+        let dir = app.prefs.export_dir.clone();
         match &app.wave_rec {
             Some(rec) => {
                 widgets::value_row(ui, "Saved", &format!("{} records", rec.count), theme::p().stop);
@@ -936,7 +940,9 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             }
             None => {
-                if ui.add_enabled_ui(dir.is_some(), |ui| widgets::button(ui, Some(Icon::Record), "Record every record")).inner.clicked()
+                if widgets::button_ex(ui, Some(Icon::Record), "Start recording", dir.is_some(), false)
+                    .on_hover_text(if dir.is_some() { "Saves every new record until you stop" } else { "Choose a folder first" })
+                    .clicked()
                     && let Some(dir) = &dir
                 {
                     match WaveRecorder::start(dir, &format!("{APP_NAME}_{MODEL}")) {
@@ -950,6 +956,8 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     });
 
     widgets::section(ui, "log", "Measurement log", Some(if app.log.is_some() { "logging" } else { "off" }), true, |ui| {
+        folder_row(app, ui);
+        let dir = app.prefs.export_dir.clone();
         match &app.log {
             Some(log) => {
                 widgets::value_row(ui, "Rows", &log.rows.to_string(), theme::p().stop);
@@ -959,7 +967,9 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             }
             None => {
-                if ui.add_enabled_ui(dir.is_some(), |ui| widgets::button(ui, Some(Icon::Record), "Start log")).inner.clicked()
+                if widgets::button_ex(ui, Some(Icon::Record), "Start log", dir.is_some(), false)
+                    .on_hover_text(if dir.is_some() { "Adds a row for every new record until you stop" } else { "Choose a folder first" })
+                    .clicked()
                     && let Some(dir) = &dir
                 {
                     let cols: Vec<String> = app
@@ -987,6 +997,25 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         {
             let it = &app.prefs.items[0];
             widgets::value_row(ui, "Now", &format!("{} {}", it.label(), format_value(d.value(it), d.unit_of(it))), theme::p().muted);
+        }
+    });
+}
+
+/// The folder recordings, logs and exports go to, with a button to choose it.
+fn folder_row(app: &mut HusbbApp, ui: &mut Ui) {
+    widgets::row(ui, "Folder", |ui| {
+        let (text, color) = match &app.prefs.export_dir {
+            Some(d) => (d.display().to_string(), theme::p().ink),
+            None => ("Not set".to_string(), theme::p().muted),
+        };
+        let w = (ui.available_width() - 96.0).max(40.0);
+        ui.allocate_ui_with_layout(vec2(w, theme::p().control_h), Layout::left_to_right(Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(color)).truncate()).on_hover_text("Also in Settings: Export folder");
+        });
+        if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            app.prefs.export_dir = Some(dir);
         }
     });
 }

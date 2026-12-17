@@ -1412,8 +1412,20 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
                 .collect();
             let c = theme::mix(theme::p().ch1, theme::p().ch2, 0.5);
             p.with_clip_rect(plot.expand(1.0)).line(pts, Stroke::new(1.1, c.gamma_multiply(0.85)));
-            p.text(pos2(plot.right() + 8.0, plot.center().y), Align2::LEFT_CENTER, format!("X: CH1 {}/", si(a.vdiv, "V")), theme::mono(11.0), theme::p().ch1);
-            p.text(pos2(plot.center().x, plot.top() - 4.0), Align2::CENTER_BOTTOM, format!("Y: CH2 {}/", si(b.vdiv, "V")), theme::mono(11.0), theme::p().ch2);
+            p.text(
+                pos2(plot.right() + 8.0, plot.center().y),
+                Align2::LEFT_CENTER,
+                format!("X: {} {}/div", Source::Ch1.display(), si(a.vdiv, a.unit)),
+                theme::mono(11.0),
+                theme::p().ch1,
+            );
+            p.text(
+                pos2(plot.center().x, plot.top() - 4.0),
+                Align2::CENTER_BOTTOM,
+                format!("Y: {} {}/div", Source::Ch2.display(), si(b.vdiv, b.unit)),
+                theme::mono(11.0),
+                theme::p().ch2,
+            );
             if !readout.is_empty() {
                 let anchor = if plot.left() - outer.left() > 230.0 {
                     (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP)

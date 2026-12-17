@@ -1857,11 +1857,12 @@ impl HusbbApp {
             ViewMode::Xy => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
                 let mut readout = Vec::new();
+                let (n1, n2) = (Source::Ch1.display(), Source::Ch2.display());
                 if let Some(ph) = d.pair.phase {
-                    readout.push((format!("Phase CH1→CH2  {ph:.1}°"), theme::p().ink));
+                    readout.push((format!("Phase {n1}→{n2}  {ph:.1}°"), theme::p().ink));
                 }
                 if let (Some(a), Some(b)) = (d.meas.get(&Source::Ch1).and_then(|m| m.freq), d.meas.get(&Source::Ch2).and_then(|m| m.freq)) {
-                    readout.push((format!("f CH1 {}   f CH2 {}", si(a, "Hz"), si(b, "Hz")), theme::p().muted));
+                    readout.push((format!("f {n1} {}   f {n2} {}", si(a, "Hz"), si(b, "Hz")), theme::p().muted));
                 }
                 self.screen_rect = screen::show_xy(&mut child, d, tags(), &readout);
             }
@@ -2220,10 +2221,10 @@ impl HusbbApp {
                 (
                     "Window",
                     &[
-                        ("F", "Next view: Time, Time + FFT, FFT, XY, Graphs, Bode"),
+                        ("F", "Next view: Time, FFT, XY, Graphs, Bode"),
                         ("E", "Export (Graphs: the selected graph as PNG)"),
                         ("Ctrl+K", "Find a command by name"),
-                        ("Ctrl +  Ctrl -  Ctrl 0", "Interface larger, smaller, 100 %"),
+                        ("Ctrl + / - / 0", "Interface larger, smaller, 100 %"),
                         ("F11", "Full screen"),
                         ("F1", "This list"),
                     ],
@@ -2642,6 +2643,9 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
     true
 }
 
+/// When the program started, for the time to the first frame in the log.
+pub static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 /// Frame times and records, logged every 5 s when the HUSBB_PERF environment variable is set.
 struct Perf {
     on: bool,
@@ -2654,6 +2658,7 @@ struct Perf {
     cpu: f64,
     cpu_worst: f64,
     records: u64,
+    first_logged: bool,
 }
 
 impl Default for Perf {
@@ -2667,6 +2672,7 @@ impl Default for Perf {
             cpu: 0.0,
             cpu_worst: 0.0,
             records: 0,
+            first_logged: false,
         }
     }
 }
@@ -2674,6 +2680,12 @@ impl Default for Perf {
 impl Perf {
     /// Counts a frame that took `took` to build; `cpu`: the whole time of the previous frame.
     fn frame(&mut self, took: Duration, cpu: Option<f32>, records: u64) {
+        if !self.first_logged {
+            self.first_logged = true;
+            if let Some(t) = STARTED.get() {
+                log::info!("first frame {} ms after the start", t.elapsed().as_millis());
+            }
+        }
         if !self.on {
             return;
         }
@@ -2696,7 +2708,7 @@ impl Perf {
                 self.cpu_worst,
                 (records - self.records) as f64 / span.as_secs_f64()
             );
-            *self = Self { on: true, since: Instant::now(), records, ..Self::default() };
+            *self = Self { on: true, since: Instant::now(), records, first_logged: true, ..Self::default() };
         }
     }
 }

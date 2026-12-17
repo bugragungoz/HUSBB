@@ -268,8 +268,9 @@ live scope and the settings from before.
 timebase, trigger, acquisition and generator to one text file; **Open setup...** brings a bench
 back to that state. A recalled setup never turns the generator output on.
 
-**Waveform recording** (Record tab): **Record every record** writes one CSV per record (time, CH1,
-CH2 in volts) into a new folder until you stop.
+**Waveform recording** (Record tab): **Start recording** writes one CSV per record (time, CH1,
+CH2 in volts) into a new folder until you stop. Its **Choose** button sets the folder, the same
+export folder as in Settings; the measurement log has one too.
 
 **Export**: choose an **export folder** in Settings, then **E** or the Export button saves the
 current view in one click (PNG, CSV, WAV, spectrum CSV - as set in Settings), named

@@ -169,6 +169,10 @@ decoding and a user manual in English and Turkish.
   with it.
 - Opening a setup or session from another PC no longer changes the remote-control switch and
   port of this one.
+- The XY view labels its axes "1V/div" (it showed "1V/") with the channels' names, and its phase
+  readout and that of the XY graph use the names too.
+- In the key list (F1) the line of the F key no longer runs into the next column; the command
+  search describes the Measure and Record tabs by what they hold.
 
 ### Changed
 - Faster with long runs, lighter when idle. The Trend tab draws a run of hours (up to 200,000
@@ -177,7 +181,11 @@ decoding and a user manual in English and Turkish.
   distribution graphs are built again only when a record comes, and graphs find their ranges and
   thin their lines in fewer passes (Graphs with two long trends: 13 ms a frame to build instead of
   28 ms). The window redraws once a second instead of ten times while the scope is stopped or
-  away. `HUSBB_PERF=1` logs the frame times.
+  away. `HUSBB_PERF=1` logs the frame times; the log notes the time to the first frame.
+- The Record tab: the waveform recording and the measurement log choose their folder in place
+  (before, Settings only), "Record every record" is now "Start recording", and its buttons take
+  the look of the rest of the side panel, as do the buttons of the Scope, Analysis and Math
+  sections. The Display section's summary names the persistence instead of a bare "Off".
 - The measurement table is hidden while there is no record yet, which leaves the screen to the
   connection help; it comes back with the first record.
 - Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar

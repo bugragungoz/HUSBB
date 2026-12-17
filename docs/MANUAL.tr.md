@@ -280,8 +280,9 @@ zaman tabanını, tetiğini, edinim ayarlarını ve üretecini tek bir metin dos
 setup...** düzeneği o duruma geri getirir. Geri yüklenen bir ayar dosyası üreteç çıkışını asla
 açmaz.
 
-**Waveform recording** (Record sekmesi): **Record every record**, siz durdurana kadar her kayıt için
-yeni bir klasöre bir CSV (zaman, volt cinsinden CH1, CH2) yazar.
+**Waveform recording** (Record sekmesi): **Start recording**, siz durdurana kadar her kayıt için
+yeni bir klasöre bir CSV (zaman, volt cinsinden CH1, CH2) yazar. **Choose** düğmesi klasörü seçer;
+bu, Settings'teki export folder ile aynıdır. Ölçüm logunda da aynı düğme vardır.
 
 **Dışa aktarma**: Settings'te bir **export folder** seçin; sonra **E** veya Export düğmesi geçerli
 görünümü tek tıkla kaydeder (PNG, CSV, WAV, spektrum CSV - Settings'te seçildiği gibi), adı

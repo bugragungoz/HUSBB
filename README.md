@@ -129,7 +129,7 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 **Recording and export**
 - **History** of the last 100-5000 records: hold the screen and step back with the arrow keys.
-- **Record every record** to CSV, or **log the measurements** for long runs.
+- **Save every record** to CSV, or **log the measurements** for long runs.
 - One-click **export** (PNG, CSV, WAV, spectrum CSV), and Save as **TXT (Excel), JSON, NumPy**,
   a one-page **PDF report**, or **copy the screen** (also inverted, for printing).
 - **Setup files:** the analysis settings and the scope's channels, timebase, trigger, acquisition

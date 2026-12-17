@@ -159,6 +159,7 @@ fn run(backends: Backends) -> eframe::Result {
 }
 
 fn main() {
+    ui::STARTED.get_or_init(std::time::Instant::now);
     if let Some(text) = info_text() {
         print_info(&text);
         return;

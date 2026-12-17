@@ -114,9 +114,9 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     for (tab, name) in [
         (DockTab::Scope, "Scope (channels, timebase, trigger)"),
         (DockTab::Analysis, "Analysis (math, FFT, decoding)"),
-        (DockTab::Measure, "Measure (measurements, cursors, limits)"),
+        (DockTab::Measure, "Measure (cursors, markers, mask test, limits, measurements)"),
         (DockTab::Generator, "Generator"),
-        (DockTab::Record, "Record (log, mask test, sessions)"),
+        (DockTab::Record, "Record (history, sessions, recording, log)"),
     ] {
         v.push(Entry::new(format!("Panel: {name}"), "", Act::Dock(tab), true));
     }
