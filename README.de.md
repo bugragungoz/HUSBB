@@ -153,7 +153,9 @@ Drucken; **Lab** - schiefergraue Flächen auf tiefem Blau mit Kanalkarten.
 **Schnell bedient** - **Strg+K** findet jeden Befehl über ein paar Buchstaben ("meas rise ch2",
 "export", "xy") und führt ihn mit Enter aus; die **Oberflächengröße** reicht in den Einstellungen
 oder mit Strg + und Strg - von 90 bis 150 %, und auf kleinen Laptop-Bildschirmen werden die
-Werkzeugleisten zu Symbolen.
+Werkzeugleisten zu Symbolen. Bis das Oszilloskop verbunden ist, zeigt der Bildschirm, wie weit die
+Verbindung gekommen ist - VISA-Treiber, USB, Sitzung - und was bei jedem Schritt zu tun ist; beim
+ersten Start erklärt eine kurze Karte, was die Maus auf dem Bildschirm kann.
 
 ![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
 
@@ -256,6 +258,9 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set mathunit=<einheit>     ihre Einheit: V, A, W, Ω, V², V/V, dB, °, %
 <datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
 --set bode=run               einen Frequenzgang-Sweep starten
+--set link=off               mit ausgeschalteter Live-Verbindung starten (nichts wird gesendet)
+--set open=help|settings|commands
+                             einen Dialog öffnen; --set commands=<Wörter> füllt die Befehlssuche
 ```
 
 `HUSBB_VISA=<Pfad>` wählt die VISA-Bibliothek ausdrücklich (unter Linux und macOS sucht HUSBB

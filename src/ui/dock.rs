@@ -52,7 +52,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             let text = match &shared.status {
                 Status::Manual { .. } => "The live link is off. Turn it on (toolbar) to read the DSO2D15.".to_string(),
                 Status::NoVisa(e) => format!(
-                    "No VISA library ({e}). HUSBB talks to the DSO2D15 through VISA, like Hantek's own software: install Keysight IO Libraries Suite (the installer is on Hantek's CD under Driver/IOLibSuite_*.exe) or R&S VISA, then restart HUSBB."
+                    "No VISA library ({e}). HUSBB talks to the DSO2D15 through VISA, like Hantek's own software: install Keysight IO Libraries Suite (the installer is on Hantek's CD under Driver/IOLibSuite_*.exe) or R&S VISA. HUSBB finds it a few seconds after the installation."
                 ),
                 _ => format!("Waiting for the {MODEL} on USB. Use the scope's rear USB port; on a laptop with only USB 3 ports put a USB 2.0 hub in between."),
             };

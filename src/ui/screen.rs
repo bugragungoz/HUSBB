@@ -1242,16 +1242,14 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
 }
 
 /// The empty screen while there is no record.
-pub fn show_empty(ui: &mut egui::Ui, title: &str, detail: &str) -> Rect {
+/// The screen with nothing on it: its background and graticule. Returns the whole area and the
+/// graticule's rectangle.
+pub fn paint_idle(ui: &mut egui::Ui) -> (Rect, Rect) {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + FOOTER + 4.0));
     let g = Geom { plot, t0: -7.0, t1: 7.0 };
     graticule(&p, &g, 1.0);
-    let bg = Rect::from_center_size(plot.center(), vec2(420.0, 64.0));
-    p.rect_filled(bg, CornerRadius::same(2), theme::p().screen);
-    p.text(plot.center() - vec2(0.0, 11.0), Align2::CENTER_CENTER, title, FontId::new(14.0, theme::semibold()), theme::p().ink);
-    p.text(plot.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), theme::p().muted);
-    outer
+    (outer, plot)
 }

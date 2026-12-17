@@ -157,7 +157,9 @@ controles redondeados; **Bugra light** - papel cálido con pantalla blanca, idea
 **Rápido de usar** - **Ctrl+K** encuentra cualquier orden con unas pocas letras ("meas rise ch2",
 "export", "xy") y la ejecuta con Intro; el **tamaño de la interfaz** va de 90 a 150 % en Ajustes o
 con Ctrl + y Ctrl -, y en pantallas pequeñas de portátil las barras de herramientas se reducen a
-iconos.
+iconos. Hasta que el osciloscopio está conectado, la pantalla muestra hasta dónde llegó la conexión
+- controlador VISA, USB, sesión - y qué probar en cada paso; en el primer arranque una tarjeta breve
+muestra lo que el ratón puede hacer en la pantalla.
 
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
@@ -260,6 +262,9 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set mathunit=<unidad>      su unidad: V, A, W, Ω, V², V/V, dB, °, %
 <archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
 --set bode=run               iniciar un barrido de respuesta en frecuencia
+--set link=off               empezar con el enlace en vivo apagado (no se envía nada)
+--set open=help|settings|commands
+                             abrir un diálogo; --set commands=<palabras> rellena la búsqueda
 ```
 
 `HUSBB_VISA=<ruta>` elige la biblioteca VISA de forma explícita (en Linux y macOS HUSBB también

@@ -4,6 +4,7 @@
 mod analysis;
 mod bode;
 mod bottom;
+mod connect;
 mod controls;
 mod dock;
 mod generator;
@@ -113,6 +114,8 @@ pub struct Prefs {
     pub bottom_visible: bool,
     pub graph_bottom: bool,
     pub theme: theme::ThemeId,
+    /// The first-run tips on the scope screen were closed.
+    pub tips_seen: bool,
 }
 
 impl Default for Prefs {
@@ -150,6 +153,7 @@ impl Default for Prefs {
             dock_visible: true,
             bottom_visible: true,
             graph_bottom: false,
+            tips_seen: false,
             theme: theme::ThemeId::default(),
         }
     }
@@ -255,6 +259,10 @@ impl HusbbApp {
         }
         for s in &opts.setup {
             apply_setup(&mut prefs, s);
+        }
+        // screenshots for the docs show the screen, not the first-run tips (--set tips=on does)
+        if opts.screenshot.is_some() {
+            prefs.tips_seen = true;
         }
         theme::apply(&cc.egui_ctx, prefs.theme);
         // automation: scope commands from --set (sent through the same validation as the UI)
@@ -384,6 +392,8 @@ impl HusbbApp {
                 "open=settings" => app.settings_open = true,
                 "open=export" => app.graph.open_export(),
                 "open=commands" => app.palette = Some(palette::Palette::default()),
+                "link=off" => app.acq.set_link(false),
+                "tips=on" => app.prefs.tips_seen = false,
                 kv if kv.starts_with("commands=") => app.palette = Some(palette::Palette::with_query(&kv["commands=".len()..])),
                 _ => {}
             }
@@ -867,11 +877,13 @@ impl eframe::App for HusbbApp {
         let t = theme::p();
         let floating = theme::is_floating();
         let gap: i8 = if floating { 8 } else { 0 };
-        let show_bottom = match self.prefs.view {
-            ViewMode::Graphs => self.prefs.graph_bottom,
-            ViewMode::Bode => false,
-            _ => self.prefs.bottom_visible,
-        };
+        // with no record yet the table is all dashes: the screen's connection help gets the room
+        let show_bottom = d.is_some()
+            && match self.prefs.view {
+                ViewMode::Graphs => self.prefs.graph_bottom,
+                ViewMode::Bode => false,
+                _ => self.prefs.bottom_visible,
+            };
         let right_gap = if self.prefs.dock_visible { 0 } else { gap };
         egui::Panel::top("toolbar")
             .exact_size(if floating { 60.0 } else { 52.0 })
@@ -1093,7 +1105,8 @@ impl HusbbApp {
                 widgets::divider(ui, 24.0);
                 let graphs = self.prefs.view == ViewMode::Graphs;
                 let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
-                if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, "Show or hide the measurement table").clicked() {
+                let tip = if d.is_some() { "Show or hide the measurement table" } else { "Show or hide the measurement table (shown once there is a record)" };
+                if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, tip).clicked() {
                     *bottom = !*bottom;
                 }
                 if widgets::icon_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
@@ -1425,14 +1438,9 @@ impl HusbbApp {
             return;
         }
         let Some(d) = d else {
-            let (title, detail) = match &shared.status {
-                Status::Manual { .. } => ("Live link off".to_string(), "Turn the live link on to read the DSO2D15.".to_string()),
-                Status::NoVisa(_) => ("No VISA found".to_string(), "Install Keysight IO Libraries or R&S VISA, then restart HUSBB.".to_string()),
-                Status::Demo => ("Starting the demo...".to_string(), String::new()),
-                _ => (format!("Waiting for the {MODEL}"), "Connect its rear USB port. On a laptop with only USB 3 ports, use a USB 2.0 hub.".to_string()),
-            };
+            // no record yet: how far the connection got and what to try
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
-            self.screen_rect = screen::show_empty(&mut child, &title, &detail);
+            self.screen_rect = connect::show(self, &mut child, shared);
             self.paint_snack(ui);
             return;
         };
@@ -1546,6 +1554,10 @@ impl HusbbApp {
         if let Some(a) = screen_action {
             let ctx = ui.ctx().clone();
             self.screen_action(&ctx, shared, d, a);
+        }
+        if !self.prefs.tips_seen && matches!(self.prefs.view, ViewMode::Time | ViewMode::Split) {
+            let ctx = ui.ctx().clone();
+            connect::first_run_tips(self, &ctx, self.screen_rect);
         }
         if self.hold.is_some() {
             let bar = Rect::from_min_max(pos2(full.left(), full.bottom() - hist_h), full.max);
@@ -2232,7 +2244,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             p.bottom_visible = v == "on";
             p.graph_bottom = v == "on";
         }
-        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open", _) => return false, // handled at run time
+        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips", _) => return false, // handled at run time
         _ => {
             eprintln!("ignoring --set {kv}");
             return false;

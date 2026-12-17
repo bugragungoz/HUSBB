@@ -139,7 +139,9 @@ deep blue with channel cards.
 
 **Quick to work with** - **Ctrl+K** finds any command from a few letters ("meas rise ch2",
 "export", "xy") and runs it with Enter; the **interface size** goes from 90 to 150 % in Settings or
-with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons.
+with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons. Until the scope
+is connected, the screen shows how far the connection got - VISA driver, USB, session - and what to
+try at each step; on the first run a short card shows what the mouse can do on the screen.
 
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
@@ -241,6 +243,9 @@ Command-line options, mainly for automation:
 --set mathunit=<unit>        its unit: V, A, W, Ω, V², V/V, dB, °, %
 <file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
+--set link=off               start with the live link off (nothing is sent to the scope)
+--set open=help|settings|commands
+                             open a dialog; --set commands=<words> fills in the command search
 ```
 
 `HUSBB_VISA=<path>` selects the VISA library explicitly (on Linux and macOS HUSBB also looks for

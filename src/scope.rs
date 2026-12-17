@@ -128,11 +128,21 @@ impl Setting {
     ];
 }
 
-pub fn find(rm: &ResourceManager) -> Result<Vec<String>> {
-    let all = rm.find("USB?*INSTR").map_err(|e| ScopeError::Visa(e.to_string()))?;
+/// Every USB instrument VISA lists (USBTMC), the DSO2D15 or not.
+pub fn usb_instruments(rm: &ResourceManager) -> Result<Vec<String>> {
+    rm.find("USB?*INSTR").map_err(|e| ScopeError::Visa(e.to_string()))
+}
+
+/// Whether a VISA resource name is a DSO2D15 (by its USB vendor and product id, written in hex
+/// or decimal depending on the VISA).
+pub fn is_dso(resource: &str) -> bool {
     let tag = format!("0X{VID:04X}::0X{PID:04X}");
     let dec = format!("::{VID}::{PID}::");
-    Ok(all.into_iter().filter(|r| r.to_uppercase().contains(&tag) || r.contains(&dec)).collect())
+    resource.to_uppercase().contains(&tag) || resource.contains(&dec)
+}
+
+pub fn find(rm: &ResourceManager) -> Result<Vec<String>> {
+    Ok(usb_instruments(rm)?.into_iter().filter(|r| is_dso(r)).collect())
 }
 
 pub struct Scope {

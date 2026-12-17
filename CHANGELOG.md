@@ -22,6 +22,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   screen or as plain numbers with a unit column.
 - **Interface size** from 90 to 150 % in Settings, or Ctrl + and Ctrl - (Ctrl 0 resets); it is kept
   between runs.
+- **Connection help on the screen.** Until the first record arrives, the screen shows how far the
+  connection got - VISA driver (and which library), the DSO2D15 on USB (and the other USB
+  instruments VISA lists, if the scope is not among them), the session (and why the last try
+  failed) - with tips for each case and buttons for the VISA download, the demo, a saved session
+  and the key list. A short card on the first run shows what the mouse does on the scope screen;
+  Ctrl+K "Getting started tips" brings it back. `--set link=off` starts with the live link off.
 - **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
   frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
   measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
@@ -97,6 +103,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   with it.
 
 ### Changed
+- The measurement table is hidden while there is no record yet, which leaves the screen to the
+  connection help; it comes back with the first record.
 - Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar
   from about 1300 px, the Graphs toolbar when the side panel is open on a laptop); Settings and
   the key list scroll when the window is short; the spectrum's peak table keeps the lines that fit

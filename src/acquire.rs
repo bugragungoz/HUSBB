@@ -17,7 +17,7 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::demo::{DemoEvent, DemoScope};
 use crate::props::{Prop, Value};
 use crate::protocol::Acquisition;
-use crate::scope::{Scope, ScopeError, Setting, Settings, Slope, Sweep};
+use crate::scope::{self, Scope, ScopeError, Setting, Settings, Slope, Sweep};
 use crate::visa::ResourceManager;
 
 /// How long after the last USB command the scope unlocks its front panel.
@@ -101,6 +101,10 @@ pub struct Shared {
     pub notice: Option<(u64, String)>,
     /// The scope's own screen (BMP), numbered.
     pub screenshot: Option<(u64, Arc<Vec<u8>>)>,
+    /// The VISA library in use, once one was loaded.
+    pub visa: Option<String>,
+    /// Every USB instrument VISA listed in the last search, the DSO2D15 or not.
+    pub seen: Vec<String>,
 }
 
 pub struct Acquirer {
@@ -126,7 +130,17 @@ impl Acquirer {
     fn start(resource: Option<String>, demo: bool, notify: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let status = if demo { Status::Demo } else { Status::Starting };
-        let shared = Arc::new(Mutex::new(Shared { frame: None, status, records_per_s: 0.0, last_error: None, props: BTreeMap::new(), notice: None, screenshot: None }));
+        let shared = Arc::new(Mutex::new(Shared {
+            frame: None,
+            status,
+            records_per_s: 0.0,
+            last_error: None,
+            props: BTreeMap::new(),
+            notice: None,
+            screenshot: None,
+            visa: None,
+            seen: Vec::new(),
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let link = Arc::new(AtomicBool::new(true));
         let worker = Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), resource, demo, notify: Box::new(notify) };
@@ -292,7 +306,11 @@ impl Worker {
                 continue;
             }
             let rm = match ResourceManager::new() {
-                Ok(rm) => rm,
+                Ok(rm) => {
+                    let lib = rm.library().to_string();
+                    self.set(|s| s.visa = Some(lib));
+                    rm
+                }
                 Err(e) => {
                     self.set(|s| s.status = Status::NoVisa(e.to_string()));
                     self.sleep(Duration::from_secs(5));
@@ -300,12 +318,37 @@ impl Worker {
                 }
             };
             while !self.stopped() && self.linked() {
+                // the scope named on the command line, or the first DSO2D15 VISA lists; what else
+                // VISA lists is kept for the connection help on the empty screen
+                let target = match &self.resource {
+                    Some(r) => Some(r.clone()),
+                    None => match scope::usb_instruments(&rm) {
+                        Ok(all) => {
+                            let first = all.iter().find(|r| scope::is_dso(r)).cloned();
+                            self.set(|s| s.seen = all);
+                            first
+                        }
+                        Err(e) => {
+                            self.set(|s| s.last_error = Some(e.to_string()));
+                            None
+                        }
+                    },
+                };
+                let Some(resource) = target else {
+                    self.set(|s| {
+                        if !matches!(s.status, Status::Lost(_)) {
+                            s.status = Status::Searching;
+                        }
+                    });
+                    self.sleep(Duration::from_secs(1));
+                    continue;
+                };
                 self.set(|s| {
-                    if matches!(s.status, Status::Starting | Status::Searching) {
+                    if matches!(s.status, Status::Starting | Status::Searching | Status::NoVisa(_)) {
                         s.status = Status::Connecting;
                     }
                 });
-                match Scope::connect(&rm, self.resource.as_deref()) {
+                match Scope::connect(&rm, Some(&resource)) {
                     Ok(scope) => {
                         let (idn, resource) = (scope.idn.clone(), scope.resource.clone());
                         self.set(|s| s.status = Status::Connected { idn, resource });

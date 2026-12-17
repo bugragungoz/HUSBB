@@ -145,7 +145,9 @@ mavi zemin üzerinde arduvaz paneller ve kanal kartları.
 
 **Hızlı kullanım** - **Ctrl+K** her komutu birkaç harften bulur ("meas rise ch2", "export", "xy")
 ve Enter ile çalıştırır; **arayüz boyutu** Ayarlar'dan ya da Ctrl + ve Ctrl - ile %90-%150 arası
-ayarlanır; küçük dizüstü ekranlarında araç çubukları simgelere dönüşür.
+ayarlanır; küçük dizüstü ekranlarında araç çubukları simgelere dönüşür. Osiloskop bağlanana kadar
+ekran, bağlantının hangi adımda olduğunu - VISA sürücüsü, USB, oturum - ve her adımda ne
+denenebileceğini gösterir; ilk açılışta kısa bir kart ekranda fareyle neler yapılabildiğini anlatır.
 
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
@@ -248,6 +250,9 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set mathunit=<birim>       birimi: V, A, W, Ω, V², V/V, dB, °, %
 <dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
+--set link=off               canlı bağlantı kapalı başla (osiloskoba hiçbir şey gönderilmez)
+--set open=help|settings|commands
+                             bir pencere aç; --set commands=<kelimeler> komut aramasını doldurur
 ```
 
 `HUSBB_VISA=<yol>` VISA kütüphanesini açıkça seçer (Linux ve macOS'ta HUSBB, NI, R&S ve Keysight

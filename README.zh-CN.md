@@ -79,6 +79,7 @@ HUSBB 是一款面向 **Hantek（汉泰）DSO2D15** 示波器的原生 Windows �
 
 **快速操作** - **Ctrl+K** 只需输入几个字母即可找到任意命令（"meas rise ch2"、"export"、"xy"），按 Enter 执行；
 **界面大小**可在设置中或用 Ctrl + / Ctrl - 在 90% 到 150% 之间调整，在小尺寸笔记本屏幕上工具栏会收成图标。
+在示波器连接之前，屏幕会显示连接进行到哪一步（VISA 驱动、USB、会话）以及每一步可以尝试的方法；首次启动时，一张简短的卡片会介绍在屏幕上可以用鼠标做什么。
 
 ![图表：带标记 A、B 和注释的波形、频谱、直方图和频率趋势，各带一个快照及其统计（演示模式）](docs/screenshot-graphs.png)
 
@@ -170,6 +171,9 @@ target\release\HUSBB.exe
 --set mathunit=<单位>        其单位：V、A、W、Ω、V²、V/V、dB、°、%
 <文件>                       打开会话（.husbb）或设置（.ron），与“打开方式”相同
 --set bode=run               开始频率响应扫频
+--set link=off               以关闭实时连接的状态启动（不向示波器发送任何内容）
+--set open=help|settings|commands
+                             打开对话框；--set commands=<词> 预填命令搜索
 ```
 
 `HUSBB_VISA=<路径>` 可显式指定 VISA 库（在 Linux 和 macOS 上，HUSBB 也会在常见位置查找 NI、R&S 和 Keysight 的 VISA）。

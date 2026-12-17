@@ -51,6 +51,7 @@ pub enum Act {
     OpenSession,
     Settings,
     Help,
+    Tips,
     Theme(theme::ThemeId),
     Demo(bool),
     Link(bool),
@@ -145,6 +146,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Open session...", "", Act::OpenSession, app.session_job.is_none()));
     v.push(Entry::new("Settings", "", Act::Settings, true));
     v.push(Entry::new("Keys and mouse", "F1", Act::Help, true));
+    v.push(Entry::new("Getting started tips", "", Act::Tips, app.prefs.tips_seen));
     for id in theme::ThemeId::ALL {
         v.push(Entry::new(format!("Theme: {}", id.label()), "", Act::Theme(id), app.prefs.theme != id));
     }
@@ -296,6 +298,12 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         Act::OpenSession => super::session_file::open_dialog(app),
         Act::Settings => app.settings_open = true,
         Act::Help => app.help_open = true,
+        Act::Tips => {
+            app.prefs.tips_seen = false;
+            if !matches!(app.prefs.view, ViewMode::Time | ViewMode::Split) {
+                app.prefs.view = ViewMode::Time;
+            }
+        }
         Act::Theme(id) => {
             app.prefs.theme = id;
             theme::apply(ctx, id);

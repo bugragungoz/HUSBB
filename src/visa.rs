@@ -58,6 +58,8 @@ pub type Result<T> = std::result::Result<T, VisaError>;
 
 struct Api {
     _lib: Library,
+    /// The library that was loaded, as it was looked for (a file name or a path).
+    name: String,
     open_default_rm: unsafe extern "system" fn(*mut ViSession) -> ViStatus,
     find_rsrc: unsafe extern "system" fn(ViSession, *const c_char, *mut u32, *mut u32, *mut c_char) -> ViStatus,
     find_next: unsafe extern "system" fn(u32, *mut c_char) -> ViStatus,
@@ -82,7 +84,7 @@ impl Api {
                 match Library::new(name) {
                     Ok(lib) => {
                         log::info!("VISA library: {name}");
-                        found = Some(lib);
+                        found = Some((lib, name.to_string()));
                         break;
                     }
                     Err(e) => {
@@ -90,7 +92,7 @@ impl Api {
                     }
                 }
             }
-            let lib = found.ok_or_else(|| VisaError::Library(first_error.unwrap_or_default()))?;
+            let (lib, name) = found.ok_or_else(|| VisaError::Library(first_error.unwrap_or_default()))?;
             macro_rules! sym {
                 ($name:literal) => {
                     *lib.get(concat!($name, "\0").as_bytes()).map_err(|e| VisaError::Library(format!("{}: {e}", $name)))?
@@ -108,6 +110,7 @@ impl Api {
                 set_attribute: sym!("viSetAttribute"),
                 status_desc: sym!("viStatusDesc"),
                 _lib: lib,
+                name,
             })
         }
     }
@@ -157,6 +160,11 @@ impl ResourceManager {
                 Err(VisaError::Status { code: s as u32, desc })
             }
         }
+    }
+
+    /// The VISA library in use (`visa64.dll`, a path from `HUSBB_VISA`, ...).
+    pub fn library(&self) -> &str {
+        &self.inner.api.name
     }
 
     /// Resource names matching a VISA expression such as `USB?*INSTR`.
