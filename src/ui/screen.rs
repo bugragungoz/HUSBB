@@ -1419,13 +1419,11 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
                 theme::mono(11.0),
                 theme::p().ch1,
             );
-            p.text(
-                pos2(plot.center().x, plot.top() - 4.0),
-                Align2::CENTER_BOTTOM,
-                format!("Y: {} {}/div", Source::Ch2.display(), si(b.vdiv, b.unit)),
-                theme::mono(11.0),
-                theme::p().ch2,
-            );
+            // y along the left edge, reading upwards: above the plot the status chips are in the way
+            let y_label = p.layout_no_wrap(format!("Y: {} {}/div", Source::Ch2.display(), si(b.vdiv, b.unit)), theme::mono(11.0), theme::p().ch2);
+            let size = y_label.size();
+            let at = pos2(plot.left() - 8.0 - size.y, plot.center().y + size.x / 2.0);
+            p.add(egui::epaint::TextShape::new(at, y_label, theme::p().ch2).with_angle(-std::f32::consts::FRAC_PI_2));
             if !readout.is_empty() {
                 let anchor = if plot.left() - outer.left() > 230.0 {
                     (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP)

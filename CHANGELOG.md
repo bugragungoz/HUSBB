@@ -169,7 +169,8 @@ decoding and a user manual in English and Turkish.
   with it.
 - Opening a setup or session from another PC no longer changes the remote-control switch and
   port of this one.
-- The XY view labels its axes "1V/div" (it showed "1V/") with the channels' names, and its phase
+- The XY view labels its axes "1V/div" (it showed "1V/") with the channels' names, the y label up
+  the left edge where the status chips above no longer cover it in a small window; its phase
   readout and that of the XY graph use the names too.
 - In the key list (F1) the line of the F key no longer runs into the next column; the command
   search describes the Measure and Record tabs by what they hold.
