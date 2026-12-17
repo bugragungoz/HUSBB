@@ -152,6 +152,8 @@ ve Enter ile çalıştırır; **arayüz boyutu** Ayarlar'dan ya da Ctrl + ve Ctr
 ayarlanır; küçük dizüstü ekranlarında araç çubukları simgelere dönüşür. Osiloskop bağlanana kadar
 ekran, bağlantının hangi adımda olduğunu - VISA sürücüsü, USB, oturum - ve her adımda ne
 denenebileceğini gösterir; ilk açılışta kısa bir kart ekranda fareyle neler yapılabildiğini anlatır.
+**Ctrl+Z** ekranda sürüklenerek değiştirilen ayarı, otomatik ayarı (Auto) ve kaldırılan ölçümü ya da
+işareti geri alır; ekranın altındaki onay mesajında da bir **Undo** (geri al) düğmesi bulunur.
 
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
@@ -207,6 +209,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Esc | canlıya dön, zoom'u sıfırla |
 | F1 | tüm tuşlar ve fare işlemleri |
 | Ctrl+K | komut bul ve çalıştır |
+| Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ölçüm veya işaret |
 | Ctrl + / Ctrl - / Ctrl 0 | arayüzü büyüt / küçült / %100 |
 | 1, 2, M, T, ▼ sürükle | izi, tetik seviyesini, tetik konumunu kaydır |
 | Tekerlek, sürükleme | zamanda zoom ve kaydırma (spektrumda frekans; Shift+tekerlek: dB ölçeği) |

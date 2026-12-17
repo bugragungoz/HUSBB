@@ -213,8 +213,8 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
         }
     });
-    if let Some(k) = remove {
-        app.prefs.items.remove(k);
+    if let Some(it) = remove.and_then(|k| app.prefs.items.get(k).copied()) {
+        super::undo::remove_item(app, it);
     }
     if let Some(it) = select {
         app.selected = if app.selected == Some(it) { None } else { Some(it) };
@@ -262,7 +262,7 @@ fn row_action(app: &mut HusbbApp, d: Option<&Derived>, act: RowAct, item: MeasIt
             app.prefs.dock = super::DockTab::Measure;
             app.prefs.dock_visible = true;
         }
-        RowAct::Remove => app.prefs.items.retain(|i| *i != item),
+        RowAct::Remove => super::undo::remove_item(app, item),
     }
 }
 

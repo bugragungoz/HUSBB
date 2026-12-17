@@ -141,6 +141,8 @@ pub fn poll(app: &mut HusbbApp) {
 /// Shows `s` in place of the live scope, with the analysis settings it was saved with. Live
 /// records are not taken in until it is closed.
 pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
+    // the steps belong to the settings swapped out here
+    app.undo.clear();
     let prefs_before = match app.session.take() {
         Some(old) => old.prefs_before,
         None => Box::new(app.prefs.clone()),
@@ -176,6 +178,7 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
 /// Goes back to the live scope, with the settings from before the session.
 pub fn close(app: &mut HusbbApp) {
     let Some(s) = app.session.take() else { return };
+    app.undo.clear();
     app.prefs = setup_file::merged(&app.prefs, *s.prefs_before);
     app.pipe = Pipeline::default();
     app.pipe.history_cap = app.prefs.history_cap;

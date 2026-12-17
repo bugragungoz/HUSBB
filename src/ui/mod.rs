@@ -20,6 +20,7 @@ mod session_file;
 mod setup_file;
 mod spectrum_view;
 pub mod theme;
+mod undo;
 mod widgets;
 
 use std::io::Write as _;
@@ -188,6 +189,21 @@ enum Held {
     History(u64),
 }
 
+/// A short confirmation over the bottom of the screen.
+struct Snack {
+    msg: String,
+    at: Instant,
+    /// The message tells of a change Ctrl+Z puts back: it has an Undo button.
+    undo: bool,
+}
+
+impl Snack {
+    /// Seconds on the screen: longer with an Undo, to leave time to reach it.
+    fn life(&self) -> f32 {
+        if self.undo { 8.0 } else { 5.0 }
+    }
+}
+
 pub struct HusbbApp {
     acq: Acquirer,
     resource: Option<String>,
@@ -206,7 +222,9 @@ pub struct HusbbApp {
     screen_rect: Rect,
     view_divs: (f32, f32),
     settings_open: bool,
-    snack: Option<(String, Instant)>,
+    snack: Option<Snack>,
+    /// Changes Ctrl+Z puts back.
+    undo: undo::History,
     auto_shot: Option<(PathBuf, Instant)>,
     selected: Option<MeasItem>,
     /// Automated runs (screenshots) do not save their settings over the user's.
@@ -321,6 +339,7 @@ impl HusbbApp {
             view_divs: (0.0, 0.0),
             settings_open: false,
             snack: None,
+            undo: undo::History::default(),
             ephemeral: opts.screenshot.is_some(),
             auto_hold: opts.setup.iter().find_map(|s| s.strip_prefix("hold=").and_then(|n| n.parse().ok())),
             editor: generator::WaveEditor::default(),
@@ -408,7 +427,12 @@ impl HusbbApp {
     }
 
     fn snack(&mut self, msg: impl Into<String>) {
-        self.snack = Some((msg.into(), Instant::now()));
+        self.snack = Some(Snack { msg: msg.into(), at: Instant::now(), undo: false });
+    }
+
+    /// A confirmation of a change Ctrl+Z puts back, with an Undo button.
+    fn snack_undo(&mut self, msg: impl Into<String>) {
+        self.snack = Some(Snack { msg: msg.into(), at: Instant::now(), undo: true });
     }
 
     /// Puts a session or setup file at the top of the recent list.
@@ -459,6 +483,7 @@ impl HusbbApp {
         self.hold = None;
         self.held_cache = None;
         self.time.markers.clear();
+        self.undo.clear();
         self.snack(if demo { "Demo mode: a simulated DSO2D15 (nothing is sent over USB)" } else { "Looking for the DSO2D15..." });
     }
 
@@ -607,6 +632,14 @@ impl HusbbApp {
         }
         if self.palette.is_some() || ctx.memory(|m| m.focused().is_some()) {
             return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)) {
+            // the graph view keeps its own steps (zoom, markers); Backspace there too
+            if self.prefs.view == ViewMode::Graphs {
+                self.graph.focused().undo();
+            } else {
+                undo::undo(self);
+            }
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             self.fullscreen = !self.fullscreen;
@@ -805,7 +838,7 @@ impl HusbbApp {
                 let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
                 if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans) {
                     self.wave_rec = None;
-                    self.snack = Some((format!("Error: recording stopped: {e}"), Instant::now()));
+                    self.snack = Some(Snack { msg: format!("Error: recording stopped: {e}"), at: Instant::now(), undo: false });
                 }
             }
             if let Some(log) = &mut self.log {
@@ -813,7 +846,7 @@ impl HusbbApp {
                 let values: Vec<Option<f64>> = self.log_items.iter().map(|it| d.value(it)).collect();
                 if let Err(e) = log.row(&values) {
                     self.log = None;
-                    self.snack = Some((format!("Error: measurement log stopped: {e}"), Instant::now()));
+                    self.snack = Some(Snack { msg: format!("Error: measurement log stopped: {e}"), at: Instant::now(), undo: false });
                 }
             }
             if let Some(src) = self.mask.auto.take() {
@@ -824,7 +857,7 @@ impl HusbbApp {
             } else if self.mask.check(d) == Some(true) && self.prefs.mask.stop_on_fail && self.hold.is_none() {
                 self.acq.send(Command::Stop);
                 self.hold = Some(Held::Snapshot(Box::new(d.clone())));
-                self.snack = Some(("Mask test failed: the scope is stopped and the record held".to_string(), Instant::now()));
+                self.snack = Some(Snack { msg: "Mask test failed: the scope is stopped and the record held".to_string(), at: Instant::now(), undo: false });
             }
             limit_test::on_record(self, ctx, d);
             let tb = d.frame.settings.timebase.max(d.dt);
@@ -1094,8 +1127,11 @@ impl HusbbApp {
             if widgets::button_ex(ui, Some(Icon::Single), word("Single"), scope_ready, false).on_hover_text("Single: one acquisition, then stop (S)").clicked() {
                 self.acq.send(Command::Single);
             }
-            if widgets::button_ex(ui, Some(Icon::Auto), word("Auto"), scope_ready, false).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
-                self.acq.send(Command::AutoSetup);
+            if widgets::button_ex(ui, Some(Icon::Auto), word("Auto"), scope_ready, false)
+                .on_hover_text("Auto setup on the scope (changes every setting; Ctrl+Z puts them back)")
+                .clicked()
+            {
+                undo::autoset(self);
             }
             widgets::divider(ui, 24.0);
             let views = [
@@ -1414,24 +1450,66 @@ impl HusbbApp {
         });
     }
 
-    /// A short confirmation over the bottom of the screen, gone after 5 s.
+    /// A short confirmation over the bottom of the screen; one that tells of a change has an
+    /// Undo button and stays while the pointer is on it.
     fn paint_snack(&mut self, ui: &mut Ui) {
-        let Some((msg, at)) = &self.snack else { return };
-        let age = at.elapsed().as_secs_f32();
-        if age > 5.0 {
+        let Some(snack) = &self.snack else { return };
+        let (life, age) = (snack.life(), snack.at.elapsed().as_secs_f32());
+        if age > life {
             self.snack = None;
             return;
         }
+        let ctx = ui.ctx().clone();
         let t = theme::p();
-        let alpha = (5.0 - age).clamp(0.0, 0.3) / 0.3;
-        let pa = ui.painter();
-        let g = pa.layout_no_wrap(msg.clone(), FontId::proportional(12.5), t.ink.gamma_multiply(alpha));
-        let r = Rect::from_center_size(self.screen_rect.center_bottom() - vec2(0.0, 64.0), g.size() + vec2(32.0, 20.0));
-        let shadow = egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha((110.0 * alpha) as u8) };
-        pa.add(shadow.as_shape(r, CornerRadius::same(t.r_field)));
-        pa.rect(r, CornerRadius::same(t.r_field), t.hover.gamma_multiply(alpha), Stroke::new(1.0, t.line_strong.gamma_multiply(alpha)), egui::StrokeKind::Inside);
-        pa.galley(r.min + vec2(16.0, 10.0), g, t.ink);
+        let alpha = ((life - age) / 0.3).clamp(0.0, 1.0);
+        let (msg, with_undo) = (snack.msg.clone(), snack.undo && self.undo.last().is_some());
+        let mut undo_clicked = false;
+        let shown = egui::Area::new(egui::Id::unique("husbb_snack"))
+            .order(egui::Order::Middle)
+            .movable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(self.screen_rect.center_bottom() - vec2(0.0, 64.0))
+            .show(&ctx, |ui| {
+                ui.multiply_opacity(alpha);
+                let shadow = egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(110) };
+                egui::Frame::new()
+                    .fill(t.hover)
+                    .stroke(Stroke::new(1.0, t.line_strong))
+                    .corner_radius(CornerRadius::same(t.r_field))
+                    .inner_margin(Margin::symmetric(16, 9))
+                    .shadow(shadow)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            ui.label(RichText::new(msg).size(12.5).color(t.ink));
+                            if with_undo {
+                                let undo =
+                                    ui.add(egui::Label::new(RichText::new("Undo").font(FontId::new(12.5, theme::semibold())).color(t.info)).sense(egui::Sense::click()));
+                                if undo.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.painter().hline(undo.rect.x_range(), undo.rect.bottom(), Stroke::new(1.0, t.info));
+                                }
+                                undo_clicked = undo.on_hover_text("Ctrl+Z").clicked();
+                            }
+                        });
+                    });
+            });
+        if undo_clicked {
+            undo::undo(self);
+        } else if shown.response.contains_pointer() {
+            // stays while the pointer is on it
+            if let Some(s) = &mut self.snack {
+                s.at = Instant::now() - Duration::from_secs(1);
+            }
+        }
+        let left = life - age;
+        ctx.request_repaint_after(Duration::from_secs_f32(if left > 0.3 { left - 0.3 } else { 0.03 }));
     }
+}
+
+/// The confirmation of a trace moved on the screen: centred by a double-click, else dragged.
+fn moved(name: &str, div: f64) -> String {
+    if div == 0.0 { format!("{name} centred") } else { format!("{name} moved") }
 }
 
 pub fn window_title() -> String {
@@ -1632,45 +1710,75 @@ impl HusbbApp {
         match a {
             ScreenAction::Offset(Source::Math, div) => {
                 if let Some((vdiv, _)) = self.pipe.math_scale {
+                    let before = undo::Change::Math(self.pipe.math_scale, self.pipe.math_auto);
                     self.pipe.math_scale = Some((vdiv, div));
                     self.pipe.math_auto = false;
+                    let name = Source::Math.display();
+                    undo::record(self, moved(&name, div), format!("the {name} position"), before);
                 }
             }
             ScreenAction::Offset(src, div) => {
                 if let Some(t) = d.trace(src) {
-                    self.acq.send(Command::ChannelOffset(src.index() + 1, div * t.vdiv));
+                    let ch = src.index() + 1;
+                    let before = undo::Change::Scope(vec![Command::ChannelOffset(ch, t.offset_div * t.vdiv)]);
+                    self.acq.send(Command::ChannelOffset(ch, div * t.vdiv));
+                    let name = src.display();
+                    undo::record(self, moved(&name, div), format!("the {name} position"), before);
                 }
             }
-            ScreenAction::TriggerLevel(v) => self.acq.send(Command::TriggerLevel(v)),
+            ScreenAction::TriggerLevel(v) => {
+                let before = undo::Change::Scope(vec![Command::TriggerLevel(d.frame.settings.trigger_level)]);
+                self.acq.send(Command::TriggerLevel(v));
+                undo::record(self, "Trigger level moved", "the trigger level", before);
+            }
             ScreenAction::TriggerMid => {
                 let src = if d.frame.settings.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 };
                 match d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0).filter(|v| v.is_finite()) {
                     Some(mid) => {
+                        let before = undo::Change::Scope(vec![Command::TriggerLevel(d.frame.settings.trigger_level)]);
                         self.acq.send(Command::TriggerLevel(mid));
-                        self.snack(format!("Trigger level {} (middle of {})", si(mid, "V"), src.label()));
+                        undo::record(self, format!("Trigger level {} (middle of {})", si(mid, "V"), src.display()), "the trigger level", before);
                     }
-                    None => self.snack(format!("{} has no signal to put the trigger level in the middle of.", src.label())),
+                    None => self.snack(format!("{} has no signal to put the trigger level in the middle of.", src.display())),
                 }
             }
-            ScreenAction::ShiftTrigger(dt) => {
-                // a later position shows more of what follows the trigger: the trigger point moves left
+            ScreenAction::ShiftTrigger(_) | ScreenAction::CenterTrigger => {
                 let pos = shared.props.get(&Prop::TbPosition).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
-                self.acq.send(Command::Set(Prop::TbPosition, Value::Num(pos - dt)));
+                // a later position shows more of what follows the trigger: the trigger point moves left
+                let new = if let ScreenAction::ShiftTrigger(dt) = a { pos - dt } else { 0.0 };
+                if new != pos {
+                    let before = undo::Change::Scope(vec![Command::Set(Prop::TbPosition, Value::Num(pos))]);
+                    self.acq.send(Command::Set(Prop::TbPosition, Value::Num(new)));
+                    let msg = if new == 0.0 { "Trigger point centred" } else { "Trigger point moved" };
+                    undo::record(self, msg, "the trigger position", before);
+                }
             }
-            ScreenAction::CenterTrigger => self.acq.send(Command::Set(Prop::TbPosition, Value::Num(0.0))),
             ScreenAction::Measure(kind, src) => {
                 let it = MeasItem::new(kind, src);
-                if !self.prefs.items.contains(&it) {
+                let before = undo::items(self);
+                let added = !self.prefs.items.contains(&it);
+                if added {
                     self.prefs.items.push(it);
                 }
                 self.selected = Some(it);
                 self.prefs.bottom_visible = true;
-                self.snack(format!("Measuring {} of {}", kind.name(), it.source_label()));
+                let name = format!("{} of {}", kind.name(), it.source_label());
+                if added {
+                    undo::record(self, format!("Measuring {name}"), format!("adding {name}"), before);
+                } else {
+                    self.snack(format!("Already measuring {name}"));
+                }
+            }
+            ScreenAction::ClearMarkers => undo::clear_markers(self),
+            ScreenAction::MarkerRemoved(n, m) => {
+                let mut before = self.time.markers.clone();
+                before.insert(n.min(before.len()), m);
+                undo::record(self, "Marker removed", "removing the marker", undo::Change::Markers(before));
             }
             ScreenAction::Hold => self.toggle_hold(),
             ScreenAction::Copy => self.copy_screen(ctx, false),
             ScreenAction::Export => self.export_now(ctx, Some(d)),
-            ScreenAction::Autoset => self.acq.send(Command::AutoSetup),
+            ScreenAction::Autoset => undo::autoset(self),
         }
     }
 
@@ -1798,7 +1906,10 @@ impl HusbbApp {
                 self.remote_settings(ui);
                 ui.add_space(4.0);
                 ui.label(widgets::small_label("Keys"));
-                widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   Ctrl+K commands   F1 all keys and mouse actions");
+                widgets::caption(
+                    ui,
+                    "Space run/stop   S single   H hold   ←/→ history   E export   F view   Ctrl+Z undo   Ctrl+K commands   F1 all keys and mouse actions",
+                );
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1919,7 +2030,13 @@ impl HusbbApp {
             let groups: [(&str, &[(&str, &str)]); 5] = [
                 (
                     "Scope",
-                    &[("Space", "Run / Stop"), ("S", "Single acquisition"), ("H", "Hold the screen; ← → browse the history"), ("Esc", "Back to live; reset the zoom")],
+                    &[
+                        ("Space", "Run / Stop"),
+                        ("S", "Single acquisition"),
+                        ("H", "Hold the screen; ← → browse the history"),
+                        ("Esc", "Back to live; reset the zoom"),
+                        ("Ctrl+Z", "Undo: a setting dragged on the screen, auto setup, a removed measurement or marker"),
+                    ],
                 ),
                 (
                     "Window",

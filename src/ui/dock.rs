@@ -738,10 +738,10 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
         }
         if let Some(n) = remove {
-            app.time.markers.remove(n);
+            super::undo::remove_marker(app, n);
         }
         if !app.time.markers.is_empty() && widgets::button(ui, Some(Icon::Trash), "Clear markers").clicked() {
-            app.time.markers.clear();
+            super::undo::clear_markers(app);
         }
     });
 
@@ -755,8 +755,12 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 app.pipe.reset_stats();
                 super::session_file::reanalyse(app);
             }
-            if widgets::button(ui, None, "Defaults").clicked() {
+            if widgets::button(ui, None, "Defaults").on_hover_text("The default measurements in place of these (Ctrl+Z puts them back)").clicked()
+                && app.prefs.items != MeasItem::defaults()
+            {
+                let before = super::undo::items(app);
                 app.prefs.items = MeasItem::defaults();
+                super::undo::record(app, "Measurements back to the defaults", "the default measurements", before);
             }
         });
     });

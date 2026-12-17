@@ -109,6 +109,9 @@ pub enum ScreenAction {
     /// Trigger point back to the middle of the record.
     CenterTrigger,
     Measure(MeasKind, Source),
+    ClearMarkers,
+    /// Marker `n` was taken away (right-click on it).
+    MarkerRemoved(usize, Marker),
     Hold,
     Copy,
     Export,
@@ -481,7 +484,9 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors) || st.grab.is_some();
     let removed = markers(&resp, &painter, &g, d, input.show, &mut st.markers);
     // right-click: a menu (unless the click removed a marker)
-    if !removed {
+    if let Some((n, m)) = removed {
+        action = Some(ScreenAction::MarkerRemoved(n, m));
+    } else {
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos().unwrap_or(plot.center());
             st.menu_source = nearest_trace(&g, d, input.show, at).or(Some(input.axis));
@@ -693,7 +698,7 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
         ui.close();
     }
     if ui.add_enabled(!st.markers.is_empty(), egui::Button::new("Clear markers")).clicked() {
-        st.markers.clear();
+        action = Some(ScreenAction::ClearMarkers);
         ui.close();
     }
     ui.separator();
@@ -1090,14 +1095,15 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
     dragging
 }
 
-/// Double-click drops a marker on the nearest visible trace; right-click removes the nearest one.
-fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], list: &mut Vec<Marker>) -> bool {
+/// Draws the markers. Double-click drops one on the nearest visible trace; right-click takes the
+/// nearest one away and returns it with its place in the list.
+fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], list: &mut Vec<Marker>) -> Option<(usize, Marker)> {
     let pos_of = |m: &Marker| -> Option<Pos2> {
         let t = d.trace(m.source)?;
         let v = *t.volts.get(m.index)?;
         v.is_finite().then(|| pos2(g.x(d.time(m.index as f64)), g.y(t.y_div(v).clamp(-4.0, 4.0))))
     };
-    let mut removed = false;
+    let mut removed = None;
     if let Some(pt) = resp.interact_pointer_pos() {
         if resp.double_clicked() && g.plot.contains(pt) {
             let idx = d.index_f(g.t(pt.x)).round();
@@ -1121,8 +1127,7 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
             && let Some((i, _)) =
                 list.iter().enumerate().filter_map(|(i, m)| Some((i, pos_of(m)?.distance(pt)))).filter(|(_, dd)| *dd < 14.0).min_by(|a, b| a.1.total_cmp(&b.1))
         {
-            list.remove(i);
-            removed = true;
+            removed = Some((i, list.remove(i)));
         }
     }
     for (n, m) in list.iter().enumerate() {

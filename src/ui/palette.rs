@@ -26,6 +26,7 @@ impl Palette {
 /// What a row does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Act {
+    Undo,
     RunStop,
     Single,
     Autoset,
@@ -80,13 +81,17 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     let live = app.hold.is_none() && app.session.is_none();
     let edit = ready && live;
     let running = d.is_none_or(|d| d.frame.acq.header.running);
-    let mut v = vec![
+    let mut v = Vec::new();
+    if let Some(step) = app.undo.last() {
+        v.push(Entry::new(format!("Undo {}", step.what), "Ctrl+Z", Act::Undo, true));
+    }
+    v.extend([
         Entry::new(if running { "Stop" } else { "Run" }, "Space", Act::RunStop, ready),
         Entry::new("Single acquisition", "S", Act::Single, ready),
         Entry::new("Auto setup", "", Act::Autoset, edit),
         Entry::new("Force trigger", "", Act::ForceTrigger, edit),
         Entry::new(if app.hold.is_some() { "Resume (back to live)" } else { "Hold the screen" }, "H", Act::Hold, app.session.is_none()),
-    ];
+    ]);
     if let Some(d) = d {
         for ch in 1..=2 {
             let on = d.frame.acq.header.enabled[ch - 1];
@@ -261,7 +266,8 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
             app.acq.send(if running { Command::Stop } else { Command::Run });
         }
         Act::Single => app.acq.send(Command::Single),
-        Act::Autoset => app.acq.send(Command::AutoSetup),
+        Act::Autoset => super::undo::autoset(app),
+        Act::Undo => super::undo::undo(app),
         Act::ForceTrigger => app.acq.send(Command::ForceTrigger),
         Act::Hold => app.toggle_hold(),
         Act::Channel(ch, on) => app.acq.send(Command::ChannelDisplay(ch, on)),
@@ -290,7 +296,7 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
             app.prefs.dock = DockTab::Measure;
         }
         Act::WholeRecord => app.time.zoom.window = None,
-        Act::ClearMarkers => app.time.markers.clear(),
+        Act::ClearMarkers => super::undo::clear_markers(app),
         Act::ResetStats => {
             app.pipe.reset_stats();
             super::session_file::reanalyse(app);

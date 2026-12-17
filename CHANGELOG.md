@@ -38,6 +38,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
   harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
   number of listed peaks, copy the screen or export.
+- **Undo (Ctrl+Z).** A channel or math position, trigger level or trigger point dragged (or
+  double-clicked) on the screen, an auto setup, a measurement added or removed, the default
+  measurements and markers taken away are put back, newest first, up to 20 steps. The confirmation
+  at the bottom of the screen has an Undo button and stays while the pointer is on it; Ctrl+K lists
+  the next step. Undoing an auto setup sends the settings the scope had before it. Opening a setup
+  or session, or switching between the demo and the scope, starts a new list.
 - **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
   frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
   measures gain and phase from the tone phasors of the input and output channels. Auto ranging,

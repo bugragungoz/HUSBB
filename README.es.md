@@ -162,7 +162,9 @@ controles redondeados; **Bugra light** - papel cálido con pantalla blanca, idea
 con Ctrl + y Ctrl -, y en pantallas pequeñas de portátil las barras de herramientas se reducen a
 iconos. Hasta que el osciloscopio está conectado, la pantalla muestra hasta dónde llegó la conexión
 - controlador VISA, USB, sesión - y qué probar en cada paso; en el primer arranque una tarjeta breve
-muestra lo que el ratón puede hacer en la pantalla.
+muestra lo que el ratón puede hacer en la pantalla. **Ctrl+Z** deshace un ajuste arrastrado en la
+pantalla, un ajuste automático y una medida o marca quitada; la confirmación al pie de la pantalla
+también tiene un botón **Undo** (deshacer).
 
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
@@ -218,6 +220,7 @@ el portátil y el osciloscopio lo solucionó.** `tools/idle_watch.ps1` reproduce
 | Esc | volver al directo, restablecer el zoom |
 | F1 | todas las teclas y acciones del ratón |
 | Ctrl+K | buscar y ejecutar una orden |
+| Ctrl+Z | deshacer el último cambio: ajuste arrastrado, ajuste automático, medida o marca quitada |
 | Ctrl + / Ctrl - / Ctrl 0 | interfaz más grande / más pequeña / 100 % |
 | Arrastrar 1, 2, M, T, ▼ | mover una traza, el nivel de disparo, el punto de disparo |
 | Rueda, arrastrar | zoom y desplazamiento del tiempo (espectro: frecuencia; Mayús+rueda: escala dB) |

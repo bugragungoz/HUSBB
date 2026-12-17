@@ -68,6 +68,7 @@ pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
 /// Takes the analysis settings of `file`, keeping what belongs to this PC. The scope part waits
 /// in `pending_setup` until the scope is ready.
 pub fn apply(app: &mut HusbbApp, file: SetupFile) {
+    app.undo.clear();
     app.prefs = merged(&app.prefs, file.analysis);
     app.pending_setup = file.scope;
 }

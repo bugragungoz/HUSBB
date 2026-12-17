@@ -159,6 +159,9 @@ oder mit Strg + und Strg - von 90 bis 150 %, und auf kleinen Laptop-Bildschirmen
 Werkzeugleisten zu Symbolen. Bis das Oszilloskop verbunden ist, zeigt der Bildschirm, wie weit die
 Verbindung gekommen ist - VISA-Treiber, USB, Sitzung - und was bei jedem Schritt zu tun ist; beim
 ersten Start erklärt eine kurze Karte, was die Maus auf dem Bildschirm kann.
+**Strg+Z** macht eine auf dem Bildschirm gezogene Einstellung, ein Auto-Setup und eine entfernte
+Messung oder Markierung rückgängig; die Bestätigung unten im Bildschirm hat dafür auch eine
+Schaltfläche **Undo**.
 
 ![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
 
@@ -214,6 +217,7 @@ Laptop und Oszilloskop hat das behoben.** `tools/idle_watch.ps1` reproduziert de
 | Esc | zurück zu live, Zoom zurücksetzen |
 | F1 | alle Tasten und Mausaktionen |
 | Strg+K | Befehl suchen und ausführen |
+| Strg+Z | letzte Änderung rückgängig: gezogene Einstellung, Auto-Setup, entfernte Messung oder Markierung |
 | Strg + / Strg - / Strg 0 | Oberfläche größer / kleiner / 100 % |
 | 1, 2, M, T, ▼ ziehen | Kurve, Triggerpegel, Triggerzeitpunkt verschieben |
 | Mausrad, Ziehen | Zeitachse zoomen und verschieben (Spektrum: Frequenz; Umschalt+Mausrad: dB-Skala) |

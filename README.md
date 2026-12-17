@@ -146,6 +146,8 @@ deep blue with channel cards.
 with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons. Until the scope
 is connected, the screen shows how far the connection got - VISA driver, USB, session - and what to
 try at each step; on the first run a short card shows what the mouse can do on the screen.
+**Ctrl+Z** undoes a setting dragged on the screen, an auto setup, and a measurement or marker taken
+away; the confirmation at the bottom of the screen has an **Undo** button as well.
 
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
@@ -200,6 +202,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Esc | back to live, reset zoom |
 | F1 | all keys and mouse actions |
 | Ctrl+K | find and run any command |
+| Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a removed measurement or marker |
 | Ctrl + / Ctrl - / Ctrl 0 | interface bigger / smaller / 100 % |
 | Drag 1, 2, M, T, ▼ | move a trace, the trigger level, the trigger point |
 | Wheel, drag | zoom and pan time (spectrum: frequency; Shift+wheel: dB scale) |
