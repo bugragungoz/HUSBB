@@ -146,6 +146,9 @@ decoding and a user manual in English and Turkish.
 ### Fixed
 - HUSBB starts on macOS (with Metal; it only tried Direct3D 12 and Vulkan). On Linux it tries
   Vulkan, then OpenGL, and no longer logs a failed Direct3D 12 start first.
+- A disabled button shows its label faded as well as its icon, so it no longer looks clickable;
+  the main button of a view takes the text colour its theme gives it.
+- The wave editor's point readout stays inside the plot near its right and top edges.
 - The measurement log keeps the columns it started with when the measurement table changes.
 - Open folder and web links work on Linux and macOS too.
 - THD and the figures derived from it are no longer reported when the record holds too few periods

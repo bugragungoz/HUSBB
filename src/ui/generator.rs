@@ -366,7 +366,14 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
         let i = i.min(POINTS - 1);
         let pt = to_screen(i, ed.points[i]);
         p.circle_filled(pt, 3.0, theme::p().info);
-        p.text(pt + vec2(8.0, -8.0), Align2::LEFT_BOTTOM, format!("#{i}  {:+.4}", ed.points[i]), theme::mono(11.0), theme::p().ink);
+        // the readout goes where it fits: left of the point near the right edge, below it at the top
+        let text = format!("#{i}  {:+.4}", ed.points[i]);
+        let size = p.layout_no_wrap(text.clone(), theme::mono(11.0), theme::p().ink).size();
+        let left = pt.x + 8.0 + size.x > plot.right();
+        let below = pt.y - 8.0 - size.y < plot.top();
+        let (dx, h) = if left { (-8.0, egui::Align::Max) } else { (8.0, egui::Align::Min) };
+        let (dy, v) = if below { (8.0, egui::Align::Min) } else { (-8.0, egui::Align::Max) };
+        p.text(pt + vec2(dx, dy), Align2([h, v]), text, theme::mono(11.0), theme::p().ink);
     }
     p.text(plot.right_top() + vec2(0.0, -2.0), Align2::RIGHT_BOTTOM, "drag to draw", FontId::proportional(11.0), theme::p().faint);
     full

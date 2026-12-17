@@ -51,7 +51,8 @@ pub fn primary(ui: &mut Ui, icon: Option<Icon>, label: &str, enabled: bool) -> R
 
 fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> (f32, std::sync::Arc<egui::Galley>) {
     let t = theme::p();
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font(), t.ink);
+    // no colour of its own: the painter gives it the colour of the state (disabled, on accent)
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font(), Color32::PLACEHOLDER);
     if label.is_empty() {
         return (t.control_h, galley);
     }
