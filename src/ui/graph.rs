@@ -453,7 +453,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                     let xs: Vec<f64> = (1..n).map(|i| i as f64 * sp.df).collect();
                     let ys: Vec<f64> = sp.vrms[1..].iter().map(|&v| conv(v)).collect();
                     let unit = if cfg.db { "dBV" } else { "V" };
-                    c.series.push(Series::new(src.label(), unit, rgb(src.color()), xs, ys));
+                    c.series.push(Series::new(src.display(), unit, rgb(src.color()), xs, ys));
                 }
             }
             for s in visible_snaps() {

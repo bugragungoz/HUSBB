@@ -71,6 +71,7 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - CH1, CH2 ve math için **spektrum (FFT)**: dikdörtgen, Hann, Hamming, Blackman-Harris ve flat-top
   pencereler, dBV ölçeği, doğrusal veya logaritmik frekans, ortalama veya tepe tutma, tepe listesi,
   **THD, THD+N, SFDR, SNR, SINAD ve ENOB**, dBc cinsinden harmonik seviyeleri ve **spektrogram**.
+  Sağ tıklayarak **harmoniklere yakınlaştırın** ya da pencereyi ve ortalamayı değiştirin.
 - Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
   **-3 dB bant genişliği, faz ve kazanç payı**, CSV ve PNG dışa aktarma.
@@ -102,6 +103,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
   işaretçiler. Tablo (ya da tek satırı) hesap tablosuna **kopyalanır**: biçimli değerler ya da
   birimli düz sayılar olarak; satıra sağ tıklayınca trendi, sınırları ve silme gelir.
+- **İzlere ad verme** (Vin, Vout, ...): ekranda işaretçinin yanında, tabloda, grafiklerde ve raporda
+  görünür; dosyalar ve komutlar CH1, CH2 ve MATH adlarını korur.
 
 **Grafikler** - kayıtları PC'de yakından incelemek için bir çalışma alanı
 - Yan yana bir, iki veya dört grafik: **dalga şekli, spektrum, XY, histogram, ölçüm trendi ve
@@ -128,7 +131,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Oturumlar:** tüm geçmişi - her kaydı ayarlarıyla birlikte - sıkıştırılmış tek bir `.husbb`
   dosyası olarak kaydedin; sonra herhangi bir PC'de, osiloskop olmadan açıp kayıtlar arasında
   gezinin, ölçün, çözümleyin ve dışa aktarın. Ölçüm istatistikleri ve trend tüm oturumu kapsar.
-  Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın.
+  Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın; **son açılanlar**
+  (Dışa aktar menüsü, Ctrl+K) son oturumları ve ayar dosyalarını listeler.
 - **Uzaktan kontrol** (Ayarlar'dan açılana kadar kapalı): aynı bilgisayardaki betikler - Python,
   MATLAB, LabVIEW - TCP üzerinden SCPI tarzı komutlar göndererek ölçümleri ve dalga biçimlerini
   okur, osiloskop ve jeneratör ayarlarını değiştirir ve dosya kaydeder; HUSBB bu sırada osiloskobu
@@ -251,6 +255,7 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 <dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
 --set link=off               canlı bağlantı kapalı başla (osiloskoba hiçbir şey gönderilmez)
+--set name1=<ad>             CH1 için bir ad (name2, namem: CH2, MATH)
 --set open=help|settings|commands
                              bir pencere aç; --set commands=<kelimeler> komut aramasını doldurur
 ```

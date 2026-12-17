@@ -74,7 +74,7 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Espectro (FFT)** de CH1, CH2 y el canal matemático: ventanas rectangular, Hann, Hamming,
   Blackman-Harris y flat-top, escala en dBV, eje de frecuencia lineal o logarítmico, promedio o
   retención de picos, lista de picos, **THD, THD+N, SFDR, SNR, SINAD y ENOB**, niveles de armónicos
-  en dBc y un **espectrograma**.
+  en dBc y un **espectrograma**. Con clic derecho: **zoom a los armónicos**, ventana y promediado.
 - **Respuesta en frecuencia (diagrama de Bode)** con el generador integrado: barrido senoidal
   logarítmico con base de tiempo y V/div ajustados en cada frecuencia, ganancia y fase de los dos
   canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia**, exportación CSV y PNG.
@@ -111,6 +111,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
   reales; marcadores. **Copie la tabla** (o una fila) a una hoja de cálculo, con formato o como
   números simples con unidad; clic derecho en una fila para su tendencia, sus límites o quitarla.
+- **Nombres para las trazas** (Vin, Vout, ...) junto a sus marcadores en la pantalla, en la tabla,
+  las gráficas y el informe; los archivos y las órdenes conservan CH1, CH2 y MATH.
 
 **Gráficas** - un espacio de trabajo para examinar los registros en el PC
 - Una, dos o cuatro gráficas a la vez: **forma de onda, espectro, XY, histograma, tendencia y
@@ -139,7 +141,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Sesiones:** guarde todo el historial - cada registro con sus ajustes - en un solo archivo
   `.husbb` comprimido y ábralo más tarde, en cualquier PC y sin el osciloscopio, para recorrerlo,
   medir, decodificar y exportar; las estadísticas de medida y la tendencia abarcan entonces toda la
-  sesión. Arrastre un archivo `.husbb` o `.ron` a la ventana para abrirlo.
+  sesión. Arrastre un archivo `.husbb` o `.ron` a la ventana para abrirlo; **Abrir reciente** (menú
+  Exportar, Ctrl+K) lista las últimas sesiones y configuraciones.
 - **Control remoto** (apagado hasta que se enciende en Ajustes): scripts en el mismo ordenador -
   Python, MATLAB, LabVIEW - envían comandos de estilo SCPI por TCP para leer medidas y formas de
   onda, cambiar los ajustes del osciloscopio y del generador y guardar archivos mientras HUSBB
@@ -263,6 +266,7 @@ Opciones de línea de comandos, sobre todo para automatización:
 <archivo>                    abrir una sesión (.husbb) o una configuración (.ron), como «Abrir con»
 --set bode=run               iniciar un barrido de respuesta en frecuencia
 --set link=off               empezar con el enlace en vivo apagado (no se envía nada)
+--set name1=<nombre>         un nombre para CH1 (name2, namem: CH2, MATH)
 --set open=help|settings|commands
                              abrir un diálogo; --set commands=<palabras> rellena la búsqueda
 ```

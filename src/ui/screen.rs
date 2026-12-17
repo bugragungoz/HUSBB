@@ -572,7 +572,7 @@ fn grab_markers(ui: &mut egui::Ui, g: &Geom, d: &Derived, input: &TimeInput, st:
         if resp.hovered() || resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
-        resp.on_hover_text(format!("{} position: drag up or down; double-click centres it", src.label()));
+        resp.on_hover_text(format!("{} position: drag up or down; double-click centres it", src.display()));
     }
     if !input.scope_edit {
         st.grab = st.grab.filter(|g| matches!(g, Grab::Offset(Source::Math, _)));
@@ -662,7 +662,7 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
     let d = input.d;
     let src = st.menu_source.filter(|s| d.trace(*s).is_some()).or_else(|| d.traces.first().map(|t| t.source));
     if let Some(src) = src {
-        ui.menu_button(format!("Measure {}", src.label()), |ui| {
+        ui.menu_button(format!("Measure {}", src.display()), |ui| {
             ui.set_min_width(150.0);
             for kind in QUICK_MEASURE {
                 let on = input.items.contains(&MeasItem::new(kind, src));
@@ -823,8 +823,11 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab
         let y = g.y(div.clamp(-4.0, 4.0));
         if matches!(grab, Some(Grab::Offset(s, _)) if s == src) {
             p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, src.color().gamma_multiply(0.7)), 6.0, 4.0));
-            let text = format!("{}  {:+.2} div  {}", t.label, div, si(div * t.vdiv, t.unit));
+            let text = format!("{}  {:+.2} div  {}", src.display(), div, si(div * t.vdiv, t.unit));
             tag(p, pos2(r.left() + 6.0, y - 4.0), Align2::LEFT_BOTTOM, &text, pal.screen, src.color());
+        } else if let Some(n) = src.user_name() {
+            // the user's name for the trace, at its marker
+            tag(p, pos2(r.left() + 5.0, y), Align2::LEFT_CENTER, &n, pal.screen, src.color());
         }
         flag_left(p, y, r.left() - 1.0, name, src.color());
     }
@@ -1158,7 +1161,7 @@ fn hover(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], at: Option<P
         if show[t.source.index()]
             && let Some(&v) = t.volts.get(i)
         {
-            lines.push((format!("{:<4} {}", t.source.label(), si(v, t.unit)), t.source.color()));
+            lines.push((format!("{:<4} {}", t.source.display(), si(v, t.unit)), t.source.color()));
         }
     }
     let x = g.x(d.time(i as f64));

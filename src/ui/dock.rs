@@ -40,6 +40,28 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Share
     });
 }
 
+/// The user's name for a trace ("Vin"), shown on the screen, in the table, the graphs and
+/// reports.
+fn name_row(ui: &mut Ui, names: &mut [String; 3], src: Source) {
+    let t = theme::p();
+    widgets::row(ui, "Name", |ui| {
+        let hint = match src {
+            Source::Ch1 => "e.g. Vin",
+            Source::Ch2 => "e.g. Vout",
+            Source::Math => "e.g. Power",
+        };
+        ui.add_sized(
+            [168.0, t.control_h],
+            egui::TextEdit::singleline(&mut names[src.index()]).char_limit(super::analysis::NAME_MAX).hint_text(format!("{} ({hint})", src.label())),
+        )
+        .on_hover_text(format!(
+            "A name for {} on the screen, in the measurement table, the graphs and reports. Files and commands keep {}.",
+            src.label(),
+            src.label()
+        ));
+    });
+}
+
 fn ladder(lo: f64, hi: f64, unit: &str, suffix: &str) -> Vec<(f64, String)> {
     ladder_125().into_iter().filter(|v| *v >= lo * 0.999 && *v <= hi * 1.001).map(|v| (v, format!("{}{suffix}", si(v, unit)))).collect()
 }
@@ -96,6 +118,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                     app.prefs.show[src.index()] = !shown;
                 }
             });
+            name_row(ui, &mut app.prefs.names, src);
             ui.add_enabled_ui(editable && on, |ui| {
                 let probe = if s.probe[ch - 1] > 0.0 { s.probe[ch - 1] } else { 1.0 };
                 let values = ladder(1e-3 * probe, 10.0 * probe, "V", "/div");
@@ -365,6 +388,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             });
         }
         if p.math.op != MathOp::Off {
+            name_row(ui, &mut p.names, Source::Math);
             widgets::row(ui, "Show", |ui| {
                 let shown = p.show[2];
                 if widgets::icon_button(ui, if shown { Icon::Eye } else { Icon::EyeOff }, "Show or hide the math trace", 24.0).clicked() {
@@ -648,7 +672,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                         ui.end_row();
                         cell_row(ui, "Time", [si(ta, "s"), si(tb, "s"), si(dt, "s")], theme::p().cursor);
                         for (src, [va, vb], unit) in &vals {
-                            cell_row(ui, src.label(), [si(*va, unit), si(*vb, unit), si(vb - va, unit)], src.color());
+                            cell_row(ui, &src.display(), [si(*va, unit), si(*vb, unit), si(vb - va, unit)], src.color());
                         }
                         cell_row(ui, "1/Δt", [String::new(), String::new(), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }], theme::p().cursor);
                     });
@@ -674,7 +698,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                             ui.label(widgets::small_label(h));
                         }
                         ui.end_row();
-                        cell_row(ui, c.source.label(), [si(c.v[0], unit), si(c.v[1], unit), si(c.v[1] - c.v[0], unit)], c.source.color());
+                        cell_row(ui, &c.source.display(), [si(c.v[0], unit), si(c.v[1], unit), si(c.v[1] - c.v[0], unit)], c.source.color());
                     });
                 }
             }
@@ -693,7 +717,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     let Some(t) = d.trace(m.source) else { return };
                     let v = t.volts.get(m.index).copied().unwrap_or(f64::NAN);
                     ui.label(RichText::new(format!("M{}", n + 1)).font(egui::FontId::new(12.0, theme::mono_bold())));
-                    ui.label(RichText::new(m.source.label()).font(theme::mono(12.0)).color(m.source.color()));
+                    ui.label(RichText::new(m.source.display()).font(theme::mono(12.0)).color(m.source.color()));
                     ui.label(RichText::new(format!("{}  {}", si(d.time(m.index as f64), "s"), si(v, t.unit))).font(theme::mono(12.0)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::icon_button(ui, Icon::Close, "Remove", 20.0).clicked() {

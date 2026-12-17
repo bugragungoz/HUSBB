@@ -28,6 +28,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   failed) - with tips for each case and buttons for the VISA download, the demo, a saved session
   and the key list. A short card on the first run shows what the mouse does on the scope screen;
   Ctrl+K "Getting started tips" brings it back. `--set link=off` starts with the live link off.
+- **Names for the traces.** CH1, CH2 and MATH can be named (Vin, Vout, ...) in their settings; the
+  name is shown at the trace's marker on the screen and used in the measurement table, the copied
+  table, the trend and graphs, the cursor readouts, the peak list and the PDF report. Files,
+  commands and the remote control keep CH1, CH2 and MATH. Names travel with setup and session
+  files; `--set name1=<name>`, `name2`, `namem`.
+- **Recent files.** The last eight sessions and setups opened or saved: Export menu, Open recent;
+  "Open recent" in Ctrl+K; and one click on the connection page for the latest sessions.
+- **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
+  harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
+  number of listed peaks, copy the screen or export.
 - **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
   frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
   measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
@@ -101,6 +111,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   show the value alone; a marker's label is left out where it would run into the next item.
 - On Linux, a copied screen or graph stays on the clipboard after the copy instead of vanishing
   with it.
+- Opening a setup or session from another PC no longer changes the remote-control switch and
+  port of this one.
 
 ### Changed
 - The measurement table is hidden while there is no record yet, which leaves the screen to the

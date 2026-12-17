@@ -1,13 +1,14 @@
 //! The spectrum screen: dBV against frequency (linear or log), peaks of the main source, harmonic
-//! distortion and noise figures, hover readout, wheel zoom on the frequency axis.
+//! distortion and noise figures, hover readout, wheel zoom on the frequency axis and a right-click
+//! menu (zoom to the harmonics, window, combining, copy, export).
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 
 use husbb::measure::{ceil_125, si};
-use husbb::spectrum::{Spectrum, db};
+use husbb::spectrum::{Combine, Spectrum, Window, db};
 
 use super::analysis::{Derived, FftCfg};
-use super::screen::text_panel;
+use super::screen::{ScreenAction, text_panel};
 use super::theme;
 
 #[derive(Default)]
@@ -58,8 +59,83 @@ impl Axis {
     }
 }
 
-/// Paints the spectra of `d`; returns the screen rectangle.
-pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, left_tags: &[(String, Color32)], with_hover: bool) -> Rect {
+/// The fundamental of the main source: from the distortion figures, or its measured frequency.
+fn fundamental(d: &Derived, cfg: &FftCfg) -> Option<f64> {
+    d.distortion.as_ref().map(|x| x.f0).or_else(|| d.meas.get(&cfg.main).and_then(|m| m.freq)).filter(|f| f.is_finite() && *f > 0.0)
+}
+
+/// The frequency window that shows `f0` and its first ten harmonics.
+fn harmonic_window(f0: f64, nyq: f64, log: bool, fmin: f64) -> Option<(f64, f64)> {
+    let w = if log { ((f0 / 2.0).max(fmin), (f0 * 20.0).min(nyq)) } else { (0.0, (f0 * 10.5).min(nyq)) };
+    (w.1 > w.0 && w.1 < nyq * 0.999).then_some(w)
+}
+
+/// The right-click menu of the spectrum; returns what the app has to do (copy, export).
+fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, nyq: f64, fmin: f64) -> Option<ScreenAction> {
+    let mut action = None;
+    ui.set_min_width(230.0);
+    let f0 = fundamental(d, cfg);
+    let window = f0.and_then(|f| harmonic_window(f, nyq, cfg.log_freq, fmin));
+    let tip = f0.map_or_else(|| "No fundamental found".to_string(), |f| format!("{} and its harmonics up to the 10th", si(f, "Hz")));
+    if ui.add_enabled(window.is_some(), egui::Button::new("Zoom to the harmonics")).on_hover_text(tip).clicked() {
+        st.window = window;
+        ui.close();
+    }
+    if ui.add_enabled(st.window.is_some(), egui::Button::new("Whole span").shortcut_text("Double-click")).clicked() {
+        st.window = None;
+        ui.close();
+    }
+    ui.separator();
+    if ui.add(egui::Button::new("Log frequency axis").selected(cfg.log_freq)).clicked() {
+        cfg.log_freq = !cfg.log_freq;
+        st.window = None;
+        ui.close();
+    }
+    ui.menu_button("Window", |ui| {
+        for w in Window::ALL {
+            if ui.add(egui::Button::new(w.label()).selected(cfg.window == w)).clicked() {
+                cfg.window = w;
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Combine", |ui| {
+        for (c, label) in [
+            (Combine::Off, "Off"),
+            (Combine::Average(4), "Average 4"),
+            (Combine::Average(16), "Average 16"),
+            (Combine::Average(64), "Average 64"),
+            (Combine::PeakHold, "Peak hold"),
+        ] {
+            if ui.add(egui::Button::new(label).selected(cfg.combine == c)).clicked() {
+                cfg.combine = c;
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Peaks listed", |ui| {
+        for n in [0usize, 3, 5, 10] {
+            let label = if n == 0 { "None".to_string() } else { n.to_string() };
+            if ui.add(egui::Button::new(label).selected(cfg.peaks == n)).clicked() {
+                cfg.peaks = n;
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
+    if ui.button("Copy screen").clicked() {
+        action = Some(ScreenAction::Copy);
+        ui.close();
+    }
+    if ui.add(egui::Button::new("Export").shortcut_text("E")).clicked() {
+        action = Some(ScreenAction::Export);
+        ui.close();
+    }
+    action
+}
+
+/// Paints the spectra of `d`; returns the screen rectangle and what its menu asked for.
+pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, left_tags: &[(String, Color32)], with_hover: bool) -> (Rect, Option<ScreenAction>) {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
@@ -69,7 +145,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let spectra: Vec<&(super::analysis::Source, Spectrum)> = d.spectra.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
     let Some(nyq) = d.spectra.first().map(|(_, s)| s.nyquist()) else {
         p.text(plot.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
-        return outer;
+        return (outer, None);
     };
     let df = d.spectra[0].1.df;
     let fmin_log = df.max(1e-9);
@@ -120,6 +196,8 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     if resp.double_clicked() {
         st.window = None;
     }
+    let mut action = None;
+    resp.context_menu(|ui| action = context_menu(ui, d, cfg, st, nyq, fmin_log));
     if let Some((a, b)) = st.window {
         (ax.f0, ax.f1) = (a, b);
     }
@@ -151,7 +229,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         let floor = cfg.ref_db - DB_DIVS * DB_PER_DIV;
         let peaks = s.peaks(cfg.peaks, floor + 10.0);
         if !peaks.is_empty() {
-            lines.push((0, format!("Peaks {}", src.label()), src.color()));
+            lines.push((0, format!("Peaks {}", src.display()), src.color()));
         }
         let mut taken: Vec<Rect> = Vec::new();
         for (k, pk) in peaks.iter().enumerate() {
@@ -218,7 +296,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     if with_hover {
         hover(&p, &ax, &spectra, resp.hover_pos());
     }
-    outer
+    (outer, action)
 }
 
 /// Points of a spectrum, keeping the highest bin per pixel column (peaks stay visible).
@@ -292,7 +370,7 @@ fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spe
     for (src, s) in spectra {
         let i = (f / s.df).round() as usize;
         if let Some(&v) = s.vrms.get(i) {
-            lines.push((format!("{:<4} {:>7.1} dBV  {}", src.label(), db(v), si(v, "V")), src.color()));
+            lines.push((format!("{:<4} {:>7.1} dBV  {}", src.display(), db(v), si(v, "V")), src.color()));
         }
     }
     p.line_segment([pos2(pos.x, ax.plot.top()), pos2(pos.x, ax.plot.bottom())], Stroke::new(1.0, theme::p().border));
@@ -326,6 +404,14 @@ fn fit_lines(lines: &[(u8, String, Color32)], room: usize) -> Vec<(String, Color
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn harmonic_window_shows_ten_harmonics_inside_nyquist() {
+        assert_eq!(super::harmonic_window(1e3, 625e3, false, 300.0), Some((0.0, 10.5e3)));
+        assert_eq!(super::harmonic_window(1e3, 625e3, true, 300.0), Some((500.0, 20e3)));
+        // the harmonics fill the whole span already: nothing to zoom to
+        assert_eq!(super::harmonic_window(100e3, 625e3, false, 300.0), None);
+    }
+
     use super::*;
 
     #[test]

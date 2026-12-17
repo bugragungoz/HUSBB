@@ -236,8 +236,9 @@ fn page(app: &mut HusbbApp, ui: &mut Ui, g: &Guide, max_h: f32) {
     ui.label(RichText::new(&g.title).font(FontId::new(18.0, theme::semibold())).color(t.ink));
     ui.add(egui::Label::new(RichText::new(&g.lead).size(12.5).color(t.muted)).wrap());
     if !g.steps.is_empty() || !g.tips.is_empty() {
-        const ACTIONS_H: f32 = 52.0;
-        let room = (max_h - (ui.cursor().min.y - top) - ACTIONS_H).max(60.0);
+        // the buttons, and the recent sessions under them
+        let actions_h = if app.prefs.recent.is_empty() { 52.0 } else { 80.0 };
+        let room = (max_h - (ui.cursor().min.y - top) - actions_h).max(60.0);
         egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             if !g.steps.is_empty() {
@@ -280,6 +281,34 @@ fn page(app: &mut HusbbApp, ui: &mut Ui, g: &Guide, max_h: f32) {
         }
         if widgets::button(ui, Some(Icon::Help), "Keys and mouse").on_hover_text("F1").clicked() {
             app.help_open = true;
+        }
+    });
+    recent_sessions(app, ui);
+}
+
+/// The sessions opened or saved lately, one click each.
+fn recent_sessions(app: &mut HusbbApp, ui: &mut Ui) {
+    let t = theme::p();
+    let sessions: Vec<std::path::PathBuf> =
+        app.prefs.recent.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(husbb::session::EXTENSION))).take(3).cloned().collect();
+    if sessions.is_empty() || app.session_job.is_some() {
+        return;
+    }
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.label(widgets::small_label("Recent sessions"));
+        for path in sessions {
+            let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let link = ui.add(egui::Label::new(RichText::new(name).size(12.0).color(t.info).underline()).sense(egui::Sense::click()));
+            if link.on_hover_text(path.display().to_string()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if path.exists() {
+                    session_file::open(app, path);
+                } else {
+                    app.prefs.recent.retain(|p| p != &path);
+                    app.snack(format!("Error: {} is no longer there", path.display()));
+                }
+            }
         }
     });
 }

@@ -116,6 +116,10 @@ pub struct Prefs {
     pub theme: theme::ThemeId,
     /// The first-run tips on the scope screen were closed.
     pub tips_seen: bool,
+    /// Sessions and setups opened or saved lately, newest first.
+    pub recent: Vec<PathBuf>,
+    /// Names for CH1, CH2 and MATH ("Vin", "Vout"), empty for none.
+    pub names: [String; 3],
 }
 
 impl Default for Prefs {
@@ -154,6 +158,8 @@ impl Default for Prefs {
             bottom_visible: true,
             graph_bottom: false,
             tips_seen: false,
+            recent: Vec::new(),
+            names: Default::default(),
             theme: theme::ThemeId::default(),
         }
     }
@@ -403,6 +409,41 @@ impl HusbbApp {
 
     fn snack(&mut self, msg: impl Into<String>) {
         self.snack = Some((msg.into(), Instant::now()));
+    }
+
+    /// Puts a session or setup file at the top of the recent list.
+    fn remember(&mut self, path: &Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // an open session's own settings are swapped out on close, but the list is kept
+        // (setup_file::merged)
+        remember_in(&mut self.prefs.recent, path);
+    }
+
+    /// The recent files as menu entries (name, the folder on hover); returns the one clicked.
+    /// A file that is gone is taken off the list.
+    fn recent_menu(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        let mut pick = None;
+        for path in &self.prefs.recent {
+            let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let kind = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron")) { "setup" } else { "session" };
+            if ui.add(egui::Button::new(name).right_text(RichText::new(kind).color(theme::p().faint))).on_hover_text(path.display().to_string()).clicked() {
+                pick = Some(path.clone());
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Clear the list").clicked() {
+            self.prefs.recent.clear();
+            ui.close();
+        }
+        let path = pick?;
+        if path.exists() {
+            Some(path)
+        } else {
+            self.prefs.recent.retain(|p| p != &path);
+            self.snack(format!("Error: {} is no longer there", path.display()));
+            None
+        }
     }
 
     /// Switches between the real scope and the simulated one. The old reader is closed in the
@@ -744,6 +785,8 @@ impl HusbbApp {
     /// New records: processed, recorded, logged and tested (not while a saved session is shown);
     /// sweeps advanced, a recalled setup sent, remote commands answered. Needs no painting.
     fn process(&mut self, ctx: &egui::Context) {
+        // the user's trace names, for everything named this frame (logs included)
+        analysis::set_names(&self.prefs.names);
         let shared = self.acq.shared();
         let cfg = self.proc_cfg();
         self.pipe.history_cap = self.prefs.history_cap;
@@ -1279,6 +1322,15 @@ impl HusbbApp {
             session_file::close(self);
             ui.close();
         }
+        if !self.prefs.recent.is_empty() {
+            ui.add_enabled_ui(idle, |ui| {
+                ui.menu_button("Open recent", |ui| {
+                    if let Some(path) = self.recent_menu(ui) {
+                        session_file::open_any(self, path);
+                    }
+                });
+            });
+        }
         ui.separator();
         if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
             if let Some(dir) = &self.prefs.export_dir {
@@ -1291,7 +1343,10 @@ impl HusbbApp {
     fn save_setup_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_setup.ron", file_stem())).add_filter("HUSBB setup", &["ron"]).save_file() {
             let msg = match setup_file::save(self, &path) {
-                Ok(()) => format!("Saved {}", path.display()),
+                Ok(()) => {
+                    self.remember(&path);
+                    format!("Saved {}", path.display())
+                }
                 Err(e) => format!("Error: {e}"),
             };
             self.snack(msg);
@@ -1303,6 +1358,7 @@ impl HusbbApp {
             match setup_file::read(&path) {
                 Ok(f) => {
                     setup_file::apply(self, f);
+                    self.remember(&path);
                     self.snack(format!("Setup opened: {}", path.display()));
                 }
                 Err(e) => self.snack(format!("Error: {e}")),
@@ -1522,12 +1578,15 @@ impl HusbbApp {
                 screen_action = out.action;
                 ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-                let r2 = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
+                let (r2, spec_action) = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
+                screen_action = screen_action.or(spec_action);
                 self.screen_rect = out.rect.union(r2);
             }
             ViewMode::Fft => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
-                self.screen_rect = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &left_tags, !self.ephemeral);
+                let (r, spec_action) = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &left_tags, !self.ephemeral);
+                self.screen_rect = r;
+                screen_action = spec_action;
             }
             ViewMode::Graphs => {
                 self.screen_rect = graph::show(self, ui, screen_area, Some(d));
@@ -1954,7 +2013,9 @@ impl HusbbApp {
         let s = &d.frame.settings;
         lines.push(format!("{}   {} Sa/s, {} points, {}/div", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), si(1.0 / d.dt, ""), d.points(), si(s.timebase, "s")));
         for t in &d.traces {
-            lines.push(format!("{:<5} {}/div  offset {:+.2} div  {}", t.label, si(t.vdiv, t.unit), t.offset_div, ""));
+            // CH1 (Vin) when the trace has a name
+            let name = t.source.user_name().map_or_else(|| t.label.clone(), |n| format!("{} ({n})", t.label));
+            lines.push(format!("{name:<5} {}/div  offset {:+.2} div", si(t.vdiv, t.unit), t.offset_div));
         }
         lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, si(s.trigger_level, "V"), s.trigger_sweep.label()));
         for it in &self.prefs.items {
@@ -2238,6 +2299,9 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             }
         }
         ("light", v) => p.graph.export.light = v == "on",
+        ("name1", v) => p.names[0] = v.to_string(),
+        ("name2", v) => p.names[1] = v.to_string(),
+        ("namem", v) => p.names[2] = v.to_string(),
         ("stats", v) => p.graph.stats = v == "on",
         ("dock", v) => p.dock_visible = v == "on",
         ("table", v) => {
@@ -2323,6 +2387,34 @@ pub fn options_from_args() -> Options {
         }
     }
     opts
+}
+
+/// The most recent files kept.
+const RECENT_MAX: usize = 8;
+
+fn remember_in(list: &mut Vec<PathBuf>, path: PathBuf) {
+    list.retain(|p| p != &path);
+    list.insert(0, path);
+    list.truncate(RECENT_MAX);
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn recent_files_are_newest_first_without_repeats() {
+        let mut list = Vec::new();
+        for name in ["a", "b", "c", "a"] {
+            super::remember_in(&mut list, PathBuf::from(name));
+        }
+        assert_eq!(list, ["a", "c", "b"].map(PathBuf::from));
+        for i in 0..20 {
+            super::remember_in(&mut list, PathBuf::from(format!("f{i}")));
+        }
+        assert_eq!(list.len(), super::RECENT_MAX);
+        assert_eq!(list[0], PathBuf::from("f19"));
+    }
 }
 
 thread_local! {

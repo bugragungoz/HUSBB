@@ -67,7 +67,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 **Analysis on the PC**
 - **Spectrum (FFT)** of CH1, CH2 and math: rectangular, Hann, Hamming, Blackman-Harris and flat-top
   windows, dBV scale, linear or log frequency, averaging or peak hold, peak list, **THD, THD+N,
-  SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**.
+  SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**. Right-click it to
+  **zoom to the harmonics** or change the window and averaging.
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
   **-3 dB bandwidth, phase and gain margins**, CSV and PNG export.
@@ -99,6 +100,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   chart of any measurement; **time and voltage cursors** on real samples; markers. **Copy the
   table** (or one row) into a spreadsheet, formatted or as plain numbers with units; right-click a
   row for its trend, limits or removal.
+- **Names for the traces** (Vin, Vout, ...) at their markers on the screen and in the table, the
+  graphs and the report; files and commands keep CH1, CH2 and MATH.
 
 **Graphs** - a workspace for looking at records closely on the PC
 - One, two or four graphs side by side: **waveform, spectrum, XY, histogram, measurement trend and
@@ -124,7 +127,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Sessions:** save the whole history - every record with its settings - as one compressed
   `.husbb` file, and open it later, on any PC and without the scope, to step through it, measure,
   decode and export; the measurement statistics and the trend then cover the whole session. Drop a
-  `.husbb` or `.ron` file on the window to open it.
+  `.husbb` or `.ron` file on the window to open it; **Open recent** (Export menu, Ctrl+K) lists the
+  last sessions and setups.
 - **Remote control** (off until switched on in Settings): scripts on the same computer - Python,
   MATLAB, LabVIEW - send SCPI-style commands over TCP to read measurements and waveforms, change the
   scope and generator settings and save files while HUSBB shows the scope. Only local programs can
@@ -244,6 +248,7 @@ Command-line options, mainly for automation:
 <file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
 --set link=off               start with the live link off (nothing is sent to the scope)
+--set name1=<name>           a name for CH1 (name2, namem: CH2, MATH)
 --set open=help|settings|commands
                              open a dialog; --set commands=<words> fills in the command search
 ```

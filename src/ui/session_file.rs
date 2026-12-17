@@ -129,7 +129,10 @@ pub fn poll(app: &mut HusbbApp) {
     };
     app.session_job = None;
     match job {
-        Job::Saved(path, Ok(n)) => app.snack(format!("Saved {n} records to {}", path.display())),
+        Job::Saved(path, Ok(n)) => {
+            app.remember(&path);
+            app.snack(format!("Saved {n} records to {}", path.display()));
+        }
         Job::Opened(path, Ok(s)) => install(app, &path, s),
         Job::Saved(path, Err(e)) | Job::Opened(path, Err(e)) => app.snack(format!("Error: {}: {e}", file_name(&path))),
     }
@@ -167,6 +170,7 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
     let name = file_name(path);
     app.snack(format!("Opened {name}: {n} records over {}", duration(span_s)));
     app.session = Some(OpenSession { name, span_s, written_by: s.written_by, prefs_before, analysed: 0, basis: None, t0 });
+    app.remember(path);
 }
 
 /// Goes back to the live scope, with the settings from before the session.
@@ -231,6 +235,7 @@ pub fn open_any(app: &mut HusbbApp, path: PathBuf) {
         Some("ron") => match setup_file::read(&path) {
             Ok(f) => {
                 setup_file::apply(app, f);
+                app.remember(&path);
                 app.snack(format!("Setup opened: {}", file_name(&path)));
             }
             Err(e) => app.snack(format!("Error: {e}")),

@@ -72,7 +72,7 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - **Spektrum (FFT)** von CH1, CH2 und Mathe-Kanal: Rechteck-, Hann-, Hamming-, Blackman-Harris- und
   Flattop-Fenster, dBV-Skala, lineare oder logarithmische Frequenzachse, Mittelung oder Peak-Hold,
   Peak-Liste, **THD, THD+N, SFDR, SNR, SINAD und ENOB**, Oberwellenpegel in dBc sowie ein
-  **Spektrogramm**.
+  **Spektrogramm**. Rechtsklick: **auf die Oberwellen zoomen**, Fenster und Mittelung wechseln.
 - **Frequenzgang (Bode-Diagramm)** mit dem eingebauten Generator: logarithmischer Sinus-Sweep,
   Zeitbasis und V/div für jede Frequenz automatisch, Verstärkung und Phase aus beiden Kanälen,
   **-3-dB-Bandbreite, Phasen- und Amplitudenreserve**, Export als CSV und PNG.
@@ -107,6 +107,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
   Die **Tabelle kopieren** (oder eine Zeile) für eine Tabellenkalkulation, formatiert oder als
   reine Zahlen mit Einheit; Rechtsklick auf eine Zeile für Trend, Grenzwerte oder Entfernen.
+- **Namen für die Kurven** (Vin, Vout, ...) an ihren Markern auf dem Bildschirm, in der Tabelle, den
+  Grafiken und dem Bericht; Dateien und Befehle behalten CH1, CH2 und MATH.
 
 **Grafiken** - ein Arbeitsbereich, um Aufzeichnungen am PC genau anzusehen
 - Eine, zwei oder vier Grafiken nebeneinander: **Kurvenform, Spektrum, XY, Histogramm, Messtrend
@@ -135,7 +137,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - **Sitzungen:** den ganzen Verlauf - jede Aufzeichnung mit ihren Einstellungen - als eine
   komprimierte `.husbb`-Datei speichern und später auf jedem PC ohne Oszilloskop öffnen, um sie
   durchzublättern, zu messen, zu dekodieren und zu exportieren; Messstatistik und Trend umfassen
-  dann die ganze Sitzung. Eine `.husbb`- oder `.ron`-Datei zum Öffnen einfach auf das Fenster ziehen.
+  dann die ganze Sitzung. Eine `.husbb`- oder `.ron`-Datei zum Öffnen einfach auf das Fenster ziehen;
+  **Zuletzt geöffnet** (Export-Menü, Strg+K) listet die letzten Sitzungen und Setups.
 - **Fernsteuerung** (aus, bis sie in den Einstellungen eingeschaltet wird): Skripte auf demselben
   Rechner - Python, MATLAB, LabVIEW - senden SCPI-artige Befehle über TCP, lesen Messwerte und
   Kurven, ändern Oszilloskop- und Generatoreinstellungen und speichern Dateien, während HUSBB das
@@ -259,6 +262,7 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 <datei>                      eine Sitzung (.husbb) oder ein Setup (.ron) öffnen, wie „Öffnen mit"
 --set bode=run               einen Frequenzgang-Sweep starten
 --set link=off               mit ausgeschalteter Live-Verbindung starten (nichts wird gesendet)
+--set name1=<Name>           ein Name für CH1 (name2, namem: CH2, MATH)
 --set open=help|settings|commands
                              einen Dialog öffnen; --set commands=<Wörter> füllt die Befehlssuche
 ```

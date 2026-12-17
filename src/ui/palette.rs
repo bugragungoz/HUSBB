@@ -49,6 +49,8 @@ pub enum Act {
     OpenSetup,
     SaveSession,
     OpenSession,
+    /// A file of the recent list, by its place in it.
+    OpenRecent(usize),
     Settings,
     Help,
     Tips,
@@ -144,6 +146,10 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Open setup...", "", Act::OpenSetup, true));
     v.push(Entry::new("Save session...", "", Act::SaveSession, app.session_job.is_none() && !app.pipe.history.is_empty()));
     v.push(Entry::new("Open session...", "", Act::OpenSession, app.session_job.is_none()));
+    for (i, path) in app.prefs.recent.iter().enumerate() {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        v.push(Entry::new(format!("Open recent: {name}"), "", Act::OpenRecent(i), app.session_job.is_none()));
+    }
     v.push(Entry::new("Settings", "", Act::Settings, true));
     v.push(Entry::new("Keys and mouse", "F1", Act::Help, true));
     v.push(Entry::new("Getting started tips", "", Act::Tips, app.prefs.tips_seen));
@@ -296,6 +302,16 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         Act::OpenSetup => app.open_setup_dialog(),
         Act::SaveSession => super::session_file::save_dialog(app),
         Act::OpenSession => super::session_file::open_dialog(app),
+        Act::OpenRecent(i) => {
+            if let Some(path) = app.prefs.recent.get(i).cloned() {
+                if path.exists() {
+                    super::session_file::open_any(app, path);
+                } else {
+                    app.prefs.recent.retain(|p| p != &path);
+                    app.snack(format!("Error: {} is no longer there", path.display()));
+                }
+            }
+        }
         Act::Settings => app.settings_open = true,
         Act::Help => app.help_open = true,
         Act::Tips => {

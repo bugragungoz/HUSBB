@@ -4,6 +4,7 @@
 //! Live records advance the accumulators; history records (when browsing on hold) are shown raw.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::RwLock;
 use std::time::Instant;
 
 use eframe::egui::{Color32, ColorImage};
@@ -27,9 +28,41 @@ pub enum Source {
     Math,
 }
 
+/// The user's names for CH1, CH2 and MATH ("Vin"; empty for none). Set from the settings each
+/// frame and read wherever a trace is named for people (screen, table, graphs, reports); commands,
+/// file columns and the remote control keep CH1, CH2 and MATH.
+static NAMES: RwLock<[String; 3]> = RwLock::new([String::new(), String::new(), String::new()]);
+
+/// The longest name kept, in characters.
+pub const NAME_MAX: usize = 16;
+
+/// The name in `names` for `src`: trimmed and cut to `NAME_MAX`; none when blank.
+fn name_in(names: &[String; 3], src: Source) -> Option<String> {
+    let n = names[src.index()].trim();
+    (!n.is_empty()).then(|| n.chars().take(NAME_MAX).collect())
+}
+
+pub fn set_names(names: &[String; 3]) {
+    let differs = NAMES.read().map(|n| *n != *names).unwrap_or(true);
+    if differs && let Ok(mut n) = NAMES.write() {
+        n.clone_from(names);
+    }
+}
+
 impl Source {
     pub const ALL: [Source; 3] = [Source::Ch1, Source::Ch2, Source::Math];
 
+    /// The name the user gave the trace, if any.
+    pub fn user_name(self) -> Option<String> {
+        name_in(&*NAMES.read().ok()?, self)
+    }
+
+    /// The trace's name for people: the user's ("Vin") or its own (CH1).
+    pub fn display(self) -> String {
+        self.user_name().unwrap_or_else(|| self.label().to_string())
+    }
+
+    /// The trace's own name: CH1, CH2, MATH.
     pub fn label(self) -> &'static str {
         match self {
             Source::Ch1 => "CH1",
@@ -516,8 +549,9 @@ impl MeasItem {
         Self { kind, source: if kind.is_pair() { Source::Ch1 } else { source } }
     }
 
-    pub fn source_label(&self) -> &'static str {
-        if self.kind.is_pair() { "CH1→CH2" } else { self.source.label() }
+    /// The source as people read it: the user's names where there are some.
+    pub fn source_label(&self) -> String {
+        if self.kind.is_pair() { format!("{}→{}", Source::Ch1.display(), Source::Ch2.display()) } else { self.source.display() }
     }
 
     pub fn label(&self) -> String {
@@ -1204,6 +1238,14 @@ fn too_coarse(samples_per_bit: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trace_names_are_trimmed_cut_and_optional() {
+        let names = ["  Vin ".to_string(), String::new(), "A very long name for the math trace".to_string()];
+        assert_eq!(super::name_in(&names, Source::Ch1).as_deref(), Some("Vin"));
+        assert_eq!(super::name_in(&names, Source::Ch2), None);
+        assert_eq!(super::name_in(&names, Source::Math).map(|n| n.chars().count()), Some(super::NAME_MAX));
+    }
+
     use std::sync::Arc;
 
     use husbb::protocol::{Acquisition, Header, Trace};

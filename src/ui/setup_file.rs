@@ -58,6 +58,10 @@ pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
     (p.export_png, p.export_csv, p.export_wav) = (keep.export_png, keep.export_csv, keep.export_wav);
     p.theme = keep.theme;
     (p.dock_visible, p.bottom_visible, p.graph_bottom) = (keep.dock_visible, keep.bottom_visible, keep.graph_bottom);
+    // a file from another PC must not switch the remote control on here
+    (p.remote, p.remote_port) = (keep.remote, keep.remote_port);
+    p.tips_seen = keep.tips_seen;
+    p.recent.clone_from(&keep.recent);
     p
 }
 
