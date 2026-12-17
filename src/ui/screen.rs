@@ -481,7 +481,12 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source
     }
     if let Some(t) = d.trace(axis) {
         let c = theme::dim(t.source.color(), 0.75);
+        // a short plot labels every other division so the labels never touch
+        let every = if r.height() / V_DIVS < 20.0 { 2 } else { 1 };
         for j in -4..=4 {
+            if j % every != 0 {
+                continue;
+            }
             let v = (j as f64 - t.offset_div) * t.vdiv;
             let v = if v.abs() < t.vdiv * 1e-6 { 0.0 } else { v };
             p.text(pos2(r.left() - 27.0, g.y(j as f64)), Align2::RIGHT_CENTER, si(v, t.unit), font.clone(), c);

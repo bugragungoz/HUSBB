@@ -236,6 +236,10 @@ pub struct Chart {
     pub y_span_max: Option<f64>,
     /// Shown instead of the graph when there is nothing to draw.
     pub empty: String,
+    /// The x range always shown while following the data (a sweep's range, which the data
+    /// then fills from one side), and the y range used before there is any data.
+    pub x_home: Option<(f64, f64)>,
+    pub y_home: Option<(f64, f64)>,
 }
 
 impl Chart {

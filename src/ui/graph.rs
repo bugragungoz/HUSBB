@@ -721,33 +721,51 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
 
 fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window, snack: &mut Option<String>) {
     ui.spacing_mut().item_spacing.x = 6.0;
+    // a docked side panel on a laptop leaves about 1000 px: fold the display switches into a menu first
+    let w = ui.available_width();
+    let compact = w < 1180.0;
+    let tight = w < 960.0;
     let gp = &mut app.prefs.graph;
     let tools: Vec<(Tool, Icon, &str)> = Tool::ALL.iter().map(|t| (*t, t.icon(), t.tip())).collect();
     widgets::segmented_icons(ui, &mut gp.tool, &tools);
     widgets::divider(ui, 22.0);
-    if widgets::button(ui, Some(Icon::Fit), "Fit").on_hover_text("Fit every graph to its data (A); double-click fits one graph").clicked() {
+    if widgets::button(ui, Some(Icon::Fit), if tight { "" } else { "Fit" }).on_hover_text("Fit every graph to its data (A); double-click fits one graph").clicked() {
         app.graph.fit_all();
     }
     let can_undo = app.graph.views[app.graph.focus].can_undo();
-    if widgets::button_ex(ui, Some(Icon::Undo), "Undo zoom", can_undo, false).on_hover_text("Undo the last zoom of the selected graph (Backspace)").clicked() {
+    if widgets::button_ex(ui, Some(Icon::Undo), if compact { "" } else { "Undo zoom" }, can_undo, false)
+        .on_hover_text("Undo the last zoom of the selected graph (Backspace)")
+        .clicked()
+    {
         app.graph.focused().undo();
     }
     widgets::divider(ui, 22.0);
     let gp = &mut app.prefs.graph;
-    if widgets::button_ex(ui, Some(Icon::Link), "Link", true, gp.link_x)
-        .on_hover_text("Zoom the time or frequency axis of all graphs of the same kind together")
+    if widgets::button_ex(ui, Some(Icon::Link), if tight { "" } else { "Link" }, true, gp.link_x)
+        .on_hover_text("Link: zoom the time or frequency axis of all graphs of the same kind together")
         .clicked()
     {
         gp.link_x = !gp.link_x;
     }
-    for (label, flag, tip) in [
+    let switches = [
         ("Grid", &mut gp.grid, "Grid lines"),
         ("Legend", &mut gp.legend, "Names of the traces"),
         ("Dots", &mut gp.points, "A dot on every sample"),
         ("Statistics", &mut gp.stats, "Values at the markers and statistics of the region under each graph"),
-    ] {
-        if widgets::button_ex(ui, None, label, true, *flag).on_hover_text(tip).clicked() {
-            *flag = !*flag;
+    ];
+    if compact {
+        let on = switches.iter().filter(|(_, f, _)| **f).count();
+        let resp = widgets::button(ui, Some(Icon::Caret), &format!("Show ({on})")).on_hover_text("Grid, legend, dots and statistics");
+        egui::Popup::menu(&resp).width(250.0).show(|ui| {
+            for (label, flag, tip) in switches {
+                widgets::check(ui, flag, label).on_hover_text(tip);
+            }
+        });
+    } else {
+        for (label, flag, tip) in switches {
+            if widgets::button_ex(ui, None, label, true, *flag).on_hover_text(tip).clicked() {
+                *flag = !*flag;
+            }
         }
     }
     widgets::divider(ui, 22.0);
@@ -762,7 +780,10 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         ],
     );
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if widgets::button(ui, Some(Icon::Export), "Export graph...").on_hover_text("PNG, SVG, PDF or CSV of the selected graph or of all of them").clicked() {
+        if widgets::button(ui, Some(Icon::Export), if compact { "Export..." } else { "Export graph..." })
+            .on_hover_text("PNG, SVG, PDF or CSV of the selected graph or of all of them")
+            .clicked()
+        {
             app.graph.export_open = true;
         }
         widgets::divider(ui, 22.0);
@@ -770,8 +791,15 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         egui::Popup::menu(&caret).width(300.0).show(|ui| snapshot_menu(app, ui, d, window, snack));
         let mut groups: Vec<u32> = app.graph.snapshots.iter().map(|s| s.group).collect();
         groups.dedup();
-        let label = if groups.is_empty() { "Snapshot".to_string() } else { format!("Snapshot ({})", groups.len()) };
-        if widgets::button_ex(ui, Some(Icon::Camera), &label, d.is_some(), false).on_hover_text("Keep the traces on screen to compare with later records (C)").clicked()
+        let label = match (groups.len(), compact) {
+            (0, false) => "Snapshot".to_string(),
+            (0, true) => String::new(),
+            (n, false) => format!("Snapshot ({n})"),
+            (n, true) => n.to_string(),
+        };
+        if widgets::button_ex(ui, Some(Icon::Camera), &label, d.is_some(), false)
+            .on_hover_text("Snapshot: keep the traces on screen to compare with later records (C)")
+            .clicked()
             && let Some(d) = d
         {
             let k = app.graph.capture(d, window);

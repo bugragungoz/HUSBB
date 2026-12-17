@@ -327,10 +327,21 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
         y: Axis::new("Gain", "dB"),
         grid: true,
         empty: format!("Wire the generator to the circuit and CH{input}, the circuit's output to CH{output}, then start a sweep."),
+        x_home: Some((cfg.start.min(cfg.stop), cfg.start.max(cfg.stop))),
+        y_home: Some((-40.0, 10.0)),
         ..Default::default()
     };
     gain.series.push(Series::new("Gain", "dB", rgb(t.ch1), xs.clone(), gs).style(Style::Line));
-    let mut phase = Chart { title: "Phase".into(), subtitle: format!("CH{output} - CH{input}"), x, y: Axis::new("Phase", "°"), grid: true, ..Default::default() };
+    let mut phase = Chart {
+        title: "Phase".into(),
+        subtitle: format!("CH{output} - CH{input}"),
+        x,
+        y: Axis::new("Phase", "°"),
+        grid: true,
+        x_home: gain.x_home,
+        y_home: Some((-180.0, 180.0)),
+        ..Default::default()
+    };
     phase.series.push(Series::new("Phase", "°", rgb(t.ch2), xs, ps).style(Style::Line));
 
     let mut marks: Vec<(f64, String, Color32)> = Vec::new();

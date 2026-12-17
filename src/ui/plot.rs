@@ -223,9 +223,15 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     if view.y.is_some_and(|r| !valid(r, log_y)) {
         view.y = None;
     }
-    let auto_x = chart.auto_x().filter(|r| valid(*r, log_x)).unwrap_or(if log_x { (1.0, 10.0) } else { (0.0, 1.0) });
+    let home_x = chart.x_home.filter(|r| valid(*r, log_x));
+    let data_x = chart.auto_x().filter(|r| valid(*r, log_x));
+    let auto_x = match (data_x, home_x) {
+        (Some(a), Some(b)) => (a.0.min(b.0), a.1.max(b.1)),
+        (a, b) => a.or(b).unwrap_or(if log_x { (1.0, 10.0) } else { (0.0, 1.0) }),
+    };
     let xr = view.x.unwrap_or(auto_x);
-    let yr = view.y.or_else(|| chart.auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(if log_y { (1.0, 10.0) } else { (-1.0, 1.0) });
+    let empty_y = chart.y_home.filter(|r| valid(*r, log_y)).unwrap_or(if log_y { (1.0, 10.0) } else { (-1.0, 1.0) });
+    let yr = view.y.or_else(|| chart.auto_y(xr)).filter(|r| valid(*r, log_y)).unwrap_or(empty_y);
     let mut xa: Axis = chart.x.clone();
     xa.set(xr);
     let mut ya: Axis = chart.y.clone();

@@ -140,49 +140,60 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             clip.line(pts, Stroke::new(1.2, src.color()));
         }
     }
-    // peaks of the main source
+    // peaks of the main source. A short plot keeps only the lines that matter most (the
+    // panel never covers more than about two thirds of it) and numbers that would overlap
+    // are left out; the markers themselves always stay.
     let main = d.spectra.iter().find(|(s, _)| *s == cfg.main);
-    let mut lines: Vec<(String, Color32)> = Vec::new();
+    // (priority, line): 0 is shown first, higher numbers are dropped first
+    let mut lines: Vec<(u8, String, Color32)> = Vec::new();
     if let Some((src, s)) = main {
+        let ink = theme::p().ink;
         let floor = cfg.ref_db - DB_DIVS * DB_PER_DIV;
         let peaks = s.peaks(cfg.peaks, floor + 10.0);
         if !peaks.is_empty() {
-            lines.push((format!("Peaks {}", src.label()), src.color()));
+            lines.push((0, format!("Peaks {}", src.label()), src.color()));
         }
+        let mut taken: Vec<Rect> = Vec::new();
         for (k, pk) in peaks.iter().enumerate() {
             let x = ax.x(pk.freq);
             if x >= plot.left() && x <= plot.right() {
                 let y = ax.y(db(pk.vrms));
-                clip.add(Shape::convex_polygon(vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)], theme::p().ink, Stroke::NONE));
-                clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), theme::p().ink);
+                clip.add(Shape::convex_polygon(vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)], ink, Stroke::NONE));
+                let label = Rect::from_center_size(pos2(x, y - 18.0), vec2(10.0, 12.0));
+                if !taken.iter().any(|r| r.intersects(label)) {
+                    clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), ink);
+                    taken.push(label);
+                }
             }
-            lines.push((format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), theme::p().ink));
+            lines.push((if k < 3 { 1 } else { 3 }, format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), ink));
         }
         if d.distortion.is_none() && !peaks.is_empty() {
-            lines.push((String::new(), theme::p().ink));
-            lines.push((format!("THD: show {} periods or more", s.min_periods()), theme::p().faint));
+            lines.push((4, String::new(), ink));
+            lines.push((4, format!("THD: show {} periods or more", s.min_periods()), theme::p().faint));
         }
         if let Some(dist) = &d.distortion {
-            lines.push((String::new(), theme::p().ink));
-            lines.push((format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
-            lines.push((format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), theme::p().ink));
+            lines.push((2, String::new(), ink));
+            lines.push((4, format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
+            lines.push((2, format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), ink));
             let dbc: Vec<String> = dist.harmonic_levels.iter().take(4).enumerate().map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental))).collect();
             if !dbc.is_empty() {
-                lines.push((format!("dBc    {}", dbc.join("  ")), theme::p().muted));
+                lines.push((5, format!("dBc    {}", dbc.join("  ")), theme::p().muted));
             }
             if dist.thd < 0.1 {
-                lines.push((format!("THD+N  {:.3}%", 100.0 * dist.thd_n), theme::p().ink));
-                lines.push((format!("SFDR   {:.1} dB", dist.sfdr_db), theme::p().ink));
-                lines.push((format!("SNR    {:.1} dB", dist.snr_db), theme::p().ink));
-                lines.push((format!("SINAD  {:.1} dB", dist.sinad_db), theme::p().ink));
-                lines.push((format!("ENOB   {:.2} bit", dist.enob), theme::p().ink));
+                lines.push((4, format!("THD+N  {:.3}%", 100.0 * dist.thd_n), ink));
+                lines.push((5, format!("SFDR   {:.1} dB", dist.sfdr_db), ink));
+                lines.push((5, format!("SNR    {:.1} dB", dist.snr_db), ink));
+                lines.push((5, format!("SINAD  {:.1} dB", dist.sinad_db), ink));
+                lines.push((5, format!("ENOB   {:.2} bit", dist.enob), ink));
             } else {
-                lines.push(("SNR, SINAD, ENOB: for sine waves".to_string(), theme::p().faint));
+                lines.push((5, "SNR, SINAD, ENOB: for sine waves".to_string(), theme::p().faint));
             }
         }
     }
-    if !lines.is_empty() {
-        text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &lines);
+    let room = ((plot.height() * 0.68 - 10.0) / PANEL_LINE).floor().max(0.0) as usize;
+    let shown = fit_lines(&lines, room);
+    if shown.len() >= 2 {
+        text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &shown);
     }
     // top line
     let y = outer.top() + TOP / 2.0;
@@ -295,4 +306,20 @@ fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spe
         (false, false) => Align2::RIGHT_BOTTOM,
     };
     text_panel(p, anchor, align, &lines);
+}
+
+/// Height of one line of `text_panel` (12 px monospace and the gap).
+const PANEL_LINE: f32 = 17.0;
+
+/// The lines of a panel that fit in `room` lines: the lowest priorities first, in their
+/// original order. A blank separator never ends the panel.
+fn fit_lines(lines: &[(u8, String, Color32)], room: usize) -> Vec<(String, Color32)> {
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by_key(|&i| (lines[i].0, i));
+    let mut keep: Vec<usize> = order.into_iter().take(room).collect();
+    keep.sort_unstable();
+    while keep.last().is_some_and(|&i| lines[i].1.is_empty()) {
+        keep.pop();
+    }
+    keep.into_iter().map(|i| (lines[i].1.clone(), lines[i].2)).collect()
 }

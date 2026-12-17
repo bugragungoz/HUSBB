@@ -78,6 +78,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   show the value alone; a marker's label is left out where it would run into the next item.
 
 ### Changed
+- Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar
+  from about 1300 px, the Graphs toolbar when the side panel is open on a laptop); Settings and
+  the key list scroll when the window is short; the spectrum's peak table keeps the lines that fit
+  and peak numbers that would overlap are left out; a short scope screen labels every other
+  division; the measurement table starts at about a quarter of the window height.
+- The Bode graphs show the sweep's frequency range from the start, and the sweep fills it.
+- The key list (F1) also lists the mouse actions on the scope screen.
 - Code formatted with a checked-in `rustfmt.toml`; a duplicate number formatter and an unused
   argument of the WAV writer removed.
 

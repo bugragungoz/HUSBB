@@ -889,9 +889,11 @@ impl eframe::App for HusbbApp {
         }
         if show_bottom {
             let inner = if floating { Margin { left: 12, right: 12, top: 4, bottom: 6 } } else { Margin { left: 14, right: 14, top: 4, bottom: 6 } };
+            // the table gets about a quarter of the window and never more than half of it
+            let h = ctx.content_rect().height();
             egui::Panel::bottom("measurements")
-                .default_size(200.0)
-                .size_range(110.0..=420.0)
+                .default_size((h * 0.24).clamp(130.0, 260.0))
+                .size_range(110.0..=(h * 0.5).clamp(140.0, 480.0))
                 .resizable(true)
                 .show_separator_line(!floating)
                 .frame(theme::pane(t.panel, inner, Margin { left: gap, right: right_gap, top: gap, bottom: 0 }))
@@ -976,13 +978,20 @@ impl HusbbApp {
     /// look at (view, hold). Right: the link, export, panels, help and settings.
     fn toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Shared, d: Option<&Derived>, scope_ready: bool) {
         let t = theme::p();
+        // narrower windows (laptops, a docked side panel) drop words before anything overlaps
+        let w = ui.available_width();
+        let compact = w < 1320.0; // no model name, no "Live link" text
+        let tight = w < 1180.0; // Single, Auto and Hold as icons
+        let narrow = w < 1040.0; // the views in a drop-down
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let (lr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
             icons::paint_logo(ui.painter(), lr);
             ui.add_space(2.0);
             ui.label(RichText::new(APP_NAME).font(FontId::new(15.0, theme::semibold())).color(t.ink));
-            ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(t.muted));
+            if !compact {
+                ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(t.muted));
+            }
             widgets::divider(ui, 24.0);
 
             let running = d.map(|d| d.frame.acq.header.running);
@@ -994,33 +1003,46 @@ impl HusbbApp {
             if widgets::run_stop(ui, running, scope_ready).on_hover_text(tip).clicked() {
                 self.acq.send(if running.unwrap_or(true) { Command::Stop } else { Command::Run });
             }
-            if widgets::button_ex(ui, Some(Icon::Single), "Single", scope_ready, false).on_hover_text("One acquisition, then stop (S)").clicked() {
+            let word = |w: &'static str| if tight { "" } else { w };
+            if widgets::button_ex(ui, Some(Icon::Single), word("Single"), scope_ready, false).on_hover_text("Single: one acquisition, then stop (S)").clicked() {
                 self.acq.send(Command::Single);
             }
-            if widgets::button_ex(ui, Some(Icon::Auto), "Auto", scope_ready, false).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
+            if widgets::button_ex(ui, Some(Icon::Auto), word("Auto"), scope_ready, false).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
                 self.acq.send(Command::AutoSetup);
             }
             widgets::divider(ui, 24.0);
-            widgets::segmented(
-                ui,
-                &mut self.prefs.view,
-                &[
-                    (ViewMode::Time, "Time"),
-                    (ViewMode::Split, "Time + FFT"),
-                    (ViewMode::Fft, "FFT"),
-                    (ViewMode::Xy, "XY"),
-                    (ViewMode::Graphs, "Graphs"),
-                    (ViewMode::Bode, "Bode"),
-                ],
-            );
+            let views = [
+                (ViewMode::Time, "Time"),
+                (ViewMode::Split, "Time + FFT"),
+                (ViewMode::Fft, "FFT"),
+                (ViewMode::Xy, "XY"),
+                (ViewMode::Graphs, "Graphs"),
+                (ViewMode::Bode, "Bode"),
+            ];
+            if narrow {
+                let mut items: Vec<(ViewMode, String)> = views.iter().map(|(v, l)| (*v, l.to_string())).collect();
+                if self.prefs.view == ViewMode::Editor {
+                    items.push((ViewMode::Editor, "Wave editor".to_string()));
+                }
+                widgets::combo(ui, "view_combo", &mut self.prefs.view, 118.0, &items);
+            } else {
+                widgets::segmented(ui, &mut self.prefs.view, &views);
+            }
             ui.add_space(2.0);
             let holding = self.hold.is_some();
             if self.session.is_some() {
-                if widgets::button_ex(ui, Some(Icon::Close), "Close session", true, true).on_hover_text("Back to the live scope and the settings from before").clicked() {
+                if widgets::button_ex(ui, Some(Icon::Close), if tight { "Close" } else { "Close session" }, true, true)
+                    .on_hover_text("Close the session: back to the live scope and the settings from before")
+                    .clicked()
+                {
                     session_file::close(self);
                 }
-            } else if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), if holding { "Resume" } else { "Hold" }, true, holding)
-                .on_hover_text("Freeze the screen and browse the last records (H, arrow keys); the scope keeps running")
+            } else if widgets::button_ex(ui, Some(if holding { Icon::Play } else { Icon::Pause }), word(if holding { "Resume" } else { "Hold" }), true, holding)
+                .on_hover_text(if holding {
+                    "Resume: back to the live records (H)"
+                } else {
+                    "Hold: freeze the screen and browse the last records (H, arrow keys); the scope keeps running"
+                })
                 .clicked()
             {
                 self.toggle_hold();
@@ -1071,9 +1093,12 @@ impl HusbbApp {
                     Status::Connected { .. } | Status::Demo => (t.run, "Live link"),
                     _ => (t.warn, "Live link"),
                 };
-                ui.label(RichText::new(text).size(12.5).color(t.muted));
-                let (lr, _) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
+                if !compact {
+                    ui.label(RichText::new(text).size(12.5).color(t.muted));
+                }
+                let (lr, resp) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
                 widgets::led(ui.painter(), lr.center(), dot, 3.5);
+                resp.on_hover_text(text);
             });
         });
     }
@@ -1526,58 +1551,63 @@ impl HusbbApp {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
             ui.label(RichText::new("Settings").font(FontId::new(17.0, theme::semibold())));
             ui.add_space(2.0);
-            ui.label(widgets::small_label("Theme"));
-            if widgets::theme_picker(ui, &mut self.prefs.theme) {
-                theme::apply(ctx, self.prefs.theme);
-            }
-            ui.add_space(4.0);
-            ui.label(widgets::small_label("Export folder"));
-            ui.horizontal(|ui| {
-                let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
-                ui.allocate_ui_with_layout(vec2(340.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::p().muted)).truncate());
+            // short laptop screens: the title and Done stay put, the rest scrolls
+            let max_h = (ctx.content_rect().height() - 170.0).max(160.0);
+            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+                ui.label(widgets::small_label("Theme"));
+                if widgets::theme_picker(ui, &mut self.prefs.theme) {
+                    theme::apply(ctx, self.prefs.theme);
+                }
+                ui.add_space(4.0);
+                ui.label(widgets::small_label("Export folder"));
+                ui.horizontal(|ui| {
+                    let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
+                    ui.allocate_ui_with_layout(vec2(340.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::p().muted)).truncate());
+                    });
+                    if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
+                        && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                    {
+                        self.prefs.export_dir = Some(dir);
+                    }
                 });
-                if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.prefs.export_dir = Some(dir);
-                }
-            });
-            widgets::caption(ui, "Export (E) saves the current view here in one click, named HUSBB_DSO2D15_<date>_<time>.");
-            ui.horizontal(|ui| {
-                widgets::check(ui, &mut self.prefs.export_png, "Screen as PNG");
-                widgets::check(ui, &mut self.prefs.export_csv, "Data as CSV");
-                widgets::check(ui, &mut self.prefs.export_wav, "Data as WAV");
-            });
-            ui.add_space(4.0);
-            ui.label(widgets::small_label("History"));
-            ui.horizontal(|ui| {
-                let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
-                widgets::combo(ui, "hist_cap", &mut self.prefs.history_cap, 140.0, &items);
-                widgets::caption(ui, "kept in memory for browsing on hold");
-            });
-            ui.add_space(4.0);
-            ui.label(widgets::small_label("Source"));
-            ui.horizontal(|ui| {
-                let demo = self.acq.is_demo();
-                if demo {
-                    if widgets::button(ui, None, "Use the DSO2D15").clicked() {
-                        self.set_demo(ctx, false);
+                widgets::caption(ui, "Export (E) saves the current view here in one click, named HUSBB_DSO2D15_<date>_<time>.");
+                ui.horizontal(|ui| {
+                    widgets::check(ui, &mut self.prefs.export_png, "Screen as PNG");
+                    widgets::check(ui, &mut self.prefs.export_csv, "Data as CSV");
+                    widgets::check(ui, &mut self.prefs.export_wav, "Data as WAV");
+                });
+                ui.add_space(4.0);
+                ui.label(widgets::small_label("History"));
+                ui.horizontal(|ui| {
+                    let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
+                    widgets::combo(ui, "hist_cap", &mut self.prefs.history_cap, 140.0, &items);
+                    widgets::caption(ui, "kept in memory for browsing on hold");
+                });
+                ui.add_space(4.0);
+                ui.label(widgets::small_label("Source"));
+                ui.horizontal(|ui| {
+                    let demo = self.acq.is_demo();
+                    if demo {
+                        if widgets::button(ui, None, "Use the DSO2D15").clicked() {
+                            self.set_demo(ctx, false);
+                        }
+                        widgets::caption(ui, "Demo mode is on: a simulated scope.");
+                    } else {
+                        if widgets::button(ui, None, "Demo mode").clicked() {
+                            self.set_demo(ctx, true);
+                        }
+                        widgets::caption(ui, "Try HUSBB without the scope.");
                     }
-                    widgets::caption(ui, "Demo mode is on: a simulated scope.");
-                } else {
-                    if widgets::button(ui, None, "Demo mode").clicked() {
-                        self.set_demo(ctx, true);
-                    }
-                    widgets::caption(ui, "Try HUSBB without the scope.");
-                }
+                });
+                ui.add_space(4.0);
+                ui.label(widgets::small_label("Remote control"));
+                self.remote_settings(ui);
+                ui.add_space(4.0);
+                ui.label(widgets::small_label("Keys"));
+                widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
             });
-            ui.add_space(4.0);
-            ui.label(widgets::small_label("Remote control"));
-            self.remote_settings(ui);
-            ui.add_space(4.0);
-            ui.label(widgets::small_label("Keys"));
-            widgets::caption(ui, "Space run/stop   S single   H hold   ←/→ history   E export   F view   F1 all keys and mouse actions");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 widgets::caption(ui, format!("HUSBB {} - MIT - github.com/bugragungoz/HUSBB", env!("CARGO_PKG_VERSION")));
@@ -1692,7 +1722,9 @@ impl HusbbApp {
             ui.set_width(880.0);
             ui.label(RichText::new("Keys and mouse").font(FontId::new(15.0, theme::semibold())));
             ui.add_space(6.0);
-            let groups: [(&str, &[(&str, &str)]); 4] = [
+            // the first HELP_LEFT groups go in the left column
+            const HELP_LEFT: usize = 3;
+            let groups: [(&str, &[(&str, &str)]); 5] = [
                 (
                     "Scope",
                     &[("Space", "Run / Stop"), ("S", "Single acquisition"), ("H", "Hold the screen; ← → browse the history"), ("Esc", "Back to live; reset the zoom")],
@@ -1704,6 +1736,17 @@ impl HusbbApp {
                         ("E", "Export (Graphs: the selected graph as PNG)"),
                         ("F11", "Full screen"),
                         ("F1", "This list"),
+                    ],
+                ),
+                (
+                    "Mouse on the scope screen",
+                    &[
+                        ("Wheel", "Zoom into the record at the pointer"),
+                        ("Drag", "Pan the zoomed record"),
+                        ("Double-click", "Marker on the nearest trace"),
+                        ("Right-click a marker", "Remove it"),
+                        ("Double-click the axes", "Whole record again"),
+                        ("Drag a cursor", "Move it (cursors on in the side panel)"),
                     ],
                 ),
                 (
@@ -1729,21 +1772,24 @@ impl HusbbApp {
                     ],
                 ),
             ];
-            let (left, right) = groups.split_at(2);
-            ui.columns(2, |cols| {
-                for (col, part) in cols.iter_mut().zip([left, right]) {
-                    for (title, rows) in part {
-                        col.label(widgets::small_label(title));
-                        egui::Grid::new(("help_grid", *title)).num_columns(2).min_row_height(18.0).spacing(vec2(14.0, 3.0)).show(col, |ui| {
-                            for (key, what) in rows.iter() {
-                                ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::p().ink));
-                                ui.label(RichText::new(*what).size(12.0).color(theme::p().muted));
-                                ui.end_row();
-                            }
-                        });
-                        col.add_space(10.0);
+            let (left, right) = groups.split_at(HELP_LEFT);
+            let max_h = (ctx.content_rect().height() - 150.0).max(160.0);
+            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.columns(2, |cols| {
+                    for (col, part) in cols.iter_mut().zip([left, right]) {
+                        for (title, rows) in part {
+                            col.label(widgets::small_label(title));
+                            egui::Grid::new(("help_grid", *title)).num_columns(2).min_row_height(18.0).spacing(vec2(14.0, 3.0)).show(col, |ui| {
+                                for (key, what) in rows.iter() {
+                                    ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::p().ink));
+                                    ui.label(RichText::new(*what).size(12.0).color(theme::p().muted));
+                                    ui.end_row();
+                                }
+                            });
+                            col.add_space(10.0);
+                        }
                     }
-                }
+                });
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, None, "Close").clicked() {
