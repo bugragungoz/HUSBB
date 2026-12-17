@@ -709,27 +709,18 @@ fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, path: 
     out.save(path).map_err(|e| e.to_string())
 }
 
-impl eframe::App for HusbbApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+impl HusbbApp {
+    /// New records: processed, recorded, logged and tested (not while a saved session is shown);
+    /// sweeps advanced, a recalled setup sent, remote commands answered. Needs no painting.
+    fn process(&mut self, ctx: &egui::Context) {
         let shared = self.acq.shared();
         let cfg = self.proc_cfg();
         self.pipe.history_cap = self.prefs.history_cap;
         self.pipe.set_formula(&self.prefs.math_formula);
-
         session_file::poll(self);
-        let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
-        if title != self.title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.title = title;
-        }
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        for path in dropped {
-            session_file::open_any(self, path);
-        }
         // new records: process, record, log (not while a saved session is shown)
         let ingest = if self.session.is_some() {
-            session_file::analyse(self, &ctx);
+            session_file::analyse(self, ctx);
             None
         } else {
             self.pipe.update(shared.frame.as_ref(), &cfg, &self.prefs.items)
@@ -761,11 +752,44 @@ impl eframe::App for HusbbApp {
                 self.hold = Some(Held::Snapshot(Box::new(d.clone())));
                 self.snack = Some(("Mask test failed: the scope is stopped and the record held".to_string(), Instant::now()));
             }
-            limit_test::on_record(self, &ctx, d);
+            limit_test::on_record(self, ctx, d);
             let tb = d.frame.settings.timebase.max(d.dt);
             if self.view_divs.1 > self.view_divs.0 {
                 self.pipe.persist(tb, self.view_divs, self.prefs.persist);
             }
+        }
+        let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
+        bode::tick(self, &shared, scope_ready);
+        if scope_ready
+            && shared.frame.is_some()
+            && let Some(setup) = self.pending_setup.take()
+        {
+            for c in setup.commands() {
+                self.acq.send(c);
+            }
+            self.snack("Scope settings from the setup file sent");
+        }
+    }
+}
+
+impl eframe::App for HusbbApp {
+    /// Runs before every frame, and also while the window is minimized or hidden, so that records
+    /// are still processed, recorded, logged and tested, and remote commands answered.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.process(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let shared = self.acq.shared();
+        let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        for path in dropped {
+            session_file::open_any(self, path);
         }
         if self.prefs.persist != Persist::Off && self.hold.is_none() && self.pipe.persistence.dirty {
             let img = self.pipe.persistence.image();
@@ -815,16 +839,6 @@ impl eframe::App for HusbbApp {
         let linked = self.acq.link();
         let connected = matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let scope_ready = linked && connected;
-        bode::tick(self, &shared, scope_ready);
-        if scope_ready
-            && shared.frame.is_some()
-            && let Some(setup) = self.pending_setup.take()
-        {
-            for c in setup.commands() {
-                self.acq.send(c);
-            }
-            self.snack("Scope settings from the setup file sent");
-        }
         self.keyboard(&ctx, d.as_ref(), scope_ready);
 
         theme::paint_backdrop(&ctx);

@@ -63,6 +63,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - The rail of the history slider is visible in every theme.
 - A held or saved record is processed again when the analysis settings change (math, FFT,
   decoding), instead of showing what it was first processed with.
+- Records are processed while the window is minimized or hidden: the measurement log, waveform
+  recording, limit and mask tests and a running Bode sweep no longer pause until the window is
+  shown again.
 - Labels of vertical markers in exported graphs no longer overlap.
 - Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
   show the value alone; a marker's label is left out where it would run into the next item.
