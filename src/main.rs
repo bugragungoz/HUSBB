@@ -1,20 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! HUSBB - Hantek DSO2D15 USB Bridge.
 //!
-//! Options (for automation and testing):
-//!   --demo                       simulated scope, nothing sent over USB
-//!   --resource <VISA name>       use this scope instead of the first one found
-//!   --view time|split|fft|xy|graphs|editor   start in this view
-//!   --dock scope|analysis|measure|generator|record
-//!   --bottom measurements|trend|decode
-//!   --cursors track|voltage      start with cursors shown
-//!   --set key=value              e.g. math=sub, persist=on, mode=avg, window=flattop
-//!   --screenshot <file.png>      save the window after --after seconds (default 8), then quit
-//!                                (settings are not saved in this mode)
+//! The command-line options (mainly for automation and testing) are in [`USAGE`].
 //!
-//! Graphics: Direct3D 12, then Vulkan. OpenGL is never probed: on some laptops with AMD
-//! graphics, merely loading the AMD OpenGL driver (atio6axx.dll) crashes the process.
-//! `WGPU_BACKEND=vulkan|dx12` forces one.
+//! Graphics: on Windows Direct3D 12, then Vulkan; Metal on macOS; Vulkan, then OpenGL elsewhere.
+//! OpenGL is never probed on Windows: on some laptops with AMD graphics, merely loading the AMD
+//! OpenGL driver (atio6axx.dll) crashes the process. `WGPU_BACKEND=vulkan|dx12|metal|gl` forces one.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -23,6 +14,89 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::Backends;
 
 mod ui;
+
+/// What `HUSBB --help` prints.
+const USAGE: &str = "\
+Usage: HUSBB [options] [file]
+
+  <file>                       open a session (.husbb) or a setup (.ron), as \"Open with\" does
+  --demo                       simulated scope, nothing sent over USB
+  --resource <VISA name>       use this scope instead of the first one found
+  --view time|split|fft|xy|graphs|bode|editor
+                               start in this view
+  --dock scope|analysis|measure|generator|record
+                               start with this side panel tab
+  --bottom measurements|trend|decode
+                               start with this tab under the screen
+  --cursors track|voltage      start with cursors shown
+  --set key=value              start with a setting, for example
+                                 theme=bugra|bugra-light|lab
+                                 setup=<file.ron>, session=<file.husbb>
+                                 remote=on|<port>   (scripts over TCP, see docs/REMOTE.md)
+                                 mathf=<formula>, mathunit=<unit>
+                                 gate=record|screen|cursors, cycles=on
+                                 limit=<row>:<low>:<high>
+                                 name1=<name>, name2=<name>, namem=<name>
+                                 link=off, bode=run
+                                 open=help|settings|commands
+  --screenshot <file.png>      save the window after --after seconds (default 8) and quit
+  --help, --version            this text, the version
+
+Environment: HUSBB_VISA=<path> selects the VISA library; WGPU_BACKEND=vulkan|dx12|metal|gl
+selects the graphics.";
+
+/// The text for `--help` or `--version`, when one of them is given.
+fn info_text() -> Option<String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let title = format!("HUSBB {} - Hantek DSO2D15 USB Bridge", env!("CARGO_PKG_VERSION"));
+    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h" | "/?")) {
+        Some(format!("{title}\n\n{USAGE}"))
+    } else if args.iter().any(|a| matches!(a.as_str(), "--version" | "-V")) {
+        Some(title)
+    } else {
+        None
+    }
+}
+
+/// Prints `text` for the person who typed the command. A windows app has no console of its own:
+/// it borrows the one it was started from, or shows the text in a dialog.
+fn print_info(text: &str) {
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // SAFETY: a plain Win32 call without pointers
+        if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+            let _ = rfd::MessageDialog::new().set_title("HUSBB").set_description(text).show();
+            return;
+        }
+    }
+    println!("{text}");
+}
+
+/// Graphics backends tried in turn when `WGPU_BACKEND` names none.
+fn default_backends() -> Vec<Backends> {
+    if cfg!(windows) {
+        vec![Backends::DX12, Backends::VULKAN]
+    } else if cfg!(target_os = "macos") {
+        vec![Backends::METAL]
+    } else {
+        vec![Backends::VULKAN, Backends::GL]
+    }
+}
+
+fn backend_name(b: Backends) -> &'static str {
+    if b == Backends::DX12 {
+        "Direct3D 12"
+    } else if b == Backends::VULKAN {
+        "Vulkan"
+    } else if b == Backends::METAL {
+        "Metal"
+    } else if b == Backends::GL {
+        "OpenGL"
+    } else {
+        "the chosen graphics"
+    }
+}
 
 /// Where logs and crash reports go (next to the saved settings).
 fn data_dir() -> Option<PathBuf> {
@@ -85,13 +159,18 @@ fn run(backends: Backends) -> eframe::Result {
 }
 
 fn main() {
+    if let Some(text) = info_text() {
+        print_info(&text);
+        return;
+    }
     init_logging();
     install_panic_hook();
-    // an explicit WGPU_BACKEND wins; otherwise Direct3D 12 with Vulkan as the fallback
+    // an explicit WGPU_BACKEND wins
     let tries: Vec<Backends> = match Backends::from_env() {
         Some(b) => vec![b],
-        None => vec![Backends::DX12, Backends::VULKAN],
+        None => default_backends(),
     };
+    let names: Vec<&str> = tries.iter().map(|b| backend_name(*b)).collect();
     let mut last = None;
     for b in tries {
         log::info!("starting with graphics backends {b:?}");
@@ -106,7 +185,7 @@ fn main() {
     if let Some(e) = last {
         report_error(
             "HUSBB could not start",
-            &format!("No usable graphics (Direct3D 12 or Vulkan) was found.\n\n{e}\n\nUpdating the graphics driver usually fixes this."),
+            &format!("No usable graphics ({}) was found.\n\n{e}\n\nUpdating the graphics driver usually fixes this.", names.join(" or ")),
         );
     }
 }

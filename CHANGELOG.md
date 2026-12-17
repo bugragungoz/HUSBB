@@ -141,8 +141,11 @@ decoding and a user manual in English and Turkish.
   builds the MSI for a version tag.
 - Automation: `--set upload=<slot>:<file>` loads a waveform file into an ARB slot,
   `--set timebase=<s>` sets the time base, `--set decodecsv=<file>` saves the decoded items.
+- **`HUSBB --help`** lists the command-line options; `--version` prints the version.
 
 ### Fixed
+- HUSBB starts on macOS (with Metal; it only tried Direct3D 12 and Vulkan). On Linux it tries
+  Vulkan, then OpenGL, and no longer logs a failed Direct3D 12 start first.
 - The measurement log keeps the columns it started with when the measurement table changes.
 - Open folder and web links work on Linux and macOS too.
 - THD and the figures derived from it are no longer reported when the record holds too few periods

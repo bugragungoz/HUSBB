@@ -266,7 +266,10 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --resource <VISA-Name>       dieses Oszilloskop statt des ersten gefundenen verwenden
 --view time|split|fft|xy|graphs|bode|editor
                              in dieser Ansicht starten
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             mit diesem Tab der Seitenleiste starten
+--bottom measurements|trend|decode
+                             mit diesem Tab unter dem Bildschirm starten
 --cursors track|voltage      mit eingeblendeten Cursorn starten
 --screenshot <datei.png>     Fenster nach --after Sekunden (Standard 8) speichern und beenden
 --set theme=bugra|bugra-light|lab
@@ -288,6 +291,7 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set cycles=on              Statistik pro Periode
 --set open=help|settings|commands
                              einen Dialog öffnen; --set commands=<Wörter> füllt die Befehlssuche
+--help, --version            diese Liste der Optionen, die Version
 ```
 
 `HUSBB_VISA=<Pfad>` wählt die VISA-Bibliothek ausdrücklich (unter Linux und macOS sucht HUSBB

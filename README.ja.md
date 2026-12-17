@@ -167,7 +167,10 @@ target\release\HUSBB.exe
 --resource <VISA 名>         最初に見つかったものではなく、このオシロスコープを使う
 --view time|split|fft|xy|graphs|bode|editor
                              この表示で起動
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             サイドパネルのこのタブで起動
+--bottom measurements|trend|decode
+                             画面下のこのタブで起動
 --cursors track|voltage      カーソルを表示した状態で起動
 --screenshot <file.png>      --after 秒後（既定 8 秒）にウィンドウを保存して終了
 --set theme=bugra|bugra-light|lab
@@ -189,6 +192,7 @@ target\release\HUSBB.exe
 --set cycles=on              サイクルごとの統計
 --set open=help|settings|commands
                              ダイアログを開く。--set commands=<語> でコマンド検索に入力
+--help, --version            このオプション一覧、バージョン
 ```
 
 `HUSBB_VISA=<パス>` で VISA ライブラリを明示的に指定できます（Linux と macOS では NI、R&S、Keysight の VISA も通常の場所から探します）。

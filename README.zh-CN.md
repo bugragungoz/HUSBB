@@ -163,7 +163,10 @@ target\release\HUSBB.exe
 --resource <VISA 名称>       使用指定的示波器，而不是找到的第一台
 --view time|split|fft|xy|graphs|bode|editor
                              以该视图启动
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             以侧边栏的该标签页启动
+--bottom measurements|trend|decode
+                             以屏幕下方的该标签页启动
 --cursors track|voltage      启动时显示光标
 --screenshot <文件.png>      在 --after 秒后（默认 8 秒）保存窗口截图并退出
 --set theme=bugra|bugra-light|lab
@@ -185,6 +188,7 @@ target\release\HUSBB.exe
 --set cycles=on              按周期统计
 --set open=help|settings|commands
                              打开对话框；--set commands=<词> 预填命令搜索
+--help, --version            本选项列表、版本号
 ```
 
 `HUSBB_VISA=<路径>` 可显式指定 VISA 库（在 Linux 和 macOS 上，HUSBB 也会在常见位置查找 NI、R&S 和 Keysight 的 VISA）。

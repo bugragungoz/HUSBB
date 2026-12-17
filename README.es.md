@@ -269,7 +269,10 @@ Opciones de línea de comandos, sobre todo para automatización:
 --resource <nombre VISA>     usar este osciloscopio en lugar del primero encontrado
 --view time|split|fft|xy|graphs|bode|editor
                              empezar en esta vista
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             empezar con esta pestaña del panel lateral
+--bottom measurements|trend|decode
+                             empezar con esta pestaña bajo la pantalla
 --cursors track|voltage      empezar con los cursores visibles
 --screenshot <archivo.png>   guardar la ventana tras --after segundos (8 por defecto) y salir
 --set theme=bugra|bugra-light|lab
@@ -291,6 +294,7 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set cycles=on              estadísticas por ciclo
 --set open=help|settings|commands
                              abrir un diálogo; --set commands=<palabras> rellena la búsqueda
+--help, --version            esta lista de opciones, la versión
 ```
 
 `HUSBB_VISA=<ruta>` elige la biblioteca VISA de forma explícita (en Linux y macOS HUSBB también

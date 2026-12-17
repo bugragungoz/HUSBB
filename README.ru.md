@@ -268,7 +268,10 @@ target\release\HUSBB.exe
 --resource <имя VISA>        использовать этот осциллограф вместо первого найденного
 --view time|split|fft|xy|graphs|bode|editor
                              запустить с этим видом
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             запустить с этой вкладкой боковой панели
+--bottom measurements|trend|decode
+                             запустить с этой вкладкой под экраном
 --cursors track|voltage      запустить с включёнными курсорами
 --screenshot <файл.png>      сохранить окно через --after секунд (по умолчанию 8) и выйти
 --set theme=bugra|bugra-light|lab
@@ -290,6 +293,7 @@ target\release\HUSBB.exe
 --set cycles=on              статистика по периодам
 --set open=help|settings|commands
                              открыть окно; --set commands=<слова> заполняет поиск команд
+--help, --version            этот список параметров, версия
 ```
 
 `HUSBB_VISA=<путь>` явно задаёт библиотеку VISA (в Linux и macOS HUSBB также ищет NI, R&S и

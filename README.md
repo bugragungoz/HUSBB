@@ -248,7 +248,10 @@ Command-line options, mainly for automation:
 --resource <VISA name>       use this scope instead of the first one found
 --view time|split|fft|xy|graphs|bode|editor
                              start in this view
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             start with this side panel tab
+--bottom measurements|trend|decode
+                             start with this tab under the screen
 --cursors track|voltage      start with cursors shown
 --screenshot <file.png>      save the window after --after seconds (default 8) and quit
 --set theme=bugra|bugra-light|lab
@@ -270,6 +273,7 @@ Command-line options, mainly for automation:
 --set cycles=on              statistics per cycle
 --set open=help|settings|commands
                              open a dialog; --set commands=<words> fills in the command search
+--help, --version            this list of options, the version
 ```
 
 `HUSBB_VISA=<path>` selects the VISA library explicitly (on Linux and macOS HUSBB also looks for

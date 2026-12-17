@@ -29,7 +29,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
 
 [lib]
 name = "husbb"

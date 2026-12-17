@@ -258,7 +258,10 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --resource <VISA adı>        ilk bulunan yerine bu osiloskobu kullan
 --view time|split|fft|xy|graphs|bode|editor
                              bu görünümle başla
---dock scope|analysis|measure|record
+--dock scope|analysis|measure|generator|record
+                             yan panelin bu sekmesiyle başla
+--bottom measurements|trend|decode
+                             ekranın altındaki bu sekmeyle başla
 --cursors track|voltage      imleçler açık başla
 --screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
 --set theme=bugra|bugra-light|lab
@@ -280,6 +283,7 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set cycles=on              çevrim başına istatistik
 --set open=help|settings|commands
                              bir pencere aç; --set commands=<kelimeler> komut aramasını doldurur
+--help, --version            bu seçenek listesi, sürüm
 ```
 
 `HUSBB_VISA=<yol>` VISA kütüphanesini açıkça seçer (Linux ve macOS'ta HUSBB, NI, R&S ve Keysight
