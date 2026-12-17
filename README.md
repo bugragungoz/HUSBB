@@ -50,6 +50,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   (normal, average, peak detect, high resolution) and memory depth**.
 - **Eight trigger types:** edge, pulse width, slope, timeout, window, interval, runt and video, with
   holdoff, noise reject and force; a 50 % level button computed from the signal.
+- **On the screen, as on the scope:** drag a channel's marker to move its trace, the **T** marker
+  for the trigger level and the **▼** for the trigger position - the trace follows the pointer and
+  the setting goes to the scope on release; a double-click centres them. A **right-click menu**
+  adds a measurement of the trace under the pointer and turns on cursors, hold, copy and export.
 - **The scope's own screen** as an image (`:DISPlay:DATA?`).
 
 **Generator (the "D" in DSO2D15)**

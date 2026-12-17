@@ -35,7 +35,7 @@ use husbb::spectrum::db;
 
 use analysis::{AcqMode, DecodeCfg, Derived, FftCfg, MathCfg, MeasItem, Persist, Pipeline, ProcCfg, Source, format_value};
 use icons::Icon;
-use screen::{CursorMode, Interp, RefTrace, Tags, TimeInput, TimeView};
+use screen::{CursorMode, Interp, RefTrace, ScreenAction, Tags, TimeInput, TimeView};
 use spectrum_view::SpecView;
 
 pub const APP_NAME: &str = "HUSBB";
@@ -1426,6 +1426,9 @@ impl HusbbApp {
         let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
         let overlay: Vec<(String, String, Color32)> =
             if self.prefs.overlay { self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect() } else { Vec::new() };
+        let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
+        let live = self.hold.is_none() && self.session.is_none();
+        let edge = controls::current_word(husbb::props::Prop::TrigMode, &shared.props).is_none_or(|m| m == "EDGE");
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -1441,7 +1444,13 @@ impl HusbbApp {
             hover: !self.ephemeral,
             decoded: &d.decoded,
             mask: self.mask.mask.as_ref().map(|(m, src)| screen::MaskOverlay { mask: m, source: *src, failures: self.mask.failures(d.frame.seq) }),
+            scope_edit: scope_ready && live,
+            math_edit: live,
+            edge,
+            held: self.hold.is_some(),
+            items: &self.prefs.items,
         };
+        let mut screen_action = None;
         match self.prefs.view {
             ViewMode::Time => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
@@ -1449,6 +1458,7 @@ impl HusbbApp {
                 let out = screen::show_time(&mut child, &input, &mut self.time);
                 self.screen_rect = out.rect;
                 self.view_divs = out.view_divs;
+                screen_action = out.action;
             }
             ViewMode::Split => {
                 let split = screen_area.top() + screen_area.height() * 0.56;
@@ -1458,6 +1468,7 @@ impl HusbbApp {
                 let input = time_input(true);
                 let out = screen::show_time(&mut c1, &input, &mut self.time);
                 self.view_divs = out.view_divs;
+                screen_action = out.action;
                 ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
                 let r2 = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
@@ -1489,12 +1500,64 @@ impl HusbbApp {
                 self.screen_rect = screen::show_xy(&mut child, d, tags(), &readout);
             }
         }
+        if let Some(a) = screen_action {
+            let ctx = ui.ctx().clone();
+            self.screen_action(&ctx, shared, d, a);
+        }
         if self.hold.is_some() {
             let bar = Rect::from_min_max(pos2(full.left(), full.bottom() - hist_h), full.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(12.0, 5.0))).layout(Layout::left_to_right(Align::Center)));
             self.history_bar(&mut child, bar);
         }
         self.paint_snack(ui);
+    }
+
+    /// Carries out what was done on the scope screen: a dragged marker or the right-click menu.
+    fn screen_action(&mut self, ctx: &egui::Context, shared: &Shared, d: &Derived, a: ScreenAction) {
+        use husbb::props::{Prop, Value};
+        match a {
+            ScreenAction::Offset(Source::Math, div) => {
+                if let Some((vdiv, _)) = self.pipe.math_scale {
+                    self.pipe.math_scale = Some((vdiv, div));
+                    self.pipe.math_auto = false;
+                }
+            }
+            ScreenAction::Offset(src, div) => {
+                if let Some(t) = d.trace(src) {
+                    self.acq.send(Command::ChannelOffset(src.index() + 1, div * t.vdiv));
+                }
+            }
+            ScreenAction::TriggerLevel(v) => self.acq.send(Command::TriggerLevel(v)),
+            ScreenAction::TriggerMid => {
+                let src = if d.frame.settings.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 };
+                match d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0).filter(|v| v.is_finite()) {
+                    Some(mid) => {
+                        self.acq.send(Command::TriggerLevel(mid));
+                        self.snack(format!("Trigger level {} (middle of {})", si(mid, "V"), src.label()));
+                    }
+                    None => self.snack(format!("{} has no signal to put the trigger level in the middle of.", src.label())),
+                }
+            }
+            ScreenAction::ShiftTrigger(dt) => {
+                // a later position shows more of what follows the trigger: the trigger point moves left
+                let pos = shared.props.get(&Prop::TbPosition).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+                self.acq.send(Command::Set(Prop::TbPosition, Value::Num(pos - dt)));
+            }
+            ScreenAction::CenterTrigger => self.acq.send(Command::Set(Prop::TbPosition, Value::Num(0.0))),
+            ScreenAction::Measure(kind, src) => {
+                let it = MeasItem::new(kind, src);
+                if !self.prefs.items.contains(&it) {
+                    self.prefs.items.push(it);
+                }
+                self.selected = Some(it);
+                self.prefs.bottom_visible = true;
+                self.snack(format!("Measuring {} of {}", kind.name(), it.source_label()));
+            }
+            ScreenAction::Hold => self.toggle_hold(),
+            ScreenAction::Copy => self.copy_screen(ctx, false),
+            ScreenAction::Export => self.export_now(ctx, Some(d)),
+            ScreenAction::Autoset => self.acq.send(Command::AutoSetup),
+        }
     }
 
     fn history_bar(&mut self, ui: &mut Ui, bar: Rect) {
@@ -1743,7 +1806,11 @@ impl HusbbApp {
                     &[
                         ("Wheel", "Zoom into the record at the pointer"),
                         ("Drag", "Pan the zoomed record"),
+                        ("Drag 1, 2 or M", "Move the trace up or down (double-click: centre)"),
+                        ("Drag T", "Trigger level (double-click: middle of the signal)"),
+                        ("Drag ▼ at the top", "Trigger position (double-click: centre)"),
                         ("Double-click", "Marker on the nearest trace"),
+                        ("Right-click", "Menu: measure, cursors, hold, copy, export"),
                         ("Right-click a marker", "Remove it"),
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),

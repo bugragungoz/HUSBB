@@ -52,6 +52,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Erfassungsart (Normal, Mittelung, Peak Detect, High Resolution) und Speichertiefe**.
 - **Acht Triggerarten:** Flanke, Pulsbreite, Steilheit, Timeout, Fenster, Intervall, Runt und
   Video, mit Holdoff, Rauschunterdrückung und Force; eine 50-%-Pegeltaste aus dem Signal.
+- **Auf dem Bildschirm wie am Oszilloskop:** die Kanalmarke ziehen verschiebt die Kurve, die
+  **T**-Marke setzt den Triggerpegel, das **▼** die Triggerposition - die Kurve folgt dem Zeiger,
+  die Einstellung geht beim Loslassen an das Oszilloskop; ein Doppelklick zentriert. Ein
+  **Kontextmenü** (Rechtsklick) fügt eine Messung der Kurve unter dem Zeiger hinzu und schaltet
+  Cursor, Halten, Kopieren und Export.
 - **Der Bildschirm des Oszilloskops** als Bild (`:DISPlay:DATA?`).
 
 **Generator (das "D" im DSO2D15)**

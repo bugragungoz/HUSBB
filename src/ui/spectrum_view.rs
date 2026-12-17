@@ -323,3 +323,23 @@ fn fit_lines(lines: &[(u8, String, Color32)], room: usize) -> Vec<(String, Color
     }
     keep.into_iter().map(|i| (lines[i].1.clone(), lines[i].2)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_keeps_the_important_lines_in_order() {
+        let c = Color32::WHITE;
+        let line = |p: u8, t: &str| (p, t.to_string(), c);
+        let lines = vec![line(0, "Peaks CH1"), line(1, "1"), line(1, "2"), line(1, "3"), line(3, "4"), line(2, ""), line(4, "f0"), line(2, "THD"), line(5, "SNR")];
+        let texts = |v: Vec<(String, Color32)>| v.into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        // everything fits
+        assert_eq!(texts(fit_lines(&lines, 20)).len(), 9);
+        // six lines: header, three peaks, the separator and THD, in their own order
+        assert_eq!(texts(fit_lines(&lines, 6)), ["Peaks CH1", "1", "2", "3", "", "THD"]);
+        // five: the separator would end the panel, so it goes
+        assert_eq!(texts(fit_lines(&lines, 5)), ["Peaks CH1", "1", "2", "3"]);
+        assert!(fit_lines(&lines, 0).is_empty());
+    }
+}

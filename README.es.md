@@ -54,6 +54,11 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   memoria**.
 - **Ocho tipos de disparo:** flanco, ancho de pulso, pendiente, timeout, ventana, intervalo, runt y
   vídeo, con holdoff, rechazo de ruido y forzado; un botón de nivel al 50 % calculado de la señal.
+- **En la pantalla, como en el osciloscopio:** arrastre la marca de un canal para mover su
+  traza, la marca **T** para el nivel de disparo y el **▼** para la posición del disparo - la
+  traza sigue al puntero y el ajuste va al osciloscopio al soltar; un doble clic los centra. Un
+  **menú con clic derecho** añade una medida de la traza bajo el puntero y activa cursores,
+  retención, copia y exportación.
 - **La pantalla del propio osciloscopio** como imagen (`:DISPlay:DATA?`).
 
 **Generador (la "D" de DSO2D15)**

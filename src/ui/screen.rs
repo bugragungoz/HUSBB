@@ -11,7 +11,7 @@ use husbb::measure::{ceil_125, si};
 use husbb::record::Waveform;
 use husbb::scope::Slope;
 
-use super::analysis::{Derived, Source, TraceData};
+use super::analysis::{Derived, MeasItem, MeasKind, Source, TraceData};
 use super::{theme, widgets};
 
 pub const V_DIVS: f32 = 8.0;
@@ -78,7 +78,58 @@ pub struct TimeView {
     pub markers: Vec<Marker>,
     pub zoom: Zoom,
     pub persist_tex: Option<TextureHandle>,
+    /// A level marker being dragged, with where it would go.
+    grab: Option<Grab>,
+    /// The trace the right-click menu measures (nearest to where it was opened).
+    menu_source: Option<Source>,
 }
+
+/// A marker at the edge of the screen being dragged; sent to the scope on release.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Grab {
+    /// A channel's (or the math trace's) position, divisions.
+    Offset(Source, f64),
+    /// Trigger level, volts.
+    Level(f64),
+    /// The trigger point moved this many seconds to the right.
+    Shift(f64),
+}
+
+/// What the user did on the scope screen that the app carries out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScreenAction {
+    /// A trace's new vertical position, divisions.
+    Offset(Source, f64),
+    /// New trigger level, volts.
+    TriggerLevel(f64),
+    /// Trigger level to the middle of the source signal.
+    TriggerMid,
+    /// The trigger point was dragged this many seconds to the right.
+    ShiftTrigger(f64),
+    /// Trigger point back to the middle of the record.
+    CenterTrigger,
+    Measure(MeasKind, Source),
+    Hold,
+    Copy,
+    Export,
+    Autoset,
+}
+
+/// Measurements offered in the right-click menu.
+const QUICK_MEASURE: [MeasKind; 12] = [
+    MeasKind::Freq,
+    MeasKind::Period,
+    MeasKind::Vpp,
+    MeasKind::Vamp,
+    MeasKind::Vrms,
+    MeasKind::Vavg,
+    MeasKind::Vmax,
+    MeasKind::Vmin,
+    MeasKind::Rise,
+    MeasKind::Fall,
+    MeasKind::Duty,
+    MeasKind::PosWidth,
+];
 
 /// Status shown on the screen's top line.
 pub struct Tags {
@@ -105,6 +156,16 @@ pub struct TimeInput<'a> {
     /// Serial decoding to draw under the traces.
     pub decoded: &'a [Annotation],
     pub mask: Option<MaskOverlay<'a>>,
+    /// The channel and trigger markers can be dragged (a live scope, not a held record).
+    pub scope_edit: bool,
+    /// The math trace's marker can be dragged (live records).
+    pub math_edit: bool,
+    /// The trigger is an edge trigger (its level can be dragged).
+    pub edge: bool,
+    /// On hold (the menu offers Resume).
+    pub held: bool,
+    /// The measurements in the table (ticked in the menu).
+    pub items: &'a [MeasItem],
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -119,6 +180,7 @@ pub struct TimeOut {
     pub rect: Rect,
     /// Visible window in divisions of the timebase, for persistence.
     pub view_divs: (f32, f32),
+    pub action: Option<ScreenAction>,
 }
 
 // --- geometry -------------------------------------------------------------------------------
@@ -303,6 +365,14 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         st.zoom.window = Some((a2, a2 + span));
     }
     let g = Geom { plot, t0: st.zoom.window.map_or(full0, |w| w.0), t1: st.zoom.window.map_or(full1, |w| w.1) };
+    // the markers at the edges: handled before the traces are drawn, so a trace being moved
+    // follows the pointer
+    let mut action = grab_markers(ui, &g, d, input, st);
+    let moved: Option<TraceData> = match st.grab {
+        Some(Grab::Offset(src, div)) => d.trace(src).map(|t| TraceData { offset_div: snap_div(div), ..t.clone() }),
+        _ => None,
+    };
+    let trace_of = |src: Source| moved.as_ref().filter(|m| m.source == src).or_else(|| d.trace(src));
     let i0 = d.index_f(g.t0).floor().max(0.0) as usize;
     let i1 = (d.index_f(g.t1).ceil().max(0.0) as usize).min(n.saturating_sub(1));
 
@@ -367,7 +437,7 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         if !input.show[src.index()] {
             continue;
         }
-        let Some(t) = d.trace(src) else { continue };
+        let Some(t) = trace_of(src) else { continue };
         if let Some((lo, hi)) = &t.envelope {
             band(&clip, d, t, &g, lo, hi, i0, i1);
         }
@@ -402,14 +472,26 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     if !input.decoded.is_empty() {
         decode_lane(&clip, d, &g, input.decoded);
     }
-    level_markers(&painter, &g, d, input.show);
+    level_markers(&painter, &g, d, input.show, st.grab);
     tags(&painter, outer, &g, &input.tags);
     if input.footer {
         footer(&painter, Rect::from_min_max(pos2(outer.left(), outer.bottom() - FOOTER), outer.max), d, input.show);
     }
 
-    let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors);
-    markers(&resp, &painter, &g, d, input.show, &mut st.markers);
+    let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors) || st.grab.is_some();
+    let removed = markers(&resp, &painter, &g, d, input.show, &mut st.markers);
+    // right-click: a menu (unless the click removed a marker)
+    if !removed {
+        if resp.secondary_clicked() {
+            let at = resp.interact_pointer_pos().unwrap_or(plot.center());
+            st.menu_source = nearest_trace(&g, d, input.show, at).or(Some(input.axis));
+        }
+        resp.context_menu(|ui| {
+            if let Some(a) = screen_menu(ui, input, st) {
+                action = Some(a);
+            }
+        });
+    }
     if !input.overlay.is_empty() {
         let lines: Vec<(String, Color32)> = input.overlay.iter().map(|(k, v, c)| (format!("{k:<18}{v:>10}"), *c)).collect();
         text_panel(&painter, plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM, &lines);
@@ -421,7 +503,218 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         st.zoom.window = None;
     }
     let view_divs = ((g.t0 / tb) as f32, (g.t1 / tb) as f32);
-    TimeOut { rect: outer, view_divs }
+    TimeOut { rect: outer, view_divs, action }
+}
+
+/// Positions are set in steps of 0.02 division.
+fn snap_div(div: f64) -> f64 {
+    (div * 50.0).round() / 50.0
+}
+
+/// The visible trace closest to `at` (vertically, at that time).
+fn nearest_trace(g: &Geom, d: &Derived, show: [bool; 3], at: Pos2) -> Option<Source> {
+    let idx = d.index_f(g.t(at.x)).round();
+    if idx < 0.0 || idx as usize >= d.points() {
+        return None;
+    }
+    d.traces
+        .iter()
+        .filter(|t| show[t.source.index()])
+        .filter_map(|t| {
+            let v = *t.volts.get(idx as usize)?;
+            v.is_finite().then(|| (t.source, (g.y(t.y_div(v)) - at.y).abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(s, _)| s)
+}
+
+/// Drag handles on the channel flags (vertical position), the T flag (trigger level) and the
+/// trigger point (horizontal position). Dragging shows where the marker goes and sends it on
+/// release; a double-click centres it (the trigger level: to the middle of the signal).
+fn grab_markers(ui: &mut egui::Ui, g: &Geom, d: &Derived, input: &TimeInput, st: &mut TimeView) -> Option<ScreenAction> {
+    let r = g.plot;
+    let div_h = r.height() / V_DIVS;
+    let id = ui.scope_id().with("husbb_grab");
+    let mut action = None;
+    // channel flags; CH1 last so it wins where flags overlap, as it is drawn on top
+    for src in [Source::Math, Source::Ch2, Source::Ch1] {
+        let editable = if src == Source::Math { input.math_edit } else { input.scope_edit };
+        if !editable || !input.show[src.index()] {
+            continue;
+        }
+        let Some(t) = d.trace(src) else { continue };
+        let div = match st.grab {
+            Some(Grab::Offset(s, div)) if s == src => snap_div(div),
+            _ => t.offset_div,
+        };
+        let y = g.y(div.clamp(-4.0, 4.0));
+        let hit = Rect::from_min_max(pos2(r.left() - 26.0, y - 9.0), pos2(r.left() + 3.0, y + 9.0));
+        let resp = ui.interact(hit, id.with(("offset", src.index())), Sense::click_and_drag());
+        if resp.drag_started() {
+            st.grab = Some(Grab::Offset(src, t.offset_div));
+        }
+        if resp.dragged()
+            && let Some(Grab::Offset(s, div)) = &mut st.grab
+            && *s == src
+        {
+            *div = (*div - (resp.drag_delta().y / div_h) as f64).clamp(-4.0, 4.0);
+        }
+        if resp.drag_stopped()
+            && let Some(Grab::Offset(s, div)) = st.grab.take()
+            && s == src
+            && (snap_div(div) - t.offset_div).abs() > 1e-6
+        {
+            action = Some(ScreenAction::Offset(src, snap_div(div)));
+        }
+        if resp.double_clicked() {
+            action = Some(ScreenAction::Offset(src, 0.0));
+        }
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        resp.on_hover_text(format!("{} position: drag up or down; double-click centres it", src.label()));
+    }
+    if !input.scope_edit {
+        st.grab = st.grab.filter(|g| matches!(g, Grab::Offset(Source::Math, _)));
+        return action;
+    }
+    // trigger level
+    let s = &d.frame.settings;
+    let tsrc = if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 };
+    if input.edge
+        && let Some(t) = d.trace(tsrc)
+    {
+        let level = match st.grab {
+            Some(Grab::Level(v)) => v,
+            _ => s.trigger_level,
+        };
+        let y = g.y(t.y_div(level).clamp(-4.0, 4.0));
+        let hit = Rect::from_min_max(pos2(r.right() - 3.0, y - 9.0), pos2(r.right() + 26.0, y + 9.0));
+        let resp = ui.interact(hit, id.with("level"), Sense::click_and_drag());
+        if resp.drag_started() {
+            st.grab = Some(Grab::Level(s.trigger_level));
+        }
+        if resp.dragged()
+            && let Some(Grab::Level(v)) = &mut st.grab
+        {
+            let lim = ((-4.0 - t.offset_div) * t.vdiv, (4.0 - t.offset_div) * t.vdiv);
+            *v = (*v - (resp.drag_delta().y / div_h) as f64 * t.vdiv).clamp(lim.0, lim.1);
+        }
+        if resp.drag_stopped()
+            && let Some(Grab::Level(v)) = st.grab.take()
+        {
+            // steps of 1/50 division, like the level knob
+            let step = t.vdiv / 50.0;
+            let v = (v / step).round() * step;
+            if (v - s.trigger_level).abs() > step * 0.5 {
+                action = Some(ScreenAction::TriggerLevel(v));
+            }
+        }
+        if resp.double_clicked() {
+            action = Some(ScreenAction::TriggerMid);
+        }
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        resp.on_hover_text("Trigger level: drag up or down; double-click sets it to the middle of the signal");
+    }
+    // trigger point
+    let shift = match st.grab {
+        Some(Grab::Shift(dt)) => dt,
+        _ => 0.0,
+    };
+    if (g.t0..=g.t1).contains(&shift) {
+        let x = g.x(shift);
+        let hit = Rect::from_min_max(pos2(x - 9.0, r.top() - 13.0), pos2(x + 9.0, r.top() + 1.0));
+        let resp = ui.interact(hit, id.with("position"), Sense::click_and_drag());
+        if resp.drag_started() {
+            st.grab = Some(Grab::Shift(0.0));
+        }
+        if resp.dragged()
+            && let Some(Grab::Shift(dt)) = &mut st.grab
+        {
+            *dt = (*dt + (resp.drag_delta().x / r.width()) as f64 * (g.t1 - g.t0)).clamp(g.t0, g.t1);
+        }
+        if resp.drag_stopped()
+            && let Some(Grab::Shift(dt)) = st.grab.take()
+        {
+            let step = s.timebase.max(d.dt) / 50.0;
+            let dt = (dt / step).round() * step;
+            if dt != 0.0 {
+                action = Some(ScreenAction::ShiftTrigger(dt));
+            }
+        }
+        if resp.double_clicked() {
+            action = Some(ScreenAction::CenterTrigger);
+        }
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        resp.on_hover_text("Trigger position: drag left or right; double-click centres it");
+    }
+    action
+}
+
+/// The right-click menu of the scope screen.
+fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Option<ScreenAction> {
+    ui.set_min_width(210.0);
+    let mut action = None;
+    let d = input.d;
+    let src = st.menu_source.filter(|s| d.trace(*s).is_some()).or_else(|| d.traces.first().map(|t| t.source));
+    if let Some(src) = src {
+        ui.menu_button(format!("Measure {}", src.label()), |ui| {
+            ui.set_min_width(150.0);
+            for kind in QUICK_MEASURE {
+                let on = input.items.contains(&MeasItem::new(kind, src));
+                let b = egui::Button::new(kind.name()).selected(on).right_text(if on { "in table" } else { "" });
+                if ui.add(b).clicked() {
+                    action = Some(ScreenAction::Measure(kind, src));
+                    ui.close();
+                }
+            }
+        });
+    }
+    ui.menu_button("Cursors", |ui| {
+        for (mode, label) in [(CursorMode::Off, "Off"), (CursorMode::Track, "Time (A and B on the samples)"), (CursorMode::Voltage, "Level")] {
+            if ui.radio(st.cursors.mode == mode, label).clicked() {
+                st.cursors.mode = mode;
+                if mode == CursorMode::Voltage
+                    && let Some(src) = src
+                {
+                    st.cursors.source = src;
+                }
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
+    if ui.add_enabled(st.zoom.window.is_some(), egui::Button::new("Whole record").shortcut_text("Esc")).on_hover_text("Undo the zoom").clicked() {
+        st.zoom.window = None;
+        ui.close();
+    }
+    if ui.add_enabled(!st.markers.is_empty(), egui::Button::new("Clear markers")).clicked() {
+        st.markers.clear();
+        ui.close();
+    }
+    ui.separator();
+    if ui.add(egui::Button::new(if input.held { "Resume" } else { "Hold" }).shortcut_text("H")).clicked() {
+        action = Some(ScreenAction::Hold);
+        ui.close();
+    }
+    if ui.button("Copy screen").clicked() {
+        action = Some(ScreenAction::Copy);
+        ui.close();
+    }
+    if ui.add(egui::Button::new("Export").shortcut_text("E")).on_hover_text("PNG, CSV or WAV into the export folder, as chosen in Settings").clicked() {
+        action = Some(ScreenAction::Export);
+        ui.close();
+    }
+    ui.separator();
+    if ui.add_enabled(input.scope_edit, egui::Button::new("Auto setup")).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
+        action = Some(ScreenAction::Autoset);
+        ui.close();
+    }
+    action
 }
 
 fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
@@ -515,30 +808,65 @@ fn flag_right(p: &egui::Painter, y: f32, x: f32, text: &str, color: Color32) {
     p.galley(body.min + vec2(4.0, (h - g.size().y) / 2.0), g, theme::p().screen);
 }
 
-fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3]) {
+fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab: Option<Grab>) {
     let r = g.plot;
+    let pal = theme::p();
     for (src, name) in [(Source::Math, "M"), (Source::Ch2, "2"), (Source::Ch1, "1")] {
         if !show[src.index()] {
             continue;
         }
         let Some(t) = d.trace(src) else { continue };
-        let y = g.y(t.offset_div.clamp(-4.0, 4.0));
+        let div = match grab {
+            Some(Grab::Offset(s, div)) if s == src => snap_div(div),
+            _ => t.offset_div,
+        };
+        let y = g.y(div.clamp(-4.0, 4.0));
+        if matches!(grab, Some(Grab::Offset(s, _)) if s == src) {
+            p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, src.color().gamma_multiply(0.7)), 6.0, 4.0));
+            let text = format!("{}  {:+.2} div  {}", t.label, div, si(div * t.vdiv, t.unit));
+            tag(p, pos2(r.left() + 6.0, y - 4.0), Align2::LEFT_BOTTOM, &text, pal.screen, src.color());
+        }
         flag_left(p, y, r.left() - 1.0, name, src.color());
     }
     let s = &d.frame.settings;
     let src = s.trigger_source;
     if let Some(t) = d.trace(if src == 2 { Source::Ch2 } else { Source::Ch1 }) {
-        let y = g.y(t.y_div(s.trigger_level).clamp(-4.0, 4.0));
-        flag_right(p, y, r.right() + 1.0, "T", theme::p().trigger);
+        let level = match grab {
+            Some(Grab::Level(v)) => v,
+            _ => s.trigger_level,
+        };
+        let y = g.y(t.y_div(level).clamp(-4.0, 4.0));
+        if matches!(grab, Some(Grab::Level(_))) {
+            p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.trigger.gamma_multiply(0.8)), 6.0, 4.0));
+            tag(p, pos2(r.right() - 6.0, y - 4.0), Align2::RIGHT_BOTTOM, &format!("Trigger {}", si(level, "V")), pal.screen, pal.trigger);
+        }
+        flag_right(p, y, r.right() + 1.0, "T", pal.trigger);
     }
-    if g.t0 <= 0.0 && g.t1 >= 0.0 {
-        let x = g.x(0.0);
-        p.add(Shape::convex_polygon(vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)], theme::p().trigger, Stroke::NONE));
+    let shift = match grab {
+        Some(Grab::Shift(dt)) => Some(dt),
+        _ => None,
+    };
+    let at = shift.unwrap_or(0.0);
+    if g.t0 <= at && g.t1 >= at {
+        let x = g.x(at);
+        if let Some(dt) = shift {
+            p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, pal.trigger.gamma_multiply(0.8)), 6.0, 4.0));
+            let text = if dt.abs() < s.timebase.max(d.dt) / 100.0 { "Trigger point".to_string() } else { format!("Trigger point {}", signed_time(dt)) };
+            let align = if x > r.center().x { Align2::RIGHT_TOP } else { Align2::LEFT_TOP };
+            tag(p, pos2(x + if x > r.center().x { -6.0 } else { 6.0 }, r.top() + 6.0), align, &text, pal.screen, pal.trigger);
+        }
+        p.add(Shape::convex_polygon(vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)], pal.trigger, Stroke::NONE));
     } else {
         // trigger point outside the zoomed window: an arrow on that side
-        let (x, dir) = if g.t1 < 0.0 { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
-        p.add(Shape::convex_polygon(vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())], theme::p().trigger, Stroke::NONE));
+        let (x, dir) = if g.t1 < at { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
+        p.add(Shape::convex_polygon(vec![pos2(x, r.top() - 5.0), pos2(x - 8.0 * dir, r.top() - 10.0), pos2(x - 8.0 * dir, r.top())], pal.trigger, Stroke::NONE));
     }
+}
+
+/// A time with its sign: "+250µs", "-1.2ms".
+fn signed_time(t: f64) -> String {
+    let s = si(t.abs(), "s");
+    if t < 0.0 { format!("-{s}") } else { format!("+{s}") }
 }
 
 fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
@@ -760,12 +1088,13 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
 }
 
 /// Double-click drops a marker on the nearest visible trace; right-click removes the nearest one.
-fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], list: &mut Vec<Marker>) {
+fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], list: &mut Vec<Marker>) -> bool {
     let pos_of = |m: &Marker| -> Option<Pos2> {
         let t = d.trace(m.source)?;
         let v = *t.volts.get(m.index)?;
         v.is_finite().then(|| pos2(g.x(d.time(m.index as f64)), g.y(t.y_div(v).clamp(-4.0, 4.0))))
     };
+    let mut removed = false;
     if let Some(pt) = resp.interact_pointer_pos() {
         if resp.double_clicked() && g.plot.contains(pt) {
             let idx = d.index_f(g.t(pt.x)).round();
@@ -790,6 +1119,7 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
                 list.iter().enumerate().filter_map(|(i, m)| Some((i, pos_of(m)?.distance(pt)))).filter(|(_, dd)| *dd < 14.0).min_by(|a, b| a.1.total_cmp(&b.1))
         {
             list.remove(i);
+            removed = true;
         }
     }
     for (n, m) in list.iter().enumerate() {
@@ -813,6 +1143,7 @@ fn markers(resp: &egui::Response, p: &egui::Painter, g: &Geom, d: &Derived, show
             theme::p().overlay,
         );
     }
+    removed
 }
 
 fn hover(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], at: Option<Pos2>) {

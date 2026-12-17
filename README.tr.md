@@ -52,6 +52,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   **edinim tipi (normal, ortalama, tepe algılama, yüksek çözünürlük) ve bellek derinliği**.
 - **Sekiz tetik tipi:** kenar, darbe genişliği, eğim, zaman aşımı, pencere, aralık, runt ve video;
   holdoff, gürültü bastırma ve zorla tetikleme; sinyalden hesaplanan %50 seviye düğmesi.
+- **Ekranda, osiloskoptaki gibi:** kanal işaretini sürükleyerek izi kaydırın, **T** işaretiyle
+  tetik seviyesini, **▼** ile tetik konumunu ayarlayın - iz imleci izler, ayar bırakınca
+  osiloskoba gider; çift tıklama ortalar. **Sağ tık menüsü** imlecin altındaki izin ölçümünü
+  ekler, imleçleri, dondurmayı, kopyalamayı ve dışa aktarmayı açar.
 - **Osiloskobun kendi ekranı** görüntü olarak (`:DISPlay:DATA?`).
 
 **Jeneratör (DSO2D15'teki "D")**

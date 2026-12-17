@@ -5,6 +5,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 ## [0.4.0] - 2026-12-10
 
 ### Added
+- **Direct manipulation on the scope screen.** Drag a channel's marker to move its trace (math
+  too), the T marker for the trigger level and the trigger point at the top for the horizontal
+  position: the trace follows the pointer with a guide line and the value, and the setting goes to
+  the scope on release; a double-click centres a marker (the trigger level goes to the middle of
+  the signal). A **right-click menu** adds a measurement of the trace under the pointer (ticked
+  when it is already in the table) and offers cursors, whole record, clear markers, hold, copy,
+  export and auto setup, with their keys.
 - **Frequency response (Bode) view.** Sweeps the DSO2D15's own generator over a logarithmic set of
   frequencies (5 to 50 points per decade), sets the timebase and V/div for every frequency, and
   measures gain and phase from the tone phasors of the input and output channels. Auto ranging,
