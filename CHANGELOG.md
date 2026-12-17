@@ -182,6 +182,10 @@ decoding and a user manual in English and Turkish.
   thin their lines in fewer passes (Graphs with two long trends: 13 ms a frame to build instead of
   28 ms). The window redraws once a second instead of ten times while the scope is stopped or
   away. `HUSBB_PERF=1` logs the frame times; the log notes the time to the first frame.
+- A message about a saved or exported file has a **Show in folder** link that opens its folder
+  with the file selected; stopping a recording or a log names the folder or file it wrote. Errors
+  are marked in red and stay longer on the screen, and a quick export into an export folder that
+  is no longer there (a deleted folder, an unplugged drive) says so and opens Settings.
 - The Record tab: the waveform recording and the measurement log choose their folder in place
   (before, Settings only), "Record every record" is now "Start recording", and its buttons take
   the look of the rest of the side panel, as do the buttons of the Scope, Analysis and Math

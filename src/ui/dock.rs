@@ -934,9 +934,9 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::value_row(ui, "Saved", &format!("{} records", rec.count), theme::p().stop);
                 widgets::value_row(ui, "Into", &rec.dir.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::p().ink);
                 if widgets::button(ui, Some(Icon::Stop), "Stop recording").clicked() {
-                    let count = rec.count;
+                    let msg = format!("Saved {} records to {}", rec.count, rec.dir.display());
                     app.wave_rec = None;
-                    app.snack(format!("Recording stopped after {count} records"));
+                    app.snack(msg);
                 }
             }
             None => {
@@ -963,7 +963,9 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::value_row(ui, "Rows", &log.rows.to_string(), theme::p().stop);
                 widgets::value_row(ui, "File", &log.path.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), theme::p().ink);
                 if widgets::button(ui, Some(Icon::Stop), "Stop log").clicked() {
+                    let msg = format!("Saved {} rows to {}", log.rows, log.path.display());
                     app.log = None;
+                    app.snack(msg);
                 }
             }
             None => {

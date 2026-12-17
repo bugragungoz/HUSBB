@@ -274,7 +274,8 @@ export folder as in Settings; the measurement log has one too.
 
 **Export**: choose an **export folder** in Settings, then **E** or the Export button saves the
 current view in one click (PNG, CSV, WAV, spectrum CSV - as set in Settings), named
-`HUSBB_DSO2D15_<date>_<time>`. The arrow next to Export offers:
+`HUSBB_DSO2D15_<date>_<time>`; the message that confirms it has a **Show in folder** link, as
+every message about a saved file has. The arrow next to Export offers:
 
 - Screen as PNG, data as CSV, WAV, TXT (Excel), JSON or NumPy, spectrum as CSV;
 - **Report as PDF**: the screen, the settings and the measurements on one page;

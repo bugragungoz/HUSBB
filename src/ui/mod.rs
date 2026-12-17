@@ -205,13 +205,29 @@ struct Snack {
     at: Instant,
     /// The message tells of a change Ctrl+Z puts back: it has an Undo button.
     undo: bool,
+    /// The file or folder the message names: it has a button to show it.
+    file: Option<PathBuf>,
 }
 
 impl Snack {
-    /// Seconds on the screen: longer with an Undo, to leave time to reach it.
-    fn life(&self) -> f32 {
-        if self.undo { 8.0 } else { 5.0 }
+    fn new(msg: String, undo: bool) -> Self {
+        let file = named_path(&msg);
+        Self { msg, at: Instant::now(), undo, file }
     }
+
+    /// Seconds on the screen: longer with a button, to leave time to reach it, and for an error,
+    /// to leave time to read it.
+    fn life(&self) -> f32 {
+        if self.undo || self.file.is_some() || self.msg.starts_with("Error") { 8.0 } else { 5.0 }
+    }
+}
+
+/// The file or folder a confirmation names ("Saved <file>", "Saved 12 records to <file>",
+/// "Exported a.png, a.csv to <folder>"), when it is there.
+fn named_path(msg: &str) -> Option<PathBuf> {
+    let rest = msg.strip_prefix("Saved ").or_else(|| msg.strip_prefix("Exported "))?;
+    // the path is all of it, or what follows one of the " to " (a path may hold one too)
+    std::iter::once(0).chain(rest.match_indices(" to ").map(|(i, _)| i + 4)).map(|i| PathBuf::from(&rest[i..])).find(|p| p.exists())
 }
 
 pub struct HusbbApp {
@@ -465,12 +481,12 @@ impl HusbbApp {
     }
 
     fn snack(&mut self, msg: impl Into<String>) {
-        self.snack = Some(Snack { msg: msg.into(), at: Instant::now(), undo: false });
+        self.snack = Some(Snack::new(msg.into(), false));
     }
 
     /// A confirmation of a change Ctrl+Z puts back, with an Undo button.
     fn snack_undo(&mut self, msg: impl Into<String>) {
-        self.snack = Some(Snack { msg: msg.into(), at: Instant::now(), undo: true });
+        self.snack = Some(Snack::new(msg.into(), true));
     }
 
     /// Puts a session or setup file at the top of the recent list.
@@ -666,6 +682,12 @@ impl HusbbApp {
             self.snack("Turn on PNG, CSV or WAV export in Settings.");
             return;
         }
+        if !dir.is_dir() {
+            // deleted, or on a drive that is not plugged in
+            self.settings_open = true;
+            self.snack(format!("Error: the export folder {} is not there; choose another one.", dir.display()));
+            return;
+        }
         let base = dir.join(file_stem());
         let mut saved = Vec::new();
         let result = (|| -> std::io::Result<()> {
@@ -684,7 +706,7 @@ impl HusbbApp {
             Ok(())
         })();
         if let Err(e) = result {
-            self.snack(format!("Error: export failed: {e}"));
+            self.snack(format!("Error: export to {} failed: {e}", dir.display()));
             return;
         }
         if self.prefs.export_png {
@@ -867,6 +889,26 @@ impl HusbbApp {
 }
 
 /// Opens a folder in the system's file manager.
+/// Opens the folder of `path` in the file manager, with the file selected where the system can.
+fn show_in_folder(path: &Path) {
+    if path.is_dir() {
+        open_folder(path);
+        return;
+    }
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt as _;
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+    if let Err(e) = r {
+        log::warn!("cannot show {}: {e}", path.display());
+    }
+}
+
 pub(crate) fn open_folder(dir: &std::path::Path) {
     let program = if cfg!(target_os = "windows") {
         "explorer"
@@ -975,7 +1017,7 @@ impl HusbbApp {
                 let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
                 if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans) {
                     self.wave_rec = None;
-                    self.snack = Some(Snack { msg: format!("Error: recording stopped: {e}"), at: Instant::now(), undo: false });
+                    self.snack = Some(Snack::new(format!("Error: recording stopped: {e}"), false));
                 }
             }
             if let Some(log) = &mut self.log {
@@ -983,7 +1025,7 @@ impl HusbbApp {
                 let values: Vec<Option<f64>> = self.log_items.iter().map(|it| d.value(it)).collect();
                 if let Err(e) = log.row(&values) {
                     self.log = None;
-                    self.snack = Some(Snack { msg: format!("Error: measurement log stopped: {e}"), at: Instant::now(), undo: false });
+                    self.snack = Some(Snack::new(format!("Error: measurement log stopped: {e}"), false));
                 }
             }
             if let Some(src) = self.mask.auto.take() {
@@ -994,7 +1036,7 @@ impl HusbbApp {
             } else if self.mask.check(d) == Some(true) && self.prefs.mask.stop_on_fail && self.hold.is_none() {
                 self.acq.send(Command::Stop);
                 self.hold = Some(Held::Snapshot(Box::new(d.clone())));
-                self.snack = Some(Snack { msg: "Mask test failed: the scope is stopped and the record held".to_string(), at: Instant::now(), undo: false });
+                self.snack = Some(Snack::new("Mask test failed: the scope is stopped and the record held".to_string(), false));
             }
             limit_test::on_record(self, ctx, d);
             let tb = d.frame.settings.timebase.max(d.dt);
@@ -1625,7 +1667,7 @@ impl HusbbApp {
         let ctx = ui.ctx().clone();
         let t = theme::p();
         let alpha = ((life - age) / 0.3).clamp(0.0, 1.0);
-        let (msg, with_undo) = (snack.msg.clone(), snack.undo && self.undo.last().is_some());
+        let (msg, with_undo, file) = (snack.msg.clone(), snack.undo && self.undo.last().is_some(), snack.file.clone());
         let mut undo_clicked = false;
         let shown = egui::Area::new(egui::Id::unique("husbb_snack"))
             .order(egui::Order::Middle)
@@ -1644,7 +1686,17 @@ impl HusbbApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 14.0;
-                            ui.label(RichText::new(msg).size(12.5).color(t.ink));
+                            match msg.strip_prefix("Error: ") {
+                                Some(rest) => {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(RichText::new("Error").font(FontId::new(12.5, theme::semibold())).color(t.stop));
+                                    ui.label(RichText::new(rest).size(12.5).color(t.ink));
+                                    ui.spacing_mut().item_spacing.x = 14.0;
+                                }
+                                None => {
+                                    ui.label(RichText::new(msg).size(12.5).color(t.ink));
+                                }
+                            }
                             if with_undo {
                                 let undo =
                                     ui.add(egui::Label::new(RichText::new("Undo").font(FontId::new(12.5, theme::semibold())).color(t.info)).sense(egui::Sense::click()));
@@ -1653,6 +1705,19 @@ impl HusbbApp {
                                     ui.painter().hline(undo.rect.x_range(), undo.rect.bottom(), Stroke::new(1.0, t.info));
                                 }
                                 undo_clicked = undo.on_hover_text("Ctrl+Z").clicked();
+                            }
+                            if let Some(file) = &file {
+                                let show = ui.add(
+                                    egui::Label::new(RichText::new("Show in folder").font(FontId::new(12.5, theme::semibold())).color(t.info))
+                                        .sense(egui::Sense::click()),
+                                );
+                                if show.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.painter().hline(show.rect.x_range(), show.rect.bottom(), Stroke::new(1.0, t.info));
+                                }
+                                if show.clicked() {
+                                    show_in_folder(file);
+                                }
                             }
                         });
                     });
@@ -2810,6 +2875,21 @@ mod recent_tests {
         }
         assert_eq!(list.len(), super::RECENT_MAX);
         assert_eq!(list[0], PathBuf::from("f19"));
+    }
+
+    #[test]
+    fn a_confirmation_names_the_file_it_saved() {
+        let dir = std::env::temp_dir().join(format!("husbb_snack_{}", std::process::id()));
+        let file = dir.join("to do").join("a to b.png");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"png").unwrap();
+        let named = |msg: String| super::named_path(&msg);
+        assert_eq!(named(format!("Saved {}", file.display())), Some(file.clone()), "a path with \" to \" in it");
+        assert_eq!(named(format!("Saved 12 records to {}", file.display())), Some(file.clone()));
+        assert_eq!(named(format!("Exported a.png, a.csv to {}", dir.display())), Some(dir.clone()));
+        assert_eq!(named(format!("Saved {}", dir.join("gone.png").display())), None, "only what is there");
+        assert_eq!(named(format!("Error: cannot write {}", file.display())), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

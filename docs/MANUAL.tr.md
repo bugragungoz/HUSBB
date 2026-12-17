@@ -286,7 +286,9 @@ bu, Settings'teki export folder ile aynıdır. Ölçüm logunda da aynı düğme
 
 **Dışa aktarma**: Settings'te bir **export folder** seçin; sonra **E** veya Export düğmesi geçerli
 görünümü tek tıkla kaydeder (PNG, CSV, WAV, spektrum CSV - Settings'te seçildiği gibi), adı
-`HUSBB_DSO2D15_<tarih>_<saat>` olur. Export'un yanındaki ok şunları sunar:
+`HUSBB_DSO2D15_<tarih>_<saat>` olur; bunu bildiren mesajda, kaydedilen her dosyanın mesajında
+olduğu gibi, klasörü açan bir **Show in folder** bağlantısı vardır. Export'un yanındaki ok şunları
+sunar:
 
 - ekranı PNG, verileri CSV, WAV, TXT (Excel), JSON veya NumPy, spektrumu CSV olarak kaydetme;
 - **Report as PDF**: ekran, ayarlar ve ölçümler tek sayfada;
