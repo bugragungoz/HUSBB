@@ -107,6 +107,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
   Die **Tabelle kopieren** (oder eine Zeile) für eine Tabellenkalkulation, formatiert oder als
   reine Zahlen mit Einheit; Rechtsklick auf eine Zeile für Trend, Grenzwerte oder Entfernen.
+- **Einen Teil der Aufzeichnung messen**: die ganze Aufzeichnung, den sichtbaren Ausschnitt
+  (Zoom) oder den Bereich zwischen den Zeitcursorn; der Rest des Bildschirms wird abgedunkelt.
+  **Statistik pro Periode** zählt bei Periode, Frequenz, Pulsbreiten, Tastgrad, Anstiegs- und
+  Abfallzeit jede Periode einer Aufzeichnung, sodass Min, Max und σ den Jitter von Periode zu
+  Periode zeigen. Die Schaltfläche über der Tabelle stellt beides um.
 - **Namen für die Kurven** (Vin, Vout, ...) an ihren Markern auf dem Bildschirm, in der Tabelle, den
   Grafiken und dem Bericht; Dateien und Befehle behalten CH1, CH2 und MATH.
 
@@ -267,6 +272,10 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 --set bode=run               einen Frequenzgang-Sweep starten
 --set link=off               mit ausgeschalteter Live-Verbindung starten (nichts wird gesendet)
 --set name1=<Name>           ein Name für CH1 (name2, namem: CH2, MATH)
+--set gate=record|screen|cursors
+                             worüber gemessen wird; --set cursors=<t1>,<t2> und
+                             --set zoom=<t1>,<t2> setzen Zeitcursor und Zoom (Sekunden)
+--set cycles=on              Statistik pro Periode
 --set open=help|settings|commands
                              einen Dialog öffnen; --set commands=<Wörter> füllt die Befehlssuche
 ```

@@ -103,6 +103,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
   işaretçiler. Tablo (ya da tek satırı) hesap tablosuna **kopyalanır**: biçimli değerler ya da
   birimli düz sayılar olarak; satıra sağ tıklayınca trendi, sınırları ve silme gelir.
+- **Kaydın bir bölümünü ölçme**: tüm kayıt, ekranda görünen bölüm (yakınlaştırarak) ya da iki
+  zaman imleci arası; ölçülmeyen kısım soluk gösterilir. **Çevrim başına istatistik** açıkken
+  periyot, frekans, darbe genişlikleri, doluluk oranı, yükselme ve düşme süresinde kayıttaki her
+  çevrim ayrı sayılır; böylece min, maks ve σ çevrimden çevrime jitter'ı gösterir. İkisi de
+  tablonun üstündeki düğmeden seçilir.
 - **İzlere ad verme** (Vin, Vout, ...): ekranda işaretçinin yanında, tabloda, grafiklerde ve raporda
   görünür; dosyalar ve komutlar CH1, CH2 ve MATH adlarını korur.
 
@@ -259,6 +264,10 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set bode=run               frekans yanıtı taramasını başlat
 --set link=off               canlı bağlantı kapalı başla (osiloskoba hiçbir şey gönderilmez)
 --set name1=<ad>             CH1 için bir ad (name2, namem: CH2, MATH)
+--set gate=record|screen|cursors
+                             ölçümlerin alındığı bölüm; --set cursors=<t1>,<t2> ve
+                             --set zoom=<t1>,<t2> zaman imleçlerini ve yakınlaştırmayı yerleştirir (saniye)
+--set cycles=on              çevrim başına istatistik
 --set open=help|settings|commands
                              bir pencere aç; --set commands=<kelimeler> komut aramasını doldurur
 ```

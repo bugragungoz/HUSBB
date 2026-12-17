@@ -11,7 +11,7 @@ use husbb::measure::{ceil_125, si};
 use husbb::record::Waveform;
 use husbb::scope::Slope;
 
-use super::analysis::{Derived, MeasItem, MeasKind, Source, TraceData};
+use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source, TraceData};
 use super::{theme, widgets};
 
 pub const V_DIVS: f32 = 8.0;
@@ -110,6 +110,8 @@ pub enum ScreenAction {
     CenterTrigger,
     Measure(MeasKind, Source),
     ClearMarkers,
+    /// Measure over another part of the record.
+    Gate(Gate),
     /// Marker `n` was taken away (right-click on it).
     MarkerRemoved(usize, Marker),
     Hold,
@@ -169,6 +171,10 @@ pub struct TimeInput<'a> {
     pub held: bool,
     /// The measurements in the table (ticked in the menu).
     pub items: &'a [MeasItem],
+    /// What the measurements are taken over, and the time span when it is a part of the record
+    /// (dimmed outside).
+    pub gate: Gate,
+    pub gate_span: Option<(f64, f64)>,
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -475,6 +481,9 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     if !input.decoded.is_empty() {
         decode_lane(&clip, d, &g, input.decoded);
     }
+    if let Some(span) = input.gate_span {
+        gate_shade(&clip, &g, span);
+    }
     level_markers(&painter, &g, d, input.show, st.grab);
     tags(&painter, outer, &g, &input.tags);
     if input.footer {
@@ -692,6 +701,14 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
             }
         }
     });
+    ui.menu_button("Measure over", |ui| {
+        for gate in Gate::ALL {
+            if ui.radio(input.gate == gate, gate.label()).on_hover_text(gate.tip()).clicked() {
+                action = Some(ScreenAction::Gate(gate));
+                ui.close();
+            }
+        }
+    });
     ui.separator();
     if ui.add_enabled(st.zoom.window.is_some(), egui::Button::new("Whole record").shortcut_text("Esc")).on_hover_text("Undo the zoom").clicked() {
         st.zoom.window = None;
@@ -715,7 +732,8 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
         ui.close();
     }
     ui.separator();
-    if ui.add_enabled(input.scope_edit, egui::Button::new("Auto setup")).on_hover_text("Auto setup on the scope (changes every setting)").clicked() {
+    if ui.add_enabled(input.scope_edit, egui::Button::new("Auto setup")).on_hover_text("Auto setup on the scope (changes every setting; Ctrl+Z puts them back)").clicked()
+    {
         action = Some(ScreenAction::Autoset);
         ui.close();
     }
@@ -1093,6 +1111,29 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
         }
     }
     dragging
+}
+
+/// Dims the screen outside the measured span, with a bracket at each end of it.
+fn gate_shade(p: &egui::Painter, g: &Geom, (a, b): (f64, f64)) {
+    let pal = theme::p();
+    let r = g.plot;
+    let (xa, xb) = (g.x(a).clamp(r.left(), r.right()), g.x(b).clamp(r.left(), r.right()));
+    let dim = pal.screen.gamma_multiply(0.6);
+    if xa > r.left() {
+        p.rect_filled(Rect::from_min_max(r.min, pos2(xa, r.bottom())), CornerRadius::ZERO, dim);
+    }
+    if xb < r.right() {
+        p.rect_filled(Rect::from_min_max(pos2(xb, r.top()), r.max), CornerRadius::ZERO, dim);
+    }
+    let stroke = Stroke::new(1.5, pal.cursor.gamma_multiply(0.8));
+    for (x, dir) in [(xa, 1.0), (xb, -1.0)] {
+        if x > r.left() && x < r.right() {
+            let top = r.top() + 1.0;
+            p.line(vec![pos2(x + 6.0 * dir, top), pos2(x, top), pos2(x, top + 10.0)], stroke);
+            let bottom = r.bottom() - 1.0;
+            p.line(vec![pos2(x + 6.0 * dir, bottom), pos2(x, bottom), pos2(x, bottom - 10.0)], stroke);
+        }
+    }
 }
 
 /// Draws the markers. Double-click drops one on the nearest visible trace; right-click takes the

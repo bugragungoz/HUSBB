@@ -183,9 +183,37 @@ fn top_base(v: &[f64], vmin: f64, vmax: f64, lsb: f64) -> (f64, f64, bool) {
     }
 }
 
+/// The timing of each cycle of a record, where `Measurements` has their mean: seconds, duty in
+/// percent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cycles {
+    /// From each rising edge to the next (falling edges when there is only one rising edge).
+    pub periods: Vec<f64>,
+    /// Widths of the high and the low pulses.
+    pub highs: Vec<f64>,
+    pub lows: Vec<f64>,
+    /// High (low) part of each period from a rising (falling) edge to the next.
+    pub duty: Vec<f64>,
+    pub neg_duty: Vec<f64>,
+    /// 10-90 % rise and 90-10 % fall time of each edge.
+    pub rises: Vec<f64>,
+    pub falls: Vec<f64>,
+}
+
 /// `lsb` is the voltage of one ADC count: a trace swinging less than 5 counts is treated as flat,
 /// since ADC noise alone spans 2-3 counts.
 pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements> {
+    measure_cycles(volts, sample_rate, lsb).map(|(m, _)| m)
+}
+
+/// Part of each period from an edge of `starts` to the next that lasts until the first edge of
+/// `ends` after it, percent.
+fn part_of_periods(starts: &[f64], ends: &[f64]) -> Vec<f64> {
+    starts.windows(2).filter_map(|w| ends.iter().find(|&&e| e > w[0] && e < w[1]).map(|&e| 100.0 * (e - w[0]) / (w[1] - w[0]))).collect()
+}
+
+/// The measurements of `measure` and the values of each cycle they are the mean of.
+pub fn measure_cycles(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<(Measurements, Cycles)> {
     if volts.is_empty() || sample_rate.is_nan() || sample_rate <= 0.0 {
         return None;
     }
@@ -246,7 +274,7 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         dt,
     };
     if !(vpp > 0.0 && vpp >= 5.0 * lsb) {
-        return Some(m);
+        return Some((m, Cycles::default()));
     }
     let mid = (vtop + vbase) / 2.0;
     let hyst = (0.1 * vpp).max(1.5 * lsb);
@@ -310,7 +338,18 @@ pub fn measure(volts: &[f64], sample_rate: f64, lsb: f64) -> Option<Measurements
         e.falling.iter().filter_map(|&t| Some(crossing_from(volts, t, lo, false, 1, limit)? - crossing_from(volts, t, hi, false, -1, limit)?)).collect();
     m.rise = mean(&rises).map(|r| r.max(0.0) * dt);
     m.fall = mean(&falls).map(|f| f.max(0.0) * dt);
-    Some(m)
+    let times = |xs: &[f64]| xs.iter().map(|x| x.max(0.0) * dt).collect::<Vec<f64>>();
+    let starts = if e.rising.len() >= 2 { &e.rising } else { &e.falling };
+    let cycles = Cycles {
+        periods: starts.windows(2).map(|w| (w[1] - w[0]) * dt).collect(),
+        highs: times(&highs),
+        lows: times(&lows),
+        duty: part_of_periods(&e.rising, &e.falling),
+        neg_duty: part_of_periods(&e.falling, &e.rising),
+        rises: times(&rises),
+        falls: times(&falls),
+    };
+    Some((m, cycles))
 }
 
 /// Two-channel timing, B relative to A.
@@ -534,6 +573,30 @@ mod tests {
         assert!((m.duty.unwrap() - 25.0).abs() < 0.5, "{:?}", m.duty);
         assert!((m.pos_width.unwrap() - 250e-6).abs() < 2e-6);
         assert!((m.neg_width.unwrap() - 750e-6).abs() < 2e-6);
+    }
+
+    #[test]
+    fn cycles_show_the_jitter_the_mean_hides() {
+        // periods of 1000 and 1200 samples in turn, high for 300 samples each time
+        let mut v = vec![0.0; 100];
+        for k in 0..8 {
+            let period = if k % 2 == 0 { 1000 } else { 1200 };
+            v.extend(std::iter::repeat_n(1.0, 300));
+            v.extend(std::iter::repeat_n(0.0, period - 300));
+        }
+        let (m, c) = measure_cycles(&v, 1e6, 0.01).unwrap();
+        assert_eq!(c.periods.len(), 7);
+        let (lo, hi) = c.periods.iter().fold((f64::MAX, f64::MIN), |(a, b), &p| (a.min(p), b.max(p)));
+        assert!((lo - 1000e-6).abs() < 2e-6 && (hi - 1200e-6).abs() < 2e-6, "{lo} {hi}");
+        // the record's period is their mean
+        let mean = c.periods.iter().sum::<f64>() / c.periods.len() as f64;
+        assert!((m.period.unwrap() - mean).abs() < 1e-9);
+        assert!(c.highs.iter().all(|w| (w - 300e-6).abs() < 2e-6), "{:?}", c.highs);
+        assert_eq!(c.duty.len(), 7);
+        assert!(c.duty.iter().all(|d| (d - 30.0).abs() < 0.3 || (d - 25.0).abs() < 0.3), "{:?}", c.duty);
+        assert!(c.neg_duty.iter().all(|d| (d - 70.0).abs() < 0.3 || (d - 75.0).abs() < 0.3), "{:?}", c.neg_duty);
+        // a flat trace has no cycles
+        assert_eq!(measure_cycles(&[0.5; 100], 1e6, 0.01).unwrap().1, Cycles::default());
     }
 
     #[test]

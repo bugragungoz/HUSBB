@@ -214,7 +214,7 @@ pub fn analyse(app: &mut HusbbApp, ctx: &egui::Context) {
         let st = &app.pipe.history[s.analysed];
         let (f, t) = (st.frame.clone(), session::seconds_between(s.t0, st.at));
         let d = app.pipe.derive_raw(&f, &cfg);
-        app.pipe.add_values(&d, t, &app.prefs.items);
+        app.pipe.add_values(&d, t, &app.prefs.items, cfg.per_cycle);
         app.limits.count(&app.prefs.limits, &app.prefs.items, &d);
         s.analysed += 1;
     }

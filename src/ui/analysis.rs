@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use husbb::acquire::Frame;
 use husbb::decode::{self, Annotation, CanCfg, SpiCfg, UartCfg};
 use husbb::dsp::{self, MathOp, Stats};
-use husbb::measure::{self, Measurements, PairMeasurements, ceil_125};
+use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
 use husbb::protocol::COUNTS_PER_DIV;
 use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window};
 
@@ -213,8 +213,56 @@ impl Default for DecodeCfg {
     }
 }
 
+/// The part of the record the measurements are taken over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Gate {
+    #[default]
+    Record,
+    /// What the screen shows: the zoomed part, or the whole record.
+    Screen,
+    /// Between the two time cursors.
+    Cursors,
+}
+
+impl Gate {
+    pub const ALL: [Gate; 3] = [Gate::Record, Gate::Screen, Gate::Cursors];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Gate::Record => "Whole record",
+            Gate::Screen => "Screen",
+            Gate::Cursors => "Between the cursors",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Gate::Record => "Every sample of the record",
+            Gate::Screen => "The part of the record on the screen: zoom in (drag a box, or the wheel) to measure a part of it",
+            Gate::Cursors => "Between the time cursors A and B (turns them on); the rest of the screen is dimmed",
+        }
+    }
+}
+
+/// Sample range `a..b` of a record of `n` samples that lies in the time span `t`, if the span
+/// holds at least three samples.
+pub fn gate_range(t: (f64, f64), t0: f64, dt: f64, n: usize) -> Option<(usize, usize)> {
+    let (lo, hi) = (t.0.min(t.1), t.0.max(t.1));
+    if !(lo.is_finite() && hi.is_finite() && dt > 0.0) {
+        return None;
+    }
+    let a = ((lo - t0) / dt - 1e-9).ceil().clamp(0.0, n as f64) as usize;
+    let b = (((hi - t0) / dt + 1e-9).floor() + 1.0).clamp(0.0, n as f64) as usize;
+    (b >= a + 3).then_some((a, b))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProcCfg {
+    /// Measurements over this time span only (seconds on the screen's axis); `None`: the whole
+    /// record.
+    pub gate: Option<(f64, f64)>,
+    /// Statistics of timing measurements count every cycle of a record, not the record's mean.
+    pub per_cycle: bool,
     pub mode: AcqMode,
     pub avg_n: usize,
     pub math: MathCfg,
@@ -629,6 +677,8 @@ pub struct Derived {
     pub t0: f64,
     pub traces: Vec<TraceData>,
     pub meas: HashMap<Source, Measurements>,
+    /// The timing of each cycle, where `meas` has the mean.
+    pub cycles: HashMap<Source, Cycles>,
     pub pair: PairMeasurements,
     pub spectra: Vec<(Source, Spectrum)>,
     pub distortion: Option<Distortion>,
@@ -668,6 +718,23 @@ impl Derived {
             MeasKind::TMax | MeasKind::TMin => Some(self.t0 + item.kind.of(self.meas.get(&item.source)?)?),
             k => k.of(self.meas.get(&item.source)?),
         }
+    }
+
+    /// The value of `item` for each cycle of the record, for the timing measurements that are a
+    /// mean over cycles; `None` for the others.
+    pub fn cycle_values(&self, item: &MeasItem) -> Option<Vec<f64>> {
+        let c = self.cycles.get(&item.source)?;
+        Some(match item.kind {
+            MeasKind::Period => c.periods.clone(),
+            MeasKind::Freq => c.periods.iter().filter(|p| **p > 0.0).map(|p| 1.0 / p).collect(),
+            MeasKind::PosWidth => c.highs.clone(),
+            MeasKind::NegWidth => c.lows.clone(),
+            MeasKind::Duty => c.duty.clone(),
+            MeasKind::NegDuty => c.neg_duty.clone(),
+            MeasKind::Rise => c.rises.clone(),
+            MeasKind::Fall => c.falls.clone(),
+            _ => return None,
+        })
     }
 
     pub fn unit_of(&self, item: &MeasItem) -> &'static str {
@@ -942,6 +1009,11 @@ impl Pipeline {
             if mode_changed {
                 self.reset_accumulators();
             }
+            // statistics over another part of the record, or counted otherwise, would mix two
+            // measurements
+            if self.cfg.is_some_and(|c| c.gate != cfg.gate || c.per_cycle != cfg.per_cycle) {
+                self.reset_stats();
+            }
             self.cfg = Some(*cfg);
         }
         let f = frame?;
@@ -960,7 +1032,7 @@ impl Pipeline {
             self.records += 1;
             let d = self.process(f, cfg, true);
             let t = self.trend.start.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
-            self.add_values(&d, t, items);
+            self.add_values(&d, t, items, cfg.per_cycle);
             self.live = Some(d.clone());
             return Some(Ingest { derived: d });
         }
@@ -980,10 +1052,15 @@ impl Pipeline {
         }
     }
 
-    /// Adds the measurements of `d` to the statistics, and to the trend at `t` seconds.
-    pub fn add_values(&mut self, d: &Derived, t: f64, items: &[MeasItem]) {
+    /// Adds the measurements of `d` to the statistics, and to the trend at `t` seconds;
+    /// `per_cycle`: the value of every cycle where there is one.
+    pub fn add_values(&mut self, d: &Derived, t: f64, items: &[MeasItem], per_cycle: bool) {
         for item in items {
-            if let Some(v) = d.value(item).filter(|v| v.is_finite()) {
+            let values = match per_cycle.then(|| d.cycle_values(item)).flatten().filter(|v| !v.is_empty()) {
+                Some(v) => v,
+                None => d.value(item).into_iter().collect(),
+            };
+            for v in values.into_iter().filter(|v| v.is_finite()) {
                 self.stats.entry(*item).or_default().push(v);
                 let s = self.trend.series.entry(*item).or_default();
                 if s.len() >= 200_000 {
@@ -1128,16 +1205,33 @@ impl Pipeline {
             let (vdiv, off) = self.math_scale_for(&v);
             traces.push(TraceData { source: Source::Math, volts: v, vdiv, offset_div: off, unit, label, lsb: vdiv / COUNTS_PER_DIV, envelope: None });
         }
-        let mut meas = HashMap::new();
+        // the gate: the samples measured (none when the span holds too few)
+        let n = traces.iter().map(|t| t.volts.len()).max().unwrap_or(0);
+        let span = match cfg.gate {
+            Some(g) => gate_range(g, t0, dt, n),
+            None => Some((0, n)),
+        };
+        let gated = |v: &[f64]| -> Option<Vec<f64>> {
+            let (a, b) = span?;
+            let v = v.get(a..b.min(v.len()))?;
+            Some(v.iter().map(|x| if x.is_finite() { *x } else { 0.0 }).collect())
+        };
+        let first = span.map_or(0, |(a, _)| a) as f64 * dt;
+        let (mut meas, mut cycles) = (HashMap::new(), HashMap::new());
         for t in &traces {
-            let finite: Vec<f64> =
-                if t.volts.iter().all(|v| v.is_finite()) { t.volts.clone() } else { t.volts.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect() };
-            if let Some(mm) = measure::measure(&finite, rate, t.lsb) {
+            if let Some((mut mm, cy)) = gated(&t.volts).and_then(|v| measure::measure_cycles(&v, rate, t.lsb)) {
+                // times of the extremes from the first sample of the record
+                mm.t_max += first;
+                mm.t_min += first;
                 meas.insert(t.source, mm);
+                cycles.insert(t.source, cy);
             }
         }
         let pair = match (traces.iter().find(|t| t.source == Source::Ch1), traces.iter().find(|t| t.source == Source::Ch2)) {
-            (Some(a), Some(b)) => measure::pair(&a.volts, &b.volts, rate, a.lsb, b.lsb),
+            (Some(a), Some(b)) => match (gated(&a.volts), gated(&b.volts)) {
+                (Some(va), Some(vb)) => measure::pair(&va, &vb, rate, a.lsb, b.lsb),
+                _ => PairMeasurements::default(),
+            },
             _ => PairMeasurements::default(),
         };
         let mut spectra = Vec::new();
@@ -1153,7 +1247,7 @@ impl Pipeline {
         }
         let distortion = spectra.iter().find(|(s, _)| *s == cfg.fft.main).and_then(|(_, s)| s.distortion());
         let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
-        Derived { frame: f.clone(), dt, t0, traces, meas, pair, spectra, distortion, averaged: 0, spectra_averaged: 0, raw: false, decoded, decode_info }
+        Derived { frame: f.clone(), dt, t0, traces, meas, cycles, pair, spectra, distortion, averaged: 0, spectra_averaged: 0, raw: false, decoded, decode_info }
     }
 
     /// The math trace's scale: kept while the trace fits, refitted when it leaves the screen or
@@ -1281,8 +1375,24 @@ mod tests {
         Frame { acq: Arc::new(Acquisition { header, traces }), settings, changed_at: Instant::now(), seq: 1 }
     }
 
+    #[test]
+    fn gate_range_holds_the_samples_inside_the_span() {
+        // samples at -1, -0.9, ... 1 ms (21 of them)
+        let (t0, dt, n) = (-1e-3, 1e-4, 21);
+        assert_eq!(gate_range((-0.5e-3, 0.5e-3), t0, dt, n), Some((5, 16)));
+        // reversed span, and the record's own ends
+        assert_eq!(gate_range((0.5e-3, -0.5e-3), t0, dt, n), Some((5, 16)));
+        assert_eq!(gate_range((-5e-3, 5e-3), t0, dt, n), Some((0, 21)));
+        // between two samples, or off the record: nothing to measure
+        assert_eq!(gate_range((0.01e-3, 0.02e-3), t0, dt, n), None);
+        assert_eq!(gate_range((2e-3, 3e-3), t0, dt, n), None);
+        assert_eq!(gate_range((f64::NAN, 1e-3), t0, dt, n), None);
+    }
+
     fn cfg(op: MathOp, formula: &str, unit: &str) -> ProcCfg {
         ProcCfg {
+            gate: None,
+            per_cycle: false,
             mode: AcqMode::Normal,
             avg_n: 1,
             math: MathCfg { op, ..MathCfg::default() },

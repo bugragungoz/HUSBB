@@ -17,7 +17,8 @@ use husbb::protocol::COUNTS_PER_DIV;
 use husbb::remote::{Command, Request, Server, header_matches, nr3};
 use husbb::scope::{Slope, Sweep};
 
-use super::analysis::{MeasItem, MeasKind, Source};
+use super::analysis::{Gate, MeasItem, MeasKind, Source};
+use super::screen::CursorMode;
 use super::{HusbbApp, ViewMode, session_file, setup_file, theme};
 
 /// An error of a command: SCPI error code and text.
@@ -454,6 +455,58 @@ fn measure(app: &mut HusbbApp, _ctx: &egui::Context, _shared: &Shared, c: &Comma
     }
     if c.matches("MEASure:LIST").is_some() && q {
         return Some(Ok(Some(MeasKind::all().map(|k| k.scpi().to_string()).collect::<Vec<_>>().join(","))));
+    }
+    if c.matches("MEASure:GATE:CURSors").is_some() {
+        let cur = &mut app.time.cursors;
+        if q {
+            let on = cur.mode == CursorMode::Track && cur.t.iter().all(|t| t.is_finite());
+            return Some(Ok(Some(if on { format!("{},{}", nr3(Some(cur.t[0]), 6), nr3(Some(cur.t[1]), 6)) } else { format!("{0},{0}", nr3(None, 6)) })));
+        }
+        let time = |i: usize| -> Result<f64, Fail> {
+            let a = c.arg(i).ok_or_else(missing)?;
+            parse_si(a, "s").filter(|t| t.is_finite()).ok_or_else(|| bad_value(format!("'{a}' is not a time")))
+        };
+        return Some(time(0).and_then(|a| Ok((a, time(1)?))).map(|(a, b)| {
+            cur.mode = CursorMode::Track;
+            cur.t = [a.min(b), a.max(b)];
+            None
+        }));
+    }
+    if c.matches("MEASure:GATE").is_some() {
+        if q {
+            let word = match app.prefs.gate {
+                Gate::Record => "RECORD",
+                Gate::Screen => "SCREEN",
+                Gate::Cursors => "CURSORS",
+            };
+            return Some(Ok(Some(word.into())));
+        }
+        let gate = match c.arg(0).map(str::to_ascii_uppercase).as_deref() {
+            Some("REC" | "RECORD") => Ok(Gate::Record),
+            Some("SCR" | "SCREEN") => Ok(Gate::Screen),
+            Some("CURS" | "CURSORS") => Ok(Gate::Cursors),
+            Some(_) => Err(bad_value("RECord, SCReen or CURSors expected")),
+            None => Err(missing()),
+        };
+        return Some(gate.map(|g| {
+            app.set_gate(g);
+            None
+        }));
+    }
+    if c.matches("MEASure:STATistics:MODE").is_some() {
+        if q {
+            return Some(Ok(Some((if app.prefs.per_cycle { "CYCLE" } else { "RECORD" }).into())));
+        }
+        let mode = match c.arg(0).map(str::to_ascii_uppercase).as_deref() {
+            Some("REC" | "RECORD") => Ok(false),
+            Some("CYCL" | "CYCLE") => Ok(true),
+            Some(_) => Err(bad_value("RECord or CYCLe expected")),
+            None => Err(missing()),
+        };
+        return Some(mode.map(|on| {
+            app.prefs.per_cycle = on;
+            None
+        }));
     }
     if c.matches("MEASure:STATistics:RESet").is_some() && !q {
         app.pipe.reset_stats();

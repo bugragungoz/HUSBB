@@ -106,7 +106,8 @@ A value the firmware does not accept is not sent: error -224 lists the values th
 
 ### Measurements
 
-Of the record on the screen (the held one while on hold), in SI units.
+Of the record on the screen (the held one while on hold), in SI units, over the part of it set by
+`:MEASure:GATE`.
 
 | Command | |
 |---|---|
@@ -115,6 +116,9 @@ Of the record on the screen (the held one while on hold), in SI units.
 | `:MEASure:UNIT? <name>[,<source>]` | its unit |
 | `:MEASure:STATistics? <name>[,<source>]` | `mean,min,max,std dev,count` of a row of the measurement table |
 | `:MEASure:STATistics:RESet` | starts the statistics again |
+| `:MEASure:STATistics:MODE RECord\|CYCLe` (and `?`) | one value per record, or every cycle of a record for period, frequency, widths, duty, rise and fall |
+| `:MEASure:GATE RECord\|SCReen\|CURSors` (and `?`) | measure the whole record, what the screen shows, or between the time cursors |
+| `:MEASure:GATE:CURSors <t1>,<t2>` (and `?`) | places the time cursors (seconds from the trigger: `-1.2ms,1.1ms`) and turns them on |
 | `:MEASure:ADD <name>[,<source>]`, `:MEASure:CLEar` | adds a row to the table, removes all rows |
 | `:MEASure:TABle?` | the table: rows separated by `;`, each `name,source,value,unit,mean,min,max,std dev,count` |
 | `:MEASure:LIST?` | the names below |

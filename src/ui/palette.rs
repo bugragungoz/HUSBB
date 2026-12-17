@@ -5,7 +5,7 @@ use eframe::egui::{self, Align, Align2, FontId, Key, Layout, RichText, Sense, ve
 
 use husbb::acquire::Command;
 
-use super::analysis::{Derived, MeasItem, MeasKind, Source};
+use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source};
 use super::screen::CursorMode;
 use super::{DockTab, HusbbApp, ViewMode, theme};
 
@@ -42,6 +42,7 @@ pub enum Act {
     Cursors(CursorMode),
     WholeRecord,
     ClearMarkers,
+    Gate(Gate),
     ResetStats,
     CopyTable,
     CopyScreen,
@@ -143,6 +144,11 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Cursors off", "", Act::Cursors(CursorMode::Off), mode != CursorMode::Off));
     v.push(Entry::new("Whole record (undo the zoom)", "Esc", Act::WholeRecord, app.time.zoom.window.is_some()));
     v.push(Entry::new("Clear the markers", "", Act::ClearMarkers, !app.time.markers.is_empty()));
+    for (gate, name) in
+        [(Gate::Record, "Measure the whole record"), (Gate::Screen, "Measure what the screen shows (zoom)"), (Gate::Cursors, "Measure between the time cursors")]
+    {
+        v.push(Entry::new(name, "", Act::Gate(gate), app.prefs.gate != gate));
+    }
     v.push(Entry::new("Reset statistics", "", Act::ResetStats, true));
     v.push(Entry::new("Copy the measurement table", "", Act::CopyTable, !app.prefs.items.is_empty()));
     v.push(Entry::new("Copy the screen", "", Act::CopyScreen, d.is_some()));
@@ -297,6 +303,7 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         }
         Act::WholeRecord => app.time.zoom.window = None,
         Act::ClearMarkers => super::undo::clear_markers(app),
+        Act::Gate(gate) => app.set_gate(gate),
         Act::ResetStats => {
             app.pipe.reset_stats();
             super::session_file::reanalyse(app);

@@ -9,7 +9,7 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use husbb::decode::Kind;
 use husbb::measure::{ceil_125, si_step};
 
-use super::analysis::{Derived, MeasItem, format_value};
+use super::analysis::{Derived, Gate, MeasItem, format_value};
 use super::icons::Icon;
 use super::screen::text_panel;
 use super::{BottomTab, HusbbApp, dock, theme, widgets};
@@ -35,6 +35,16 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     .clicked()
             {
                 copy_table(app, d, false);
+            }
+            if app.prefs.bottom == BottomTab::Measurements {
+                let (text, off) = app.gate_chip();
+                let tip = if off {
+                    "The time cursors are off, so the whole record is measured: turn them on, or choose another span"
+                } else {
+                    "The part of the record the measurements are taken over, and whether the statistics count records or cycles"
+                };
+                let b = widgets::button_ex(ui, Some(Icon::ZoomBox), &text, true, app.prefs.gate != Gate::Record || app.prefs.per_cycle).on_hover_text(tip);
+                egui::Popup::menu(&b).width(210.0).show(|ui| app.gate_menu(ui));
             }
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
                 app.pipe.trend.clear();

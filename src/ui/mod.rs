@@ -121,6 +121,10 @@ pub struct Prefs {
     pub recent: Vec<PathBuf>,
     /// Names for CH1, CH2 and MATH ("Vin", "Vout"), empty for none.
     pub names: [String; 3],
+    /// The part of the record the measurements are taken over.
+    pub gate: analysis::Gate,
+    /// Statistics of timing measurements count every cycle of a record.
+    pub per_cycle: bool,
 }
 
 impl Default for Prefs {
@@ -161,6 +165,8 @@ impl Default for Prefs {
             tips_seen: false,
             recent: Vec::new(),
             names: Default::default(),
+            gate: analysis::Gate::Record,
+            per_cycle: false,
             theme: theme::ThemeId::default(),
         }
     }
@@ -420,6 +426,19 @@ impl HusbbApp {
                 "link=off" => app.acq.set_link(false),
                 "tips=on" => app.prefs.tips_seen = false,
                 kv if kv.starts_with("commands=") => app.palette = Some(palette::Palette::with_query(&kv["commands=".len()..])),
+                // a time span in seconds from the trigger: "-0.0005,0.0005"
+                kv if kv.starts_with("zoom=") || kv.starts_with("cursors=") => {
+                    let (k, v) = kv.split_once('=').unwrap_or_default();
+                    let t: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [a, b] = t[..] {
+                        if k == "zoom" {
+                            app.time.zoom.window = Some((a.min(b), a.max(b)));
+                        } else {
+                            app.time.cursors.mode = CursorMode::Track;
+                            app.time.cursors.t = [a, b];
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -500,6 +519,8 @@ impl HusbbApp {
         }
         let formula = self.prefs.math.op == husbb::dsp::MathOp::Formula;
         ProcCfg {
+            gate: self.gate_span(),
+            per_cycle: self.prefs.per_cycle,
             mode: self.prefs.mode,
             avg_n: self.prefs.avg_n,
             math: self.prefs.math,
@@ -509,6 +530,72 @@ impl HusbbApp {
             need_fft,
             decode: self.prefs.decode,
         }
+    }
+
+    /// The time span the measurements are taken over, `None` for the whole record: the zoomed
+    /// part of the screen, or between the time cursors while they are on.
+    fn gate_span(&self) -> Option<(f64, f64)> {
+        let ok = |(a, b): (f64, f64)| (a.is_finite() && b.is_finite() && a != b).then_some((a.min(b), a.max(b)));
+        match self.prefs.gate {
+            analysis::Gate::Record => None,
+            analysis::Gate::Screen => self.time.zoom.window.and_then(ok),
+            analysis::Gate::Cursors => (self.time.cursors.mode == CursorMode::Track).then(|| ok((self.time.cursors.t[0], self.time.cursors.t[1]))).flatten(),
+        }
+    }
+
+    /// Measurements over `gate`; the time cursors come on for the cursor gate.
+    fn set_gate(&mut self, gate: analysis::Gate) {
+        if gate == self.prefs.gate {
+            return;
+        }
+        self.prefs.gate = gate;
+        if gate == analysis::Gate::Cursors && self.time.cursors.mode != CursorMode::Track {
+            self.time.cursors.mode = CursorMode::Track;
+        }
+        self.snack(match gate {
+            analysis::Gate::Record => "Measuring the whole record",
+            analysis::Gate::Screen => "Measuring what the screen shows: zoom in to measure a part",
+            analysis::Gate::Cursors => "Measuring between the time cursors: drag A and B",
+        });
+    }
+
+    /// The choice of what the measurements are taken over, and how the statistics count, as
+    /// menu entries.
+    fn gate_menu(&mut self, ui: &mut Ui) {
+        ui.label(widgets::small_label("Measure over"));
+        for gate in analysis::Gate::ALL {
+            if ui.add(egui::Button::new(gate.label()).selected(self.prefs.gate == gate)).on_hover_text(gate.tip()).clicked() {
+                self.set_gate(gate);
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.label(widgets::small_label("Statistics"));
+        for (on, label) in [(false, "Per record"), (true, "Per cycle")] {
+            if ui.add(egui::Button::new(label).selected(self.prefs.per_cycle == on)).on_hover_text(CYCLES_TIP).clicked() {
+                self.prefs.per_cycle = on;
+                ui.close();
+            }
+        }
+    }
+
+    /// What the measurements are taken over, for the table and menus: text and whether it needs
+    /// attention (the cursor gate with the cursors off measures the whole record).
+    fn gate_text(&self) -> (String, bool) {
+        let span = self.gate_span().map(|(a, b)| si(b - a, "s"));
+        match (self.prefs.gate, span) {
+            (analysis::Gate::Record, _) => ("Whole record".into(), false),
+            (analysis::Gate::Screen, Some(w)) => (format!("Screen {w}"), false),
+            (analysis::Gate::Screen, None) => ("Screen (whole record)".into(), false),
+            (analysis::Gate::Cursors, Some(w)) => (format!("Cursors {w}"), false),
+            (analysis::Gate::Cursors, None) => ("Cursors off: whole record".into(), true),
+        }
+    }
+
+    /// The label of the table's measuring button: the span, and "per cycle" when it counts so.
+    fn gate_chip(&self) -> (String, bool) {
+        let (text, off) = self.gate_text();
+        (if self.prefs.per_cycle { format!("{text} · per cycle") } else { text }, off)
     }
 
     fn save_png(&self, ctx: &egui::Context, path: PathBuf, crop: Option<Rect>, then_quit: bool) {
@@ -1507,6 +1594,9 @@ impl HusbbApp {
     }
 }
 
+/// What "Statistics per cycle" does.
+const CYCLES_TIP: &str = "Per cycle: period, frequency, widths, duty, rise and fall count every cycle of each record, so min, max and σ show the jitter from cycle to cycle. Per record: one value (the mean over the cycles) per record.";
+
 /// The confirmation of a trace moved on the screen: centred by a double-click, else dragged.
 fn moved(name: &str, div: f64) -> String {
     if div == 0.0 { format!("{name} centred") } else { format!("{name} moved") }
@@ -1614,6 +1704,7 @@ impl HusbbApp {
         let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let live = self.hold.is_none() && self.session.is_none();
         let edge = controls::current_word(husbb::props::Prop::TrigMode, &shared.props).is_none_or(|m| m == "EDGE");
+        let gate_span = self.gate_span();
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -1634,6 +1725,8 @@ impl HusbbApp {
             edge,
             held: self.hold.is_some(),
             items: &self.prefs.items,
+            gate: self.prefs.gate,
+            gate_span,
         };
         let mut screen_action = None;
         match self.prefs.view {
@@ -1770,6 +1863,7 @@ impl HusbbApp {
                 }
             }
             ScreenAction::ClearMarkers => undo::clear_markers(self),
+            ScreenAction::Gate(gate) => self.set_gate(gate),
             ScreenAction::MarkerRemoved(n, m) => {
                 let mut before = self.time.markers.clone();
                 before.insert(n.min(before.len()), m);
@@ -2135,6 +2229,10 @@ impl HusbbApp {
             lines.push(format!("{name:<5} {}/div  offset {:+.2} div", si(t.vdiv, t.unit), t.offset_div));
         }
         lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, si(s.trigger_level, "V"), s.trigger_sweep.label()));
+        if self.prefs.gate != analysis::Gate::Record || self.prefs.per_cycle {
+            let (span, _) = self.gate_text();
+            lines.push(format!("Measured over: {span}; statistics {}", if self.prefs.per_cycle { "per cycle" } else { "per record" }));
+        }
         for it in &self.prefs.items {
             let st = self.pipe.stats.get(it);
             let mut line = format!(
@@ -2419,13 +2517,21 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("name1", v) => p.names[0] = v.to_string(),
         ("name2", v) => p.names[1] = v.to_string(),
         ("namem", v) => p.names[2] = v.to_string(),
+        ("cycles", v) => p.per_cycle = v == "on",
+        ("gate", v) => {
+            p.gate = match v {
+                "screen" => analysis::Gate::Screen,
+                "cursors" => analysis::Gate::Cursors,
+                _ => analysis::Gate::Record,
+            }
+        }
         ("stats", v) => p.graph.stats = v == "on",
         ("dock", v) => p.dock_visible = v == "on",
         ("table", v) => {
             p.bottom_visible = v == "on";
             p.graph_bottom = v == "on";
         }
-        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips", _) => return false, // handled at run time
+        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors", _) => return false, // handled at run time
         _ => {
             eprintln!("ignoring --set {kv}");
             return false;

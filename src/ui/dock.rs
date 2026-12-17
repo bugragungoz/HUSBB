@@ -13,7 +13,7 @@ use husbb::record::{MeasureLog, WaveRecorder, Waveform};
 use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
 
-use super::analysis::{AcqMode, Derived, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
+use super::analysis::{AcqMode, Derived, Gate, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
 use super::controls::{self, current_word};
 use super::icons::Icon;
 use super::screen::{self, CursorMode, Interp, RefTrace};
@@ -749,6 +749,35 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     super::limit_test::section(app, ui, d);
 
     widgets::section(ui, "choose", "Measurements", Some(&format!("{} shown", app.prefs.items.len())), true, |ui| {
+        widgets::row(ui, "Over", |ui| {
+            let mut gate = app.prefs.gate;
+            if widgets::segmented(ui, &mut gate, &[(Gate::Record, "Record"), (Gate::Screen, "Screen"), (Gate::Cursors, "Cursors")]) {
+                app.set_gate(gate);
+            }
+        });
+        widgets::caption(
+            ui,
+            match (app.prefs.gate, app.gate_text()) {
+                (Gate::Record, _) => "Every sample of the record is measured.".to_string(),
+                (_, (_, true)) => "The time cursors are off: the whole record is measured.".to_string(),
+                (Gate::Screen, (text, _)) => format!("{text}: zoom in to measure a part of the record."),
+                (Gate::Cursors, (text, _)) => format!("{text}: drag A and B on the screen."),
+            },
+        );
+        widgets::row(ui, "Statistics", |ui| {
+            let mut on = app.prefs.per_cycle;
+            if widgets::segmented(ui, &mut on, &[(false, "Per record"), (true, "Per cycle")]) {
+                app.prefs.per_cycle = on;
+            }
+        });
+        widgets::caption(
+            ui,
+            if app.prefs.per_cycle {
+                "Period, frequency, widths, duty, rise and fall count every cycle: min, max and σ show the jitter."
+            } else {
+                "One value per record: the mean over its cycles."
+            },
+        );
         measurement_matrix(ui, &mut app.prefs.items);
         ui.horizontal(|ui| {
             if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {

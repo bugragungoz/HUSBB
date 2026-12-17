@@ -100,6 +100,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   chart of any measurement; **time and voltage cursors** on real samples; markers. **Copy the
   table** (or one row) into a spreadsheet, formatted or as plain numbers with units; right-click a
   row for its trend, limits or removal.
+- **Measure a part of the record**: over the whole record, what the screen shows (zoom in) or
+  between the time cursors, with the rest of the screen dimmed. **Statistics per cycle** count
+  every cycle of a record for period, frequency, widths, duty, rise and fall, so min, max and σ
+  show the jitter from cycle to cycle. The button above the table switches both.
 - **Names for the traces** (Vin, Vout, ...) at their markers on the screen and in the table, the
   graphs and the report; files and commands keep CH1, CH2 and MATH.
 
@@ -252,6 +256,10 @@ Command-line options, mainly for automation:
 --set bode=run               start a frequency response sweep
 --set link=off               start with the live link off (nothing is sent to the scope)
 --set name1=<name>           a name for CH1 (name2, namem: CH2, MATH)
+--set gate=record|screen|cursors
+                             what the measurements are taken over; --set cursors=<t1>,<t2> and
+                             --set zoom=<t1>,<t2> place the time cursors and the zoom (seconds)
+--set cycles=on              statistics per cycle
 --set open=help|settings|commands
                              open a dialog; --set commands=<words> fills in the command search
 ```

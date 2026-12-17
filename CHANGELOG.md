@@ -38,6 +38,15 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
   harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
   number of listed peaks, copy the screen or export.
+- **Measure a part of the record.** The measurements (and the limits, the log and the remote
+  control) can be taken over the whole record, over what the screen shows when zoomed in, or
+  between the time cursors, with the rest of the screen dimmed; the statistics start again when
+  the part changes. A button above the table, the Measure panel, the screen menu and Ctrl+K choose
+  it; `--set gate=record|screen|cursors`, `--set cursors=<t1>,<t2>`, `--set zoom=<t1>,<t2>`,
+  `:MEASure:GATE` and `:MEASure:GATE:CURSors`.
+- **Statistics per cycle.** Period, frequency, widths, duty, rise and fall can count every cycle of
+  a record in the statistics and the trend, instead of the record's mean, so min, max and σ show
+  the jitter from cycle to cycle. `--set cycles=on`, `:MEASure:STATistics:MODE CYCLe`.
 - **Undo (Ctrl+Z).** A channel or math position, trigger level or trigger point dragged (or
   double-clicked) on the screen, an auto setup, a measurement added or removed, the default
   measurements and markers taken away are put back, newest first, up to 20 steps. The confirmation

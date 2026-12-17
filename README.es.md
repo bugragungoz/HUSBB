@@ -111,6 +111,11 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
   reales; marcadores. **Copie la tabla** (o una fila) a una hoja de cálculo, con formato o como
   números simples con unidad; clic derecho en una fila para su tendencia, sus límites o quitarla.
+- **Medir una parte del registro**: todo el registro, lo que muestra la pantalla (zoom) o el
+  tramo entre los cursores de tiempo, con el resto de la pantalla atenuado. Las **estadísticas por
+  ciclo** cuentan cada ciclo del registro en periodo, frecuencia, anchos, ciclo de trabajo, subida y
+  bajada, de modo que mín, máx y σ muestran el jitter de un ciclo a otro. El botón sobre la tabla
+  cambia ambas cosas.
 - **Nombres para las trazas** (Vin, Vout, ...) junto a sus marcadores en la pantalla, en la tabla,
   las gráficas y el informe; los archivos y las órdenes conservan CH1, CH2 y MATH.
 
@@ -270,6 +275,10 @@ Opciones de línea de comandos, sobre todo para automatización:
 --set bode=run               iniciar un barrido de respuesta en frecuencia
 --set link=off               empezar con el enlace en vivo apagado (no se envía nada)
 --set name1=<nombre>         un nombre para CH1 (name2, namem: CH2, MATH)
+--set gate=record|screen|cursors
+                             sobre qué se mide; --set cursors=<t1>,<t2> y --set zoom=<t1>,<t2>
+                             colocan los cursores de tiempo y el zoom (segundos)
+--set cycles=on              estadísticas por ciclo
 --set open=help|settings|commands
                              abrir un diálogo; --set commands=<palabras> rellena la búsqueda
 ```
