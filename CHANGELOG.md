@@ -191,6 +191,10 @@ decoding and a user manual in English and Turkish.
   (before, Settings only), "Record every record" is now "Start recording", and its buttons take
   the look of the rest of the side panel, as do the buttons of the Scope, Analysis and Math
   sections. The Display section's summary names the persistence instead of a bare "Off".
+- An empty Decode tab says why (decoding off, no record yet, or nothing found in the record and
+  what to check) and has a **Decode settings** button that opens the Serial decode section in
+  the side panel. The tabs under the screen show only their own buttons: Reset statistics on
+  Measurements, Add on Measurements and Trend.
 - The measurement table is hidden while there is no record yet, which leaves the screen to the
   connection help; it comes back with the first record.
 - Small windows: the toolbars fold into icons and menus instead of overlapping (the main toolbar

@@ -9,7 +9,7 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use husbb::decode::Kind;
 use husbb::measure::{ceil_125, si_step};
 
-use super::analysis::{Derived, Gate, MeasItem, format_value};
+use super::analysis::{Derived, Gate, MeasItem, Protocol, format_value};
 use super::icons::Icon;
 use super::screen::text_panel;
 use super::{BottomTab, HusbbApp, dock, theme, widgets};
@@ -19,18 +19,21 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     ui.horizontal(|ui| {
         widgets::tab_bar(ui, &mut app.prefs.bottom, &[(BottomTab::Measurements, "Measurements"), (BottomTab::Trend, "Trend"), (BottomTab::Decode, "Decode")]);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
+            // the statistics belong to the table, and the trend plots the measurements of the table
+            if app.prefs.bottom == BottomTab::Measurements && widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
                 app.pipe.reset_stats();
                 super::session_file::reanalyse(app);
             }
-            let add = widgets::button(ui, Some(Icon::Plus), "Add");
-            egui::Popup::menu(&add).width(300.0).show(|ui| {
-                egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    if let Some(it) = dock::measurement_matrix(ui, &mut app.prefs.items) {
-                        app.hover_item = Some(it);
-                    }
+            if app.prefs.bottom != BottomTab::Decode {
+                let add = widgets::button(ui, Some(Icon::Plus), "Add").on_hover_text("Add a measurement to the table");
+                egui::Popup::menu(&add).width(300.0).show(|ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        if let Some(it) = dock::measurement_matrix(ui, &mut app.prefs.items) {
+                            app.hover_item = Some(it);
+                        }
+                    });
                 });
-            });
+            }
             if app.prefs.bottom == BottomTab::Measurements
                 && widgets::button_ex(ui, Some(Icon::Copy), "Copy", !app.prefs.items.is_empty(), false)
                     .on_hover_text("The table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
@@ -388,12 +391,28 @@ fn table_text(app: &HusbbApp, d: Option<&Derived>, only: Option<MeasItem>, numbe
     lines.join("\n") + "\n"
 }
 
+/// An empty decode table: what to do, and a button that shows the decoding settings.
+fn decode_hint(app: &mut HusbbApp, ui: &mut Ui, text: &str) {
+    ui.horizontal_wrapped(|ui| {
+        widgets::caption(ui, text);
+        if widgets::button(ui, Some(Icon::Settings), "Decode settings").clicked() {
+            app.prefs.dock = super::DockTab::Analysis;
+            app.prefs.dock_visible = true;
+            widgets::reveal_section(ui.ctx(), "decode");
+        }
+    });
+}
+
 /// Columns of the decode table; the last takes the rest of the width.
 const DECODE_COLS: [(&str, f32); 4] = [("#", 56.0), ("Time", 112.0), ("Item", 96.0), ("Value", 0.0)];
 
 fn decode_table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let Some(d) = d.filter(|d| !d.decode_info.is_empty()) else {
-        widgets::caption(ui, "Turn on serial decoding in Analysis > Serial decode.");
+        if app.prefs.decode.protocol == Protocol::Off {
+            decode_hint(app, ui, "Serial decoding is off. Pick UART, I2C, SPI, CAN, LIN or 1-Wire in Analysis > Serial decode.");
+        } else {
+            widgets::caption(ui, "Waiting for a record to decode.");
+        }
         return;
     };
     ui.label(RichText::new(&d.decode_info).size(12.0).color(theme::p().muted));
@@ -401,7 +420,7 @@ fn decode_table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     // presence pulse stays
     let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != Kind::Ack || a.text.len() > 3).collect();
     if items.is_empty() {
-        widgets::caption(ui, "Nothing decoded in this record.");
+        decode_hint(app, ui, "Nothing decoded in this record: check the channels, the bit rate and the threshold.");
         return;
     }
     // the data bytes as text, then a row per item

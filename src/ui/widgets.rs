@@ -432,6 +432,27 @@ pub fn spin(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, text: 
     out
 }
 
+/// Asks the side panel to open the section `id_salt` and scroll it into view the next time it
+/// is drawn, e.g. from a "settings" button elsewhere.
+pub fn reveal_section(ctx: &egui::Context, id_salt: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(REVEAL), id_salt));
+    ctx.request_repaint();
+}
+
+const REVEAL: &str = "reveal_section";
+
+/// Whether this section was asked to show itself; the request is used up.
+fn take_reveal(ctx: &egui::Context, id_salt: &str) -> bool {
+    ctx.data_mut(|d| {
+        let id = egui::Id::unique(REVEAL);
+        let hit = d.get_temp::<&'static str>(id) == Some(id_salt);
+        if hit {
+            d.remove::<&'static str>(id);
+        }
+        hit
+    })
+}
+
 /// A collapsible group of controls with a title and an optional summary on the right.
 pub fn section(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, default_open: bool, body: impl FnOnce(&mut Ui)) {
     group(ui, id_salt, title, summary, None, default_open, body);
@@ -443,9 +464,16 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
     let t = theme::p();
     let id = ui.make_persistent_id(("section", id_salt));
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    let reveal = take_reveal(ui.ctx(), id_salt);
+    if reveal {
+        state.set_open(true);
+    }
     match t.chrome {
         Chrome::Flat => {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+            if reveal {
+                resp.scroll_to_me(Some(egui::Align::TOP));
+            }
             if resp.clicked() {
                 state.toggle(ui);
             }
@@ -471,6 +499,9 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
                 .inner_margin(Margin { left: 10, right: 8, top: 2, bottom: if open { 10 } else { 2 } })
                 .show(ui, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                    if reveal {
+                        resp.scroll_to_me(Some(egui::Align::TOP));
+                    }
                     if resp.clicked() {
                         state.toggle(ui);
                     }
