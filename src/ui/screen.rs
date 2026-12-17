@@ -181,6 +181,8 @@ pub struct TimeInput<'a> {
     /// Where the measurement under the pointer in the table (or the selected one) is taken, in
     /// its colour.
     pub marks: Option<(&'a Marks, Color32)>,
+    /// A decoded item picked in the decode table: its time span, seconds.
+    pub highlight: Option<(f64, f64)>,
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -486,6 +488,9 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     }
     if !input.decoded.is_empty() {
         decode_lane(&clip, d, &g, input.decoded);
+    }
+    if let Some(span) = input.highlight {
+        highlight(&clip, &g, span, !input.decoded.is_empty());
     }
     if let Some(span) = input.gate_span {
         gate_shade(&clip, &g, span);
@@ -1025,6 +1030,28 @@ fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
                 break;
             }
         }
+    }
+}
+
+/// A decoded item picked in the table: a band over the screen, outlined in the decode lane.
+fn highlight(p: &egui::Painter, g: &Geom, (a, b): (f64, f64), lane: bool) {
+    if b < g.t0 || a > g.t1 {
+        return;
+    }
+    let c = theme::p().decode;
+    let (mut x0, mut x1) = (g.x(a).max(g.plot.left()), g.x(b).min(g.plot.right()));
+    if x1 - x0 < 4.0 {
+        let mid = (x0 + x1) / 2.0;
+        (x0, x1) = (mid - 2.0, mid + 2.0);
+    }
+    let band = Rect::from_min_max(pos2(x0, g.plot.top()), pos2(x1, g.plot.bottom()));
+    p.rect_filled(band, CornerRadius::ZERO, c.gamma_multiply(0.14));
+    for x in [x0, x1] {
+        p.line_segment([pos2(x, g.plot.top()), pos2(x, g.plot.bottom())], Stroke::new(1.0, c.gamma_multiply(0.7)));
+    }
+    if lane {
+        let r = Rect::from_min_max(pos2(x0, g.plot.bottom() - 22.0), pos2(x1, g.plot.bottom() - 2.0));
+        p.rect_stroke(r, CornerRadius::same(3), Stroke::new(2.0, c), StrokeKind::Outside);
     }
 }
 

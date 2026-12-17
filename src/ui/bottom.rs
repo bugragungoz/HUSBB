@@ -66,7 +66,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     match app.prefs.bottom {
         BottomTab::Measurements => table(app, ui, d),
         BottomTab::Trend => trend(app, ui),
-        BottomTab::Decode => decode_table(ui, d),
+        BottomTab::Decode => decode_table(app, ui, d),
     }
 }
 
@@ -336,7 +336,10 @@ fn table_text(app: &HusbbApp, d: Option<&Derived>, only: Option<MeasItem>, numbe
     lines.join("\n") + "\n"
 }
 
-fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
+/// Columns of the decode table; the last takes the rest of the width.
+const DECODE_COLS: [(&str, f32); 4] = [("#", 56.0), ("Time", 112.0), ("Item", 96.0), ("Value", 0.0)];
+
+fn decode_table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let Some(d) = d.filter(|d| !d.decode_info.is_empty()) else {
         widgets::caption(ui, "Turn on serial decoding in Analysis > Serial decode.");
         return;
@@ -359,21 +362,61 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
         .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '.' })
         .collect();
     ui.label(RichText::new(format!("ASCII: {text}")).font(theme::mono(12.0)).color(theme::p().ink));
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        egui::Grid::new("decoded").num_columns(4).striped(true).spacing([18.0, 2.0]).show(ui, |ui| {
-            for h in ["#", "Time", "Item", "Value"] {
-                ui.label(widgets::small_label(h));
+    let row_h = 20.0;
+    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+    let mut x = hr.left() + 8.0;
+    for (name, w) in DECODE_COLS {
+        ui.painter().text(pos2(x, hr.center().y), Align2::LEFT_CENTER, name, FontId::new(11.5, theme::medium()), theme::p().muted);
+        x += w;
+    }
+    let span = |a: &husbb::decode::Annotation| (d.time(a.start), d.time(a.end));
+    let mut go = None;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, items.len(), |ui, rows| {
+        for n in rows {
+            let a = items[n];
+            let (rr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+            let resp = resp.on_hover_text_at_pointer("Click to show it on the screen");
+            let selected = app.decode_sel == Some(span(a));
+            if resp.hovered() {
+                app.hover_decode = Some(span(a));
             }
-            ui.end_row();
-            for (n, a) in items.iter().enumerate() {
-                ui.label(RichText::new(format!("{}", n + 1)).font(theme::mono(11.5)).color(theme::p().faint));
-                ui.label(RichText::new(husbb::measure::si(d.time(a.start), "s")).font(theme::mono(11.5)));
-                ui.label(RichText::new(format!("{:?}", a.kind)).size(12.0).color(theme::p().muted));
-                ui.label(RichText::new(&a.text).font(theme::mono(12.0)).color(if matches!(a.kind, Kind::Error | Kind::Nack) { theme::p().stop } else { theme::p().ink }));
-                ui.end_row();
+            if resp.clicked() {
+                go = Some(span(a));
             }
-        });
+            let p = ui.painter();
+            let fill = if selected {
+                theme::p().selected
+            } else if resp.hovered() {
+                theme::p().hover
+            } else if n % 2 == 1 {
+                theme::mix(theme::p().panel, theme::p().ink, 0.03)
+            } else {
+                Color32::TRANSPARENT
+            };
+            p.rect_filled(rr, CornerRadius::ZERO, fill);
+            let error = matches!(a.kind, Kind::Error | Kind::Nack);
+            let cells = [
+                (format!("{}", n + 1), theme::mono(11.5), theme::p().faint),
+                (husbb::measure::si(d.time(a.start), "s"), theme::mono(11.5), theme::p().ink),
+                (format!("{:?}", a.kind), FontId::proportional(12.0), theme::p().muted),
+                (a.text.clone(), theme::mono(12.0), if error { theme::p().stop } else { theme::p().ink }),
+            ];
+            let mut x = rr.left() + 8.0;
+            for ((_, w), (text, font, color)) in DECODE_COLS.iter().zip(cells) {
+                p.text(pos2(x, rr.center().y), Align2::LEFT_CENTER, text, font, color);
+                x += w;
+            }
+        }
     });
+    if let Some(span) = go {
+        // live, the next record would move the item away: hold this one
+        if app.hold.is_none() && app.session.is_none() {
+            app.hold = Some(super::Held::Snapshot(Box::new(d.clone())));
+            app.snack("Held, so the item stays on the screen: H or Esc for live records");
+        }
+        app.show_on_screen(d, span);
+        app.decode_sel = Some(span);
+    }
 }
 
 fn save_decode_csv(app: &mut HusbbApp, d: &Derived) {

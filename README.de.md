@@ -91,7 +91,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   Extended-Frames, Stuff-Bits, CRC und ACK geprüft, Bitraten-Erkennung), **LIN** (Bitrate aus dem
   Sync-Byte, ID-Parität, klassische und erweiterte Prüfsumme) und **1-Wire** (Reset und Presence,
   ROM-Befehle und -Codes mit CRC-Prüfung, Suche, Overdrive; das Scratchpad eines DS18B20 wird als °C
-  angezeigt), unter der Kurve und als Liste, die sich als CSV speichern lässt.
+  angezeigt), unter der Kurve und als Liste, die sich als CSV speichern lässt. Zeigen auf einen
+  Eintrag der Liste markiert ihn auf dem Bildschirm; ein Klick hält den Datensatz und zoomt darauf.
 - **XY-Modus** mit der Phase CH1 → CH2; **Mittelung** (2-256 Datensätze) und **Hüllkurve**,
   **Nachleuchten**, **Spannungshistogramm**, **Zoomen und Verschieben**, **sin(x)/x**, zwei
   **Referenzkurven**.

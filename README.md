@@ -86,7 +86,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   extended frames, stuff bits, CRC and ACK checked, bit rate detection), **LIN** (bit rate from
   the sync byte, identifier parity, classic and enhanced checksum) and **1-Wire** (reset and
   presence, ROM commands and codes with their CRC, searches, overdrive; a DS18B20 thermometer's
-  scratchpad reads as °C), under the trace and as a list that saves as CSV.
+  scratchpad reads as °C), under the trace and as a list that saves as CSV. Point at an item in
+  the list to see it on the screen; click it to zoom to it on a held record.
 - **XY mode** with the CH1 → CH2 phase; **average** (2-256 records) and **envelope**,
   **persistence**, a **voltage histogram**, **zoom and pan**, **sin(x)/x**, two **reference
   waveforms**.

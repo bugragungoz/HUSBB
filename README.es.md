@@ -96,7 +96,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   **LIN** (velocidad medida en el byte de sincronía, paridad del identificador, checksum clásico y
   mejorado) y **1-Wire** (reset y presencia, órdenes y códigos ROM con su CRC, búsquedas, overdrive;
   el scratchpad de un termómetro DS18B20 se lee en °C), bajo la traza y en una lista que se guarda
-  como CSV.
+  como CSV. Al pasar el puntero por un elemento de la lista se marca en la pantalla; un clic retiene
+  el registro y amplía la vista sobre él.
 - **Modo XY** con la fase CH1 → CH2; **promedio** (2-256 registros) y **envolvente**,
   **persistencia**, **histograma de tensión**, **zoom y desplazamiento**, **sin(x)/x**, dos **formas
   de onda de referencia**.

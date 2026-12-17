@@ -236,6 +236,10 @@ pub struct HusbbApp {
     selected: Option<MeasItem>,
     /// The measurement row under the pointer this frame: the screen shows where it is taken.
     hover_item: Option<MeasItem>,
+    /// The decoded item under the pointer in the decode table this frame, and the one last
+    /// clicked there: times on the screen, shown on it.
+    hover_decode: Option<(f64, f64)>,
+    decode_sel: Option<(f64, f64)>,
     /// Automated runs (screenshots) do not save their settings over the user's.
     ephemeral: bool,
     /// Automation: hold and step back this many records once enough have arrived.
@@ -360,6 +364,8 @@ impl HusbbApp {
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
             selected: None,
             hover_item: None,
+            hover_decode: None,
+            decode_sel: None,
             graph: graph::Workspace::default(),
             bode: bode::BodeState::new(opts.setup.iter().any(|s| s == "bode=run")),
             mask: mask_test::MaskTest {
@@ -533,6 +539,26 @@ impl HusbbApp {
             fft,
             need_fft,
             decode: self.prefs.decode,
+        }
+    }
+
+    /// Brings the time span `(a, b)` (seconds) onto the time screen, centred: keeps the zoom when
+    /// the span takes a twelfth to a half of the screen at it, else zooms so it takes a sixth.
+    fn show_on_screen(&mut self, d: &Derived, (a, b): (f64, f64)) {
+        let n = d.points();
+        if n < 2 {
+            return;
+        }
+        let (full0, full1) = (d.time(0.0), d.time((n - 1) as f64));
+        let full = full1 - full0;
+        let (v0, v1) = self.time.zoom.window.unwrap_or((full0, full1));
+        let len = (b - a).abs().max(d.dt);
+        let shown = v1 - v0;
+        let span = if len * 2.0 <= shown && len * 12.0 >= shown { shown } else { (len * 6.0).max(d.dt * 16.0) }.min(full);
+        let start = ((a + b) / 2.0 - span / 2.0).clamp(full0, full1 - span);
+        self.time.zoom.window = (span < full * 0.999).then_some((start, start + span));
+        if !matches!(self.prefs.view, ViewMode::Time | ViewMode::Split) {
+            self.prefs.view = ViewMode::Time;
         }
     }
 
@@ -810,8 +836,11 @@ impl HusbbApp {
             if self.hold.is_some() && self.session.is_none() {
                 self.hold = None;
                 self.held_cache = None;
-            } else if self.selected.is_some() && !graphs {
+                // a decoded item picked on the held record means nothing on the live ones
+                self.decode_sel = None;
+            } else if (self.selected.is_some() || self.decode_sel.is_some()) && !graphs {
                 self.selected = None;
+                self.decode_sel = None;
             } else if graphs {
                 self.graph.fit_all();
             } else {
@@ -984,6 +1013,7 @@ impl eframe::App for HusbbApp {
         let ctx = ui.ctx().clone();
         let shared = self.acq.shared();
         self.hover_item = None;
+        self.hover_decode = None;
         let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -1742,6 +1772,7 @@ impl HusbbApp {
             gate: self.prefs.gate,
             gate_span,
             marks: marks.as_ref().map(|(m, c)| (m, *c)),
+            highlight: self.hover_decode.or(self.decode_sel),
         };
         let mut screen_action = None;
         match self.prefs.view {
@@ -2172,6 +2203,7 @@ impl HusbbApp {
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),
                         ("Point at a measurement", "In the table: the screen shows where it is taken (click: keep it shown)"),
+                        ("Click a decoded item", "In the Decode list: hold the record and zoom to the item"),
                     ],
                 ),
                 (

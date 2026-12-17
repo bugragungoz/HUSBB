@@ -91,7 +91,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   baytından bit hızı, kimlik paritesi, klasik ve gelişmiş checksum) ve **1-Wire** (reset ve
   presence, CRC'si kontrol edilen ROM komutları ve kodları, arama, overdrive; DS18B20 sıcaklık
   sensörünün scratchpad'i °C olarak okunur); izin altında ve CSV olarak kaydedilebilen bir liste
-  halinde.
+  halinde. Listedeki bir öğenin üzerine gelince ekranda gösterilir; tıklanınca kayıt tutulur ve
+  ekran o öğeye yakınlaşır.
 - CH1 → CH2 fazıyla **XY modu**; **ortalama** (2-256 kayıt) ve **zarf**, **persistence**, **gerilim
   histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
 

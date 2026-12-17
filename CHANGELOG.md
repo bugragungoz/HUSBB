@@ -43,6 +43,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   a pulse width, the 10 % and 90 % levels and the edge of a rise or fall time, the levels of
   peak-peak, top, base, mean or RMS, the delay between the channels - with a line on how it is
   measured. A selected row keeps its marks; Esc unselects it.
+- **Decode list linked to the screen.** Pointing at an item in the decode list marks it on the
+  screen; clicking it holds the record (live records would move it away), zooms so the item takes
+  about a sixth of the screen and keeps it marked. Esc goes back to live. The list draws only the
+  rows in view, so long records scroll smoothly.
 - **1-Wire decoder.** Resets and presence pulses, ROM commands, ROM codes with their CRC, searches
   (the code found), overdrive after an overdrive ROM command, the DS18B20 family's function
   commands and status slots; a thermometer's scratchpad reads as °C with its CRC checked. Decoding
