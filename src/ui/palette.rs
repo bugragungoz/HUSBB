@@ -128,7 +128,8 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         Some(d) => d.traces.iter().map(|t| t.source).collect(),
         None => vec![Source::Ch1, Source::Ch2],
     };
-    for kind in MeasKind::all() {
+    // in the order of the Measure tab: timing first, then levels, then the pair
+    for kind in MeasKind::TIME.into_iter().chain(MeasKind::VOLTAGE).chain(MeasKind::PAIR) {
         if kind.is_pair() {
             let there = app.prefs.items.contains(&MeasItem::new(kind, Source::Ch1));
             v.push(Entry::new(format!("Measure {} CH1→CH2", kind.name()), if there { "in table" } else { "" }, Act::Measure(kind, Source::Ch1), true));

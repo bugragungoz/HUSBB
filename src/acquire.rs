@@ -18,7 +18,7 @@ use crate::demo::{DemoEvent, DemoScope};
 use crate::props::{Prop, Value};
 use crate::protocol::Acquisition;
 use crate::scope::{self, Scope, ScopeError, Setting, Settings, Slope, Sweep};
-use crate::visa::ResourceManager;
+use crate::visa::{ResourceManager, VisaError};
 
 /// How long after the last USB command the scope unlocks its front panel.
 pub const PANEL_UNLOCK_AFTER: Duration = Duration::from_millis(5000);
@@ -312,7 +312,12 @@ impl Worker {
                     rm
                 }
                 Err(e) => {
-                    self.set(|s| s.status = Status::NoVisa(e.to_string()));
+                    // the loader's own words: the status already says the library is missing
+                    let why = match e {
+                        VisaError::Library(why) => why,
+                        e => e.to_string(),
+                    };
+                    self.set(|s| s.status = Status::NoVisa(why));
                     self.sleep(Duration::from_secs(5));
                     continue;
                 }

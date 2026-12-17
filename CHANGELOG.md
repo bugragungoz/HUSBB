@@ -149,6 +149,8 @@ decoding and a user manual in English and Turkish.
 - A disabled button shows its label faded as well as its icon, so it no longer looks clickable;
   the main button of a view takes the text colour its theme gives it.
 - The wave editor's point readout stays inside the plot near its right and top edges.
+- Without a VISA library the message says so once ("no VISA library (visa64.dll: ...)") instead
+  of twice; the command search lists the measurements in the order of the Measure tab.
 - The measurement log keeps the columns it started with when the measurement table changes.
 - Open folder and web links work on Linux and macOS too.
 - THD and the figures derived from it are no longer reported when the record holds too few periods
