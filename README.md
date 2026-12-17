@@ -83,9 +83,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   with its own unit (`ch1 * ch2` in W, `ch2 / 0.1` in A for a shunt, `20 * log10(abs(ch2 / ch1))`
   in dB; trigonometric, exponential, rounding and min/max functions).
 - **Serial decoding: UART** (with baud rate detection), **I2C**, **SPI**, **CAN** (standard and
-  extended frames, stuff bits, CRC and ACK checked, bit rate detection) and **LIN** (bit rate from
-  the sync byte, identifier parity, classic and enhanced checksum), under the trace and as a list
-  that saves as CSV.
+  extended frames, stuff bits, CRC and ACK checked, bit rate detection), **LIN** (bit rate from
+  the sync byte, identifier parity, classic and enhanced checksum) and **1-Wire** (reset and
+  presence, ROM commands and codes with their CRC, searches, overdrive; a DS18B20 thermometer's
+  scratchpad reads as °C), under the trace and as a list that saves as CSV.
 - **XY mode** with the CH1 → CH2 phase; **average** (2-256 records) and **envelope**,
   **persistence**, a **voltage histogram**, **zoom and pan**, **sin(x)/x**, two **reference
   waveforms**.
@@ -295,7 +296,7 @@ cargo test
 | `src/props.rs` | scope and generator settings, the command allowlist |
 | `src/awg.rs` | arbitrary waveforms: shapes, formula, files, upload format |
 | `src/expr.rs` | formulas: parser and evaluator, for the math channel and the generator |
-| `src/decode.rs` | UART, I2C, SPI, CAN and LIN decoders |
+| `src/decode.rs` | UART, I2C, SPI, CAN, LIN and 1-Wire decoders |
 | `src/bode.rs` | frequency response sweep, gain and phase, bandwidth and margins |
 | `src/mask.rs` | pass/fail mask: band, test, CSV |
 | `src/limits.rs` | limits on measurements: bounds, verdicts, failure log |

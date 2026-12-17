@@ -38,6 +38,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Spectrum menu.** Right-click the spectrum to zoom to the fundamental and its first ten
   harmonics, go back to the whole span, switch the log axis, the window, the averaging and the
   number of listed peaks, copy the screen or export.
+- **1-Wire decoder.** Resets and presence pulses, ROM commands, ROM codes with their CRC, searches
+  (the code found), overdrive after an overdrive ROM command, the DS18B20 family's function
+  commands and status slots; a thermometer's scratchpad reads as °C with its CRC checked. Decoding
+  starts at a reset: the note says to trigger on it when none is in the record.
+  `--set decode=onewire`.
 - **Measure a part of the record.** The measurements (and the limits, the log and the remote
   control) can be taken over the whole record, over what the screen shows when zoomed in, or
   between the time cursors, with the rest of the screen dimmed; the statistics start again when

@@ -1,6 +1,6 @@
 //! Serial protocol decoding on the PC, from the analog records: UART (with baud rate detection),
 //! I2C (SDA and SCL on the two channels), SPI (clock and one data line), CAN (one line: CAN_H,
-//! CAN_L or a transceiver pin) and LIN.
+//! CAN_L or a transceiver pin), LIN and 1-Wire.
 //!
 //! Each channel is turned into logic levels at the middle of its swing with 10 % hysteresis.
 
@@ -714,9 +714,405 @@ pub fn lin(v: &[f64], sample_rate: f64) -> (Vec<Annotation>, Option<f64>) {
     (out, rate)
 }
 
+// --- 1-Wire ---------------------------------------------------------------------------------
+
+/// Timing of a 1-Wire speed, microseconds.
+struct OwSpeed {
+    /// Shortest reset low.
+    reset: f64,
+    /// A slot low for less than this reads as a 1: the master samples the line here.
+    sample: f64,
+    /// Longest slot low (writing a 0), and the length of a slot.
+    max_low: f64,
+    slot: f64,
+    /// A presence pulse starts at most this long after the reset and lasts at most `presence`.
+    presence_wait: f64,
+    presence: f64,
+}
+
+const OW_STANDARD: OwSpeed = OwSpeed { reset: 380.0, sample: 15.0, max_low: 130.0, slot: 65.0, presence_wait: 75.0, presence: 300.0 };
+const OW_OVERDRIVE: OwSpeed = OwSpeed { reset: 40.0, sample: 2.0, max_low: 17.0, slot: 9.0, presence_wait: 10.0, presence: 30.0 };
+
+/// The Dallas/Maxim CRC-8 (x^8 + x^5 + x^4 + 1) of ROM codes and scratchpads: 0 over the bytes
+/// with their CRC.
+pub fn crc8_maxim(bytes: &[u8]) -> u8 {
+    let mut crc = 0u8;
+    for &b in bytes {
+        let mut x = b;
+        for _ in 0..8 {
+            let mix = (crc ^ x) & 1;
+            crc >>= 1;
+            if mix != 0 {
+                crc ^= 0x8C;
+            }
+            x >>= 1;
+        }
+    }
+    crc
+}
+
+fn ow_rom_command(cmd: u8) -> Option<&'static str> {
+    Some(match cmd {
+        0x33 => "Read ROM",
+        0x55 => "Match ROM",
+        0xCC => "Skip ROM",
+        0xF0 => "Search ROM",
+        0xEC => "Alarm search",
+        0x3C => "Overdrive skip ROM",
+        0x69 => "Overdrive match ROM",
+        0xA5 => "Resume",
+        _ => return None,
+    })
+}
+
+/// Function commands of the DS18B20 family of thermometers, the most common 1-Wire parts.
+fn ow_function(cmd: u8) -> Option<&'static str> {
+    Some(match cmd {
+        0x44 => "Convert T",
+        0xBE => "Read scratchpad",
+        0x4E => "Write scratchpad",
+        0x48 => "Copy scratchpad",
+        0xB8 => "Recall E2",
+        0xB4 => "Read power supply",
+        _ => return None,
+    })
+}
+
+/// A 64-bit ROM code as printed on parts: family, serial number (most significant byte first).
+fn ow_rom_text(rom: &[u8]) -> String {
+    let serial: String = rom[1..7].iter().rev().map(|b| format!("{b:02X}")).collect();
+    format!("{:02X}-{serial}", rom[0])
+}
+
+/// What one transaction, from a presence pulse to the next reset, is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OwPhase {
+    Rom,
+    /// The 64 bits of a ROM code after Read or Match ROM.
+    RomCode,
+    /// The 64 triplets of a search.
+    Search,
+    Function,
+    Data,
+}
+
+/// The bits of one 1-Wire transaction, turned into annotations as they complete.
+struct OwFrame {
+    phase: OwPhase,
+    /// Bits not yet part of an item: value, slot start and end (sample indices).
+    bits: Vec<(bool, f64, f64)>,
+    family: Option<u8>,
+    function: Option<u8>,
+    data: Vec<(u8, f64, f64)>,
+    /// The ROM command asked for overdrive speed from the next slot.
+    to_overdrive: bool,
+}
+
+impl OwFrame {
+    fn new() -> Self {
+        Self { phase: OwPhase::Rom, bits: Vec::new(), family: None, function: None, data: Vec::new(), to_overdrive: false }
+    }
+
+    fn byte(bits: &[(bool, f64, f64)]) -> u8 {
+        bits.iter().enumerate().fold(0u8, |b, (i, (bit, _, _))| if *bit { b | (1 << i) } else { b })
+    }
+
+    fn bit(&mut self, bit: bool, start: f64, end: f64, out: &mut Vec<Annotation>) {
+        self.bits.push((bit, start, end));
+        let item = |start: f64, end: f64, text: String, kind: Kind, value: Option<u32>| Annotation { start, end, text, kind, value };
+        let span = |bits: &[(bool, f64, f64)]| (bits[0].1, bits[bits.len() - 1].2);
+        match self.phase {
+            OwPhase::Rom if self.bits.len() == 8 => {
+                let cmd = Self::byte(&self.bits);
+                let (a, b) = span(&self.bits);
+                self.bits.clear();
+                match ow_rom_command(cmd) {
+                    Some(name) => out.push(item(a, b, name.into(), Kind::Field, Some(cmd as u32))),
+                    None => out.push(item(a, b, format!("ROM cmd {cmd:02X}?"), Kind::Error, Some(cmd as u32))),
+                }
+                self.to_overdrive = matches!(cmd, 0x3C | 0x69);
+                self.phase = match cmd {
+                    0x33 | 0x55 | 0x69 => OwPhase::RomCode,
+                    0xF0 | 0xEC => OwPhase::Search,
+                    0xCC | 0x3C | 0xA5 => OwPhase::Function,
+                    _ => OwPhase::Data,
+                };
+            }
+            OwPhase::RomCode if self.bits.len() == 64 => {
+                let rom: Vec<u8> = self.bits.chunks(8).map(Self::byte).collect();
+                let (a, b) = span(&self.bits);
+                self.bits.clear();
+                self.rom(&rom, a, b, "ROM", out);
+            }
+            OwPhase::Search if self.bits.len() == 192 => {
+                let (a, b) = span(&self.bits);
+                // each triplet: the bit, its complement (both read), the direction written
+                let triplets: Vec<[bool; 3]> = self.bits.chunks(3).map(|t| [t[0].0, t[1].0, t[2].0]).collect();
+                self.bits.clear();
+                if triplets.iter().any(|t| t[0] && t[1]) {
+                    out.push(item(a, b, "Search: no device".into(), Kind::Nack, None));
+                    self.phase = OwPhase::Data;
+                } else {
+                    let dirs: Vec<(bool, f64, f64)> = triplets.iter().map(|t| (t[2], 0.0, 0.0)).collect();
+                    let rom: Vec<u8> = dirs.chunks(8).map(Self::byte).collect();
+                    self.rom(&rom, a, b, "Found", out);
+                }
+            }
+            OwPhase::Function if self.bits.len() == 8 => {
+                let cmd = Self::byte(&self.bits);
+                let (a, b) = span(&self.bits);
+                self.bits.clear();
+                let text = ow_function(cmd).map_or_else(|| format!("Cmd {cmd:02X}"), str::to_string);
+                out.push(item(a, b, text, Kind::Field, Some(cmd as u32)));
+                self.function = Some(cmd);
+                self.phase = OwPhase::Data;
+            }
+            OwPhase::Data if self.bits.len() == 8 && !matches!(self.function, Some(0x44 | 0x48 | 0xB4)) => {
+                let (a, b) = span(&self.bits);
+                self.data.push((Self::byte(&self.bits), a, b));
+                self.bits.clear();
+            }
+            _ => {}
+        }
+    }
+
+    /// A ROM code, read or matched (`what`), with its CRC checked.
+    fn rom(&mut self, rom: &[u8], a: f64, b: f64, what: &str, out: &mut Vec<Annotation>) {
+        let ok = crc8_maxim(rom) == 0;
+        let text = format!("{what} {}{}", ow_rom_text(rom), if ok { "" } else { " CRC error" });
+        out.push(Annotation { start: a, end: b, text, kind: if ok { Kind::Address } else { Kind::Error }, value: Some(rom[0] as u32) });
+        self.family = Some(rom[0]);
+        self.phase = OwPhase::Function;
+    }
+
+    /// The end of the transaction: the data bytes (a thermometer's scratchpad as a temperature),
+    /// status slots and bits left over.
+    fn finish(mut self, out: &mut Vec<Annotation>) {
+        let item = |start: f64, end: f64, text: String, kind: Kind, value: Option<u32>| Annotation { start, end, text, kind, value };
+        if self.phase == OwPhase::Data && matches!(self.function, Some(0x44 | 0x48 | 0xB4)) && !self.bits.is_empty() {
+            // read slots: the part answers 0 while busy, 1 when done; power supply 0 = parasite
+            let (a, b) = (self.bits[0].1, self.bits[self.bits.len() - 1].2);
+            let last = self.bits[self.bits.len() - 1].0;
+            let text = match self.function {
+                Some(0xB4) => (if self.bits[0].0 { "external power" } else { "parasite power" }).to_string(),
+                _ => format!("{} {}", self.bits.len(), if last { "slots, done" } else { "slots, busy" }),
+            };
+            out.push(item(a, b, text, Kind::Field, None));
+            self.bits.clear();
+        }
+        let scratchpad = self.function == Some(0xBE);
+        let mut k = 0;
+        if scratchpad && self.data.len() >= 2 {
+            let raw = i16::from_le_bytes([self.data[0].0, self.data[1].0]) as f64;
+            // DS18S20 (family 10): 0.5 °C steps; DS18B20 and DS1822: 1/16 °C
+            let celsius = if self.family == Some(0x10) { raw / 2.0 } else { raw / 16.0 };
+            out.push(item(self.data[0].1, self.data[1].2, format!("{celsius} °C"), Kind::Data, Some(raw as i32 as u32)));
+            k = 2;
+        }
+        for (i, &(byte, a, b)) in self.data.iter().enumerate().skip(k) {
+            if scratchpad && i == 8 {
+                let bytes: Vec<u8> = self.data[..9].iter().map(|d| d.0).collect();
+                let ok = crc8_maxim(&bytes) == 0;
+                out.push(item(a, b, format!("CRC {byte:02X}{}", if ok { "" } else { " error" }), if ok { Kind::Field } else { Kind::Error }, Some(byte as u32)));
+            } else {
+                out.push(item(a, b, format!("{byte:02X}"), Kind::Data, Some(byte as u32)));
+            }
+        }
+        if !self.bits.is_empty() {
+            let (a, b) = (self.bits[0].1, self.bits[self.bits.len() - 1].2);
+            out.push(item(a, b, format!("{} bits", self.bits.len()), Kind::Error, None));
+        }
+    }
+}
+
+/// 1-Wire on one line: resets, presence pulses, ROM commands and codes (CRC checked), searches,
+/// function commands and data; a thermometer's scratchpad is shown as a temperature. Standard
+/// speed, and overdrive after an overdrive ROM command until the next standard reset.
+pub fn onewire(v: &[f64], sample_rate: f64) -> Vec<Annotation> {
+    let Some(bits) = digitize(v) else { return Vec::new() };
+    let us = |samples: f64| samples / sample_rate * 1e6;
+    // the low pulses: from the falling edge to the rising one; one cut by the record's start or
+    // end is left out
+    let mut lows: Vec<(usize, usize)> = Vec::new();
+    let mut fall = None;
+    for i in 1..bits.len() {
+        match (bits[i - 1], bits[i]) {
+            (true, false) => fall = Some(i),
+            (false, true) => {
+                if let Some(f) = fall.take() {
+                    lows.push((f, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    let item = |start: f64, end: f64, text: String, kind: Kind| Annotation { start, end, text, kind, value: None };
+    let mut out = Vec::new();
+    let mut speed = &OW_STANDARD;
+    let mut frame: Option<OwFrame> = None;
+    // the end of the last reset, while its presence pulse is awaited
+    let mut presence_from: Option<usize> = None;
+    for (k, &(f, r)) in lows.iter().enumerate() {
+        let (start, end) = (f as f64 - 0.5, r as f64 - 0.5);
+        let low = us((r - f) as f64);
+        let reset = low >= OW_STANDARD.reset || (std::ptr::eq(speed, &OW_OVERDRIVE) && low >= OW_OVERDRIVE.reset);
+        if reset {
+            if let Some(fr) = frame.take() {
+                fr.finish(&mut out);
+            }
+            if low >= OW_STANDARD.reset {
+                speed = &OW_STANDARD;
+            }
+            let od = if std::ptr::eq(speed, &OW_OVERDRIVE) { " (overdrive)" } else { "" };
+            out.push(item(start, end, format!("Reset{od}"), Kind::Start));
+            presence_from = Some(r);
+            continue;
+        }
+        if let Some(from) = presence_from.take() {
+            if us((f - from) as f64) <= speed.presence_wait && low <= speed.presence {
+                out.push(item(start, end, "Presence".into(), Kind::Ack));
+                frame = Some(OwFrame::new());
+                continue;
+            }
+            out.push(item(from as f64 - 0.5, from as f64 - 0.5 + speed.presence_wait * sample_rate * 1e-6, "No presence".into(), Kind::Nack));
+            frame = Some(OwFrame::new());
+        }
+        if low > speed.max_low {
+            out.push(item(start, end, format!("low {:.0} µs", low), Kind::Error));
+            continue;
+        }
+        // the slot lasts until the next one starts, at most its nominal length
+        let slot = speed.slot * sample_rate * 1e-6;
+        let next = lows.get(k + 1).map_or(f64::INFINITY, |n| n.0 as f64 - 0.5);
+        let slot_end = (start + slot).max(end).min(next);
+        // slots before the first reset of the record belong to a transaction that began earlier
+        let Some(fr) = frame.as_mut() else { continue };
+        fr.bit(low < speed.sample, start, slot_end, &mut out);
+        if fr.to_overdrive {
+            fr.to_overdrive = false;
+            speed = &OW_OVERDRIVE;
+        }
+    }
+    if let Some(fr) = frame.take() {
+        fr.finish(&mut out);
+    }
+    // a last reset with no answer while the record went on long enough for one
+    if let Some(from) = presence_from
+        && us((bits.len() - from) as f64) > speed.presence_wait + speed.presence
+    {
+        out.push(item(from as f64 - 0.5, from as f64 - 0.5 + speed.presence_wait * sample_rate * 1e-6, "No presence".into(), Kind::Nack));
+    }
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 1-Wire line at 2 MSa/s from (low µs, high µs) parts, 3.3 V idle.
+    fn ow_wave(parts: &[(f64, f64)]) -> Vec<f64> {
+        let rate = 2e6;
+        let mut v = vec![3.3; 200];
+        for &(low, high) in parts {
+            v.extend(std::iter::repeat_n(0.0, (low * rate * 1e-6) as usize));
+            v.extend(std::iter::repeat_n(3.3, (high * rate * 1e-6) as usize));
+        }
+        v.extend(std::iter::repeat_n(3.3, 200));
+        v
+    }
+
+    /// Reset and presence, standard speed.
+    fn ow_reset() -> Vec<(f64, f64)> {
+        vec![(500.0, 30.0), (120.0, 330.0)]
+    }
+
+    /// Slots writing (or a device answering) `bytes`, least significant bit first.
+    fn ow_bytes(bytes: &[u8]) -> Vec<(f64, f64)> {
+        bytes.iter().flat_map(|b| (0..8).map(move |i| if b >> i & 1 == 1 { (6.0, 64.0) } else { (60.0, 10.0) })).collect()
+    }
+
+    fn texts(items: &[Annotation]) -> Vec<String> {
+        items.iter().map(|a| a.text.clone()).collect()
+    }
+
+    #[test]
+    fn crc8_of_the_maxim_example_rom() {
+        // the ROM code of Maxim's application note 27
+        assert_eq!(crc8_maxim(&[0x02, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00]), 0xA2);
+        assert_eq!(crc8_maxim(&[0x02, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xA2]), 0);
+    }
+
+    #[test]
+    fn onewire_reads_a_thermometer() {
+        let mut pad = vec![0x91, 0x01, 0x4B, 0x46, 0x7F, 0xFF, 0x0F, 0x10];
+        pad.push(crc8_maxim(&pad));
+        let mut parts = ow_reset();
+        parts.extend(ow_bytes(&[0xCC, 0x44]));
+        // busy, busy, done
+        parts.extend([(30.0, 40.0), (30.0, 40.0), (6.0, 64.0)]);
+        parts.extend(ow_reset());
+        parts.extend(ow_bytes(&[0xCC, 0xBE]));
+        parts.extend(ow_bytes(&pad));
+        let items = onewire(&ow_wave(&parts), 2e6);
+        let t = texts(&items);
+        assert_eq!(&t[..5], ["Reset", "Presence", "Skip ROM", "Convert T", "3 slots, done"], "{t:?}");
+        assert_eq!(&t[5..10], ["Reset", "Presence", "Skip ROM", "Read scratchpad", "25.0625 °C"], "{t:?}");
+        assert_eq!(&t[10..16], ["4B", "46", "7F", "FF", "0F", "10"], "{t:?}");
+        assert_eq!(t[16], format!("CRC {:02X}", pad[8]));
+        assert_eq!(items[16].kind, Kind::Field);
+        assert_eq!(items.len(), 17);
+        // a wrong CRC is flagged
+        let n = parts.len();
+        parts[n - 1] = if parts[n - 1].0 < 15.0 { (60.0, 10.0) } else { (6.0, 64.0) };
+        let items = onewire(&ow_wave(&parts), 2e6);
+        assert_eq!(items.last().map(|a| a.kind), Some(Kind::Error), "{:?}", texts(&items));
+    }
+
+    #[test]
+    fn onewire_rom_codes_search_and_missing_devices() {
+        let rom = [0x02u8, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xA2];
+        let mut parts = ow_reset();
+        parts.extend(ow_bytes(&[0x33]));
+        parts.extend(ow_bytes(&rom));
+        // a search that finds the same part: each bit, its complement, then the bit written
+        parts.extend(ow_reset());
+        parts.extend(ow_bytes(&[0xF0]));
+        for b in rom {
+            for i in 0..8 {
+                let bit = b >> i & 1 == 1;
+                for v in [bit, !bit, bit] {
+                    parts.push(if v { (6.0, 64.0) } else { (30.0, 40.0) });
+                }
+            }
+        }
+        // nobody answers
+        parts.extend([(500.0, 500.0)]);
+        let items = onewire(&ow_wave(&parts), 2e6);
+        let t = texts(&items);
+        assert_eq!(t, ["Reset", "Presence", "Read ROM", "ROM 02-00000001B81C", "Reset", "Presence", "Search ROM", "Found 02-00000001B81C", "Reset", "No presence"]);
+        assert_eq!(items[3].kind, Kind::Address);
+        assert_eq!(items[9].kind, Kind::Nack);
+        // a ROM code with a broken CRC
+        let mut parts = ow_reset();
+        parts.extend(ow_bytes(&[0x55]));
+        parts.extend(ow_bytes(&[0x02, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xA3]));
+        let items = onewire(&ow_wave(&parts), 2e6);
+        assert_eq!(items[3].text, "ROM 02-00000001B81C CRC error");
+        assert_eq!(items[3].kind, Kind::Error);
+    }
+
+    #[test]
+    fn onewire_follows_overdrive() {
+        // overdrive skip ROM at standard speed, then a reset and bytes at overdrive speed
+        let mut parts = ow_reset();
+        parts.extend(ow_bytes(&[0x3C]));
+        parts.extend([(70.0, 4.0), (16.0, 40.0)]);
+        let od = |b: u8| (0..8).map(move |i| if b >> i & 1 == 1 { (1.0, 9.0) } else { (8.0, 2.0) });
+        parts.extend(od(0xCC).chain(od(0x44)));
+        let items = onewire(&ow_wave(&parts), 2e6);
+        assert_eq!(texts(&items), ["Reset", "Presence", "Overdrive skip ROM", "Reset (overdrive)", "Presence", "Skip ROM", "Convert T"]);
+    }
 
     fn uart_wave(bytes: &[u8], baud: f64, rate: f64, idle: usize) -> Vec<f64> {
         let spb = rate / baud;

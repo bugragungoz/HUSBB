@@ -487,9 +487,10 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         });
         let chans = [(1usize, Seg::Colored("CH1", theme::p().ch1)), (2usize, Seg::Colored("CH2", theme::p().ch2))];
         match dc.protocol {
-            Protocol::Off => {
-                widgets::caption(ui, "Decodes UART, I2C, SPI, CAN or LIN from the two channels on the PC; the bytes appear under the trace and in the Decode tab below.")
-            }
+            Protocol::Off => widgets::caption(
+                ui,
+                "Decodes UART, I2C, SPI, CAN, LIN or 1-Wire from the two channels on the PC; the bytes appear under the trace and in the Decode tab below.",
+            ),
             Protocol::Uart => {
                 widgets::row(ui, "Line", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
@@ -566,6 +567,15 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
                 });
                 widgets::caption(ui, "The bit rate is measured on each frame's sync byte; identifier parity and both checksum forms (classic and enhanced) are checked.");
+            }
+            Protocol::OneWire => {
+                widgets::row(ui, "Line", |ui| {
+                    widgets::segmented_with(ui, &mut dc.channel, &chans, None);
+                });
+                widgets::caption(
+                    ui,
+                    "Resets, presence pulses, ROM commands and codes (CRC checked), searches and DS18B20 commands; a thermometer's scratchpad reads as °C. Standard speed and overdrive; 2 MSa/s or more.",
+                );
             }
         }
         if let Some(d) = d

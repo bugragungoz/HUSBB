@@ -88,9 +88,10 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   Zeit mit eigener Einheit (`ch1 * ch2` in W, `ch2 / 0.1` in A für einen Shunt,
   `20 * log10(abs(ch2 / ch1))` in dB; Winkel-, Exponential-, Rundungs- und Min/Max-Funktionen).
 - **Serielle Dekodierung: UART** (mit Baudraten-Erkennung), **I2C**, **SPI**, **CAN** (Standard- und
-  Extended-Frames, Stuff-Bits, CRC und ACK geprüft, Bitraten-Erkennung) und **LIN** (Bitrate aus dem
-  Sync-Byte, ID-Parität, klassische und erweiterte Prüfsumme), unter der Kurve und als Liste, die
-  sich als CSV speichern lässt.
+  Extended-Frames, Stuff-Bits, CRC und ACK geprüft, Bitraten-Erkennung), **LIN** (Bitrate aus dem
+  Sync-Byte, ID-Parität, klassische und erweiterte Prüfsumme) und **1-Wire** (Reset und Presence,
+  ROM-Befehle und -Codes mit CRC-Prüfung, Suche, Overdrive; das Scratchpad eines DS18B20 wird als °C
+  angezeigt), unter der Kurve und als Liste, die sich als CSV speichern lässt.
 - **XY-Modus** mit der Phase CH1 → CH2; **Mittelung** (2-256 Datensätze) und **Hüllkurve**,
   **Nachleuchten**, **Spannungshistogramm**, **Zoomen und Verschieben**, **sin(x)/x**, zwei
   **Referenzkurven**.
@@ -312,7 +313,7 @@ cargo test
 | `src/props.rs` | Oszilloskop- und Generatoreinstellungen, die Befehlsliste |
 | `src/awg.rs` | freie Kurvenformen: Formen, Formel, Dateien, Ladeformat |
 | `src/expr.rs` | Formeln: Parser und Auswertung, für den Mathe-Kanal und den Generator |
-| `src/decode.rs` | UART-, I2C-, SPI-, CAN- und LIN-Dekoder |
+| `src/decode.rs` | UART-, I2C-, SPI-, CAN-, LIN- und 1-Wire-Dekoder |
 | `src/bode.rs` | Frequenzgang-Sweep, Verstärkung und Phase, Bandbreite und Reserven |
 | `src/mask.rs` | Pass/Fail-Maske: Band, Test, CSV |
 | `src/limits.rs` | Grenzwerte für Messungen: Grenzen, Urteile, Fehlerprotokoll |

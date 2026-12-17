@@ -2484,6 +2484,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("decode", "spi") => p.decode.protocol = analysis::Protocol::Spi,
         ("decode", "can") => p.decode.protocol = analysis::Protocol::Can,
         ("decode", "lin") => p.decode.protocol = analysis::Protocol::Lin,
+        ("decode", "onewire" | "1wire") => p.decode.protocol = analysis::Protocol::OneWire,
         ("decode", "off") => p.decode.protocol = analysis::Protocol::Off,
         ("tool", v) => {
             p.graph.tool = match v {

@@ -179,10 +179,11 @@ pub enum Protocol {
     Spi,
     Can,
     Lin,
+    OneWire,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 6] = [Protocol::Off, Protocol::Uart, Protocol::I2c, Protocol::Spi, Protocol::Can, Protocol::Lin];
+    pub const ALL: [Protocol; 7] = [Protocol::Off, Protocol::Uart, Protocol::I2c, Protocol::Spi, Protocol::Can, Protocol::Lin, Protocol::OneWire];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -192,6 +193,7 @@ impl Protocol {
             Protocol::Spi => "SPI",
             Protocol::Can => "CAN",
             Protocol::Lin => "LIN",
+            Protocol::OneWire => "1-Wire",
         }
     }
 }
@@ -1319,6 +1321,20 @@ fn decode_record(cfg: &DecodeCfg, ch1: Option<&[f64]>, ch2: Option<&[f64]>, rate
             let info = match baud {
                 Some(b) => format!("LIN on CH{ch}, {} baud", b.round()),
                 None => format!("LIN on CH{ch}: no frame with a break and a sync byte"),
+            };
+            (items, info)
+        }
+        Protocol::OneWire => {
+            let Some(line) = a else { return (Vec::new(), format!("1-Wire: CH{ch} is off")) };
+            let items = decode::onewire(line, rate);
+            // a written 1 is a low of a few microseconds: it needs a sample every 3 µs or so
+            let coarse = if rate < 2.4e5 { format!(": {} per sample, set a faster time base", measure::si(1.0 / rate, "s")) } else { String::new() };
+            // decoding starts at a reset: the slots before it are of a transaction that began earlier
+            let started = items.iter().any(|a| matches!(a.kind, decode::Kind::Ack | decode::Kind::Nack));
+            let info = if started {
+                format!("1-Wire on CH{ch}{coarse}")
+            } else {
+                format!("1-Wire on CH{ch}: no reset with its presence pulse in the record; trigger on the reset (a low of 480 µs){coarse}")
             };
             (items, info)
         }

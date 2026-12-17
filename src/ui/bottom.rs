@@ -337,7 +337,9 @@ fn decode_table(ui: &mut Ui, d: Option<&Derived>) {
         return;
     };
     ui.label(RichText::new(&d.decode_info).size(12.0).color(theme::p().muted));
-    let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != Kind::Ack).collect();
+    // the acknowledge bit after every I2C byte and CAN frame would double the rows; a 1-Wire
+    // presence pulse stays
+    let items: Vec<&husbb::decode::Annotation> = d.decoded.iter().filter(|a| a.value.is_some() || a.kind != Kind::Ack || a.text.len() > 3).collect();
     if items.is_empty() {
         widgets::caption(ui, "Nothing decoded in this record.");
         return;

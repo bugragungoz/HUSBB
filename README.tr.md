@@ -87,9 +87,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   zamanın bir **formülü** (W cinsinden `ch1 * ch2`, şönt akımı için A cinsinden `ch2 / 0.1`, dB
   cinsinden `20 * log10(abs(ch2 / ch1))`; trigonometrik, üstel, yuvarlama ve min/max fonksiyonları).
 - **Seri protokol çözme: UART** (baud hızı tespitiyle), **I2C**, **SPI**, **CAN** (standart ve
-  genişletilmiş çerçeveler, bit doldurma, CRC ve ACK kontrolü, bit hızı tespiti) ve **LIN** (sync
-  baytından bit hızı, kimlik paritesi, klasik ve gelişmiş checksum); izin altında ve CSV olarak
-  kaydedilebilen bir liste halinde.
+  genişletilmiş çerçeveler, bit doldurma, CRC ve ACK kontrolü, bit hızı tespiti), **LIN** (sync
+  baytından bit hızı, kimlik paritesi, klasik ve gelişmiş checksum) ve **1-Wire** (reset ve
+  presence, CRC'si kontrol edilen ROM komutları ve kodları, arama, overdrive; DS18B20 sıcaklık
+  sensörünün scratchpad'i °C olarak okunur); izin altında ve CSV olarak kaydedilebilen bir liste
+  halinde.
 - CH1 → CH2 fazıyla **XY modu**; **ortalama** (2-256 kayıt) ve **zarf**, **persistence**, **gerilim
   histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
 
@@ -303,7 +305,7 @@ cargo test
 | `src/props.rs` | osiloskop ve jeneratör ayarları, komut izin listesi |
 | `src/awg.rs` | keyfi dalgalar: şekiller, formül, dosyalar, yükleme formatı |
 | `src/expr.rs` | formüller: math kanalı ve üreteç için ayrıştırıcı ve hesaplayıcı |
-| `src/decode.rs` | UART, I2C, SPI, CAN ve LIN çözücüler |
+| `src/decode.rs` | UART, I2C, SPI, CAN, LIN ve 1-Wire çözücüler |
 | `src/bode.rs` | frekans yanıtı taraması, kazanç ve faz, bant genişliği ve paylar |
 | `src/mask.rs` | geçti/kaldı maskesi: bant, test, CSV |
 | `src/limits.rs` | ölçüm limitleri: sınırlar, kararlar, hata günlüğü |

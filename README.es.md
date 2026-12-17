@@ -94,7 +94,9 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Decodificación serie: UART** (con detección de baudios), **I2C**, **SPI**, **CAN** (tramas
   estándar y extendidas, bits de relleno, CRC y ACK comprobados, detección de la velocidad) y
   **LIN** (velocidad medida en el byte de sincronía, paridad del identificador, checksum clásico y
-  mejorado), bajo la traza y en una lista que se guarda como CSV.
+  mejorado) y **1-Wire** (reset y presencia, órdenes y códigos ROM con su CRC, búsquedas, overdrive;
+  el scratchpad de un termómetro DS18B20 se lee en °C), bajo la traza y en una lista que se guarda
+  como CSV.
 - **Modo XY** con la fase CH1 → CH2; **promedio** (2-256 registros) y **envolvente**,
   **persistencia**, **histograma de tensión**, **zoom y desplazamiento**, **sin(x)/x**, dos **formas
   de onda de referencia**.
@@ -314,7 +316,7 @@ cargo test
 | `src/props.rs` | ajustes del osciloscopio y del generador, la lista de comandos |
 | `src/awg.rs` | ondas arbitrarias: formas, fórmula, archivos, formato de carga |
 | `src/expr.rs` | fórmulas: análisis y evaluación, para el canal matemático y el generador |
-| `src/decode.rs` | decodificadores UART, I2C, SPI, CAN y LIN |
+| `src/decode.rs` | decodificadores UART, I2C, SPI, CAN, LIN y 1-Wire |
 | `src/bode.rs` | barrido de respuesta en frecuencia, ganancia y fase, ancho de banda y márgenes |
 | `src/mask.rs` | máscara pasa/falla: banda, prueba, CSV |
 | `src/limits.rs` | límites en las medidas: cotas, veredictos, registro de fallos |
