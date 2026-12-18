@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use husbb::decode::{Annotation, Kind as DecodeKind};
 use husbb::dsp;
+use husbb::figure::{ScaleTrace, scope_scale};
 use husbb::measure::{ceil_125, si};
 use husbb::record::Waveform;
 use husbb::scope::{Slope, Sweep};
@@ -430,7 +431,14 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     } else {
         graticule(&painter, &g, step);
     }
-    axis_labels(&painter, &g, step, anchor, d, input.axis);
+    // the scale follows the traces as drawn (a trace being dragged included), the chosen one first
+    let mut scaled: Vec<&TraceData> = Vec::new();
+    for src in [input.axis, Source::Ch1, Source::Ch2, Source::Math] {
+        if input.show[src.index()] && !scaled.iter().any(|t| t.source == src) {
+            scaled.extend(trace_of(src));
+        }
+    }
+    axis_labels(&painter, &g, step, anchor, &scaled, (i0, i1));
 
     let clip = painter.with_clip_rect(plot.expand(1.0));
     // references
@@ -933,7 +941,7 @@ fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
     p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
 }
 
-fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, d: &Derived, axis: Source) {
+fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, traces: &[&TraceData], (i0, i1): (usize, usize)) {
     let r = g.plot;
     let font = theme::mono(10.5);
     let first = ((g.t0 - anchor) / step).ceil() as i64;
@@ -947,18 +955,28 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, d: &Derived,
         let t = anchor + k as f64 * step;
         p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::p().faint);
     }
-    if let Some(t) = d.trace(axis) {
-        let c = theme::dim(t.source.color(), 0.75);
-        // a short plot labels every other division so the labels never touch
-        let every = if r.height() / V_DIVS < 20.0 { 2 } else { 1 };
-        for j in -4..=4 {
-            if j % every != 0 {
-                continue;
-            }
-            let v = (j as f64 - t.offset_div) * t.vdiv;
-            let v = if v.abs() < t.vdiv * 1e-6 { 0.0 } else { v };
-            p.text(pos2(r.left() - 27.0, g.y(j as f64)), Align2::RIGHT_CENTER, si(v, t.unit), font.clone(), c);
+    // round values (0 V, 1 V...), each trace's over its own band when the traces lie apart
+    let scales: Vec<ScaleTrace> = traces
+        .iter()
+        .map(|t| {
+            let seen = t.volts.get(i0..=i1.min(t.volts.len().saturating_sub(1))).unwrap_or(&[]);
+            let span = seen.iter().filter(|v| v.is_finite()).fold(None, |acc: Option<(f64, f64)>, &v| Some(acc.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v)))));
+            ScaleTrace { per_div: t.vdiv, offset: t.offset_div, span: span.map(|(lo, hi)| (t.y_div(lo), t.y_div(hi))) }
+        })
+        .collect();
+    let mut last_y = f32::NEG_INFINITY;
+    for (y, v, i) in scope_scale(&scales, -V_DIVS as f64 / 2.0, V_DIVS as f64 / 2.0) {
+        let py = g.y(y);
+        // a short plot keeps the labels apart
+        if (py - last_y).abs() < 14.0 {
+            continue;
         }
+        last_y = py;
+        let t = traces[i];
+        let c = theme::dim(t.source.color(), 0.75);
+        let v = if v.abs() < t.vdiv * 1e-6 { 0.0 } else { v };
+        p.text(pos2(r.left() - 27.0, py), Align2::RIGHT_CENTER, si(v, t.unit), font.clone(), c);
+        p.line_segment([pos2(r.left(), py), pos2(r.left() + 5.0, py)], Stroke::new(1.0, c));
     }
 }
 

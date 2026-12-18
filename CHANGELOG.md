@@ -47,6 +47,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   by default and switch off in Settings, Images and figures.
 
 ### Changed
+- **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
+  the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
+  figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
 - Graph exports *as on screen* take the theme's colours (Paper exports white, Hantek black with
   the scope's yellow and green) instead of one dark palette.
 

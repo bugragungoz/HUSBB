@@ -1266,47 +1266,75 @@ fn footer(p: &mut Painter, w: f32, h: f32) -> f32 {
 /// the first trace's.
 fn scope_y_labels(fig: &Figure, look: &Look) -> Vec<(f64, String, Rgba)> {
     let shown: Vec<&Trace> = fig.visible().map(|(_, t)| t).collect();
-    let Some(&first) = shown.first() else { return Vec::new() };
     let view = fig.view;
-    let span = view.y1 - view.y0;
+    let scales: Vec<ScaleTrace> = shown
+        .iter()
+        .map(|t| ScaleTrace {
+            per_div: t.per_div,
+            offset: t.offset,
+            span: t.extent(view.x0, view.x1).map(|(lo, hi)| (t.y_of(Style::Scope, lo), t.y_of(Style::Scope, hi))),
+        })
+        .collect();
+    scope_scale(&scales, view.y0, view.y1).into_iter().map(|(y, v, i)| (y, si(v, &shown[i].unit), look.trace(shown[i]).mix(look.page, 0.15))).collect()
+}
+
+/// A trace as the scale of a scope screen sees it: units per division, where its zero is and
+/// where its data lies, both in divisions.
+#[derive(Clone, Copy, Debug)]
+pub struct ScaleTrace {
+    pub per_div: f64,
+    pub offset: f64,
+    pub span: Option<(f64, f64)>,
+}
+
+impl ScaleTrace {
+    fn y_of(&self, v: f64) -> f64 {
+        v / self.per_div + self.offset
+    }
+
+    fn value_of(&self, y: f64) -> f64 {
+        (y - self.offset) * self.per_div
+    }
+}
+
+/// The labels of a scope screen's vertical scale from `y0` to `y1` divisions, as (position in
+/// divisions, value, index of the trace): at round values of the traces (0 V, 1 V...). When 2 to
+/// 4 traces lie in bands of their own, each band has its trace's scale, from a little outside the
+/// trace up to halfway to its neighbours; else the whole height has the first trace's.
+pub fn scope_scale(traces: &[ScaleTrace], y0: f64, y1: f64) -> Vec<(f64, f64, usize)> {
+    if traces.is_empty() {
+        return Vec::new();
+    }
+    let span = y1 - y0;
     let step = if span <= 16.0 { if span <= 4.0 { 0.5 } else { 1.0 } } else { ceil_125(span / 8.0) };
-    let labels = |t: &Trace, y0: f64, y1: f64, out: &mut Vec<(f64, String, Rgba)>| {
-        let c = look.trace(t).mix(look.page, 0.15);
+    let labels = |i: usize, a0: f64, a1: f64, out: &mut Vec<(f64, f64, usize)>| {
+        let t = &traces[i];
         let vstep = step * t.per_div.abs().max(1e-30);
-        let (a, b) = (t.value_of(Style::Scope, y0), t.value_of(Style::Scope, y1));
+        let (a, b) = (t.value_of(a0), t.value_of(a1));
         let lo = (a.min(b) / vstep - 1e-9).ceil() as i64;
         let hi = (a.max(b) / vstep + 1e-9).floor() as i64;
         if hi - lo <= 400 {
             out.extend((lo..=hi).map(|j| {
                 let v = j as f64 * vstep;
-                (t.y_of(Style::Scope, v), si(v, &t.unit), c)
+                (t.y_of(v), v, i)
             }));
         }
     };
-    // where each trace is over the time in view, in divisions
-    let bands: Vec<(f64, f64)> = shown
-        .iter()
-        .filter_map(|t| {
-            let (lo, hi) = t.extent(view.x0, view.x1)?;
-            let (a, b) = (t.y_of(Style::Scope, lo), t.y_of(Style::Scope, hi));
-            Some((a.min(b), a.max(b)))
-        })
-        .collect();
+    let bands: Vec<(f64, f64)> = traces.iter().filter_map(|t| t.span.map(|(a, b)| (a.min(b), a.max(b)))).collect();
     let mut order: Vec<usize> = (0..bands.len()).collect();
     order.sort_by(|&a, &b| bands[a].0.total_cmp(&bands[b].0));
-    let separate = (2..=4).contains(&shown.len()) && bands.len() == shown.len() && order.windows(2).all(|w| bands[w[1]].0 - bands[w[0]].1 >= 0.25 * step);
+    let separate = (2..=4).contains(&traces.len()) && bands.len() == traces.len() && order.windows(2).all(|w| bands[w[1]].0 - bands[w[0]].1 >= 0.25 * step);
     let mut out = Vec::new();
     if separate {
         for (n, &i) in order.iter().enumerate() {
             let (lo, hi) = bands[i];
-            // from a little outside the trace's own range, up to halfway to its neighbours
-            let below = if n == 0 { view.y0 } else { (bands[order[n - 1]].1 + lo) / 2.0 };
-            let above = if n + 1 == order.len() { view.y1 } else { (hi + bands[order[n + 1]].0) / 2.0 };
-            labels(shown[i], (lo - 0.5 * step).max(below).max(view.y0), (hi + 0.5 * step).min(above).min(view.y1), &mut out);
+            let below = if n == 0 { y0 } else { (bands[order[n - 1]].1 + lo) / 2.0 };
+            let above = if n + 1 == order.len() { y1 } else { (hi + bands[order[n + 1]].0) / 2.0 };
+            labels(i, (lo - 0.5 * step).max(below).max(y0), (hi + 0.5 * step).min(above).min(y1), &mut out);
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
     } else {
-        labels(first, view.y0, view.y1, &mut out);
+        labels(0, y0, y1, &mut out);
     }
     out
 }
@@ -2571,6 +2599,25 @@ mod tests {
         assert_eq!(fig.traces[0].unit, "dB");
         assert_eq!(fig.y_unit, "");
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn scope_scale_labels_round_values_per_band() {
+        // CH1 1 V/div with its zero 3.4 div down, CH2 likewise 0.4 div up: 0..3.3 V each
+        let a = ScaleTrace { per_div: 1.0, offset: -3.4, span: Some((-3.4, -0.1)) };
+        let b = ScaleTrace { per_div: 1.0, offset: 0.4, span: Some((0.4, 3.7)) };
+        let got = scope_scale(&[a, b], -4.0, 4.0);
+        let of = |i: usize| -> Vec<f64> { got.iter().filter(|l| l.2 == i).map(|l| l.1).collect() };
+        assert_eq!(of(0), [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(of(1), [0.0, 1.0, 2.0, 3.0]);
+        assert!(got.windows(2).all(|w| w[0].0 < w[1].0), "bottom to top");
+        assert!((got[0].0 + 3.4).abs() < 1e-9, "0 V of CH1 at its zero");
+        // overlapping traces: the first one's scale over the whole height
+        let c = ScaleTrace { per_div: 0.5, offset: 0.0, span: Some((-2.0, 2.0)) };
+        let got = scope_scale(&[c, b], -4.0, 4.0);
+        assert!(got.iter().all(|l| l.2 == 0));
+        assert_eq!(got.first().map(|l| l.1), Some(-2.0));
+        assert_eq!(got.last().map(|l| l.1), Some(2.0));
     }
 
     #[test]
