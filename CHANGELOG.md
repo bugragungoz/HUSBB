@@ -45,12 +45,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope screen (Export, E, Save as PNG or PDF, Copy), graphs (PNG, SVG, PDF, Copy), Bode
   plots and the scope's own screen (in the Hantek style). Graphs keep the chosen size. Both are on
   by default and switch off in Settings, Images and figures.
-
 - **An app menu on the logo**: Open (any HUSBB file: session, setup, figure or CSV; Ctrl+O),
   Open recent, Save session, Save setup, Close session and the export folder; the side panel,
   the table, full screen and command search; the keys, the manuals in English and Turkish, the
   tips, Settings (Ctrl+,), About HUSBB and the GitHub link. Command search finds these too, and
   each section of Settings.
+- **Curves between the samples in figures**, per trace: *As sampled* (straight lines), *Sin(x)/x*
+  (the band-limited curve through the samples, as the scope draws a fast record, for sines with
+  few samples per period) or *Smoothed* (a gaussian over a chosen number of samples: no 8-bit
+  steps and less noise, for the eye). New figures take the default from Settings, Images and
+  figures. Values, cursors and tracking dots always read the samples.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use husbb::figure::{Grid, Place};
+use husbb::figure::{Curve, Grid, Place};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
@@ -282,6 +282,21 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
         widgets::segmented(ui, &mut fp.grid, &items);
     });
+    setting(ui, "Curves", |ui| {
+        let items: Vec<(Curve, &str)> = Curve::ALL.iter().map(|c| (*c, c.label())).collect();
+        widgets::segmented(ui, &mut fp.curve, &items);
+        if fp.curve == Curve::Smooth {
+            ui.add(egui::DragValue::new(&mut fp.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" samples"));
+        }
+    });
+    widgets::caption(
+        ui,
+        match fp.curve {
+            Curve::Lines => "Straight lines between the samples.",
+            Curve::Sinc => "The band-limited curve through the samples, as the scope draws a fast record: smooth sines with few samples per period.",
+            Curve::Smooth => "For the eye: no 8-bit steps and less noise; edges get rounder as it widens. Values and dots read the samples.",
+        },
+    );
     setting(ui, "Legend", |ui| {
         let items: Vec<(Place, String)> = Place::LEGEND.iter().map(|p| (*p, p.label().to_string())).collect();
         widgets::combo(ui, "set-fig-legend", &mut fp.legend, 200.0, &items);

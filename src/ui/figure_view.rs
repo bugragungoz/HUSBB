@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Dot, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene, Style, Trace,
-    View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene, Style,
+    Trace, View,
 };
 use husbb::measure::{parse_si, si, step_125};
 use husbb::scope::Slope;
@@ -51,6 +51,9 @@ pub struct FigurePrefs {
     pub grid: Grid,
     /// Theme key; empty follows the app.
     pub theme: String,
+    /// How traces are drawn between their samples, and the smoothing width in samples.
+    pub curve: Curve,
+    pub smooth: f32,
 }
 
 impl Default for FigurePrefs {
@@ -69,6 +72,8 @@ impl Default for FigurePrefs {
             readout: Place::Auto,
             grid: Grid::Dotted,
             theme: String::new(),
+            curve: Curve::Lines,
+            smooth: 6.0,
         }
     }
 }
@@ -98,6 +103,13 @@ impl FigurePrefs {
         fig.theme = self.theme.clone();
         if !self.table {
             fig.table_place = Place::Off;
+        }
+    }
+
+    /// The curve of every trace, once the traces are there.
+    pub fn shape(&self, fig: &mut Figure) {
+        for t in &mut fig.traces {
+            (t.curve, t.smooth) = (self.curve, self.smooth.clamp(0.5, 60.0));
         }
     }
 }
@@ -274,6 +286,7 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
     }
     fig.info = settings_line(d, app.prefs.show);
     fig.source = format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    app.prefs.figure.shape(&mut fig);
     fig
 }
 
@@ -761,6 +774,7 @@ pub fn sample(prefs: &FigurePrefs) -> Figure {
     fig.traces.push(Trace { name: "CH1".into(), role: Role::Ch1, per_div: 1.0, offset: -3.4, data: Arc::new(Samples { x: x.clone(), y: rc }), ..Trace::default() });
     fig.traces.push(Trace { name: "CH2".into(), role: Role::Ch2, per_div: 1.0, offset: 0.4, data: Arc::new(Samples { x, y: input }), ..Trace::default() });
     fig.fit();
+    prefs.shape(&mut fig);
     fig
 }
 
@@ -2112,6 +2126,8 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
     });
 }
 
+const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nValues, cursors and dots always read the samples themselves.";
+
 fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
     let n = fig.traces.len();
     let style = fig.style;
@@ -2143,6 +2159,19 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
                 ui.add_space(6.0);
                 ch.step_if(widgets::check(ui, &mut tr.dashed, "Dashed").changed());
             });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Curve").size(12.5).color(theme::p().muted));
+                let items: Vec<(Curve, String)> = Curve::ALL.iter().map(|c| (*c, c.label().to_string())).collect();
+                ch.step_if(widgets::combo(ui, &format!("fig-curve-{i}"), &mut tr.curve, 112.0, &items));
+                if tr.curve == Curve::Smooth {
+                    let r = ui
+                        .add(egui::DragValue::new(&mut tr.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" samples"))
+                        .on_hover_text("How wide the smoothing is: wider hides more of the steps and the noise, and rounds the edges more");
+                    ch.run(r.changed(), "trace-smooth", i);
+                }
+            })
+            .response
+            .on_hover_text(CURVE_TIP);
             if style == Style::Scope {
                 ui.horizontal(|ui| {
                     let text = format!("{}/div", si(tr.per_div, &tr.unit));
@@ -2336,6 +2365,7 @@ pub fn open_path(app: &mut HusbbApp, path: &Path) {
             let mut fig = figure::from_columns(&names, &cols, "").ok_or_else(|| "no data columns".to_string())?;
             let fp = &app.prefs.figure;
             (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme) = (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone());
+            fp.shape(&mut fig);
             fig.source = name.clone();
             Ok((fig, None))
         })

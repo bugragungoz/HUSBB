@@ -2718,6 +2718,13 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
+        ("figcurve", v) => {
+            p.figure.curve = match v {
+                "sinc" => husbb::figure::Curve::Sinc,
+                "smooth" => husbb::figure::Curve::Smooth,
+                _ => husbb::figure::Curve::Lines,
+            }
+        }
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
             | "figsel" | "screenpng",

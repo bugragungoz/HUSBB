@@ -251,6 +251,31 @@ pub struct Samples {
     pub y: Vec<f64>,
 }
 
+/// How a trace is drawn between its samples.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Curve {
+    /// Straight lines from sample to sample.
+    #[default]
+    Lines,
+    /// The band-limited curve through the samples (sin(x)/x), as a scope draws a fast record:
+    /// smooth where there are few samples to the pixel.
+    Sinc,
+    /// Smoothed for the eye (a Gaussian `smooth` samples wide): no 8-bit steps, less noise.
+    Smooth,
+}
+
+impl Curve {
+    pub const ALL: [Curve; 3] = [Curve::Lines, Curve::Sinc, Curve::Smooth];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Curve::Lines => "As sampled",
+            Curve::Sinc => "Sin(x)/x",
+            Curve::Smooth => "Smoothed",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Trace {
@@ -266,6 +291,10 @@ pub struct Trace {
     /// Scope style: units per division, and where zero is, in divisions from the centre.
     pub per_div: f64,
     pub offset: f64,
+    /// Between the samples; values, cursors and dots always read the samples themselves.
+    pub curve: Curve,
+    /// Width of the smoothing, in samples (the Gaussian's sigma).
+    pub smooth: f32,
     pub data: Arc<Samples>,
 }
 
@@ -281,6 +310,8 @@ impl Default for Trace {
             visible: true,
             per_div: 1.0,
             offset: 0.0,
+            curve: Curve::Lines,
+            smooth: 6.0,
             data: Arc::default(),
         }
     }
@@ -945,32 +976,37 @@ fn scope_x_grid(fig: &Figure) -> (f64, f64) {
 /// The points to draw for the visible part of a trace: all of them when few, otherwise the
 /// first, lowest, highest and last of every column, so narrow peaks survive.
 pub fn decimate(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
-    let d = &t.data;
-    let n = d.x.len().min(d.y.len());
+    let n = t.data.x.len().min(t.data.y.len());
+    decimate_xy(&t.data.x[..n], &t.data.y[..n], x0, x1, columns)
+}
+
+/// [`decimate`] on samples `x`, `y` (x ascending).
+fn decimate_xy(x: &[f64], y: &[f64], x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+    let n = x.len().min(y.len());
     if n == 0 {
         return Vec::new();
     }
-    let a = t.lower(x0).saturating_sub(1);
-    let b = (t.lower(x1) + 1).min(n);
+    let a = x[..n].partition_point(|&v| v < x0).saturating_sub(1);
+    let b = (x[..n].partition_point(|&v| v < x1) + 1).min(n);
     if a >= b {
         return Vec::new();
     }
     if b - a <= columns.max(1) * 4 {
-        return (a..b).map(|i| (d.x[i], d.y[i])).collect();
+        return (a..b).map(|i| (x[i], y[i])).collect();
     }
     let mut out = Vec::with_capacity(columns * 4);
     let span = (x1 - x0).max(f64::MIN_POSITIVE);
-    let col = |x: f64| (((x - x0) / span) * columns as f64).floor() as i64;
+    let col = |v: f64| (((v - x0) / span) * columns as f64).floor() as i64;
     let mut i = a;
     while i < b {
-        let c = col(d.x[i]);
+        let c = col(x[i]);
         let start = i;
         let (mut lo, mut hi) = (i, i);
-        while i < b && col(d.x[i]) == c {
-            if d.y[i] < d.y[lo] {
+        while i < b && col(x[i]) == c {
+            if y[i] < y[lo] {
                 lo = i;
             }
-            if d.y[i] > d.y[hi] {
+            if y[i] > y[hi] {
                 hi = i;
             }
             i += 1;
@@ -981,12 +1017,116 @@ pub fn decimate(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> 
         let mut prev = usize::MAX;
         for j in idx {
             if j != prev {
-                out.push((d.x[j], d.y[j]));
+                out.push((x[j], y[j]));
                 prev = j;
             }
         }
     }
     out
+}
+
+/// Samples each side of a point that sin(x)/x reads.
+const SINC_REACH: usize = 6;
+
+/// The points that draw a trace from `x0` to `x1` on `columns` pixels, as its [`Curve`] asks:
+/// the samples, filled in with sin(x)/x where they are sparse, or smoothed; where they are
+/// dense, the lowest and highest of each column.
+pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+    let d = &t.data;
+    let n = d.x.len().min(d.y.len());
+    if t.curve == Curve::Lines || n < 4 {
+        return decimate(t, x0, x1, columns);
+    }
+    let sigma = t.smooth.clamp(0.5, 60.0) as f64;
+    let reach = if t.curve == Curve::Smooth { (3.0 * sigma).ceil() as usize } else { SINC_REACH };
+    let (first, last) = (t.lower(x0), t.lower(x1));
+    let a = first.saturating_sub(1 + reach);
+    let b = (last + 1 + reach).min(n);
+    if b < a + 4 {
+        return decimate(t, x0, x1, columns);
+    }
+    let (x, y) = (&d.x[a..b], &d.y[a..b]);
+    match t.curve {
+        Curve::Smooth => decimate_xy(x, &gaussian(y, sigma), x0, x1, columns),
+        _ => {
+            // only where there are fewer samples than pixels to fill in
+            let shown = (last - first).max(1);
+            match (shown * 2 < columns).then(|| sinc_fill(x, y, (columns / shown).clamp(2, 32))).flatten() {
+                Some((x, y)) => decimate_xy(&x, &y, x0, x1, columns),
+                None => decimate(t, x0, x1, columns),
+            }
+        }
+    }
+}
+
+/// `y` smoothed by a Gaussian of `sigma` samples; at the ends and around gaps, by what is there.
+fn gaussian(y: &[f64], sigma: f64) -> Vec<f64> {
+    let r = (3.0 * sigma).ceil() as isize;
+    let w: Vec<f64> = (-r..=r).map(|k| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp()).collect();
+    let n = y.len() as isize;
+    (0..n)
+        .map(|i| {
+            let (mut s, mut ws) = (0.0, 0.0);
+            for k in -r..=r {
+                let j = i + k;
+                if j >= 0 && j < n && y[j as usize].is_finite() {
+                    let wk = w[(k + r) as usize];
+                    s += wk * y[j as usize];
+                    ws += wk;
+                }
+            }
+            if ws > 0.0 { s / ws } else { f64::NAN }
+        })
+        .collect()
+}
+
+/// `up` points per sample interval through evenly spaced samples, by a windowed sin(x)/x
+/// (Lanczos); None when the samples are not evenly spaced.
+fn sinc_fill(x: &[f64], y: &[f64], up: usize) -> Option<(Vec<f64>, Vec<f64>)> {
+    let n = x.len().min(y.len());
+    if n < 2 || up < 2 {
+        return None;
+    }
+    let dt = (x[n - 1] - x[0]) / (n - 1) as f64;
+    if !dt.is_finite() || dt <= 0.0 || x[..n].iter().enumerate().any(|(i, &v)| (v - (x[0] + i as f64 * dt)).abs() > 0.01 * dt) {
+        return None;
+    }
+    let reach = SINC_REACH as f64;
+    let kernel = |u: f64| -> f64 {
+        if u.abs() < 1e-12 {
+            return 1.0;
+        }
+        if u.abs() >= reach {
+            return 0.0;
+        }
+        let a = std::f64::consts::PI * u;
+        (a.sin() / a) * ((a / reach).sin() / (a / reach))
+    };
+    let mut xs = Vec::with_capacity((n - 1) * up + 1);
+    let mut ys = Vec::with_capacity((n - 1) * up + 1);
+    for i in 0..n - 1 {
+        for f in 0..up {
+            let pos = i as f64 + f as f64 / up as f64;
+            xs.push(x[0] + pos * dt);
+            if f == 0 {
+                ys.push(y[i]);
+                continue;
+            }
+            let (lo, hi) = ((i + 1).saturating_sub(SINC_REACH), (i + SINC_REACH).min(n - 1));
+            let (mut s, mut ws) = (0.0, 0.0);
+            for (k, &yk) in y.iter().enumerate().take(hi + 1).skip(lo) {
+                if yk.is_finite() {
+                    let wk = kernel(pos - k as f64);
+                    s += wk * yk;
+                    ws += wk;
+                }
+            }
+            ys.push(if ws.abs() > 1e-9 { s / ws } else { f64::NAN });
+        }
+    }
+    xs.push(x[n - 1]);
+    ys.push(y[n - 1]);
+    Some((xs, ys))
 }
 
 /// Lays the figure out on its canvas and draws it.
@@ -1110,7 +1250,7 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     for (_, t) in fig.visible() {
         let c = look.trace(t);
         let pts: Vec<[f32; 2]> =
-            decimate(t, view.x0, view.x1, columns).into_iter().filter(|(_, v)| v.is_finite()).map(|(x, v)| [frame.px(x), frame.py(t.y_of(fig.style, v))]).collect();
+            trace_points(t, view.x0, view.x1, columns).into_iter().filter(|(_, v)| v.is_finite()).map(|(x, v)| [frame.px(x), frame.py(t.y_of(fig.style, v))]).collect();
         let mut pen = Pen::new(t.width.max(0.3) * k, c);
         if t.dashed {
             pen = pen.dashed(8.0 * k, 5.0 * k);
@@ -2599,6 +2739,40 @@ mod tests {
         assert_eq!(fig.traces[0].unit, "dB");
         assert_eq!(fig.y_unit, "");
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn curves_between_the_samples() {
+        // a 100 kHz sine at 1.25 MSa/s: 12.5 samples a period
+        let dt = 0.8e-6;
+        let x: Vec<f64> = (0..400).map(|i| i as f64 * dt).collect();
+        let f = |t: f64| (2.0 * std::f64::consts::PI * 1e5 * t).sin();
+        let y: Vec<f64> = x.iter().map(|&t| f(t)).collect();
+        let mut t = Trace { data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() };
+        // as sampled: the samples themselves
+        assert_eq!(trace_points(&t, x[100], x[140], 1200), decimate(&t, x[100], x[140], 1200));
+        // sin(x)/x: points between the samples, on the sine
+        t.curve = Curve::Sinc;
+        let pts = trace_points(&t, x[100], x[140], 1200);
+        assert!(pts.len() > 40 * 8, "{}", pts.len());
+        let worst = pts.iter().filter(|(px, _)| *px > x[110] && *px < x[130]).map(|(px, py)| (py - f(*px)).abs()).fold(0.0, f64::max);
+        assert!(worst < 0.01, "{worst}");
+        // dense samples are left as they are
+        assert_eq!(trace_points(&t, x[0], x[399], 300), decimate(&t, x[0], x[399], 300));
+        // smoothed: 8-bit steps of 0.04 become a ramp, a constant stays put
+        let steps: Vec<f64> = (0..400).map(|i| (i / 40) as f64 * 0.04).collect();
+        t.data = Arc::new(Samples { x: x.clone(), y: steps });
+        t.curve = Curve::Smooth;
+        t.smooth = 12.0;
+        let pts = trace_points(&t, x[0], x[399], 4000);
+        let at = |i: usize| pts.iter().find(|p| (p.0 - x[i]).abs() < dt / 2.0).map(|p| p.1).unwrap();
+        // mid-step on the level, at the step half-way between the levels, rising in between
+        assert!((at(220) - 0.2).abs() < 0.002 && (at(200) - 0.18).abs() < 0.002, "{} {}", at(220), at(200));
+        assert!(at(195) < at(200) && at(200) < at(205), "{} {} {}", at(195), at(200), at(205));
+        assert!((at(0) - 0.0).abs() < 1e-3, "the ends keep their level: {}", at(0));
+        assert!(gaussian(&[2.5; 50], 4.0).iter().all(|v| (v - 2.5).abs() < 1e-12));
+        // uneven samples: no sin(x)/x
+        assert!(sinc_fill(&[0.0, 1.0, 3.0, 4.0], &[0.0; 4], 4).is_none());
     }
 
     #[test]
