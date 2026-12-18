@@ -121,6 +121,8 @@ pub enum ScreenAction {
     Copy,
     Export,
     Autoset,
+    /// The record into the figure view.
+    ToFigure,
 }
 
 /// Measurements offered in the right-click menu.
@@ -786,6 +788,10 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
         action = Some(ScreenAction::Copy);
         ui.close();
     }
+    if ui.button("Send to figure").on_hover_text("A figure for a report: add a title, notes, arrows, cursors and dots, then export PNG, SVG or PDF").clicked() {
+        action = Some(ScreenAction::ToFigure);
+        ui.close();
+    }
     if ui.add(egui::Button::new("Export").shortcut_text("E")).on_hover_text("PNG, CSV or WAV into the export folder, as chosen in Settings").clicked() {
         action = Some(ScreenAction::Export);
         ui.close();
@@ -1076,7 +1082,7 @@ fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
 }
 
 /// Samples in a record as the scope writes them: "4Kpt", "1.2Mpt", "600pt".
-fn points_label(n: usize) -> String {
+pub(super) fn points_label(n: usize) -> String {
     let short = |v: f64| {
         let s = format!("{v:.1}");
         s.strip_suffix(".0").map(str::to_string).unwrap_or(s)

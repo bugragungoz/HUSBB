@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, LayerId, Mesh, Pos2, Stroke, TextStyle, pos2, vec2};
+use husbb::fonts::Font;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
@@ -696,6 +697,30 @@ pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
+/// The family of a figure font (the same files the figure exports use).
+pub fn fig_family(f: Font) -> FontFamily {
+    FontFamily::Name(
+        match f {
+            Font::Regular => "fig-regular",
+            Font::Medium => "fig-medium",
+            Font::Bold => "fig-bold",
+            Font::Mono => "fig-mono",
+            Font::MonoBold => "fig-mono-bold",
+        }
+        .into(),
+    )
+}
+
+fn font_key(f: Font) -> &'static str {
+    match f {
+        Font::Regular => "geist",
+        Font::Medium => "geist-medium",
+        Font::Bold => "geist-semibold",
+        Font::Mono => "mono",
+        Font::MonoBold => "mono-semibold",
+    }
+}
+
 /// Loads a font from the Windows font folder.
 fn system_font(file: &str) -> Option<Vec<u8>> {
     let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
@@ -707,11 +732,9 @@ fn set_fonts(ctx: &egui::Context, set: FontSet) {
     let mut add = |name: &str, data: FontData| {
         fonts.font_data.insert(name.into(), Arc::new(data));
     };
-    add("geist", FontData::from_static(include_bytes!("../../assets/fonts/Geist-Regular.ttf")));
-    add("geist-medium", FontData::from_static(include_bytes!("../../assets/fonts/Geist-Medium.ttf")));
-    add("geist-semibold", FontData::from_static(include_bytes!("../../assets/fonts/Geist-SemiBold.ttf")));
-    add("mono", FontData::from_static(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf")));
-    add("mono-semibold", FontData::from_static(include_bytes!("../../assets/fonts/JetBrainsMono-SemiBold.ttf")));
+    for f in Font::ALL {
+        add(font_key(f), FontData::from_static(f.data()));
+    }
     let (regular, mid, strong) = match set {
         FontSet::System => match (system_font("segoeui.ttf"), system_font("seguisb.ttf")) {
             (Some(r), Some(sb)) => {
@@ -731,6 +754,11 @@ fn set_fonts(ctx: &egui::Context, set: FontSet) {
     fonts.families.insert(medium(), with(mid, &fallback_prop));
     fonts.families.insert(semibold(), with(strong, &fallback_prop));
     fonts.families.insert(mono_bold(), with("mono-semibold", &fallback_mono));
+    // the figure editor draws with the very fonts of the exported files, whatever the theme
+    for f in Font::ALL {
+        let rest = [font_key(f.fallback()).to_string()].into_iter().chain(fallback_prop.iter().cloned()).collect::<Vec<_>>();
+        fonts.families.insert(fig_family(f), with(font_key(f), &rest));
+    }
     ctx.set_fonts(fonts);
 }
 

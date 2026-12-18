@@ -108,6 +108,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         (ViewMode::Graphs, "Graphs"),
         (ViewMode::Bode, "Bode (frequency response)"),
         (ViewMode::Editor, "Wave editor"),
+        (ViewMode::Figure, "Figure (for reports)"),
     ] {
         v.push(Entry::new(format!("View: {name}"), "F", Act::View(view), app.prefs.view != view));
     }

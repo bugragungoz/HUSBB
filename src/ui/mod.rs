@@ -7,6 +7,7 @@ mod bottom;
 mod connect;
 mod controls;
 mod dock;
+mod figure_view;
 mod generator;
 mod graph;
 mod icons;
@@ -60,6 +61,8 @@ pub enum ViewMode {
     Editor,
     /// Frequency response with the built-in generator.
     Bode,
+    /// A figure for a report: the record with notes, cursors and dots, exported as PNG, SVG, PDF.
+    Figure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +114,8 @@ pub struct Prefs {
     pub bottom: BottomTab,
     pub axis: Source,
     pub graph: graph::GraphPrefs,
+    /// What new figures start with.
+    pub figure: figure_view::FigurePrefs,
     pub bode: husbb::bode::Config,
     pub mask: mask_test::MaskCfg,
     pub limits: limit_test::LimitCfg,
@@ -160,6 +165,7 @@ impl Default for Prefs {
             bottom: BottomTab::Measurements,
             axis: Source::Ch1,
             graph: graph::GraphPrefs::default(),
+            figure: figure_view::FigurePrefs::default(),
             bode: husbb::bode::Config::default(),
             mask: mask_test::MaskCfg::default(),
             limits: limit_test::LimitCfg::default(),
@@ -276,6 +282,8 @@ pub struct HusbbApp {
     /// Automation: also write a PDF report when the screenshot is taken.
     auto_pdf: Option<PathBuf>,
     graph: graph::Workspace,
+    /// The figure being edited in the figure view.
+    figure: figure_view::FigureEditor,
     bode: bode::BodeState,
     mask: mask_test::MaskTest,
     limits: limit_test::LimitTest,
@@ -392,6 +400,7 @@ impl HusbbApp {
             hover_decode: None,
             decode_sel: None,
             graph: graph::Workspace::default(),
+            figure: figure_view::FigureEditor::default(),
             bode: bode::BodeState::new(opts.setup.iter().any(|s| s == "bode=run")),
             mask: mask_test::MaskTest {
                 auto: opts.setup.iter().find_map(|s| match s.as_str() {
@@ -411,9 +420,24 @@ impl HusbbApp {
                 .setup
                 .iter()
                 .filter(|s| {
-                    ["snap=", "markers=", "note=", "gexport=", "gexportall=", "bodepng=", "bodecsv=", "savesetup=", "decodecsv=", "savesession="]
-                        .iter()
-                        .any(|k| s.starts_with(k))
+                    [
+                        "snap=",
+                        "markers=",
+                        "note=",
+                        "gexport=",
+                        "gexportall=",
+                        "bodepng=",
+                        "bodecsv=",
+                        "savesetup=",
+                        "decodecsv=",
+                        "savesession=",
+                        "figure=",
+                        "figdemo=",
+                        "figexport=",
+                        "figsel=",
+                    ]
+                    .iter()
+                    .any(|k| s.starts_with(k))
                 })
                 .cloned()
                 .collect(),
@@ -781,6 +805,20 @@ impl HusbbApp {
         if self.palette.is_some() || ctx.memory(|m| m.focused().is_some()) {
             return;
         }
+        // the figure view has keys of its own (tools, undo, export)
+        if self.prefs.view == ViewMode::Figure {
+            if ctx.input(|i| i.key_pressed(Key::F11)) {
+                self.fullscreen = !self.fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            if ctx.input(|i| i.key_pressed(Key::F1)) {
+                self.help_open = !self.help_open;
+            }
+            if let Some(act) = self.figure.keys(ctx) {
+                figure_view::run(self, act, d);
+            }
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)) {
             // the graph view keeps its own steps (zoom, markers); Backspace there too
             if self.prefs.view == ViewMode::Graphs {
@@ -837,7 +875,7 @@ impl HusbbApp {
                 ViewMode::Fft => ViewMode::Xy,
                 ViewMode::Xy => ViewMode::Graphs,
                 ViewMode::Graphs => ViewMode::Bode,
-                ViewMode::Bode | ViewMode::Editor => ViewMode::Time,
+                ViewMode::Bode | ViewMode::Editor | ViewMode::Figure => ViewMode::Time,
             };
         }
         if graphs {
@@ -1153,10 +1191,12 @@ impl HusbbApp {
         let show_bottom = d.is_some()
             && match self.prefs.view {
                 ViewMode::Graphs => self.prefs.graph_bottom,
-                ViewMode::Bode => false,
+                ViewMode::Bode | ViewMode::Figure => false,
                 _ => self.prefs.bottom_visible,
             };
-        let right_gap = if self.prefs.dock_visible { 0 } else { gap };
+        // the figure view has its own panel on the right
+        let show_dock = self.prefs.dock_visible && self.prefs.view != ViewMode::Figure;
+        let right_gap = if show_dock { 0 } else { gap };
         egui::Panel::top("toolbar")
             .exact_size(if floating { 60.0 } else { 52.0 })
             .show_separator_line(!floating)
@@ -1171,7 +1211,7 @@ impl HusbbApp {
             .show(ui, |ui| {
                 self.status_bar(ui, &shared);
             });
-        if self.prefs.dock_visible {
+        if show_dock {
             let inner = if floating { Margin { left: 10, right: 8, top: 10, bottom: 8 } } else { Margin { left: 16, right: 12, top: 12, bottom: 8 } };
             egui::Panel::right("dock")
                 .default_size(340.0)
@@ -1254,6 +1294,12 @@ impl HusbbApp {
                             && let Err(e) = bottom::write_decode_csv(Path::new(p), d)
                         {
                             log::error!("decode export {p}: {e}");
+                        }
+                        continue;
+                    }
+                    Some(("figexport", p)) => {
+                        if let Err(e) = figure_view::export_auto(self, Path::new(p)) {
+                            log::error!("figure export {p}: {e}");
                         }
                         continue;
                     }
@@ -1344,6 +1390,7 @@ impl HusbbApp {
                 (ViewMode::Xy, "XY"),
                 (ViewMode::Graphs, "Graphs"),
                 (ViewMode::Bode, "Bode"),
+                (ViewMode::Figure, "Figure"),
             ];
             if narrow {
                 let mut items: Vec<(ViewMode, String)> = views.iter().map(|(v, l)| (*v, l.to_string())).collect();
@@ -1375,6 +1422,9 @@ impl HusbbApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::icon_button(ui, Icon::Github, "github.com/bugragungoz: HUSBB and the author's other projects", t.control_h).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
+                }
                 if widgets::icon_button(ui, Icon::Settings, "Settings", t.control_h).clicked() {
                     self.settings_open = true;
                 }
@@ -1802,6 +1852,12 @@ impl HusbbApp {
             self.paint_snack(ui);
             return;
         }
+        if self.prefs.view == ViewMode::Figure {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(full));
+            self.screen_rect = figure_view::show(self, &mut child, full, d);
+            self.paint_snack(ui);
+            return;
+        }
         let Some(d) = d else {
             // no record yet: how far the connection got and what to try
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
@@ -1919,7 +1975,7 @@ impl HusbbApp {
                 self.screen_rect = generator::editor_view(self, &mut child, Some(d), ready);
             }
             // drawn before the record check above
-            ViewMode::Bode => {}
+            ViewMode::Bode | ViewMode::Figure => {}
             ViewMode::Xy => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
                 let mut readout = Vec::new();
@@ -2025,6 +2081,7 @@ impl HusbbApp {
             ScreenAction::Copy => self.copy_screen(ctx, false),
             ScreenAction::Export => self.export_now(ctx, Some(d)),
             ScreenAction::Autoset => undo::autoset(self),
+            ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
         }
     }
 
@@ -2245,6 +2302,11 @@ impl HusbbApp {
                         view.markers[k] = Some(frac(view.shown.0, *f));
                     }
                 }
+                "figure" if records >= v.parse().unwrap_or(4) => {
+                    figure_view::run(self, figure_view::Act::FromScreen, Some(d));
+                }
+                "figdemo" if self.figure.fig.is_some() => figure_view::demo(&mut self.figure),
+                "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "note" if records >= 4 => {
                     if let Some((text, at)) = v.split_once('@')
                         && let Some((fx, fy)) = at.split_once(',')
@@ -2700,7 +2762,16 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             p.bottom_visible = v == "on";
             p.graph_bottom = v == "on";
         }
-        ("snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors", _) => return false, // handled at run time
+        ("figheader", v) => p.figure.header = v == "on",
+        ("figfooter", v) => p.figure.footer = v == "on",
+        ("figtheme", v) => p.figure.theme = v.to_string(),
+        (
+            "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
+            | "figsel",
+            _,
+        ) => {
+            return false;
+        } // handled at run time
         _ => {
             eprintln!("ignoring --set {kv}");
             return false;
@@ -2819,6 +2890,7 @@ pub fn options_from_args() -> Options {
                     Some("graphs") => Some(ViewMode::Graphs),
                     Some("editor") => Some(ViewMode::Editor),
                     Some("bode") => Some(ViewMode::Bode),
+                    Some("figure") => Some(ViewMode::Figure),
                     _ => None,
                 }
             }

@@ -651,7 +651,7 @@ fn out_path(app: &HusbbApp, c: &Command, ext: &str) -> Result<PathBuf, Fail> {
     Ok(p)
 }
 
-const VIEWS: [(&str, ViewMode); 7] = [
+const VIEWS: [(&str, ViewMode); 8] = [
     ("TIME", ViewMode::Time),
     ("SPLit", ViewMode::Split),
     ("FFT", ViewMode::Fft),
@@ -659,6 +659,7 @@ const VIEWS: [(&str, ViewMode); 7] = [
     ("GRAPhs", ViewMode::Graphs),
     ("BODE", ViewMode::Bode),
     ("EDITor", ViewMode::Editor),
+    ("FIGure", ViewMode::Figure),
 ];
 
 fn husbb_own(app: &mut HusbbApp, ctx: &egui::Context, _shared: &Shared, c: &Command) -> Option<Answer> {

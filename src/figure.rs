@@ -199,6 +199,8 @@ impl Grid {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Place {
     Off,
+    /// The emptiest corner of the plot (the read-out: beside the table when it is there).
+    Auto,
     TopLeft,
     #[default]
     TopRight,
@@ -209,10 +211,17 @@ pub enum Place {
 }
 
 impl Place {
-    pub const ALL: [Place; 7] = [Place::Off, Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight, Place::Right, Place::Below];
+    pub const ALL: [Place; 8] = [Place::Off, Place::Auto, Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight, Place::Right, Place::Below];
+    /// Where the legend can go.
+    pub const LEGEND: [Place; 8] = Place::ALL;
+    /// Where the cursor read-out can go.
+    pub const READOUT: [Place; 7] = [Place::Off, Place::Auto, Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight, Place::Right];
+    /// Where the measurement table can go.
+    pub const TABLE: [Place; 7] = [Place::Off, Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight, Place::Right, Place::Below];
     pub fn label(self) -> &'static str {
         match self {
             Place::Off => "Off",
+            Place::Auto => "Best place",
             Place::TopLeft => "Top left",
             Place::TopRight => "Top right",
             Place::BottomLeft => "Bottom left",
@@ -221,7 +230,7 @@ impl Place {
             Place::Below => "Below the plot",
         }
     }
-    fn inside(self) -> bool {
+    pub fn inside(self) -> bool {
         matches!(self, Place::TopLeft | Place::TopRight | Place::BottomLeft | Place::BottomRight)
     }
 }
@@ -521,8 +530,8 @@ impl Default for Figure {
             cursors: Vec::new(),
             dots: Vec::new(),
             notes: Vec::new(),
-            legend: Place::TopRight,
-            readout: Place::TopLeft,
+            legend: Place::Auto,
+            readout: Place::Auto,
             table: Vec::new(),
             table_place: Place::Right,
             table_stats: true,
@@ -1061,10 +1070,20 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
         // room for the channel flags
         xl += 26.0 * k;
     }
-    let mut xr = w - pad;
+    // beside the plot, one under the other: the table, the cursor read-out, the legend
+    let lines = fig.readout_lines();
+    let has_traces = fig.visible().next().is_some();
+    let table_side = show_table && matches!(fig.table_place, Place::Right | Place::Auto);
+    let readout_side = !lines.is_empty() && (fig.readout == Place::Right || fig.readout == Place::Auto && table_side);
+    let legend_side = has_traces && fig.legend == Place::Right;
     let table_w = if show_table { table_width(fig, k) } else { 0.0 };
-    if show_table && fig.table_place == Place::Right {
-        xr -= table_w + 22.0 * k;
+    let readout_wh = readout_size(&lines, k, look.hantek, readout_side);
+    let legend_wh = legend_size(fig, look, k);
+    let side_w =
+        [(table_side, table_w), (readout_side, readout_wh[0]), (legend_side, legend_wh[0])].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).fold(0.0, f32::max);
+    let mut xr = w - pad;
+    if side_w > 0.0 {
+        xr -= side_w + 22.0 * k;
     }
     let plot = Bx::new(xl, plot_top, xr.max(xl + 100.0 * k), plot_bottom);
     let mut view = fig.view;
@@ -1082,10 +1101,12 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     grid(&mut p, fig, &frame);
     for (i, n) in fig.notes.iter().enumerate() {
         if n.kind == NoteKind::Band {
-            note(&mut p, fig, &frame, i, n);
+            band_body(&mut p, &frame, i, n);
         }
     }
     let columns = (plot.w() as usize).max(16);
+    // what a box in a corner would hide, for the boxes placed "Auto"
+    let mut crowd: Vec<[f32; 2]> = Vec::new();
     for (_, t) in fig.visible() {
         let c = look.trace(t);
         let pts: Vec<[f32; 2]> =
@@ -1101,15 +1122,14 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
                 p.out.push(Prim::Ellipse { c: *q, r: [2.4 * k; 2], fill: Some(c), stroke: None });
             }
         }
+        along(&pts, 4.0 * k, &mut crowd);
         p.line(pts, pen);
     }
     for (i, c) in fig.cursors.iter().enumerate() {
         cursor(&mut p, fig, &frame, i, c);
     }
     for (i, n) in fig.notes.iter().enumerate() {
-        if n.kind != NoteKind::Band {
-            note(&mut p, fig, &frame, i, n);
-        }
+        note(&mut p, fig, &frame, i, n);
     }
     for (i, d) in fig.dots.iter().enumerate() {
         dot(&mut p, fig, &frame, i, d);
@@ -1119,41 +1139,55 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     // the frame, labels and flags
     frame_and_labels(&mut p, fig, &frame, &y_ticks, tick_size, axis_size);
 
+    // boxes beside the plot
+    let side_x = w - pad - side_w;
+    let mut side_y = plot.y0;
+    if table_side {
+        let h = table_height(fig, k);
+        table(&mut p, fig, Bx::new(side_x, side_y, side_x + side_w, side_y + h));
+        side_y += h + 16.0 * k;
+    }
+    if readout_side {
+        readout(&mut p, Bx::new(side_x, side_y, side_x + side_w, side_y + readout_wh[1]), &lines, true);
+        side_y += readout_wh[1] + 16.0 * k;
+    }
+    if legend_side {
+        legend_box(&mut p, fig, Bx::new(side_x, side_y, side_x + side_w, side_y + legend_wh[1]));
+    }
+
     // boxes over the plot
     let mut used: Vec<Place> = Vec::new();
-    if fig.legend.inside() || legend_below {
-        legend(
-            &mut p,
-            fig,
-            &frame,
-            fig.legend,
-            legend_below.then_some(plot.y1 + tick_size * 1.9 + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 }),
-        );
-        used.push(fig.legend);
-    }
-    let lines = fig.readout_lines();
-    if !lines.is_empty() && fig.readout != Place::Off {
-        // never on top of the legend
-        let place = if used.contains(&fig.readout) || !fig.readout.inside() {
-            [Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::TopLeft)
-        } else {
-            fig.readout
-        };
-        readout(&mut p, &frame, place, &lines);
+    let below_x_labels = plot.y1 + tick_size * 1.9 + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 };
+    if legend_below {
+        legend_row(&mut p, fig, &frame, below_x_labels);
+    } else if has_traces && fig.legend != Place::Off && !legend_side {
+        let corners = [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft];
+        let place = if fig.legend.inside() { fig.legend } else { best_corner(fig, &frame, legend_wh, corners, &used, &crowd, &p.hits) };
+        legend_box(&mut p, fig, corner_box(&frame, place, legend_wh[0], legend_wh[1]));
         used.push(place);
     }
-    if show_table {
-        let below_y = plot.y1
-            + tick_size * 1.9
-            + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 }
-            + if legend_below { 30.0 * k } else { 0.0 }
-            + 10.0 * k;
-        let place = if fig.table_place.inside() && used.contains(&fig.table_place) {
-            [Place::BottomRight, Place::BottomLeft, Place::TopRight, Place::TopLeft].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::BottomRight)
+    if !lines.is_empty() && fig.readout != Place::Off && !readout_side {
+        let wh = readout_size(&lines, k, look.hantek, false);
+        let corners = [Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight];
+        // never on top of the legend
+        let place = if fig.readout.inside() && !used.contains(&fig.readout) { fig.readout } else { best_corner(fig, &frame, wh, corners, &used, &crowd, &p.hits) };
+        readout(&mut p, corner_box(&frame, place, wh[0], wh[1]), &lines, false);
+        used.push(place);
+    }
+    if show_table && !table_side {
+        let h = table_height(fig, k);
+        let b = if fig.table_place == Place::Below {
+            let y = below_x_labels + if legend_below { 30.0 * k } else { 0.0 } + 10.0 * k;
+            Bx::new(plot.x0, y, plot.x0 + table_w, y + h)
         } else {
-            fig.table_place
+            let place = if used.contains(&fig.table_place) {
+                [Place::BottomRight, Place::BottomLeft, Place::TopRight, Place::TopLeft].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::BottomRight)
+            } else {
+                fig.table_place
+            };
+            corner_box(&frame, place, table_w, h)
         };
-        table(&mut p, fig, &frame, place, table_w, below_y, w - pad);
+        table(&mut p, fig, b);
     }
     if let Some(iy) = info_y {
         info_line(&mut p, fig, iy, info_h, plot.x0, w - pad);
@@ -1221,22 +1255,54 @@ fn footer(p: &mut Painter, w: f32, h: f32) -> f32 {
     top
 }
 
-/// The scope style's labels on the left: the divisions in the units of the first visible trace.
+/// The scope style's labels on the left, at round values of the traces (0 V, 1 V...). When the
+/// traces lie in bands of their own, each band has its trace's scale; else the whole height has
+/// the first trace's.
 fn scope_y_labels(fig: &Figure, look: &Look) -> Vec<(f64, String, Rgba)> {
-    let Some((_, t)) = fig.visible().next() else { return Vec::new() };
-    let c = look.trace(t).mix(look.page, 0.15);
-    let span = fig.view.y1 - fig.view.y0;
+    let shown: Vec<&Trace> = fig.visible().map(|(_, t)| t).collect();
+    let Some(&first) = shown.first() else { return Vec::new() };
+    let view = fig.view;
+    let span = view.y1 - view.y0;
     let step = if span <= 16.0 { if span <= 4.0 { 0.5 } else { 1.0 } } else { ceil_125(span / 8.0) };
-    let first = (fig.view.y0 / step).ceil() as i64;
-    let last = (fig.view.y1 / step).floor() as i64;
-    (first..=last)
-        .map(|j| {
-            let y = j as f64 * step;
-            let v = t.value_of(Style::Scope, y);
-            let v = if v.abs() < t.per_div * 1e-6 { 0.0 } else { v };
-            (y, si(v, &t.unit), c)
+    let labels = |t: &Trace, y0: f64, y1: f64, out: &mut Vec<(f64, String, Rgba)>| {
+        let c = look.trace(t).mix(look.page, 0.15);
+        let vstep = step * t.per_div.abs().max(1e-30);
+        let (a, b) = (t.value_of(Style::Scope, y0), t.value_of(Style::Scope, y1));
+        let lo = (a.min(b) / vstep - 1e-9).ceil() as i64;
+        let hi = (a.max(b) / vstep + 1e-9).floor() as i64;
+        if hi - lo <= 400 {
+            out.extend((lo..=hi).map(|j| {
+                let v = j as f64 * vstep;
+                (t.y_of(Style::Scope, v), si(v, &t.unit), c)
+            }));
+        }
+    };
+    // where each trace is over the time in view, in divisions
+    let bands: Vec<(f64, f64)> = shown
+        .iter()
+        .filter_map(|t| {
+            let (lo, hi) = t.extent(view.x0, view.x1)?;
+            let (a, b) = (t.y_of(Style::Scope, lo), t.y_of(Style::Scope, hi));
+            Some((a.min(b), a.max(b)))
         })
-        .collect()
+        .collect();
+    let mut order: Vec<usize> = (0..bands.len()).collect();
+    order.sort_by(|&a, &b| bands[a].0.total_cmp(&bands[b].0));
+    let separate = (2..=4).contains(&shown.len()) && bands.len() == shown.len() && order.windows(2).all(|w| bands[w[1]].0 - bands[w[0]].1 >= 0.25 * step);
+    let mut out = Vec::new();
+    if separate {
+        for (n, &i) in order.iter().enumerate() {
+            let (lo, hi) = bands[i];
+            // from a little outside the trace's own range, up to halfway to its neighbours
+            let below = if n == 0 { view.y0 } else { (bands[order[n - 1]].1 + lo) / 2.0 };
+            let above = if n + 1 == order.len() { view.y1 } else { (hi + bands[order[n + 1]].0) / 2.0 };
+            labels(shown[i], (lo - 0.5 * step).max(below).max(view.y0), (hi + 0.5 * step).min(above).min(view.y1), &mut out);
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    } else {
+        labels(first, view.y0, view.y1, &mut out);
+    }
+    out
 }
 
 fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
@@ -1379,9 +1445,14 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
     let widest = xt.iter().map(|(_, s)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     let gap = if xt.len() >= 2 { (f.px(xt[1].0) - f.px(xt[0].0)).abs() } else { f32::MAX };
     let every = if gap < widest + 10.0 * k { 2 } else { 1 };
+    // when every other: the one at the trigger point (or zero) keeps its label
+    let (step, anchor) = match fig.style {
+        Style::Scope => scope_x_grid(fig),
+        Style::Plot => (if xt.len() >= 2 { xt[1].0 - xt[0].0 } else { 1.0 }, 0.0),
+    };
     let base = r.y1 + 8.0 * k + fonts::ascent(tick_size, Font::Mono);
-    for (i, (x, s)) in xt.iter().enumerate() {
-        if i % every != 0 {
+    for (x, s) in &xt {
+        if every == 2 && step > 0.0 && (((x - anchor) / step).round() as i64).rem_euclid(2) != 0 {
             continue;
         }
         let px = f.px(*x);
@@ -1401,7 +1472,12 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
         if i % every != 0 {
             continue;
         }
-        p.text_mid(r.x0 - 10.0 * k - flag_room, f.py(*y), s.clone(), tick_size, Font::Mono, *c, Anchor::End);
+        let py = f.py(*y);
+        p.text_mid(r.x0 - 10.0 * k - flag_room, py, s.clone(), tick_size, Font::Mono, *c, Anchor::End);
+        if fig.style == Style::Scope && py > r.y0 + 1.0 && py < r.y1 - 1.0 {
+            // where the value is, when the trace's zero is between grid lines
+            p.seg([r.x0, py], [r.x0 + 7.0 * k, py], Pen::new((1.4 * k).max(0.8), *c));
+        }
     }
     if fig.style == Style::Plot {
         if !fig.x_label.is_empty() {
@@ -1543,7 +1619,9 @@ pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
         NoteKind::Band => {
             let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
             let cx = (x0 + x1) / 2.0;
-            Bx::new(cx - w / 2.0 - pad, f.plot.y0 + 6.0 * k, cx + w / 2.0 + pad, f.plot.y0 + 6.0 * k + h + 2.0 * pad)
+            // under the time cursors' flags
+            let top = f.plot.y0 + 30.0 * k;
+            Bx::new(cx - w / 2.0 - pad, top, cx + w / 2.0 + pad, top + h + 2.0 * pad)
         }
         _ => Bx::new(a[0], a[1], a[0] + w + 2.0 * pad, a[1] + h + 2.0 * pad),
     }
@@ -1571,10 +1649,7 @@ fn note_text(p: &mut Painter, n: &Note, f: &Frame, col: Rgba) -> Option<Bx> {
 
 fn note(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, n: &Note) {
     let (k, look) = (p.k, p.look);
-    let col = n.color.unwrap_or(match n.kind {
-        NoteKind::Band => look.highlight,
-        _ => look.note,
-    });
+    let col = note_colour(n, look);
     let mut pen = Pen::new(n.width.max(0.3) * k, col);
     if n.dashed {
         pen = pen.dashed(8.0 * k, 5.0 * k);
@@ -1624,16 +1699,28 @@ fn note(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, n: &Note) {
             }
         }
         NoteKind::Band => {
-            let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
-            let r = Bx::new(x0, f.plot.y0, x1, f.plot.y1);
-            p.rect(r, Some(col.alpha(0.13)), None, 0.0);
-            let edge = Pen::new((1.2 * k).max(0.8), col.alpha(0.8)).dashed(6.0 * k, 4.0 * k);
-            p.seg([x0, r.y0], [x0, r.y1], edge);
-            p.seg([x1, r.y0], [x1, r.y1], edge);
-            note_text(p, n, f, col);
-            p.hits.push(Hit { item: Item::Note(i), bx: r, seg: None });
+            // the span went under the traces (band_body); its label goes over them
+            if let Some(tb) = note_text(p, n, f, col) {
+                p.hits.push(Hit { item: Item::Note(i), bx: tb, seg: None });
+            }
         }
     }
+}
+
+fn note_colour(n: &Note, look: &Look) -> Rgba {
+    n.color.unwrap_or(if n.kind == NoteKind::Band { look.highlight } else { look.note })
+}
+
+/// A highlighted span of time, under the traces.
+fn band_body(p: &mut Painter, f: &Frame, i: usize, n: &Note) {
+    let (k, col) = (p.k, note_colour(n, p.look));
+    let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
+    let r = Bx::new(x0, f.plot.y0, x1, f.plot.y1);
+    p.rect(r, Some(col.alpha(0.13)), None, 0.0);
+    let edge = Pen::new((1.2 * k).max(0.8), col.alpha(0.8)).dashed(6.0 * k, 4.0 * k);
+    p.seg([x0, r.y0], [x0, r.y1], edge);
+    p.seg([x1, r.y0], [x1, r.y1], edge);
+    p.hits.push(Hit { item: Item::Note(i), bx: r, seg: None });
 }
 
 /// The label of a box or an ellipse, centred under it.
@@ -1660,67 +1747,147 @@ fn corner_box(f: &Frame, place: Place, w: f32, h: f32) -> Bx {
     Bx::new(x0, y0, x0 + w, y0 + h)
 }
 
-fn legend(p: &mut Painter, fig: &Figure, f: &Frame, place: Place, below: Option<f32>) {
-    let (k, look) = (p.k, p.look);
-    let size = 15.0 * k;
-    let entries: Vec<(String, Rgba, bool)> = fig
-        .visible()
+/// The legend's lines: the name (and the scale in scope style), the colour, dashed.
+fn legend_entries(fig: &Figure, look: &Look) -> Vec<(String, Rgba, bool)> {
+    fig.visible()
         .map(|(_, t)| {
             let scale = if fig.style == Style::Scope { format!("  {}/div", si(t.per_div, &t.unit)) } else { String::new() };
             (format!("{}{scale}", t.name), look.trace(t), t.dashed)
         })
-        .collect();
-    if entries.is_empty() {
-        return;
-    }
-    let sample = 26.0 * k;
-    let gap = 10.0 * k;
-    let row = 24.0 * k;
-    let pad = 10.0 * k;
-    let widths: Vec<f32> = entries.iter().map(|(s, _, _)| sample + gap + fonts::width(s, size, Font::Medium)).collect();
-    let draw = |p: &mut Painter, x: f32, cy: f32, (s, c, dashed): &(String, Rgba, bool)| {
-        let mut pen = Pen::new(3.0 * k, *c);
-        if *dashed {
-            pen = pen.dashed(6.0 * k, 4.0 * k);
-        }
-        p.seg([x, cy], [x + sample, cy], pen);
-        p.text_mid(x + sample + gap, cy, s.clone(), size, Font::Medium, look.ink, Anchor::Start);
-    };
-    if let Some(y) = below {
-        let total: f32 = widths.iter().sum::<f32>() + 28.0 * k * (entries.len() - 1) as f32;
-        let mut x = (f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0;
-        let cy = y + 15.0 * k;
-        for (e, w) in entries.iter().zip(&widths) {
-            draw(p, x, cy, e);
-            x += w + 28.0 * k;
-        }
-        p.hits.push(Hit {
-            item: Item::Legend,
-            bx: Bx::new((f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0, y, (f.plot.x0 + f.plot.x1) / 2.0 + total / 2.0, y + 30.0 * k),
-            seg: None,
-        });
-        return;
-    }
-    let w = widths.iter().copied().fold(0.0, f32::max) + 2.0 * pad;
+        .collect()
+}
+
+const LEGEND_SAMPLE: f32 = 26.0;
+const LEGEND_GAP: f32 = 10.0;
+
+fn legend_size(fig: &Figure, look: &Look, k: f32) -> [f32; 2] {
+    let entries = legend_entries(fig, look);
+    let (size, row, pad) = (15.0 * k, 24.0 * k, 10.0 * k);
+    let w = entries.iter().map(|(s, _, _)| (LEGEND_SAMPLE + LEGEND_GAP) * k + fonts::width(s, size, Font::Medium)).fold(0.0, f32::max) + 2.0 * pad;
     let h = row * entries.len() as f32 + 2.0 * pad - (row - size * 1.2);
-    let b = corner_box(f, place, w, h);
+    [w, h]
+}
+
+fn legend_entry(p: &mut Painter, x: f32, cy: f32, (s, c, dashed): &(String, Rgba, bool)) {
+    let (k, look) = (p.k, p.look);
+    let mut pen = Pen::new(3.0 * k, *c);
+    if *dashed {
+        pen = pen.dashed(6.0 * k, 4.0 * k);
+    }
+    p.seg([x, cy], [x + LEGEND_SAMPLE * k, cy], pen);
+    p.text_mid(x + (LEGEND_SAMPLE + LEGEND_GAP) * k, cy, s.clone(), 15.0 * k, Font::Medium, look.ink, Anchor::Start);
+}
+
+/// The legend in a box: in a corner of the plot or beside it.
+fn legend_box(p: &mut Painter, fig: &Figure, b: Bx) {
+    let (k, look) = (p.k, p.look);
+    let entries = legend_entries(fig, look);
+    let (size, row, pad) = (15.0 * k, 24.0 * k, 10.0 * k);
     p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
     for (i, e) in entries.iter().enumerate() {
-        draw(p, b.x0 + pad, b.y0 + pad + size * 0.6 + row * i as f32, e);
+        legend_entry(p, b.x0 + pad, b.y0 + pad + size * 0.6 + row * i as f32, e);
     }
     p.hits.push(Hit { item: Item::Legend, bx: b, seg: None });
 }
 
-fn readout(p: &mut Painter, f: &Frame, place: Place, lines: &[String]) {
+/// The legend on one line under the plot, centred.
+fn legend_row(p: &mut Painter, fig: &Figure, f: &Frame, y: f32) {
+    let k = p.k;
+    let entries = legend_entries(fig, p.look);
+    let widths: Vec<f32> = entries.iter().map(|(s, _, _)| (LEGEND_SAMPLE + LEGEND_GAP) * k + fonts::width(s, 15.0 * k, Font::Medium)).collect();
+    let total: f32 = widths.iter().sum::<f32>() + 28.0 * k * entries.len().saturating_sub(1) as f32;
+    let x0 = (f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0;
+    let mut x = x0;
+    let cy = y + 15.0 * k;
+    for (e, w) in entries.iter().zip(&widths) {
+        legend_entry(p, x, cy, e);
+        x += w + 28.0 * k;
+    }
+    p.hits.push(Hit { item: Item::Legend, bx: Bx::new(x0, y, x0 + total, y + 30.0 * k), seg: None });
+}
+
+/// Points every `step` pixels along a polyline: what a box laid over it would hide.
+fn along(pts: &[[f32; 2]], step: f32, out: &mut Vec<[f32; 2]>) {
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / step).ceil().clamp(1.0, 2000.0) as usize;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    if let Some(&last) = pts.last() {
+        out.push(last);
+    }
+}
+
+fn overlap(a: Bx, b: Bx) -> f32 {
+    (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0) * (a.y1.min(b.y1) - a.y0.max(b.y0)).max(0.0)
+}
+
+/// The corner where a box of `size` hides the least: of the traces, and more so of the notes,
+/// cursors, dots and other boxes. Ties go to the first of `order`.
+#[allow(clippy::too_many_arguments)]
+fn best_corner(fig: &Figure, f: &Frame, size: [f32; 2], order: [Place; 4], used: &[Place], crowd: &[[f32; 2]], hits: &[Hit]) -> Place {
+    let k = f.k;
+    let mut best = (f32::INFINITY, order[0]);
+    for q in order.into_iter().filter(|q| !used.contains(q)) {
+        let b = corner_box(f, q, size[0], size[1]).expand(8.0 * k);
+        let traces = crowd.iter().filter(|c| b.contains(**c)).count() as f32;
+        let marks: f32 = hits
+            .iter()
+            .map(|h| match h.item {
+                // a highlighted span only minds its label
+                Item::Note(i) if fig.notes.get(i).is_some_and(|n| n.kind == NoteKind::Band) => {
+                    let n = &fig.notes[i];
+                    if n.text.trim().is_empty() { 0.0 } else { overlap(b, note_text_box(n, f)) }
+                }
+                Item::Title => 0.0,
+                _ => match h.seg {
+                    Some([s0, s1]) => {
+                        let mut on = Vec::new();
+                        along(&[s0, s1], 3.0 * k, &mut on);
+                        on.iter().filter(|c| b.contains(**c)).count() as f32 * 9.0 * k * k
+                    }
+                    None => overlap(b, h.bx),
+                },
+            })
+            .sum();
+        let cost = traces + marks / (3.0 * k * k);
+        if cost < best.0 - 0.5 {
+            best = (cost, q);
+        }
+    }
+    best.1
+}
+
+const READOUT_SIZE: f32 = 14.0;
+const READOUT_PAD: f32 = 9.0;
+/// Height of a box's title row (the table's head, "Cursors").
+const HEAD_H: f32 = 33.0;
+
+/// The size of the cursor read-out; `titled` beside the plot, under a "Cursors" head.
+fn readout_size(lines: &[String], k: f32, hantek: bool, titled: bool) -> [f32; 2] {
+    if lines.is_empty() {
+        return [0.0; 2];
+    }
+    let (size, pad) = (READOUT_SIZE * k, READOUT_PAD * k);
+    let text_w = lines.iter().map(|l| fonts::width(l, size, Font::Mono)).fold(0.0, f32::max);
+    let n = lines.len() as f32;
+    if hantek {
+        return [text_w + 2.0 * pad, 25.0 * k * n + 4.0 * k * (n - 1.0)];
+    }
+    let row = 21.0 * k;
+    let body = row * n + 2.0 * pad - (row - size);
+    if titled { [text_w + 29.0 * k, HEAD_H * k + body - pad * 0.4] } else { [text_w + 2.0 * pad, body] }
+}
+
+fn readout(p: &mut Painter, b: Bx, lines: &[String], titled: bool) {
     let (k, look) = (p.k, p.look);
-    let size = 14.0 * k;
-    let pad = 9.0 * k;
-    let w = lines.iter().map(|l| fonts::width(l, size, Font::Mono)).fold(0.0, f32::max) + 2.0 * pad;
+    let (size, pad) = (READOUT_SIZE * k, READOUT_PAD * k);
     if look.hantek {
         // as on the scope: each line in a box of its own
-        let row = 25.0 * k;
-        let gap = 4.0 * k;
-        let b = corner_box(f, place, w, row * lines.len() as f32 + gap * (lines.len() - 1) as f32);
+        let (row, gap) = (25.0 * k, 4.0 * k);
         for (i, l) in lines.iter().enumerate() {
             let y = b.y0 + (row + gap) * i as f32;
             let r = Bx::new(b.x0, y, b.x1, y + row);
@@ -1731,10 +1898,17 @@ fn readout(p: &mut Painter, f: &Frame, place: Place, lines: &[String]) {
         return;
     }
     let row = 21.0 * k;
-    let b = corner_box(f, place, w, row * lines.len() as f32 + 2.0 * pad - (row - size));
     p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
+    let (x, top) = if titled {
+        // as the table's head
+        p.text_mid(b.x0 + 17.0 * k, b.y0 + 6.0 * k + 27.0 * k / 2.0, "Cursors", 12.5 * k, Font::Medium, look.muted, Anchor::Start);
+        p.seg([b.x0 + 8.0 * k, b.y0 + HEAD_H * k], [b.x1 - 8.0 * k, b.y0 + HEAD_H * k], Pen::new(1.0 * k, look.panel_line));
+        (b.x0 + 17.0 * k, b.y0 + HEAD_H * k + pad * 0.6)
+    } else {
+        (b.x0 + pad, b.y0 + pad)
+    };
     for (i, l) in lines.iter().enumerate() {
-        p.text_mid(b.x0 + pad, b.y0 + pad + size / 2.0 + row * i as f32, l.clone(), size, Font::Mono, look.ink, Anchor::Start);
+        p.text_mid(x, top + size / 2.0 + row * i as f32, l.clone(), size, Font::Mono, look.ink, Anchor::Start);
     }
     p.hits.push(Hit { item: Item::Readout, bx: b, seg: None });
 }
@@ -1761,18 +1935,19 @@ fn table_width(fig: &Figure, k: f32) -> f32 {
     table_columns(fig, k).iter().sum::<f32>() + 16.0 * k
 }
 
-#[allow(clippy::too_many_arguments)]
-fn table(p: &mut Painter, fig: &Figure, f: &Frame, place: Place, w: f32, below_y: f32, right_edge: f32) {
+fn table_height(fig: &Figure, k: f32) -> f32 {
+    27.0 * k * (fig.table.len() + 1) as f32 + 12.0 * k
+}
+
+/// The measurement table in box `b`; a wider box gives the room to the names.
+fn table(p: &mut Painter, fig: &Figure, b: Bx) {
     let (k, look) = (p.k, p.look);
-    let cols = table_columns(fig, k);
+    let mut cols = table_columns(fig, k);
+    if let Some(c) = cols.first_mut() {
+        *c += (b.w() - table_width(fig, k)).max(0.0);
+    }
     let row = 27.0 * k;
     let size = 14.5 * k;
-    let h = row * (fig.table.len() + 1) as f32 + 12.0 * k;
-    let b = match place {
-        Place::Right => Bx::new(right_edge - w, f.plot.y0, right_edge, f.plot.y0 + h),
-        Place::Below => Bx::new(f.plot.x0, below_y, f.plot.x0 + w, below_y + h),
-        _ => corner_box(f, place, w, h),
-    };
     p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
     let head = ["Measurement", "Value", "Mean", "Min", "Max"];
     let mut x = b.x0 + 8.0 * k;
@@ -2039,25 +2214,29 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         return None;
     }
     let (x_label, x_unit) = split_unit(names.first().map_or("x", String::as_str));
+    let x_label = if x_label.eq_ignore_ascii_case("time") { "Time".to_string() } else { x_label };
     let mut order: Vec<usize> = (0..xs.len()).filter(|&i| xs[i].is_finite()).collect();
     order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
     let x: Vec<f64> = order.iter().map(|&i| xs[i]).collect();
-    let mut fig = Figure {
-        title: title.to_string(),
-        style: Style::Plot,
-        x_label,
-        x_unit: x_unit.clone(),
-        x_per_div: 0.0,
-        grid: Grid::Lines,
-        legend: Place::TopRight,
-        ..Figure::default()
-    };
+    let mut fig = Figure { title: title.to_string(), style: Style::Plot, x_label, x_unit: x_unit.clone(), x_per_div: 0.0, grid: Grid::Lines, ..Figure::default() };
     let mut units = Vec::new();
-    for (k, (name, col)) in names.iter().skip(1).zip(rest).enumerate() {
+    let mut others = 0u8;
+    for (name, col) in names.iter().skip(1).zip(rest) {
         let (label, unit) = split_unit(name);
+        // HUSBB's own columns (ch1_V, ch2_V, math_V) keep the channel colours
+        let role = match label.to_ascii_lowercase().as_str() {
+            "ch1" => Role::Ch1,
+            "ch2" => Role::Ch2,
+            "math" => Role::Math,
+            _ => {
+                others += 1;
+                Role::Other(others - 1)
+            }
+        };
+        let label = if matches!(role, Role::Other(_)) { label } else { label.to_ascii_uppercase() };
         let y: Vec<f64> = order.iter().map(|&i| col.get(i).copied().unwrap_or(f64::NAN)).collect();
         units.push(unit.clone());
-        fig.traces.push(Trace { name: label, unit, role: Role::Other(k as u8), data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
+        fig.traces.push(Trace { name: label, unit, role, data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
     }
     let unit = units.first().cloned().unwrap_or_default();
     if units.iter().all(|u| *u == unit) {
@@ -2067,11 +2246,32 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         fig.y_unit = String::new();
         fig.y_label = "Value".into();
     }
-    if x_unit != "s" {
-        fig.cursors.clear();
+    // a waveform in volts against time reads best as on the scope: one band per trace
+    if x_unit == "s" && fig.y_unit == "V" {
+        fig.style = Style::Scope;
+        fig.grid = Grid::Dotted;
+        let span = x.last().copied().unwrap_or(0.0) - x.first().copied().unwrap_or(0.0);
+        fig.x_per_div = if span > 0.0 { ceil_125(span / 12.0) } else { 0.0 };
+        stack(&mut fig);
     }
     fig.fit();
     Some(fig)
+}
+
+/// Scales and places the traces of a scope-style figure one above the other, each on a round
+/// number of volts per division.
+pub fn stack(fig: &mut Figure) {
+    let n = fig.traces.len().max(1) as f64;
+    let band = 8.0 / n;
+    for (k, t) in fig.traces.iter_mut().enumerate() {
+        let (lo, hi) = t.data.y.iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+        let (lo, hi) = if lo.is_finite() { (lo, hi) } else { (-1.0, 1.0) };
+        let span = (hi - lo).max(hi.abs().max(lo.abs()) * 1e-3).max(1e-12);
+        t.per_div = ceil_125(span / (band * 0.8));
+        let centre = 4.0 - band * (k as f64 + 0.5);
+        // a round position, a fifth of a division
+        t.offset = ((centre - (lo + hi) / 2.0 / t.per_div) * 5.0).round() / 5.0;
+    }
 }
 
 /// "CH1 (V)" -> ("CH1", "V"); "Time [s]" -> ("Time", "s").
@@ -2083,6 +2283,13 @@ fn split_unit(name: &str) -> (String, String) {
         {
             return (stripped[..i].trim().to_string(), stripped[i + 1..].trim().to_string());
         }
+    }
+    // HUSBB's own CSV: time_s, ch1_V
+    if let Some((base, unit)) = name.rsplit_once('_')
+        && !base.is_empty()
+        && matches!(unit, "s" | "ms" | "us" | "V" | "mV" | "A" | "mA" | "Hz" | "kHz" | "dB" | "dBV" | "W" | "%" | "deg" | "V2")
+    {
+        return (base.to_string(), unit.to_string());
     }
     (name.to_string(), String::new())
 }
@@ -2227,6 +2434,70 @@ mod tests {
         assert_eq!(fig.traces[0].unit, "dB");
         assert_eq!(fig.y_unit, "");
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn husbb_csv_opens_as_on_the_scope() {
+        let names: Vec<String> = ["time_s", "ch1_V", "ch2_V"].iter().map(|s| s.to_string()).collect();
+        let x: Vec<f64> = (0..2400).map(|i| -1.2e-3 + i as f64 * 1e-6).collect();
+        let a: Vec<f64> = x.iter().map(|t| 1.5 * (t * 2e3 * std::f64::consts::PI).sin()).collect();
+        let b: Vec<f64> = x.iter().map(|t| if (t * 1e3).rem_euclid(1.0) < 0.5 { 3.3 } else { 0.0 }).collect();
+        let fig = from_columns(&names, &[x, a, b], "").unwrap();
+        assert_eq!(fig.style, Style::Scope);
+        assert_eq!((fig.x_label.as_str(), fig.x_unit.as_str()), ("Time", "s"));
+        assert_eq!((fig.traces[0].role, fig.traces[0].name.as_str()), (Role::Ch1, "CH1"));
+        assert_eq!(fig.traces[1].role, Role::Ch2);
+        assert!((fig.x_per_div - 200e-6).abs() < 1e-12, "{}", fig.x_per_div);
+        // one band each: CH1 above the centre, CH2 below, inside the screen
+        for (t, above) in fig.traces.iter().zip([true, false]) {
+            let (lo, hi) = t.extent(-1.0, 1.0).unwrap();
+            let (y0, y1) = (t.y_of(Style::Scope, lo), t.y_of(Style::Scope, hi));
+            assert!(y0 >= -4.0 && y1 <= 4.0 && y1 > y0, "{y0} {y1}");
+            assert_eq!((y0 + y1) / 2.0 > 0.0, above);
+        }
+    }
+
+    #[test]
+    fn auto_boxes_keep_off_the_data() {
+        // a trace along the top only: the legend drops to a bottom corner
+        let x: Vec<f64> = (0..2000).map(|i| -1e-3 + i as f64 * 1e-6).collect();
+        let y: Vec<f64> = x.iter().map(|t| 3.4 + 0.3 * (t * 2.0 * std::f64::consts::PI * 2e4).sin()).collect();
+        let mut fig = Figure { x_per_div: 200e-6, ..Figure::default() };
+        fig.traces.push(Trace { name: "CH1".into(), role: Role::Ch1, data: Arc::new(Samples { x, y }), ..Trace::default() });
+        fig.fit();
+        assert_eq!(fig.legend, Place::Auto);
+        let s = render(&fig, &Look::light());
+        let legend = s.hits.iter().find(|h| h.item == Item::Legend).expect("legend").bx;
+        assert!(legend.center()[1] > s.frame.plot.center()[1], "legend over the trace: {legend:?}");
+        // the read-out goes beside the measurement table when there is one
+        fig.cursors.push(Cursor { at: 0.0, ..Cursor::default() });
+        fig.table.push(Row { name: "Frequency".into(), value: "2.000kHz".into(), ..Row::default() });
+        let s = render(&fig, &Look::light());
+        let readout = s.hits.iter().find(|h| h.item == Item::Readout).expect("read-out").bx;
+        assert!(readout.x0 > s.frame.plot.x1, "read-out not beside the plot: {readout:?}");
+        // and in the emptiest corner when there is none
+        fig.table.clear();
+        let s = render(&fig, &Look::light());
+        let readout = s.hits.iter().find(|h| h.item == Item::Readout).expect("read-out").bx;
+        assert!(s.frame.plot.contains(readout.center()) && readout.center()[1] > s.frame.plot.center()[1], "{readout:?}");
+    }
+
+    #[test]
+    fn each_band_has_its_own_scale() {
+        let mut fig = sine_figure();
+        // CH1 (±2 V at 1 V/div) from -4 to 0 div, CH2 (0..3.3 V at 1 V/div) from 0.5 to 3.8 div
+        (fig.traces[0].offset, fig.traces[1].per_div, fig.traces[1].offset) = (-2.0, 1.0, 0.5);
+        let look = Look::light();
+        let labels = scope_y_labels(&fig, &look);
+        let (c1, c2) = (look.trace(&fig.traces[0]).mix(look.page, 0.15), look.trace(&fig.traces[1]).mix(look.page, 0.15));
+        let ch1: Vec<&str> = labels.iter().filter(|l| l.2 == c1).map(|l| l.1.as_str()).collect();
+        let ch2: Vec<&str> = labels.iter().filter(|l| l.2 == c2).map(|l| l.1.as_str()).collect();
+        assert!(ch1.contains(&"0V") && ch1.contains(&"-2V") && !ch1.contains(&"3V"), "{ch1:?}");
+        assert!(ch2.contains(&"0V") && ch2.contains(&"3V"), "{ch2:?}");
+        // traces on top of each other: one scale, the first trace's, over the whole height
+        fig.traces[1].offset = -1.0;
+        let labels = scope_y_labels(&fig, &look);
+        assert!(labels.iter().all(|l| l.2 == c1) && labels.len() >= 8, "{labels:?}");
     }
 
     #[test]

@@ -138,6 +138,38 @@ pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: 
         ]
         .concat(),
     ];
+    std::fs::write(path, pdf_file(&objs))
+}
+
+/// A one-page PDF of the page size given (points) that the RGB image fills: a figure as it is.
+pub fn write_pdf_image(path: &Path, rgb: &[u8], width: u32, height: u32, page_w: f64, page_h: f64) -> io::Result<()> {
+    if width == 0 || height == 0 || rgb.len() != (width as usize) * (height as usize) * 3 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "image size does not match"));
+    }
+    let (pw, ph) = (page_w.max(36.0), page_h.max(36.0));
+    let content = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /Im1 Do Q\n");
+    let image = miniz_oxide::deflate::compress_to_vec_zlib(rgb, 6);
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>").into_bytes(),
+        [format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(), content.into_bytes(), b"\nendstream".to_vec()].concat(),
+        [
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true /Filter /FlateDecode /Length {} >>\nstream\n",
+                image.len()
+            )
+            .into_bytes(),
+            image,
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+    ];
+    std::fs::write(path, pdf_file(&objs))
+}
+
+/// The bytes of a PDF made of these objects (numbered from 1; the first is the catalog).
+fn pdf_file(objs: &[Vec<u8>]) -> Vec<u8> {
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, o) in objs.iter().enumerate() {
@@ -152,7 +184,7 @@ pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: 
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
     out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
-    std::fs::write(path, out)
+    out
 }
 
 #[cfg(test)]

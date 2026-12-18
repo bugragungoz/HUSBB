@@ -1,0 +1,2480 @@
+//! The figure editor: the record on the screen (or data from a file) laid out for a report,
+//! with a title, cursors, tracking dots, notes and arrows, the legend, the cursor read-out and
+//! the measurement table. The page is drawn exactly as it is saved (PNG, SVG, PDF), in the
+//! colours of the theme, and keeps as a `.husbbfig` file to edit again later.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, CursorIcon, FontId, Key, Layout, Mesh, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
+    vec2,
+};
+use serde::{Deserialize, Serialize};
+
+use husbb::chart;
+use husbb::figure::{
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Dot, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene, Style, Trace,
+    View,
+};
+use husbb::measure::{parse_si, si, step_125};
+use husbb::scope::Slope;
+
+use super::analysis::{Derived, Source, format_sig, format_value};
+use super::icons::{self, Icon};
+use super::screen::{CursorMode, points_label};
+use super::theme::{self, ThemeId};
+use super::{HusbbApp, MODEL, ViewMode, widgets};
+
+// --- settings ----------------------------------------------------------------------------------
+
+/// What a new figure starts with (Settings).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FigurePrefs {
+    /// The HUSBB band along the top.
+    pub header: bool,
+    /// The author and the GitHub link along the bottom.
+    pub footer: bool,
+    pub width: u32,
+    pub height: u32,
+    /// Text size factor.
+    pub text: f32,
+    /// PNG export: image pixels per figure pixel.
+    pub scale: f32,
+    pub table: bool,
+    pub table_stats: bool,
+    pub info: bool,
+    pub legend: Place,
+    pub readout: Place,
+    pub grid: Grid,
+    /// Theme key; empty follows the app.
+    pub theme: String,
+}
+
+impl Default for FigurePrefs {
+    fn default() -> Self {
+        Self {
+            header: true,
+            footer: true,
+            width: 1600,
+            height: 900,
+            text: 1.0,
+            scale: 2.0,
+            table: true,
+            table_stats: true,
+            info: true,
+            legend: Place::Auto,
+            readout: Place::Auto,
+            grid: Grid::Dotted,
+            theme: String::new(),
+        }
+    }
+}
+
+/// Page sizes offered (pixels at 1x).
+pub const SIZES: [(u32, u32, &str); 6] = [
+    (1600, 900, "16:9  1600 x 900"),
+    (1920, 1080, "16:9  1920 x 1080"),
+    (1500, 1000, "3:2  1500 x 1000"),
+    (1600, 1200, "4:3  1600 x 1200"),
+    (1800, 900, "2:1  1800 x 900"),
+    (1200, 1200, "1:1  1200 x 1200"),
+];
+
+impl FigurePrefs {
+    fn apply(&self, fig: &mut Figure) {
+        fig.header = self.header;
+        fig.footer = self.footer;
+        fig.width = self.width.clamp(400, 8000);
+        fig.height = self.height.clamp(300, 8000);
+        fig.text = self.text.clamp(0.5, 3.0);
+        fig.table_stats = self.table_stats;
+        fig.show_info = self.info;
+        fig.legend = self.legend;
+        fig.readout = self.readout;
+        fig.grid = self.grid;
+        fig.theme = self.theme.clone();
+        if !self.table {
+            fig.table_place = Place::Off;
+        }
+    }
+}
+
+// --- colours -----------------------------------------------------------------------------------
+
+fn rgba(c: Color32) -> Rgba {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    Rgba(r, g, b, a)
+}
+
+fn c32(c: Rgba) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.0, c.1, c.2, c.3)
+}
+
+/// The figure's colours in theme `id`: the page, the plot and the bands follow the theme, so a
+/// figure looks like the app it came from (Hantek: like the DSO2D15's own screen).
+pub fn look(id: ThemeId) -> Look {
+    let p = theme::palette(id);
+    let ink = rgba(p.ink);
+    let accent = rgba(p.accent_ink);
+    let on = |c: Rgba| if c.luma() > 0.55 { Rgba::rgb(0x000000) } else { Rgba::rgb(0xffffff) };
+    if p.screen_style == theme::ScreenStyle::Hantek {
+        let cyan = rgba(p.accent);
+        return Look {
+            dark: true,
+            page: Rgba::rgb(0x000000),
+            plot: Rgba::rgb(0x000000),
+            grid: rgba(p.grid),
+            axis: rgba(p.grid_axis),
+            ink,
+            muted: rgba(p.muted),
+            accent: cyan,
+            on_accent: on(cyan),
+            band: Rgba::rgb(0x000000),
+            band_ink: ink,
+            band_muted: rgba(p.muted),
+            brand: Rgba::rgb(0x0074f1),
+            band_style: BandStyle::Hantek,
+            panel: rgba(p.overlay),
+            panel_line: Rgba::rgb(0x606461),
+            traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
+            extra: [rgba(p.info), rgba(p.markers[1]), rgba(p.refs[1]), rgba(p.refs[0]), rgba(p.decode), rgba(p.stop)],
+            cursor: rgba(p.cursor),
+            note: cyan,
+            highlight: cyan,
+            hantek: true,
+            radius: 3.0,
+        };
+    }
+    Look {
+        dark: p.dark,
+        page: rgba(p.panel),
+        plot: rgba(p.screen),
+        grid: ink.alpha(if p.dark { 0.17 } else { 0.15 }),
+        axis: ink.alpha(0.42),
+        ink,
+        muted: rgba(p.muted),
+        accent,
+        on_accent: on(accent),
+        band: rgba(p.bg),
+        band_ink: ink,
+        band_muted: rgba(p.muted),
+        brand: accent,
+        band_style: if p.dark { BandStyle::Solid } else { BandStyle::Rule },
+        panel: rgba(p.overlay),
+        panel_line: rgba(p.line_strong),
+        traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
+        extra: [rgba(p.info), rgba(p.markers[1]), rgba(p.decode), rgba(p.refs[1]), rgba(p.refs[0]), rgba(p.stop)],
+        cursor: rgba(p.cursor),
+        note: rgba(p.markers[1]),
+        highlight: rgba(p.info),
+        hantek: false,
+        radius: p.r_field as f32 * 0.6,
+    }
+}
+
+/// Colours offered for traces and notes: the theme's own first.
+fn swatches(look: &Look) -> Vec<Rgba> {
+    let fixed = [Rgba::rgb(0xe5484d), Rgba::rgb(0x3e63dd), Rgba::rgb(0x30a46c)];
+    let mut v: Vec<Rgba> = Vec::new();
+    for c in look.traces.iter().chain(&look.extra).chain([&look.cursor, &look.note]).chain(&fixed).chain([&look.ink]) {
+        if !v.contains(c) {
+            v.push(*c);
+        }
+    }
+    v
+}
+
+// --- figures from the app ----------------------------------------------------------------------
+
+fn role_of(src: Source) -> Role {
+    match src {
+        Source::Ch1 => Role::Ch1,
+        Source::Ch2 => Role::Ch2,
+        Source::Math => Role::Math,
+    }
+}
+
+/// The record on the screen as a figure: the traces shown, the zoom, the cursors and markers,
+/// the measurements with their statistics so far, and the scope's settings.
+pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
+    let mut fig = Figure::default();
+    app.prefs.figure.apply(&mut fig);
+    fig.x_per_div = d.frame.settings.timebase;
+    let mut index: [Option<usize>; 3] = [None; 3];
+    for src in Source::ALL {
+        let Some(t) = d.trace(src) else { continue };
+        if !app.prefs.show[src.index()] || t.volts.is_empty() {
+            continue;
+        }
+        let x: Vec<f64> = (0..t.volts.len()).map(|i| d.time(i as f64)).collect();
+        index[src.index()] = Some(fig.traces.len());
+        fig.traces.push(Trace {
+            name: src.display(),
+            unit: t.unit.to_string(),
+            role: role_of(src),
+            per_div: t.vdiv,
+            offset: t.offset_div,
+            data: Arc::new(Samples { x, y: t.volts.clone() }),
+            ..Trace::default()
+        });
+    }
+    // the references on the screen, in their colours
+    for (i, r) in app.refs.iter().enumerate() {
+        let Some(r) = r else { continue };
+        if !r.visible || r.wave.time.is_empty() {
+            continue;
+        }
+        fig.traces.push(Trace {
+            name: r.label.clone(),
+            unit: r.unit.to_string(),
+            role: Role::Other(4 - i as u8),
+            per_div: r.vdiv,
+            offset: r.offset_div,
+            data: Arc::new(Samples { x: r.wave.time.clone(), y: r.wave.values.clone() }),
+            ..Trace::default()
+        });
+    }
+    fig.fit();
+    if let Some((a, b)) = app.time.zoom.window
+        && b > a
+    {
+        (fig.view.x0, fig.view.x1) = (a, b);
+    }
+    let c = &app.time.cursors;
+    match c.mode {
+        CursorMode::Track => {
+            for t in c.t.into_iter().filter(|t| t.is_finite()) {
+                fig.cursors.push(Cursor { axis: CursorAxis::X, at: t, ..Cursor::default() });
+            }
+        }
+        CursorMode::Voltage => {
+            if let (Some(k), Some(tr)) = (index[c.source.index()], d.trace(c.source)) {
+                for v in c.v.into_iter().filter(|v| v.is_finite()) {
+                    fig.cursors.push(Cursor { axis: CursorAxis::Y, at: tr.y_div(v), trace: k, ..Cursor::default() });
+                }
+            }
+        }
+        CursorMode::Off => {}
+    }
+    // markers on samples follow the waveform as tracking dots
+    for m in &app.time.markers {
+        if let Some(k) = index[m.source.index()] {
+            fig.dots.push(Dot { trace: k, x: d.time(m.index as f64), label: true, ..Dot::default() });
+        }
+    }
+    for it in &app.prefs.items {
+        let unit = d.unit_of(it);
+        let st = app.pipe.stats.get(it).copied().unwrap_or_default();
+        let stats =
+            if st.count > 0 { vec![format_sig(Some(st.mean), unit, 4), format_sig(Some(st.min), unit, 4), format_sig(Some(st.max), unit, 4)] } else { Vec::new() };
+        fig.table.push(Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)) });
+    }
+    fig.info = settings_line(d, app.prefs.show);
+    fig.source = format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    fig
+}
+
+/// The scope's settings as the line under the plot: the channels, the time base and the trigger.
+fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
+    let s = &d.frame.settings;
+    let mut out = Vec::new();
+    for (src, tag) in [(Source::Ch1, "1"), (Source::Ch2, "2")] {
+        let Some(t) = d.trace(src) else { continue };
+        if !show[src.index()] {
+            continue;
+        }
+        let ch = src.channel().unwrap_or(1) - 1;
+        let mut text = format!("{}/div", si(t.vdiv, "V"));
+        if !s.coupling[ch].is_empty() {
+            text += &format!("  {}", s.coupling[ch]);
+        }
+        if s.probe[ch] > 0.0 {
+            text += &format!("  {}x", s.probe[ch]);
+        }
+        out.push(Info { tag: tag.into(), text, role: Some(role_of(src)) });
+    }
+    if let Some(t) = d.trace(Source::Math)
+        && show[2]
+    {
+        out.push(Info { tag: "M".into(), text: format!("{}  {}/div", t.label, si(t.vdiv, t.unit)), role: Some(Role::Math) });
+    }
+    out.push(Info { tag: "H".into(), text: format!("{}/div  {}  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"), points_label(d.points())), role: None });
+    let slope = match s.trigger_slope {
+        Slope::Rising => "↑",
+        Slope::Falling => "↓",
+        Slope::Either => "↕",
+    };
+    out.push(Info { tag: "T".into(), text: format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), role: None });
+    out
+}
+
+// --- the editor --------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tool {
+    #[default]
+    Select,
+    Zoom,
+    Text,
+    Arrow,
+    Line,
+    Rect,
+    Ellipse,
+    Band,
+    CursorX,
+    CursorY,
+    Dot,
+}
+
+impl Tool {
+    const ALL: [Tool; 11] =
+        [Tool::Select, Tool::Zoom, Tool::Text, Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Band, Tool::CursorX, Tool::CursorY, Tool::Dot];
+    const GROUPS: [&'static [Tool]; 3] =
+        [&[Tool::Select, Tool::Zoom], &[Tool::Text, Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Band], &[Tool::CursorX, Tool::CursorY, Tool::Dot]];
+
+    fn icon(self) -> Icon {
+        match self {
+            Tool::Select => Icon::Pointer,
+            Tool::Zoom => Icon::ZoomBox,
+            Tool::Text => Icon::Text,
+            Tool::Arrow => Icon::Arrow,
+            Tool::Line => Icon::Line,
+            Tool::Rect => Icon::Shape,
+            Tool::Ellipse => Icon::Ellipse,
+            Tool::Band => Icon::Highlight,
+            Tool::CursorX => Icon::CursorX,
+            Tool::CursorY => Icon::CursorY,
+            Tool::Dot => Icon::Dot,
+        }
+    }
+
+    fn tip(self) -> &'static str {
+        match self {
+            Tool::Select => "Select (V): click to pick, drag to move; drag the plot to pan, wheel to zoom",
+            Tool::Zoom => "Zoom (Z): drag a box; click zooms in, right-click out",
+            Tool::Text => "Text (T): click where it goes",
+            Tool::Arrow => "Arrow (A): drag from the label to the point",
+            Tool::Line => "Line (L)",
+            Tool::Rect => "Box (R)",
+            Tool::Ellipse => "Ellipse (O)",
+            Tool::Band => "Highlight (H): a span of time",
+            Tool::CursorX => "Time cursor (X): two of them read the time between and the frequency",
+            Tool::CursorY => "Level cursor (Y): two of them read the difference",
+            Tool::Dot => "Tracking dot (D): stays on the trace when dragged, with its value",
+        }
+    }
+
+    fn key(self) -> Key {
+        match self {
+            Tool::Select => Key::V,
+            Tool::Zoom => Key::Z,
+            Tool::Text => Key::T,
+            Tool::Arrow => Key::A,
+            Tool::Line => Key::L,
+            Tool::Rect => Key::R,
+            Tool::Ellipse => Key::O,
+            Tool::Band => Key::H,
+            Tool::CursorX => Key::X,
+            Tool::CursorY => Key::Y,
+            Tool::Dot => Key::D,
+        }
+    }
+
+    fn note(self) -> Option<NoteKind> {
+        Some(match self {
+            Tool::Text => NoteKind::Text,
+            Tool::Arrow => NoteKind::Arrow,
+            Tool::Line => NoteKind::Line,
+            Tool::Rect => NoteKind::Rect,
+            Tool::Ellipse => NoteKind::Ellipse,
+            Tool::Band => NoteKind::Band,
+            _ => return None,
+        })
+    }
+}
+
+/// A drag on the page, in canvas pixels.
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    /// Moving the data under the pointer.
+    Pan {
+        view: View,
+        from: [f32; 2],
+    },
+    Zoom {
+        from: [f32; 2],
+        to: [f32; 2],
+    },
+    /// Moving a note, a cursor or a dot.
+    Move {
+        item: Item,
+        last: [f32; 2],
+    },
+    /// One end of a note: 0 = `a`, 1 = `b`, 2 and 3 the other corners of a box.
+    Handle {
+        note: usize,
+        end: usize,
+    },
+    /// A note being drawn.
+    Draw {
+        note: usize,
+    },
+    /// The legend, the read-out or the table on its way to another corner.
+    Place {
+        item: Item,
+        from: [f32; 2],
+        at: [f32; 2],
+    },
+}
+
+/// A state of the figure for undo.
+#[derive(Clone)]
+struct Snap {
+    fig: Figure,
+    path: Option<PathBuf>,
+}
+
+const UNDO_MAX: usize = 100;
+
+#[derive(Default)]
+pub struct FigureEditor {
+    pub fig: Option<Figure>,
+    /// The file the figure came from or was saved to.
+    pub path: Option<PathBuf>,
+    undo: Vec<Snap>,
+    redo: Vec<Snap>,
+    /// The last change that typing or dragging a value goes on with: one undo step for a run.
+    last_key: Option<(&'static str, usize, Instant)>,
+    pub tool: Tool,
+    sel: Option<Item>,
+    drag: Option<Drag>,
+    /// Changed since opened or saved.
+    pub dirty: bool,
+    /// Bumped on every change: the rendered page is kept until it moves.
+    rev: u64,
+    cache: Option<(u64, ThemeId, Arc<Scene>)>,
+    /// The inspector puts the keyboard in the selected note's text (or the title).
+    focus_text: bool,
+    focus_title: bool,
+    /// Where the context menu was opened, in canvas pixels.
+    menu_at: Option<[f32; 2]>,
+}
+
+impl FigureEditor {
+    /// A new figure in the editor; the one it replaces stays one Ctrl+Z away.
+    pub fn set(&mut self, fig: Figure, path: Option<PathBuf>) {
+        if let Some(old) = self.fig.take() {
+            self.push_undo(Snap { fig: old, path: self.path.clone() });
+        }
+        self.redo.clear();
+        self.fig = Some(fig);
+        self.path = path;
+        self.sel = None;
+        self.drag = None;
+        self.tool = Tool::Select;
+        self.last_key = None;
+        self.rev += 1;
+        self.dirty = self.path.is_none();
+    }
+
+    fn push_undo(&mut self, s: Snap) {
+        self.undo.push(s);
+        if self.undo.len() > UNDO_MAX {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Keeps `before` for undo, unless it continues the last run of the same change.
+    fn checkpoint(&mut self, before: Figure, key: Option<(&'static str, usize)>) {
+        let now = Instant::now();
+        let same = matches!((key, self.last_key), (Some((k, i)), Some((lk, li, at))) if k == lk && i == li && now - at < Duration::from_millis(1200));
+        if !same {
+            self.push_undo(Snap { fig: before, path: self.path.clone() });
+            self.redo.clear();
+        }
+        self.last_key = key.map(|(k, i)| (k, i, now));
+        self.touch();
+    }
+
+    fn touch(&mut self) {
+        self.rev += 1;
+        self.dirty = true;
+    }
+
+    /// The figure as it is now, for undo, before a change made over several frames (a drag).
+    fn snapshot(&mut self) {
+        if let Some(f) = self.fig.clone() {
+            self.checkpoint(f, None);
+        }
+    }
+
+    /// Changes the figure as one undo step (or part of the run `key`).
+    fn edit(&mut self, key: Option<(&'static str, usize)>, f: impl FnOnce(&mut Figure)) {
+        let Some(fig) = self.fig.as_mut() else { return };
+        let before = fig.clone();
+        f(fig);
+        self.checkpoint(before, key);
+    }
+
+    pub fn undo(&mut self) {
+        let Some(prev) = self.undo.pop() else { return };
+        if let Some(cur) = self.fig.replace(prev.fig) {
+            self.redo.push(Snap { fig: cur, path: self.path.clone() });
+        }
+        self.path = prev.path;
+        self.after_history();
+    }
+
+    pub fn redo(&mut self) {
+        let Some(next) = self.redo.pop() else { return };
+        if let Some(cur) = self.fig.replace(next.fig) {
+            self.push_undo(Snap { fig: cur, path: self.path.clone() });
+        }
+        self.path = next.path;
+        self.after_history();
+    }
+
+    fn after_history(&mut self) {
+        self.drag = None;
+        self.last_key = None;
+        if let (Some(fig), Some(sel)) = (&self.fig, self.sel)
+            && !exists(fig, sel)
+        {
+            self.sel = None;
+        }
+        self.touch();
+    }
+
+    pub fn fit(&mut self) {
+        self.edit(None, Figure::fit);
+    }
+
+    fn frame(&self) -> Option<figure::Frame> {
+        self.cache.as_ref().map(|(_, _, s)| s.frame)
+    }
+
+    fn scene(&mut self, theme: ThemeId) -> Option<Arc<Scene>> {
+        let fig = self.fig.as_ref()?;
+        if let Some((rev, th, s)) = &self.cache
+            && *rev == self.rev
+            && *th == theme
+        {
+            return Some(s.clone());
+        }
+        let s = Arc::new(figure::render(fig, &look(theme)));
+        self.cache = Some((self.rev, theme, s.clone()));
+        Some(s)
+    }
+
+    fn delete_selected(&mut self) {
+        let Some(item) = self.sel.take() else { return };
+        self.edit(None, |fig| match item {
+            Item::Note(i) if i < fig.notes.len() => {
+                fig.notes.remove(i);
+            }
+            Item::Cursor(i) if i < fig.cursors.len() => {
+                fig.cursors.remove(i);
+            }
+            Item::Dot(i) if i < fig.dots.len() => {
+                fig.dots.remove(i);
+            }
+            Item::Legend => fig.legend = Place::Off,
+            Item::Readout => fig.readout = Place::Off,
+            Item::Table => fig.table_place = Place::Off,
+            Item::Title => fig.title.clear(),
+            _ => {}
+        });
+    }
+
+    /// A copy of the selected note a little down and to the right.
+    fn duplicate(&mut self) {
+        let (Some(Item::Note(i)), Some(f)) = (self.sel, self.frame()) else { return };
+        let (dx, dy) = (24.0 * f.k / f.plot.w() * (f.view.x1 - f.view.x0) as f32, -24.0 * f.k / f.plot.h() * (f.view.y1 - f.view.y0) as f32);
+        let mut new = None;
+        self.edit(None, |fig| {
+            if let Some(n) = fig.notes.get(i).cloned() {
+                let mut n = n;
+                for p in [&mut n.a, &mut n.b] {
+                    p[0] += dx as f64;
+                    p[1] += dy as f64;
+                }
+                fig.notes.push(n);
+                new = Some(fig.notes.len() - 1);
+            }
+        });
+        if let Some(j) = new {
+            self.sel = Some(Item::Note(j));
+        }
+    }
+
+    fn bring_to_front(&mut self) {
+        let Some(Item::Note(i)) = self.sel else { return };
+        let mut last = i;
+        self.edit(None, |fig| {
+            if i < fig.notes.len() {
+                let n = fig.notes.remove(i);
+                fig.notes.push(n);
+                last = fig.notes.len() - 1;
+            }
+        });
+        self.sel = Some(Item::Note(last));
+    }
+
+    /// Moves the selection by canvas pixels (arrow keys).
+    fn nudge(&mut self, dx: f32, dy: f32) {
+        let (Some(item), Some(f)) = (self.sel, self.frame()) else { return };
+        let ux = dx as f64 / f.plot.w() as f64 * (f.view.x1 - f.view.x0);
+        let uy = -dy as f64 / f.plot.h() as f64 * (f.view.y1 - f.view.y0);
+        self.edit(Some(("nudge", 0)), |fig| match item {
+            Item::Note(i) => {
+                if let Some(n) = fig.notes.get_mut(i) {
+                    for p in [&mut n.a, &mut n.b] {
+                        p[0] += ux;
+                        p[1] += uy;
+                    }
+                }
+            }
+            Item::Cursor(i) => {
+                if let Some(c) = fig.cursors.get_mut(i) {
+                    c.at += if c.axis == CursorAxis::X { ux } else { uy };
+                }
+            }
+            Item::Dot(i) => {
+                if let Some(d) = fig.dots.get_mut(i) {
+                    d.x += ux;
+                }
+            }
+            _ => {}
+        });
+    }
+
+    /// Keys of the figure view (nothing has the keyboard). Returns what the app does.
+    pub fn keys(&mut self, ctx: &egui::Context) -> Option<Act> {
+        use egui::Modifiers as M;
+        let mut act = None;
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND | M::SHIFT, Key::Z) || i.consume_key(M::COMMAND, Key::Y)) {
+            self.redo();
+        }
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND, Key::Z)) {
+            self.undo();
+        }
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND, Key::S)) {
+            act = Some(Act::Save);
+        }
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND, Key::O)) {
+            act = Some(Act::Open);
+        }
+        if self.fig.is_none() {
+            return act;
+        }
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND, Key::D)) {
+            self.duplicate();
+        }
+        if ctx.input_mut(|i| i.consume_key(M::COMMAND, Key::C)) {
+            act = Some(Act::Copy);
+        }
+        let plain = |k: Key| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
+        for tool in Tool::ALL {
+            if plain(tool.key()) {
+                self.tool = tool;
+                self.drag = None;
+            }
+        }
+        if plain(Key::Delete) || plain(Key::Backspace) {
+            self.delete_selected();
+        }
+        if plain(Key::Escape) && self.drag.take().is_none() {
+            if self.sel.is_some() {
+                self.sel = None;
+            } else {
+                self.tool = Tool::Select;
+            }
+        }
+        if plain(Key::F) {
+            self.fit();
+        }
+        if plain(Key::E) {
+            act = Some(Act::QuickExport);
+        }
+        let step = if ctx.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+        let arrows = ctx.input(|i| [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].map(|k| i.key_pressed(k)));
+        let (dx, dy) =
+            (if arrows[0] { -step } else { 0.0 } + if arrows[1] { step } else { 0.0 }, if arrows[2] { -step } else { 0.0 } + if arrows[3] { step } else { 0.0 });
+        if dx != 0.0 || dy != 0.0 {
+            self.nudge(dx, dy);
+        }
+        act
+    }
+}
+
+/// The figure still has `item`.
+fn exists(fig: &Figure, item: Item) -> bool {
+    match item {
+        Item::Note(i) => i < fig.notes.len(),
+        Item::Cursor(i) => i < fig.cursors.len(),
+        Item::Dot(i) => i < fig.dots.len(),
+        _ => true,
+    }
+}
+
+fn theme_of(fig: &Figure, app: ThemeId) -> ThemeId {
+    ThemeId::from_key(&fig.theme).unwrap_or(app)
+}
+
+// --- drawing the page with egui ----------------------------------------------------------------
+
+/// Canvas pixels to the screen: `origin + p * k`.
+#[derive(Clone, Copy)]
+struct Xf {
+    origin: Pos2,
+    k: f32,
+}
+
+impl Xf {
+    fn p(&self, q: [f32; 2]) -> Pos2 {
+        pos2(self.origin.x + q[0] * self.k, self.origin.y + q[1] * self.k)
+    }
+    fn r(&self, b: Bx) -> Rect {
+        Rect::from_min_max(self.p([b.x0.min(b.x1), b.y0.min(b.y1)]), self.p([b.x0.max(b.x1), b.y0.max(b.y1)]))
+    }
+    fn inv(&self, p: Pos2) -> [f32; 2] {
+        [(p.x - self.origin.x) / self.k, (p.y - self.origin.y) / self.k]
+    }
+}
+
+fn stroke(pen: &figure::Pen, k: f32) -> Stroke {
+    Stroke::new((pen.width * k).max(0.4), c32(pen.color))
+}
+
+/// The scene as egui shapes: the same display list the SVG and PNG files are made of.
+fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
+    let mut p = base.clone();
+    for prim in &scene.prims {
+        match prim {
+            Prim::Clip(Some(b)) => p = base.with_clip_rect(xf.r(*b).intersect(base.clip_rect())),
+            Prim::Clip(None) => p = base.clone(),
+            Prim::Rect { r, fill, stroke: pen, radius } => {
+                let rect = xf.r(*r);
+                let cr = CornerRadius::same((radius * xf.k).round().clamp(0.0, 255.0) as u8);
+                if let Some(f) = fill {
+                    p.rect_filled(rect, cr, c32(*f));
+                }
+                if let Some(pen) = pen {
+                    match pen.dash {
+                        None => {
+                            p.rect_stroke(rect, cr, stroke(pen, xf.k), StrokeKind::Middle);
+                        }
+                        Some([d, g]) => {
+                            let pts = vec![rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
+                            p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), d * xf.k, g * xf.k));
+                        }
+                    }
+                }
+            }
+            Prim::Line { pts, pen } => {
+                let pts: Vec<Pos2> = pts.iter().map(|q| xf.p(*q)).collect();
+                match pen.dash {
+                    None => {
+                        p.add(Shape::line(pts, stroke(pen, xf.k)));
+                    }
+                    Some([d, g]) => {
+                        p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), (d * xf.k).max(1.0), (g * xf.k).max(1.0)));
+                    }
+                }
+            }
+            Prim::Poly { pts, fill } => {
+                p.add(Shape::convex_polygon(pts.iter().map(|q| xf.p(*q)).collect(), c32(*fill), Stroke::NONE));
+            }
+            Prim::Ellipse { c, r, fill, stroke: pen } => {
+                let (center, radius) = (xf.p(*c), vec2(r[0] * xf.k, r[1] * xf.k));
+                if let Some(f) = fill {
+                    p.add(Shape::ellipse_filled(center, radius, c32(*f)));
+                }
+                if let Some(pen) = pen {
+                    match pen.dash {
+                        None => {
+                            p.add(Shape::ellipse_stroke(center, radius, stroke(pen, xf.k)));
+                        }
+                        Some([d, g]) => {
+                            let pts: Vec<Pos2> = (0..=96)
+                                .map(|i| {
+                                    let a = i as f32 / 96.0 * std::f32::consts::TAU;
+                                    center + vec2(a.cos() * radius.x, a.sin() * radius.y)
+                                })
+                                .collect();
+                            p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), d * xf.k, g * xf.k));
+                        }
+                    }
+                }
+            }
+            Prim::Dots { pts, size, color } => {
+                let s = (size * xf.k).max(1.0);
+                let mut mesh = Mesh::default();
+                for q in pts {
+                    mesh.add_colored_rect(Rect::from_center_size(xf.p(*q), Vec2::splat(s)), c32(*color));
+                }
+                p.add(Shape::mesh(mesh));
+            }
+            Prim::Text(t) => paint_text(&p, t, xf),
+        }
+    }
+}
+
+fn paint_text(p: &egui::Painter, t: &figure::Text, xf: Xf) {
+    let size = t.size * xf.k;
+    if t.text.is_empty() || size < 2.0 {
+        return;
+    }
+    let color = c32(t.color);
+    let mut job = egui::text::LayoutJob::simple_singleline(t.text.clone(), FontId::new(size, theme::fig_family(t.font)), color);
+    if t.italic
+        && let Some(s) = job.sections.first_mut()
+    {
+        s.format.italics = true;
+    }
+    let galley = p.layout_job(job);
+    let w = galley.size().x;
+    let base = galley.rows.first().and_then(|r| r.row.glyphs.first().map(|g| r.pos.y + g.pos.y)).unwrap_or(size * 0.8);
+    let shift = match t.anchor {
+        Anchor::Start => 0.0,
+        Anchor::Middle => w / 2.0,
+        Anchor::End => w,
+    };
+    let at = xf.p(t.at);
+    if t.vertical {
+        // turned a quarter to the left about the anchor on the baseline
+        let pos = pos2(at.x - base, at.y + shift);
+        p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(-std::f32::consts::FRAC_PI_2));
+    } else {
+        p.galley(pos2(at.x - shift, at.y - base), galley, color);
+    }
+}
+
+// --- picking -----------------------------------------------------------------------------------
+
+/// The item under canvas point `c`: the selected one first, then the topmost.
+fn pick(scene: &Scene, sel: Option<Item>, c: [f32; 2], tol: f32) -> Option<Item> {
+    if let Some(s) = sel
+        && scene.hits.iter().any(|h| h.item == s && h.distance(c) <= tol)
+    {
+        return Some(s);
+    }
+    scene.hits.iter().rev().find(|h| h.distance(c) <= tol).map(|h| h.item)
+}
+
+fn item_box(scene: &Scene, item: Item) -> Option<Bx> {
+    scene.hits.iter().filter(|h| h.item == item).map(|h| h.bx).reduce(|a, b| Bx::new(a.x0.min(b.x0), a.y0.min(b.y0), a.x1.max(b.x1), a.y1.max(b.y1)))
+}
+
+/// The grips of a selected note, numbered as in [`Drag::Handle`].
+fn handles(fig: &Figure, f: &figure::Frame, item: Item) -> Vec<(usize, [f32; 2])> {
+    let Item::Note(i) = item else { return Vec::new() };
+    let Some(n) = fig.notes.get(i) else { return Vec::new() };
+    let (a, b) = (f.at(n.a), f.at(n.b));
+    match n.kind {
+        NoteKind::Arrow | NoteKind::Line => vec![(0, a), (1, b)],
+        NoteKind::Rect | NoteKind::Ellipse => vec![(0, a), (1, b), (2, [a[0], b[1]]), (3, [b[0], a[1]])],
+        NoteKind::Band => {
+            let y = f.plot.center()[1];
+            vec![(0, [a[0], y]), (1, [b[0], y])]
+        }
+        NoteKind::Text => Vec::new(),
+    }
+}
+
+fn move_handle(n: &mut Note, end: usize, p: [f64; 2]) {
+    match (n.kind, end) {
+        (NoteKind::Band, 0) => n.a[0] = p[0],
+        (NoteKind::Band, _) => n.b[0] = p[0],
+        (_, 0) => n.a = p,
+        (_, 1) => n.b = p,
+        (_, 2) => {
+            n.a[0] = p[0];
+            n.b[1] = p[1];
+        }
+        _ => {
+            n.b[0] = p[0];
+            n.a[1] = p[1];
+        }
+    }
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// The visible trace nearest (vertically) to canvas point `c`.
+fn nearest_trace(fig: &Figure, f: &figure::Frame, c: [f32; 2]) -> Option<usize> {
+    let x = f.x_at(c[0]);
+    fig.visible()
+        .filter_map(|(i, t)| {
+            let v = t.value_at(x)?;
+            Some((i, (f.py(t.y_of(fig.style, v)) - c[1]).abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+        .or_else(|| fig.visible().next().map(|(i, _)| i))
+}
+
+/// Where a box dropped at `c` goes.
+fn place_at(item: Item, f: &figure::Frame, c: [f32; 2]) -> Place {
+    let p = f.plot;
+    if matches!(item, Item::Table | Item::Legend) && c[1] > p.y1 + 8.0 * f.k {
+        return Place::Below;
+    }
+    if c[0] > p.x1 {
+        return Place::Right;
+    }
+    match (c[1] < p.center()[1], c[0] < p.center()[0]) {
+        (true, true) => Place::TopLeft,
+        (true, false) => Place::TopRight,
+        (false, true) => Place::BottomLeft,
+        (false, false) => Place::BottomRight,
+    }
+}
+
+/// A note of kind `kind` at canvas point `c`, at a sensible size for a click.
+fn default_note(kind: NoteKind, c: [f32; 2], f: &figure::Frame) -> Note {
+    let k = f.k;
+    let (a, b) = match kind {
+        NoteKind::Arrow => ([c[0] - 110.0 * k, c[1] - 70.0 * k], c),
+        NoteKind::Line => (c, [c[0] + 140.0 * k, c[1]]),
+        NoteKind::Rect | NoteKind::Ellipse => ([c[0] - 80.0 * k, c[1] - 45.0 * k], [c[0] + 80.0 * k, c[1] + 45.0 * k]),
+        NoteKind::Band => ([c[0] - 50.0 * k, f.plot.y0], [c[0] + 50.0 * k, f.plot.y1]),
+        NoteKind::Text => (c, c),
+    };
+    let data = |q: [f32; 2]| [f.x_at(q[0]), f.y_at(q[1])];
+    Note { kind, a: data(a), b: data(b), text: if kind == NoteKind::Text { "Text".into() } else { String::new() }, ..Note::default() }
+}
+
+// --- the view ----------------------------------------------------------------------------------
+
+/// What the user asked the app for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    FromScreen,
+    Open,
+    Save,
+    SaveAs,
+    Export(Out),
+    /// PNG into the export folder (or Save as when there is none).
+    QuickExport,
+    Copy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Out {
+    Png(f32),
+    Svg,
+    Pdf,
+}
+
+impl Out {
+    fn ext(self) -> &'static str {
+        match self {
+            Out::Png(_) => "png",
+            Out::Svg => "svg",
+            Out::Pdf => "pdf",
+        }
+    }
+}
+
+const STRIP_H: f32 = 48.0;
+const SIDE_W: f32 = 318.0;
+
+/// The figure view in `area`; returns the page's rectangle on the screen.
+pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) -> Rect {
+    let strip = Rect::from_min_size(area.min, vec2(area.width(), STRIP_H));
+    let body = Rect::from_min_max(pos2(area.left(), strip.bottom()), area.max);
+    let has = app.figure.fig.is_some();
+    let side_w = if has { SIDE_W.min(body.width() * 0.42) } else { 0.0 };
+    let canvas_r = Rect::from_min_max(body.min, pos2(body.right() - side_w, body.bottom()));
+    let side = Rect::from_min_max(pos2(canvas_r.right(), body.top()), body.max);
+    let mut act = toolbar(app, ui, strip, d.is_some());
+    let app_theme = app.prefs.theme;
+    let page = if has {
+        let (page, a) = canvas(&mut app.figure, ui, canvas_r, app_theme);
+        act = act.or(a);
+        inspector(&mut app.figure, ui, side, app_theme);
+        page
+    } else {
+        act = act.or(empty(ui, canvas_r, d.is_some()));
+        canvas_r
+    };
+    if let Some(a) = act {
+        run(app, a, d);
+    }
+    page
+}
+
+fn enabled_icon(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> bool {
+    let h = theme::p().control_h;
+    ui.add_enabled_ui(enabled, |ui| widgets::icon_button(ui, icon, tip, h).clicked()).inner
+}
+
+fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
+    let t = theme::p();
+    ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
+    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, t.line));
+    let quick_tip = match &app.prefs.export_dir {
+        Some(dir) => format!("Save a PNG ({}x) to {} (E)", app.prefs.figure.scale, dir.display()),
+        None => "Save as PNG (choose an export folder in Settings for one click)".to_string(),
+    };
+    let ed = &mut app.figure;
+    let mut act = None;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
+    let ui = &mut child;
+    ui.spacing_mut().item_spacing.x = 6.0;
+    if ed.fig.is_some() {
+        for (i, group) in Tool::GROUPS.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(2.0);
+            }
+            let items: Vec<(Tool, Icon, &str)> = group.iter().map(|t| (*t, t.icon(), t.tip())).collect();
+            if widgets::segmented_icons(ui, &mut ed.tool, &items) {
+                ed.drag = None;
+            }
+        }
+        widgets::divider(ui, 24.0);
+        if enabled_icon(ui, Icon::Undo, "Undo (Ctrl+Z)", !ed.undo.is_empty()) {
+            ed.undo();
+        }
+        if enabled_icon(ui, Icon::Redo, "Redo (Ctrl+Y)", !ed.redo.is_empty()) {
+            ed.redo();
+        }
+        if widgets::icon_button(ui, Icon::Fit, "Fit: the whole record (F, or double-click the plot)", t.control_h).clicked() {
+            ed.fit();
+        }
+    }
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if ed.fig.is_some() {
+            let (main, caret) = widgets::split_button(ui, Icon::Export, "Export");
+            egui::Popup::menu(&caret).width(250.0).show(|ui| {
+                for (label, out) in [
+                    ("PNG for reports (2x)...", Out::Png(2.0)),
+                    ("PNG (1x)...", Out::Png(1.0)),
+                    ("PNG for print and posters (4x)...", Out::Png(4.0)),
+                    ("SVG, vector...", Out::Svg),
+                    ("PDF...", Out::Pdf),
+                ] {
+                    if ui.button(label).clicked() {
+                        act = Some(Act::Export(out));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.add(egui::Button::new("Copy image").shortcut_text("Ctrl+C")).clicked() {
+                    act = Some(Act::Copy);
+                    ui.close();
+                }
+            });
+            if main.on_hover_text(quick_tip.as_str()).clicked() {
+                act = Some(Act::QuickExport);
+            }
+            caret.on_hover_text("PNG, SVG, PDF or the clipboard");
+            let (save, caret) = widgets::split_button(ui, Icon::SaveAs, "Save");
+            egui::Popup::menu(&caret).width(200.0).show(|ui| {
+                if ui.add(egui::Button::new("Save as...")).clicked() {
+                    act = Some(Act::SaveAs);
+                    ui.close();
+                }
+            });
+            if save.on_hover_text("Save the figure to edit it later (.husbbfig, Ctrl+S)").clicked() {
+                act = Some(Act::Save);
+            }
+        }
+        if widgets::button(ui, Some(Icon::Folder), "Open").on_hover_text("Open a saved figure (.husbbfig) or data (CSV, TXT) (Ctrl+O)").clicked() {
+            act = Some(Act::Open);
+        }
+        if widgets::button_ex(ui, Some(Icon::Camera), "From screen", have_record, false)
+            .on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements")
+            .clicked()
+        {
+            act = Some(Act::FromScreen);
+        }
+        if ed.fig.is_some() {
+            let name = ed.path.as_ref().and_then(|p| p.file_stem()).map_or("Untitled figure".to_string(), |s| s.to_string_lossy().to_string());
+            let text = if ed.dirty { format!("{name} •") } else { name };
+            ui.add_space(6.0);
+            ui.label(RichText::new(text).size(12.5).color(t.muted));
+        }
+    });
+    act
+}
+
+/// No figure yet: what the view is for and how to start.
+fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
+    let t = theme::p();
+    ui.painter().rect_filled(r, CornerRadius::ZERO, t.screen);
+    let mut act = None;
+    let card = Rect::from_center_size(r.center(), vec2(520.0f32.min(r.width() - 40.0), 300.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)));
+    let ui = &mut child;
+    let (ir, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+    icons::paint(ui.painter(), ir, Icon::Figure, t.accent_ink);
+    ui.add_space(8.0);
+    ui.label(RichText::new("Figures for your reports").font(FontId::new(20.0, theme::semibold())).color(t.ink));
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(
+            "Bring the record on the screen here, or open a CSV or a saved figure. Add a title, cursors, tracking dots, notes and arrows, pick the colours, then export PNG, SVG or PDF.",
+        )
+        .size(13.0)
+        .color(t.muted),
+    );
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        let w = 150.0 + 110.0 + 8.0;
+        ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+        if widgets::primary(ui, Some(Icon::Camera), "From the screen", have_record).clicked() {
+            act = Some(Act::FromScreen);
+        }
+        if widgets::button(ui, Some(Icon::Folder), "Open...").clicked() {
+            act = Some(Act::Open);
+        }
+    });
+    ui.add_space(12.0);
+    let tip = if have_record { "Also: right-click the scope screen and choose Send to figure." } else { "Connect the scope (or start the demo) to take a record first." };
+    ui.label(RichText::new(tip).size(12.0).color(t.faint));
+    act
+}
+
+/// The page, drawn and edited. Returns its rectangle and anything for the app to do.
+fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (Rect, Option<Act>) {
+    let t = theme::p();
+    let mut act = None;
+    ui.painter().rect_filled(r, CornerRadius::ZERO, theme::mix(t.screen, t.bg, 0.5));
+    let Some(fig) = ed.fig.as_ref() else { return (r, None) };
+    let theme_id = theme_of(fig, app_theme);
+    let (w, h) = (fig.width.max(200) as f32, fig.height.max(150) as f32);
+    let status_h = 24.0;
+    let m = 20.0;
+    let k = ((r.width() - 2.0 * m) / w).min((r.height() - 2.0 * m - status_h) / h).max(0.02);
+    let page = Rect::from_center_size(pos2(r.center().x, r.top() + m + (r.height() - 2.0 * m - status_h) / 2.0), vec2(w * k, h * k));
+    let pa = ui.painter();
+    for (grow, alpha) in [(7.0, 14u8), (4.0, 22), (1.5, 36)] {
+        pa.rect_filled(page.expand(grow).translate(vec2(0.0, grow * 0.5)), CornerRadius::same(grow as u8 + 2), Color32::from_black_alpha(alpha));
+    }
+    let Some(scene) = ed.scene(theme_id) else { return (r, None) };
+    let xf = Xf { origin: page.min, k };
+    paint_scene(&ui.painter_at(page), &scene, xf);
+    pa.rect_stroke(page, CornerRadius::ZERO, Stroke::new(1.0, t.line_strong), StrokeKind::Outside);
+
+    let f = scene.frame;
+    let tol = 7.0 / k;
+    let id = ui.make_persistent_id("figure-canvas");
+    let resp = ui.interact(r, id, Sense::click_and_drag());
+    let pointer = ui.input(|i| i.pointer.latest_pos());
+    let cp = pointer.map(|p| xf.inv(p));
+    let active = resp.hovered() || resp.dragged();
+    let in_plot = |c: [f32; 2]| f.plot.contains(c);
+    let hover = if active && ed.drag.is_none() { cp.and_then(|c| pick(&scene, ed.sel, c, tol)) } else { None };
+    let grip = match (cp, ed.sel, ed.fig.as_ref()) {
+        (Some(c), Some(s), Some(fig)) if ed.tool == Tool::Select && active => handles(fig, &f, s).into_iter().find(|(_, p)| dist(*p, c) <= tol * 1.4).map(|(e, _)| e),
+        _ => None,
+    };
+
+    // the wheel zooms about the pointer: time; with Shift the height; with Ctrl both
+    if resp.hovered()
+        && ed.drag.is_none()
+        && let Some(c) = cp.filter(|c| in_plot(*c))
+    {
+        let wheel = widgets::wheel(ui);
+        if wheel != 0.0 {
+            let z = (-wheel as f64 / 50.0 * 0.16).exp();
+            let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            let (px, py) = (f.x_at(c[0]), f.y_at(c[1]));
+            ed.edit(Some(("view", 0)), |fig| {
+                let v = &mut fig.view;
+                if !shift || ctrl {
+                    (v.x0, v.x1) = (px - (px - v.x0) * z, px + (v.x1 - px) * z);
+                }
+                if shift || ctrl {
+                    (v.y0, v.y1) = (py - (py - v.y0) * z, py + (v.y1 - py) * z);
+                }
+            });
+        }
+    }
+
+    let shift = ui.input(|i| i.modifiers.shift);
+    // a drag begins where the button went down
+    let primary = resp.drag_started_by(PointerButton::Primary);
+    let pan = resp.drag_started_by(PointerButton::Middle) || resp.drag_started_by(PointerButton::Secondary);
+    if (primary || pan)
+        && ed.drag.is_none()
+        && let Some(o) = ui.input(|i| i.pointer.press_origin()).map(|p| xf.inv(p))
+    {
+        let view = ed.fig.as_ref().map(|f| f.view).unwrap_or_default();
+        ed.drag = if pan {
+            in_plot(o).then(|| {
+                ed.snapshot();
+                Drag::Pan { view, from: o }
+            })
+        } else {
+            begin_drag(ed, &scene, o, tol)
+        };
+    }
+    if let (Some(drag), Some(c)) = (ed.drag.as_mut(), cp)
+        && (resp.dragged() || resp.drag_stopped())
+        && let Some(fig) = ed.fig.as_mut()
+    {
+        let data = |q: [f32; 2]| [f.x_at(q[0]), f.y_at(q[1])];
+        match drag {
+            Drag::Pan { view, from } => {
+                let dx = (c[0] - from[0]) as f64 / f.plot.w() as f64 * (view.x1 - view.x0);
+                let dy = (c[1] - from[1]) as f64 / f.plot.h() as f64 * (view.y1 - view.y0);
+                fig.view = View { x0: view.x0 - dx, x1: view.x1 - dx, y0: view.y0 + dy, y1: view.y1 + dy };
+            }
+            Drag::Zoom { to, .. } => *to = c,
+            Drag::Move { item, last } => {
+                let (dx, dy) = (f.x_at(c[0]) - f.x_at(last[0]), f.y_at(c[1]) - f.y_at(last[1]));
+                match *item {
+                    Item::Note(i) => {
+                        if let Some(n) = fig.notes.get_mut(i) {
+                            for p in [&mut n.a, &mut n.b] {
+                                p[0] += dx;
+                                p[1] += dy;
+                            }
+                        }
+                    }
+                    Item::Cursor(i) => {
+                        if let Some(cu) = fig.cursors.get_mut(i) {
+                            cu.at = if cu.axis == CursorAxis::X { f.x_at(c[0]) } else { f.y_at(c[1]) };
+                        }
+                    }
+                    Item::Dot(i) => {
+                        let range = fig.dots.get(i).and_then(|d| fig.traces.get(d.trace)).and_then(Trace::x_range);
+                        if let (Some(d), Some((lo, hi))) = (fig.dots.get_mut(i), range) {
+                            d.x = f.x_at(c[0]).clamp(lo, hi);
+                        }
+                    }
+                    _ => {}
+                }
+                *last = c;
+            }
+            Drag::Handle { note, end } => {
+                if let Some(n) = fig.notes.get_mut(*note) {
+                    move_handle(n, *end, data(c));
+                }
+            }
+            Drag::Draw { note } => {
+                if let Some(n) = fig.notes.get_mut(*note) {
+                    n.b = data(c);
+                }
+            }
+            Drag::Place { at, .. } => *at = c,
+        }
+        ed.touch();
+    }
+    if resp.drag_stopped()
+        && let Some(drag) = ed.drag.take()
+    {
+        finish_drag(ed, drag, &f, shift);
+    }
+
+    // clicks
+    let click_at = cp.filter(|_| resp.clicked() || resp.secondary_clicked());
+    if resp.clicked()
+        && let Some(c) = click_at
+    {
+        click(ed, &scene, c, tol, shift);
+    }
+    if resp.double_clicked()
+        && ed.tool == Tool::Select
+        && let Some(c) = cp
+    {
+        match pick(&scene, None, c, tol) {
+            Some(Item::Note(_)) => ed.focus_text = true,
+            Some(Item::Title) => ed.focus_title = true,
+            None if in_plot(c) => ed.fit(),
+            _ => {}
+        }
+    }
+    if resp.secondary_clicked()
+        && let Some(c) = click_at
+    {
+        if ed.tool == Tool::Zoom {
+            zoom_at(ed, &f, c, 2.0);
+        } else {
+            ed.menu_at = Some(c);
+            ed.sel = pick(&scene, ed.sel, c, tol);
+        }
+    }
+    if ed.tool != Tool::Zoom {
+        resp.context_menu(|ui| {
+            if let Some(a) = context_menu(ed, ui, &f) {
+                act = Some(a);
+            }
+        });
+    }
+
+    // what the pointer would do
+    if active {
+        let icon = match (ed.drag, ed.tool) {
+            (Some(Drag::Pan { .. }), _) => CursorIcon::Grabbing,
+            (Some(Drag::Place { .. } | Drag::Move { .. }), _) => CursorIcon::Grabbing,
+            (Some(_), _) => CursorIcon::Crosshair,
+            (None, Tool::Select) if grip.is_some() => CursorIcon::Crosshair,
+            (None, Tool::Select) if hover.is_some() => CursorIcon::Grab,
+            (None, Tool::Select) if cp.is_some_and(in_plot) => CursorIcon::Move,
+            (None, Tool::Select) => CursorIcon::Default,
+            (None, Tool::Zoom) => CursorIcon::ZoomIn,
+            (None, _) => CursorIcon::Crosshair,
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+    overlay(ed, ui, &scene, xf, hover, page);
+    status(ed, ui, r, page, cp.filter(|c| active && in_plot(*c)), &f);
+    (page, act)
+}
+
+fn begin_drag(ed: &mut FigureEditor, scene: &Scene, o: [f32; 2], tol: f32) -> Option<Drag> {
+    let f = scene.frame;
+    let inside = f.plot.contains(o);
+    let data = [f.x_at(o[0]), f.y_at(o[1])];
+    match ed.tool {
+        Tool::Select => {
+            let fig = ed.fig.as_ref()?;
+            let view = fig.view;
+            if let Some(sel) = ed.sel
+                && let Item::Note(i) = sel
+                && let Some((end, _)) = handles(fig, &f, sel).into_iter().find(|(_, p)| dist(*p, o) <= tol * 1.4)
+            {
+                ed.snapshot();
+                return Some(Drag::Handle { note: i, end });
+            }
+            if let Some(item) = pick(scene, ed.sel, o, tol) {
+                ed.sel = Some(item);
+                return match item {
+                    Item::Legend | Item::Readout | Item::Table => Some(Drag::Place { item, from: o, at: o }),
+                    Item::Title => None,
+                    _ => {
+                        ed.snapshot();
+                        Some(Drag::Move { item, last: o })
+                    }
+                };
+            }
+            inside.then(|| {
+                ed.snapshot();
+                Drag::Pan { view, from: o }
+            })
+        }
+        Tool::Zoom => inside.then_some(Drag::Zoom { from: o, to: o }),
+        Tool::Text => {
+            if !inside {
+                return None;
+            }
+            let i = add_note(ed, default_note(NoteKind::Text, o, &f));
+            ed.focus_text = true;
+            Some(Drag::Move { item: Item::Note(i), last: o })
+        }
+        Tool::CursorX | Tool::CursorY => {
+            if !inside {
+                return None;
+            }
+            let i = add_cursor(ed, &f, o);
+            Some(Drag::Move { item: Item::Cursor(i), last: o })
+        }
+        Tool::Dot => {
+            if !inside {
+                return None;
+            }
+            let i = add_dot(ed, &f, o)?;
+            Some(Drag::Move { item: Item::Dot(i), last: o })
+        }
+        tool => {
+            let kind = tool.note()?;
+            if !inside {
+                return None;
+            }
+            let i = add_note(ed, Note { kind, a: data, b: data, text: String::new(), ..Note::default() });
+            Some(Drag::Draw { note: i })
+        }
+    }
+}
+
+fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool) {
+    match drag {
+        Drag::Zoom { from, to } => {
+            let (w, h) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+            if w < 6.0 && h < 6.0 {
+                return;
+            }
+            let (x0, x1) = (f.x_at(from[0].min(to[0])), f.x_at(from[0].max(to[0])));
+            let (y0, y1) = (f.y_at(from[1].max(to[1])), f.y_at(from[1].min(to[1])));
+            ed.edit(None, |fig| {
+                if w >= 6.0 {
+                    (fig.view.x0, fig.view.x1) = (x0, x1);
+                }
+                if h >= 6.0 {
+                    (fig.view.y0, fig.view.y1) = (y0, y1);
+                }
+            });
+        }
+        Drag::Place { item, from, at } => {
+            if dist(from, at) < 4.0 {
+                return;
+            }
+            let place = place_at(item, f, at);
+            ed.edit(None, |fig| match item {
+                Item::Legend => fig.legend = place,
+                Item::Readout => fig.readout = if place == Place::Below { Place::BottomLeft } else { place },
+                Item::Table => fig.table_place = place,
+                _ => {}
+            });
+        }
+        Drag::Draw { note } => {
+            // a mere click draws it at the usual size
+            if let Some(fig) = ed.fig.as_mut()
+                && let Some(n) = fig.notes.get_mut(note)
+                && dist(f.at(n.a), f.at(n.b)) < 5.0 * f.k
+            {
+                let at = f.at(n.b);
+                *n = default_note(n.kind, at, f);
+                ed.touch();
+            }
+            if !shift {
+                ed.tool = Tool::Select;
+            }
+        }
+        Drag::Move { item: Item::Note(_) | Item::Cursor(_) | Item::Dot(_), .. } if ed.tool != Tool::Select && !shift => {
+            ed.tool = Tool::Select;
+        }
+        _ => {}
+    }
+}
+
+fn click(ed: &mut FigureEditor, scene: &Scene, c: [f32; 2], tol: f32, shift: bool) {
+    let f = scene.frame;
+    let inside = f.plot.contains(c);
+    match ed.tool {
+        Tool::Select => ed.sel = pick(scene, ed.sel, c, tol),
+        Tool::Zoom => {
+            if inside {
+                zoom_at(ed, &f, c, if shift { 2.0 } else { 0.5 });
+            }
+        }
+        Tool::CursorX | Tool::CursorY if inside => {
+            add_cursor(ed, &f, c);
+        }
+        Tool::Dot if inside => {
+            add_dot(ed, &f, c);
+        }
+        tool => {
+            let Some(kind) = tool.note().filter(|_| inside) else { return };
+            add_note(ed, default_note(kind, c, &f));
+            ed.focus_text = kind == NoteKind::Text;
+        }
+    }
+    if ed.tool != Tool::Select && ed.tool != Tool::Zoom && !shift && inside {
+        ed.tool = Tool::Select;
+    }
+}
+
+fn zoom_at(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2], factor: f64) {
+    let px = f.x_at(c[0]);
+    ed.edit(None, |fig| {
+        let v = &mut fig.view;
+        (v.x0, v.x1) = (px - (px - v.x0) * factor, px + (v.x1 - px) * factor);
+    });
+}
+
+fn add_note(ed: &mut FigureEditor, n: Note) -> usize {
+    let mut i = 0;
+    ed.edit(None, |fig| {
+        fig.notes.push(n);
+        i = fig.notes.len() - 1;
+    });
+    ed.sel = Some(Item::Note(i));
+    i
+}
+
+fn add_cursor(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> usize {
+    let axis = if ed.tool == Tool::CursorY { CursorAxis::Y } else { CursorAxis::X };
+    let trace = ed.fig.as_ref().and_then(|fig| nearest_trace(fig, f, c)).unwrap_or(0);
+    let at = if axis == CursorAxis::X { f.x_at(c[0]) } else { f.y_at(c[1]) };
+    let mut i = 0;
+    ed.edit(None, |fig| {
+        fig.cursors.push(Cursor { axis, at, trace, ..Cursor::default() });
+        i = fig.cursors.len() - 1;
+    });
+    ed.sel = Some(Item::Cursor(i));
+    i
+}
+
+fn add_dot(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> Option<usize> {
+    let trace = nearest_trace(ed.fig.as_ref()?, f, c)?;
+    let x = f.x_at(c[0]);
+    let mut i = 0;
+    ed.edit(None, |fig| {
+        fig.dots.push(Dot { trace, x, label: true, ..Dot::default() });
+        i = fig.dots.len() - 1;
+    });
+    ed.sel = Some(Item::Dot(i));
+    Some(i)
+}
+
+fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option<Act> {
+    let mut act = None;
+    let at = ed.menu_at.unwrap_or(f.plot.center());
+    let inside = f.plot.contains(at);
+    let sel = ed.sel;
+    if let Some(item) = sel {
+        if matches!(item, Item::Note(_)) && ui.add(egui::Button::new("Duplicate").shortcut_text("Ctrl+D")).clicked() {
+            ed.duplicate();
+            ui.close();
+        }
+        if matches!(item, Item::Note(_)) && ui.button("Bring to front").clicked() {
+            ed.bring_to_front();
+            ui.close();
+        }
+        if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() {
+            ed.delete_selected();
+            ui.close();
+        }
+        ui.separator();
+    }
+    ui.add_enabled_ui(inside, |ui| {
+        let tool = ed.tool;
+        for (label, t) in
+            [("Add text here", Tool::Text), ("Add a time cursor here", Tool::CursorX), ("Add a level cursor here", Tool::CursorY), ("Add a tracking dot here", Tool::Dot)]
+        {
+            if ui.button(label).clicked() {
+                ed.tool = t;
+                match t {
+                    Tool::Text => {
+                        add_note(ed, default_note(NoteKind::Text, at, f));
+                        ed.focus_text = true;
+                    }
+                    Tool::Dot => {
+                        add_dot(ed, f, at);
+                    }
+                    _ => {
+                        add_cursor(ed, f, at);
+                    }
+                }
+                ed.tool = tool;
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
+    if ui.add(egui::Button::new("Fit").shortcut_text("F")).clicked() {
+        ed.fit();
+        ui.close();
+    }
+    if ui.add(egui::Button::new("Copy image").shortcut_text("Ctrl+C")).clicked() {
+        act = Some(Act::Copy);
+        ui.close();
+    }
+    if ui.add(egui::Button::new("Export PNG").shortcut_text("E")).clicked() {
+        act = Some(Act::QuickExport);
+        ui.close();
+    }
+    act
+}
+
+/// The selection, the item under the pointer and the drag in progress, over the page.
+fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item>, page: Rect) {
+    let t = theme::p();
+    let pa = ui.painter_at(page.expand(8.0));
+    let accent = if theme::is_floating() { t.accent } else { t.accent_ink };
+    let f = scene.frame;
+    if let Some(h) = hover.filter(|h| Some(*h) != ed.sel)
+        && let Some(b) = item_box(scene, h)
+    {
+        pa.rect_stroke(xf.r(b).expand(2.0), CornerRadius::same(3), Stroke::new(1.0, accent.gamma_multiply(0.55)), StrokeKind::Outside);
+    }
+    if let Some(sel) = ed.sel {
+        let grips = ed.fig.as_ref().map(|fig| handles(fig, &f, sel)).unwrap_or_default();
+        let line =
+            ed.fig.as_ref().is_some_and(|fig| matches!(sel, Item::Note(i) if fig.notes.get(i).is_some_and(|n| matches!(n.kind, NoteKind::Arrow | NoteKind::Line))));
+        if !line && let Some(b) = item_box(scene, sel) {
+            let r = xf.r(b).expand(3.0);
+            let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+            pa.extend(Shape::dashed_line(&pts, Stroke::new(1.2, accent), 5.0, 3.0));
+        }
+        for (_, g) in grips {
+            let c = xf.p(g);
+            pa.circle_filled(c, 5.0, Color32::WHITE);
+            pa.circle_stroke(c, 5.0, Stroke::new(1.6, accent));
+        }
+    }
+    match ed.drag {
+        Some(Drag::Zoom { from, to }) => {
+            let r = Rect::from_two_pos(xf.p(from), xf.p(to));
+            pa.rect(r, CornerRadius::ZERO, accent.gamma_multiply(0.12), Stroke::new(1.0, accent), StrokeKind::Inside);
+        }
+        Some(Drag::Place { item, from, at }) => {
+            if let Some(b) = item_box(scene, item) {
+                let r = xf.r(b).translate(xf.p(at) - xf.p(from));
+                pa.rect(r, CornerRadius::same(4), accent.gamma_multiply(0.10), Stroke::new(1.2, accent), StrokeKind::Inside);
+                let place = place_at(item, &f, at);
+                widgets::chip(&pa, r.center(), egui::Align2::CENTER_CENTER, place.label(), t.on_accent, accent, None);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Under the page: the time and the traces' values at the pointer.
+fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>, f: &figure::Frame) {
+    let t = theme::p();
+    let y = (page.bottom() + r.bottom()) / 2.0 + 2.0;
+    let pa = ui.painter();
+    let Some(fig) = ed.fig.as_ref() else { return };
+    let text = match at {
+        Some(c) => {
+            let x = f.x_at(c[0]);
+            let mut s = format!("{} {}", fig.x_label, chart::fmt_value(x, &fig.x_unit, 4));
+            for (_, tr) in fig.visible() {
+                if let Some(v) = tr.value_at(x) {
+                    s += &format!("     {} {}", tr.name, chart::fmt_value(v, &tr.unit, 4));
+                }
+            }
+            s
+        }
+        None => format!("{} x {} px   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu", fig.width, fig.height),
+    };
+    pa.text(pos2(page.left(), y), egui::Align2::LEFT_CENTER, text, theme::mono(11.5), t.muted);
+}
+
+// --- the inspector -----------------------------------------------------------------------------
+
+/// What the inspector changed this frame: one undo step, or part of a run (typing, dragging).
+#[derive(Default)]
+struct Changes(Option<Option<(&'static str, usize)>>);
+
+impl Changes {
+    fn step(&mut self) {
+        self.0 = Some(None);
+    }
+    fn step_if(&mut self, changed: bool) {
+        if changed {
+            self.step();
+        }
+    }
+    fn run(&mut self, changed: bool, key: &'static str, i: usize) {
+        if changed && self.0.is_none() {
+            self.0 = Some(Some((key, i)));
+        }
+    }
+}
+
+fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
+    let t = theme::p();
+    ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
+    ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, t.line));
+    let Some(fig) = ed.fig.as_mut() else { return };
+    let look = look(theme_of(fig, app_theme));
+    let before = fig.clone();
+    let mut ch = Changes::default();
+    let mut sel = ed.sel;
+    let (mut focus_text, mut focus_title) = (std::mem::take(&mut ed.focus_text), std::mem::take(&mut ed.focus_title));
+    let mut todo: Option<fn(&mut FigureEditor)> = None;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(1.0, 0.0))).layout(Layout::top_down(Align::Min)));
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 12 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if let Some(item) = sel.filter(|s| exists(fig, *s)) {
+                selection(ui, fig, item, &look, &mut ch, &mut focus_text, &mut focus_title, &mut todo);
+            } else {
+                sel = None;
+            }
+            page_section(ui, fig, app_theme, &mut ch, focus_title);
+            traces_section(ui, fig, &look, &mut ch);
+            boxes_section(ui, fig, &mut ch);
+            if !fig.table.is_empty() {
+                table_section(ui, fig, &mut ch);
+            }
+            if fig.style == Style::Plot {
+                axes_section(ui, fig, &mut ch);
+            }
+            ui.add_space(4.0);
+            widgets::caption(ui, "Tools: V select · Z zoom · T text · A arrow · L line · R box · O ellipse · H highlight · X/Y cursors · D dot");
+        });
+    });
+    ed.sel = sel;
+    ed.focus_text = focus_text && ed.focus_text;
+    if let Some(key) = ch.0 {
+        ed.checkpoint(before, key);
+    }
+    if let Some(f) = todo {
+        f(ed);
+    }
+}
+
+/// A slider and its value in the width left on the row.
+fn fit_slider(ui: &mut Ui) {
+    ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
+}
+
+fn field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
+    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY))
+}
+
+/// A text box for a number with its unit ("1.5 ms"); the value once typed in.
+fn si_field(ui: &mut Ui, id: egui::Id, value: f64, unit: &str) -> Option<f64> {
+    let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| chart::fmt_value(value, unit, 5));
+    let resp = ui.add(egui::TextEdit::singleline(&mut text).id(id).font(theme::mono(12.5)).desired_width(f32::INFINITY));
+    if resp.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    }
+    if resp.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        return parse_si(&text, unit);
+    }
+    None
+}
+
+const SWATCH: f32 = 21.0;
+
+fn swatch(ui: &mut Ui, c: Rgba, on: bool, square: bool, tip: &str) -> egui::Response {
+    let t = theme::p();
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(SWATCH), Sense::click());
+    let pa = ui.painter();
+    let inner = r.shrink(4.0);
+    let ring = if on {
+        Some(Stroke::new(1.8, t.ink))
+    } else if resp.hovered() {
+        Some(Stroke::new(1.0, t.muted))
+    } else {
+        None
+    };
+    if square {
+        pa.rect(inner, CornerRadius::same(3), c32(c), Stroke::new(1.0, t.line_strong), StrokeKind::Outside);
+        if let Some(s) = ring {
+            pa.rect_stroke(r.shrink(1.0), CornerRadius::same(5), s, StrokeKind::Inside);
+        }
+    } else {
+        pa.circle(inner.center(), inner.width() / 2.0, c32(c), Stroke::new(1.0, t.line_strong));
+        if let Some(s) = ring {
+            pa.circle_stroke(r.center(), r.width() / 2.0 - 1.0, s);
+        }
+    }
+    resp.on_hover_text(tip)
+}
+
+/// The theme's colour (square), the offered colours and any colour; true when changed.
+fn colour_row(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) -> bool {
+    let mut changed = false;
+    // one row: the theme's colour, as many others as fit and the picker
+    let fit = ((ui.available_width() / (SWATCH + 1.0)).floor() as usize).saturating_sub(2).clamp(4, 11);
+    let offered: Vec<Rgba> = swatches(look).into_iter().filter(|c| *c != auto).take(fit).collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
+        if swatch(ui, auto, value.is_none(), true, "The theme's colour: follows the theme").clicked() && value.is_some() {
+            *value = None;
+            changed = true;
+        }
+        for &c in &offered {
+            if swatch(ui, c, *value == Some(c), false, &c.hex()).clicked() {
+                *value = Some(c);
+                changed = true;
+            }
+        }
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(SWATCH), Sense::click());
+        let custom = value.is_some_and(|v| v != auto && !offered.contains(&v));
+        let t = theme::p();
+        icons::paint(ui.painter(), r.shrink(3.0), Icon::Palette, if resp.hovered() || custom { t.ink } else { t.muted });
+        if custom {
+            ui.painter().circle_stroke(r.center(), r.width() / 2.0 - 1.0, Stroke::new(1.8, t.ink));
+        }
+        let resp = resp.on_hover_text("Any colour");
+        egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            let mut c = c32(value.unwrap_or(auto));
+            if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+                *value = Some(rgba(c));
+                changed = true;
+            }
+        });
+    });
+    changed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn selection(
+    ui: &mut Ui,
+    fig: &mut Figure,
+    item: Item,
+    look: &Look,
+    ch: &mut Changes,
+    focus_text: &mut bool,
+    focus_title: &mut bool,
+    todo: &mut Option<fn(&mut FigureEditor)>,
+) {
+    let title = match item {
+        Item::Note(i) => fig.notes.get(i).map_or("Note", |n| n.kind.label()).to_string(),
+        Item::Cursor(i) => format!("Cursor {}{}", fig.cursor_name(i), if fig.cursors[i].axis == CursorAxis::X { " (time)" } else { " (level)" }),
+        Item::Dot(_) => "Tracking dot".into(),
+        Item::Legend => "Legend".into(),
+        Item::Readout => "Cursor read-out".into(),
+        Item::Table => "Measurement table".into(),
+        Item::Title => "Title".into(),
+    };
+    widgets::group(ui, "fig-selection", &title, Some("selected"), Some(look_accent()), true, |ui| {
+        match item {
+            Item::Note(i) => note_props(ui, fig, i, look, ch, focus_text),
+            Item::Cursor(i) => cursor_props(ui, fig, i, look, ch),
+            Item::Dot(i) => dot_props(ui, fig, i, look, ch),
+            Item::Legend => {
+                place_row(ui, "Place", &mut fig.legend, &Place::LEGEND, ch);
+            }
+            Item::Readout => {
+                place_row(ui, "Place", &mut fig.readout, &Place::READOUT, ch);
+            }
+            Item::Table => {
+                place_row(ui, "Place", &mut fig.table_place, &Place::TABLE, ch);
+            }
+            Item::Title => {
+                *focus_title = true;
+            }
+        }
+        if matches!(item, Item::Legend | Item::Readout | Item::Table) {
+            widgets::caption(ui, "Drag it on the page to another corner.");
+        }
+        ui.horizontal(|ui| {
+            if matches!(item, Item::Note(_)) {
+                if widgets::button(ui, Some(Icon::Copy), "Duplicate").on_hover_text("Ctrl+D").clicked() {
+                    *todo = Some(FigureEditor::duplicate);
+                }
+                if widgets::button(ui, None, "To front").clicked() {
+                    *todo = Some(FigureEditor::bring_to_front);
+                }
+            }
+            if widgets::button(ui, Some(Icon::Trash), "Delete").on_hover_text("Del").clicked() {
+                *todo = Some(FigureEditor::delete_selected);
+            }
+        });
+    });
+}
+
+fn look_accent() -> Color32 {
+    let t = theme::p();
+    if theme::is_floating() { t.accent } else { t.accent_ink }
+}
+
+fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus: &mut bool) {
+    let Some(n) = fig.notes.get_mut(i) else { return };
+    let mut out = egui::TextEdit::multiline(&mut n.text).desired_rows(2).desired_width(f32::INFINITY).hint_text("Text (a new line with Enter)").show(ui);
+    if std::mem::take(focus) {
+        out.response.request_focus();
+        let end = n.text.chars().count();
+        out.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end))));
+        out.state.store(ui.ctx(), out.response.id);
+    }
+    ch.run(out.response.changed(), "note-text", i);
+    widgets::row(ui, "Text size", |ui| {
+        fit_slider(ui);
+        let r = ui.add(egui::Slider::new(&mut n.size, 10.0..=48.0).step_by(1.0).suffix(" px"));
+        ch.run(r.changed(), "note-size", i);
+    });
+    let auto = match n.kind {
+        NoteKind::Band => look.highlight,
+        _ => look.note,
+    };
+    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
+    if colour_row(ui, &mut n.color, auto, look) {
+        ch.run(true, "note-colour", i);
+    }
+    if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
+        widgets::row(ui, "Line", |ui| {
+            fit_slider(ui);
+            let r = ui.add(egui::Slider::new(&mut n.width, 0.5..=8.0).step_by(0.25).suffix(" px"));
+            ch.run(r.changed(), "note-width", i);
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
+            ch.step_if(widgets::check(ui, &mut n.dashed, "Dashed").changed());
+        }
+        if matches!(n.kind, NoteKind::Rect | NoteKind::Ellipse) {
+            ch.step_if(widgets::check(ui, &mut n.fill, "Filled").changed());
+        }
+        if matches!(n.kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line) {
+            ch.step_if(widgets::check(ui, &mut n.boxed, "Text on a box").changed());
+        }
+    });
+}
+
+fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes) {
+    let Some(c) = fig.cursors.get(i).cloned() else { return };
+    let style = fig.style;
+    let (value, unit) = match c.axis {
+        CursorAxis::X => (c.at, fig.x_unit.clone()),
+        CursorAxis::Y => fig.cursor_value(&c),
+    };
+    let names: Vec<(usize, String)> = fig.traces.iter().enumerate().map(|(k, t)| (k, t.name.clone())).collect();
+    let id = ui.make_persistent_id(("fig-cursor-at", i));
+    let mut new_at = None;
+    widgets::row(ui, if c.axis == CursorAxis::X { "Time" } else { "Level" }, |ui| {
+        if let Some(v) = si_field(ui, id, value, &unit) {
+            new_at = Some(v);
+        }
+    });
+    let c = &mut fig.cursors[i];
+    if let Some(v) = new_at {
+        c.at = match (c.axis, style) {
+            (CursorAxis::X, _) | (CursorAxis::Y, Style::Plot) => v,
+            (CursorAxis::Y, Style::Scope) => fig.traces.get(c.trace).map_or(v, |t| t.y_of(Style::Scope, v)),
+        };
+        ch.step();
+    }
+    let c = &mut fig.cursors[i];
+    if c.axis == CursorAxis::Y && style == Style::Scope && names.len() > 1 {
+        widgets::row(ui, "Reads", |ui| {
+            let mut k = c.trace;
+            if widgets::combo(ui, "fig-cursor-trace", &mut k, 150.0, &names) {
+                // the line stays where it is; it reads the other trace's value
+                c.trace = k;
+                ch.step();
+            }
+        });
+    }
+    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
+    if colour_row(ui, &mut c.color, look.cursor, look) {
+        ch.run(true, "cursor-colour", i);
+    }
+    widgets::caption(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
+}
+
+fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes) {
+    let Some(d) = fig.dots.get(i).cloned() else { return };
+    let names: Vec<(usize, String)> = fig.traces.iter().enumerate().map(|(k, t)| (k, t.name.clone())).collect();
+    let id = ui.make_persistent_id(("fig-dot-x", i));
+    let x_unit = fig.x_unit.clone();
+    let span = fig.view.x1 - fig.view.x0;
+    let mut new_x = None;
+    widgets::row(ui, "Time", |ui| {
+        if let Some(v) = si_field(ui, id, d.x, &x_unit) {
+            new_x = Some(v);
+        }
+    });
+    let mut trace = d.trace;
+    widgets::row(ui, "On", |ui| {
+        if widgets::combo(ui, "fig-dot-trace", &mut trace, 150.0, &names) {
+            ch.step();
+        }
+    });
+    let mut snap: Option<bool> = None;
+    ui.horizontal(|ui| {
+        if widgets::button(ui, None, "Peak").on_hover_text("Move to the highest point nearby").clicked() {
+            snap = Some(true);
+        }
+        if widgets::button(ui, None, "Trough").on_hover_text("Move to the lowest point nearby").clicked() {
+            snap = Some(false);
+        }
+    });
+    let found = snap.and_then(|max| fig.traces.get(trace).and_then(|t| t.extreme(d.x - span * 0.08, d.x + span * 0.08, max)));
+    let dd = &mut fig.dots[i];
+    dd.trace = trace;
+    if let Some(x) = new_x {
+        dd.x = x;
+        ch.step();
+    }
+    if let Some((x, _)) = found {
+        dd.x = x;
+        ch.step();
+    }
+    ch.step_if(widgets::check(ui, &mut dd.label, "Show the value and the time").changed());
+    let auto = fig.traces.get(trace).map_or(look.note, |t| look.trace(t));
+    let dd = &mut fig.dots[i];
+    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
+    if colour_row(ui, &mut dd.color, auto, look) {
+        ch.run(true, "dot-colour", i);
+    }
+}
+
+fn place_row(ui: &mut Ui, label: &str, value: &mut Place, options: &[Place], ch: &mut Changes) {
+    widgets::row(ui, label, |ui| {
+        let items: Vec<(Place, String)> = options.iter().map(|p| (*p, p.label().to_string())).collect();
+        let salt = format!("fig-place-{label}-{}", options.len());
+        ch.step_if(widgets::combo(ui, &salt, value, 150.0, &items));
+    });
+}
+
+fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Changes, focus_title: bool) {
+    widgets::group(ui, "fig-page", "Figure", None, None, true, |ui| {
+        let r = field(ui, &mut fig.title, "Title");
+        if focus_title {
+            r.request_focus();
+        }
+        ch.run(r.changed(), "title", 0);
+        let r = field(ui, &mut fig.subtitle, "Subtitle: circuit, conditions...");
+        ch.run(r.changed(), "subtitle", 0);
+        ui.add_space(2.0);
+        widgets::row(ui, "Style", |ui| {
+            let mut st = fig.style;
+            if widgets::segmented(ui, &mut st, &[(Style::Scope, "Scope"), (Style::Plot, "Plot")]) {
+                fig.set_style(st);
+                ch.step();
+            }
+        });
+        widgets::row(ui, "Theme", |ui| {
+            let mut th = ThemeId::from_key(&fig.theme);
+            let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, format!("Like the app ({})", app_theme.label()))];
+            items.extend(ThemeId::ALL.iter().map(|t| (Some(*t), t.label().to_string())));
+            if widgets::combo(ui, "fig-theme", &mut th, 170.0, &items) {
+                fig.theme = th.map_or_else(String::new, |t| t.key().to_string());
+                ch.step();
+            }
+        });
+        widgets::row(ui, "Size", |ui| {
+            let mut sel = SIZES.iter().position(|(w, h, _)| *w == fig.width && *h == fig.height).unwrap_or(usize::MAX);
+            let mut items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, l))| (i, l.to_string())).collect();
+            if sel == usize::MAX {
+                items.push((usize::MAX, format!("{} x {}", fig.width, fig.height)));
+            }
+            if widgets::combo(ui, "fig-size", &mut sel, 170.0, &items) && sel < SIZES.len() {
+                (fig.width, fig.height) = (SIZES[sel].0, SIZES[sel].1);
+                ch.step();
+            }
+        });
+        widgets::row(ui, "", |ui| {
+            let a = ui.add(egui::DragValue::new(&mut fig.width).range(400..=8000).speed(4.0).suffix(" px"));
+            ui.label(RichText::new("x").color(theme::p().muted));
+            let b = ui.add(egui::DragValue::new(&mut fig.height).range(300..=8000).speed(4.0).suffix(" px"));
+            ch.run(a.changed() || b.changed(), "size", 0);
+        });
+        widgets::row(ui, "Text size", |ui| {
+            fit_slider(ui);
+            let r = ui.add(egui::Slider::new(&mut fig.text, 0.6..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
+            ch.run(r.changed(), "text", 0);
+        });
+        widgets::row(ui, "Grid", |ui| {
+            let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
+            ch.step_if(widgets::segmented(ui, &mut fig.grid, &items));
+        });
+        ui.add_space(2.0);
+        widgets::row(ui, "Title band", |ui| {
+            ch.step_if(widgets::toggle(ui, &mut fig.header).on_hover_text("HUSBB  HantekUSBBridge along the top").changed());
+        });
+        widgets::row(ui, "Signature", |ui| {
+            ch.step_if(widgets::toggle(ui, &mut fig.footer).on_hover_text("bugra and github.com/bugragungoz along the bottom").changed());
+        });
+        if fig.header {
+            let r = field(ui, &mut fig.source, "Source, at the right of the band");
+            ch.run(r.changed(), "source", 0);
+        }
+    });
+}
+
+fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
+    let n = fig.traces.len();
+    let style = fig.style;
+    widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
+        for (i, tr) in fig.traces.iter_mut().enumerate() {
+            if i > 0 {
+                ui.separator();
+            }
+            let auto = look.role(tr.role);
+            let col = look.trace(tr);
+            ui.horizontal(|ui| {
+                let icon = if tr.visible { Icon::Eye } else { Icon::EyeOff };
+                if widgets::icon_button(ui, icon, if tr.visible { "Shown: click to hide" } else { "Hidden: click to show" }, 26.0).clicked() {
+                    tr.visible = !tr.visible;
+                    ch.step();
+                }
+                let (r, _) = ui.allocate_exact_size(vec2(14.0, 26.0), Sense::hover());
+                ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(12.0, 4.0)), CornerRadius::same(2), c32(col));
+                let resp = ui.add(egui::TextEdit::singleline(&mut tr.name).desired_width(f32::INFINITY));
+                ch.run(resp.changed(), "trace-name", i);
+            });
+            if colour_row(ui, &mut tr.color, auto, look) {
+                ch.run(true, "trace-colour", i);
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Width").size(12.5).color(theme::p().muted));
+                let r = ui.add(egui::DragValue::new(&mut tr.width).range(0.5..=8.0).speed(0.05).max_decimals(2).suffix(" px"));
+                ch.run(r.changed(), "trace-width", i);
+                ui.add_space(6.0);
+                ch.step_if(widgets::check(ui, &mut tr.dashed, "Dashed").changed());
+            });
+            if style == Style::Scope {
+                ui.horizontal(|ui| {
+                    let text = format!("{}/div", si(tr.per_div, &tr.unit));
+                    let s = widgets::spin(ui, ("fig-vdiv", i), &text, 128.0, None);
+                    if s.step != 0 {
+                        tr.per_div = step_125(tr.per_div, s.step);
+                        ch.step();
+                    }
+                    let r = ui.add(egui::DragValue::new(&mut tr.offset).range(-12.0..=12.0).speed(0.02).max_decimals(2).suffix(" div")).on_hover_text("Position");
+                    ch.run(r.changed(), "trace-offset", i);
+                });
+            }
+        }
+    });
+}
+
+fn boxes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+    widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
+        place_row(ui, "Legend", &mut fig.legend, &Place::LEGEND, ch);
+        place_row(ui, "Read-out", &mut fig.readout, &Place::READOUT, ch);
+        if !fig.table.is_empty() {
+            place_row(ui, "Table", &mut fig.table_place, &Place::TABLE, ch);
+            ch.step_if(widgets::check(ui, &mut fig.table_stats, "Mean, min and max in the table").changed());
+        }
+        if !fig.info.is_empty() {
+            ch.step_if(widgets::check(ui, &mut fig.show_info, "The scope's settings under the plot").changed());
+        }
+    });
+}
+
+fn table_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+    let n = fig.table.len();
+    widgets::group(ui, "fig-table", "Measurements", Some(&n.to_string()), None, false, |ui| {
+        let mut remove = None;
+        for (i, r) in fig.table.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&r.name).size(12.5).color(theme::p().ink));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, Icon::Close, "Leave it out of the figure", 22.0).clicked() {
+                        remove = Some(i);
+                    }
+                    ui.label(RichText::new(&r.value).font(theme::mono(12.0)).color(theme::p().muted));
+                });
+            });
+        }
+        if let Some(i) = remove {
+            fig.table.remove(i);
+            ch.step();
+        }
+    });
+}
+
+fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+    widgets::group(ui, "fig-axes", "Axes", None, None, false, |ui| {
+        for (label, text, key) in [
+            ("X name", &mut fig.x_label, "x-label"),
+            ("X unit", &mut fig.x_unit, "x-unit"),
+            ("Y name", &mut fig.y_label, "y-label"),
+            ("Y unit", &mut fig.y_unit, "y-unit"),
+        ] {
+            widgets::row(ui, label, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                ch.run(r.changed(), key, 0);
+            });
+        }
+    });
+}
+
+// --- files -------------------------------------------------------------------------------------
+
+pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
+    match act {
+        Act::FromScreen => match d {
+            Some(d) => {
+                let fig = from_record(app, d);
+                app.figure.set(fig, None);
+                app.prefs.view = ViewMode::Figure;
+                app.snack("The screen is in the figure: add a title, notes, cursors and dots");
+            }
+            None => app.snack("Error: no record on the screen yet"),
+        },
+        Act::Open => {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Figure or data", &[figure::EXT, "csv", "txt", "tsv"]).pick_file() {
+                open_path(app, &p);
+            }
+        }
+        Act::Save | Act::SaveAs => save(app, act == Act::SaveAs),
+        Act::Export(out) => {
+            let ext = out.ext();
+            if let Some(p) = rfd::FileDialog::new().set_file_name(default_name(app, ext)).add_filter(ext.to_uppercase(), &[ext]).save_file() {
+                let r = export(app, out, &p);
+                report(app, r, &p);
+            }
+        }
+        Act::QuickExport => match app.prefs.export_dir.clone() {
+            Some(dir) => {
+                let p = dir.join(default_name(app, "png"));
+                let r = export(app, Out::Png(app.prefs.figure.scale), &p);
+                report(app, r, &p);
+            }
+            None => run(app, Act::Export(Out::Png(app.prefs.figure.scale)), d),
+        },
+        Act::Copy => {
+            let r = app.figure.fig.as_ref().ok_or_else(|| "no figure".to_string()).and_then(|fig| {
+                let svg = figure::svg(&figure::render(fig, &look(theme_of(fig, app.prefs.theme))));
+                let (px, w, h) = figure::png(&svg, 2.0)?;
+                super::clipboard_image(w as usize, h as usize, px)
+            });
+            match r {
+                Ok(()) => app.snack("Figure copied as an image"),
+                Err(e) => app.snack(format!("Error: {e}")),
+            }
+        }
+    }
+}
+
+fn report(app: &mut HusbbApp, r: Result<(), String>, path: &Path) {
+    match r {
+        Ok(()) => app.snack(format!("Saved {}", path.display())),
+        Err(e) => app.snack(format!("Error: {e}")),
+    }
+}
+
+/// The file name for an export: the figure's own name when it was saved, else the time.
+fn default_name(app: &HusbbApp, ext: &str) -> String {
+    match app.figure.path.as_ref().and_then(|p| p.file_stem()) {
+        Some(s) => format!("{}.{ext}", s.to_string_lossy()),
+        None => format!("{}_figure.{ext}", super::file_stem()),
+    }
+}
+
+/// Writes the figure as PNG, SVG or PDF.
+pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
+    let fig = app.figure.fig.as_ref().ok_or("no figure to export")?;
+    write_figure(fig, &look(theme_of(fig, app.prefs.theme)), out, path)
+}
+
+pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
+    let svg = figure::svg(&figure::render(fig, look));
+    match out {
+        Out::Svg => std::fs::write(path, svg).map_err(|e| e.to_string()),
+        Out::Png(scale) => {
+            let (px, w, h) = figure::png(&svg, scale.clamp(0.25, 8.0))?;
+            chart::save_png(path, &px, w, h).map_err(|e| e.to_string())
+        }
+        Out::Pdf => {
+            // sharp in print: about 240 dpi on the page, within 40 megapixels
+            let scale = (2.5f32).min((40e6 / (fig.width as f32 * fig.height as f32)).sqrt()).max(0.5);
+            let (px, w, h) = figure::png(&svg, scale)?;
+            let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+            husbb::formats::write_pdf_image(path, &rgb, w, h, fig.width as f64 * 0.75, fig.height as f64 * 0.75).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn save(app: &mut HusbbApp, as_new: bool) {
+    let Some(fig) = app.figure.fig.as_ref() else { return };
+    let path = match app.figure.path.clone().filter(|_| !as_new) {
+        Some(p) => p,
+        None => {
+            let name = default_name(app, figure::EXT);
+            match rfd::FileDialog::new().set_file_name(name).add_filter("HUSBB figure", &[figure::EXT]).save_file() {
+                Some(p) => p,
+                None => return,
+            }
+        }
+    };
+    let r = figure::write(fig).and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()));
+    if r.is_ok() {
+        app.figure.path = Some(path.clone());
+        app.figure.dirty = false;
+    }
+    report(app, r, &path);
+}
+
+/// Opens a saved figure, or data columns (CSV, TXT) as a new figure, in the figure view.
+pub fn open_path(app: &mut HusbbApp, path: &Path) {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            app.snack(format!("Error: {name}: {e}"));
+            return;
+        }
+    };
+    let opened = if ext == figure::EXT {
+        figure::read(&text).map(|f| (f, Some(path.to_path_buf())))
+    } else {
+        chart::read_columns(&text).and_then(|(names, cols)| {
+            let mut fig = figure::from_columns(&names, &cols, "").ok_or_else(|| "no data columns".to_string())?;
+            let fp = &app.prefs.figure;
+            (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme) = (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone());
+            fig.source = name.clone();
+            Ok((fig, None))
+        })
+    };
+    match opened {
+        Ok((fig, p)) => {
+            app.figure.set(fig, p);
+            app.prefs.view = ViewMode::Figure;
+            app.snack(format!("Opened {name}"));
+        }
+        Err(e) => app.snack(format!("Error: {name}: {e}")),
+    }
+}
+
+// --- automation (screenshots for the docs) ---------------------------------------------------
+
+/// The first time a trace crosses the middle of its swing going up, between `from` and `to`.
+fn rising_edge(t: &Trace, from: f64, to: f64) -> Option<f64> {
+    let (lo, hi) = t.extent(from, to)?;
+    let mid = (lo + hi) / 2.0;
+    let d = &t.data;
+    let a = d.x.partition_point(|&x| x < from).max(1);
+    (a..d.x.len()).take_while(|&i| d.x[i] <= to).find(|&i| d.y[i - 1] < mid && d.y[i] >= mid).map(|i| d.x[i])
+}
+
+/// A worked example on the figure: the time constant of the demo's RC filter read with two
+/// cursors, a tracking dot, an arrow and a highlighted span (`--set figdemo=1`).
+pub fn demo(ed: &mut FigureEditor) {
+    ed.edit(None, |fig| {
+        let v = fig.view;
+        let span = v.x1 - v.x0;
+        let style = fig.style;
+        let visible: Vec<usize> = fig.visible().map(|(i, _)| i).collect();
+        let Some(&out) = visible.first() else { return };
+        let input = visible.get(1).copied().unwrap_or(out);
+        fig.title = "RC low-pass: response to a 1 kHz square wave".into();
+        fig.subtitle = "R = 1.2 k\u{3a9}, C = 100 nF, \u{3c4} = RC = 120 \u{b5}s".into();
+        let (t_in, t_out) = (fig.traces[input].clone(), fig.traces[out].clone());
+        // the step, and where the output has made 63 % of its swing
+        let edge = rising_edge(&t_in, v.x0 + span * 0.05, v.x1).unwrap_or(v.x0 + span * 0.3);
+        let (lo, hi) = t_out.extent(v.x0, v.x1).unwrap_or((0.0, 1.0));
+        let target = lo + 0.632 * (hi - lo);
+        let d = &t_out.data;
+        let a = d.x.partition_point(|&x| x < edge);
+        let tau_at = (a..d.x.len()).find(|&i| d.y[i] >= target).map_or(edge + span * 0.1, |i| d.x[i]);
+        fig.cursors = vec![Cursor { axis: CursorAxis::X, at: edge, ..Cursor::default() }, Cursor { axis: CursorAxis::X, at: tau_at, ..Cursor::default() }];
+        fig.dots = vec![Dot { trace: out, x: tau_at, label: true, ..Dot::default() }];
+        let tau = tau_at - edge;
+        let y = t_out.y_of(style, t_out.value_at(tau_at).unwrap_or(target));
+        fig.notes = vec![
+            Note {
+                kind: NoteKind::Arrow,
+                a: [tau_at + span * 0.12, y - 1.6],
+                b: [tau_at + span * 0.008, y - 0.12],
+                text: "63 % of the step: one \u{3c4}".into(),
+                ..Note::default()
+            },
+            Note { kind: NoteKind::Band, a: [edge, v.y1], b: [edge + 5.0 * tau, v.y0], text: "settles in 5\u{3c4}".into(), ..Note::default() },
+        ];
+    });
+    ed.dirty = false;
+}
+
+/// Selects an item, for screenshots of the inspector: "note:0", "cursor:1", "dot:0", "legend".
+pub fn select_auto(ed: &mut FigureEditor, v: &str) {
+    let (kind, i) = v.split_once(':').unwrap_or((v, "0"));
+    let i = i.trim().parse().unwrap_or(0);
+    let item = match kind.trim() {
+        "note" => Some(Item::Note(i)),
+        "cursor" => Some(Item::Cursor(i)),
+        "dot" => Some(Item::Dot(i)),
+        "legend" => Some(Item::Legend),
+        "readout" => Some(Item::Readout),
+        "table" => Some(Item::Table),
+        "title" => Some(Item::Title),
+        _ => None,
+    };
+    ed.sel = item.filter(|&it| ed.fig.as_ref().is_some_and(|f| exists(f, it)));
+}
+
+/// Writes the figure to `path`, the format from its extension (`--set figexport=...`).
+pub fn export_auto(app: &HusbbApp, path: &Path) -> Result<(), String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let out = match ext.as_str() {
+        "svg" => Out::Svg,
+        "pdf" => Out::Pdf,
+        _ => Out::Png(app.prefs.figure.scale),
+    };
+    export(app, out, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_theme_makes_a_readable_figure() {
+        for id in ThemeId::ALL {
+            let l = look(id);
+            assert_eq!(l.page.3, 255, "{id:?} page must be opaque for PNG export");
+            assert_eq!(l.plot.3, 255, "{id:?} plot must be opaque");
+            let contrast = (l.ink.luma() - l.plot.luma()).abs();
+            assert!(contrast > 0.5, "{id:?} ink on plot: {contrast}");
+            assert_eq!(l.hantek, id == ThemeId::Hantek);
+            assert_eq!(l.dark, theme::palette(id).dark);
+        }
+        assert_eq!(look(ThemeId::Hantek).brand, Rgba::rgb(0x0074f1));
+        assert_eq!(look(ThemeId::Hantek).band_style, BandStyle::Hantek);
+        assert_eq!(look(ThemeId::BugraLight).band_style, BandStyle::Rule);
+    }
+
+    fn editor() -> FigureEditor {
+        let x: Vec<f64> = (0..1000).map(|i| i as f64 * 1e-6).collect();
+        let y: Vec<f64> = x.iter().map(|t| (t * 2e4).sin()).collect();
+        let mut fig = Figure { x_per_div: 100e-6, ..Figure::default() };
+        fig.traces.push(Trace { name: "CH1".into(), role: Role::Ch1, per_div: 0.5, data: Arc::new(Samples { x, y }), ..Trace::default() });
+        fig.fit();
+        let mut ed = FigureEditor::default();
+        ed.set(fig, None);
+        ed
+    }
+
+    #[test]
+    fn undo_redo_and_runs_of_typing() {
+        let mut ed = editor();
+        ed.edit(None, |f| f.title = "A".into());
+        ed.edit(Some(("title", 0)), |f| f.title.push('B'));
+        ed.edit(Some(("title", 0)), |f| f.title.push('C'));
+        assert_eq!(ed.fig.as_ref().unwrap().title, "ABC");
+        // the typing was one step
+        ed.undo();
+        assert_eq!(ed.fig.as_ref().unwrap().title, "A");
+        ed.undo();
+        assert_eq!(ed.fig.as_ref().unwrap().title, "");
+        ed.redo();
+        ed.redo();
+        assert_eq!(ed.fig.as_ref().unwrap().title, "ABC");
+    }
+
+    #[test]
+    fn notes_cursors_and_dots_from_the_tools() {
+        let mut ed = editor();
+        let scene = ed.scene(ThemeId::Bugra).unwrap();
+        let f = scene.frame;
+        let c = f.plot.center();
+        ed.tool = Tool::Dot;
+        click(&mut ed, &scene, c, 7.0, false);
+        assert_eq!(ed.fig.as_ref().unwrap().dots.len(), 1);
+        assert_eq!(ed.sel, Some(Item::Dot(0)));
+        assert_eq!(ed.tool, Tool::Select);
+        ed.tool = Tool::CursorX;
+        click(&mut ed, &scene, c, 7.0, true);
+        ed.tool = Tool::CursorX;
+        click(&mut ed, &scene, [c[0] + 100.0, c[1]], 7.0, false);
+        let fig = ed.fig.as_ref().unwrap();
+        assert_eq!(fig.cursors.len(), 2);
+        assert_eq!(fig.cursor_name(1), "B");
+        assert!(fig.readout_lines().iter().any(|l| l.starts_with("BX-AX")));
+        // an arrow by a click points at the click
+        ed.tool = Tool::Arrow;
+        click(&mut ed, &scene, c, 7.0, false);
+        let n = ed.fig.as_ref().unwrap().notes.last().unwrap().clone();
+        assert_eq!(n.kind, NoteKind::Arrow);
+        assert!(dist(f.at(n.b), c) < 0.5);
+        // and goes with Delete
+        ed.delete_selected();
+        assert!(ed.fig.as_ref().unwrap().notes.is_empty());
+        ed.undo();
+        assert_eq!(ed.fig.as_ref().unwrap().notes.len(), 1);
+    }
+
+    #[test]
+    fn boxes_drop_into_corners() {
+        let ed = editor();
+        let f = ed.fig.as_ref().map(|fig| figure::render(fig, &look(ThemeId::Paper)).frame).unwrap();
+        let p = f.plot;
+        assert_eq!(place_at(Item::Legend, &f, [p.x0 + 5.0, p.y0 + 5.0]), Place::TopLeft);
+        assert_eq!(place_at(Item::Readout, &f, [p.x1 - 5.0, p.y1 - 5.0]), Place::BottomRight);
+        assert_eq!(place_at(Item::Table, &f, [p.x1 + 40.0, p.y0 + 5.0]), Place::Right);
+        assert_eq!(place_at(Item::Table, &f, [p.x0 + 40.0, p.y1 + 40.0]), Place::Below);
+    }
+
+    #[test]
+    fn handles_reshape_boxes() {
+        let mut n = Note { kind: NoteKind::Rect, a: [0.0, 0.0], b: [1.0, 1.0], ..Note::default() };
+        move_handle(&mut n, 2, [-1.0, 2.0]);
+        assert_eq!((n.a, n.b), ([-1.0, 0.0], [1.0, 2.0]));
+        let mut band = Note { kind: NoteKind::Band, a: [0.0, 0.0], b: [1.0, 0.0], ..Note::default() };
+        move_handle(&mut band, 1, [3.0, 9.0]);
+        assert_eq!(band.b, [3.0, 0.0]);
+    }
+}

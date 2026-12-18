@@ -14,6 +14,22 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   menu cards with white value pills. Graphite (neutral greys, a blue accent), Midnight (deep navy,
   a teal accent) and Paper (cool white for print) join Bugra, Bugra light and Lab. The theme
   picker in Settings shows them in a grid.
+- **Figure editor: report graphics from the screen.** *Send to figure* (screen menu) or *From
+  screen* in the new Figure view turns the record on the screen - traces, references, zoom,
+  cursors, markers, measurements with their mean, min and max, and the scope's settings - into a
+  figure for a report, and opens CSV/TXT files and saved figures (`.husbbfig`). On the page:
+  - a title and a subtitle, and a branded title band (HUSBB HantekUSBBridge) and signature
+    (bugra, github.com/bugragungoz), each in the style of the theme and each a switch;
+  - text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform so they
+    stay with it when zooming; time and level cursors with a read-out; tracking dots that follow
+    a trace and show its value (snapped to a peak or trough on request);
+  - every colour per theme by default and free to change, trace width, dashes, volts per
+    division and position; one scale per trace when the traces lie in bands of their own;
+  - the legend and the read-out in the corner that hides the least of the data, or beside the
+    plot under the measurement table, or wherever they are dragged.
+  Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
+  and export PNG (1x, 2x, 4x), SVG or PDF, or copy the image; E saves a PNG in one key.
+- **A GitHub button** at the top right opens github.com/bugragungoz.
 
 ## [0.4.0] - 2026-12-10
 

@@ -235,6 +235,7 @@ pub fn open_any(app: &mut HusbbApp, path: PathBuf) {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
     match ext.as_deref() {
         Some(session::EXTENSION) => open(app, path),
+        Some(husbb::figure::EXT | "csv" | "txt" | "tsv") => super::figure_view::open_path(app, &path),
         Some("ron") => match setup_file::read(&path) {
             Ok(f) => {
                 setup_file::apply(app, f);
@@ -243,7 +244,7 @@ pub fn open_any(app: &mut HusbbApp, path: PathBuf) {
             }
             Err(e) => app.snack(format!("Error: {e}")),
         },
-        _ => app.snack(format!("Error: {} is not a HUSBB session (.husbb) or setup (.ron)", file_name(&path))),
+        _ => app.snack(format!("Error: {} is not a HUSBB session (.husbb), setup (.ron), figure (.husbbfig) or data file (.csv)", file_name(&path))),
     }
 }
 

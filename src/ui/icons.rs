@@ -53,6 +53,19 @@ pub enum Icon {
     Check,
     Search,
     Logo,
+    Text,
+    Arrow,
+    Line,
+    Shape,
+    Ellipse,
+    Highlight,
+    CursorX,
+    CursorY,
+    Dot,
+    Redo,
+    Github,
+    Figure,
+    Palette,
 }
 
 const FRAME: &str = r#"<rect x="3.5" y="5" width="17" height="14" rx="2.2"/>"#;
@@ -117,6 +130,23 @@ fn body(icon: Icon) -> String {
         Icon::Check => r#"<path d="M5.5 12.5l4.2 4.2L18.5 8"/>"#,
         Icon::Search => r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/>"#,
         Icon::Logo => r#"<rect x="2.5" y="4.5" width="19" height="15" rx="3.5"/><path d="M5.5 13.5h2.4l1.9-4.6 3 7.2 2-5.2 1.2 2.6h2.5"/>"#,
+        Icon::Text => r#"<path d="M5.5 7.5V5h13v2.5M12 5v14M9 19h6"/>"#,
+        Icon::Arrow => r#"<path d="M5 19L18 6M10 5.5h8.5V14"/>"#,
+        Icon::Line => r#"<path d="M6 18L18 6"/><circle cx="6" cy="18" r="1.9" fill="white" stroke="none"/><circle cx="18" cy="6" r="1.9" fill="white" stroke="none"/>"#,
+        Icon::Shape => r#"<rect x="4" y="6" width="16" height="12" rx="1.6"/>"#,
+        Icon::Ellipse => r#"<ellipse cx="12" cy="12" rx="8.5" ry="6.2"/>"#,
+        Icon::Highlight => r#"<rect x="8" y="4" width="8" height="16" fill="white" fill-opacity=".38" stroke="none"/><path d="M8 4v16M16 4v16"/>"#,
+        Icon::CursorX => r#"<path d="M12 9v11.5"/><path d="M8.2 3.5h7.6L12 8z" fill="white"/>"#,
+        Icon::CursorY => r#"<path d="M3.5 12H15"/><path d="M20.5 8.2v7.6L16 12z" fill="white"/>"#,
+        Icon::Dot => r#"<path d="M3 15c3-8.5 6-8.5 9 0s6 8.5 9 0" stroke-opacity=".7"/><circle cx="7.5" cy="8.6" r="2.7" fill="white" stroke="none"/>"#,
+        Icon::Redo => r#"<path d="M15 13.5l4.5-4.5L15 4.5"/><path d="M19.5 9h-10a5 5 0 0 0 0 10H13"/>"#,
+        Icon::Github => {
+            r#"<path d="M9 21v-3.2c-3.6-.6-5.5-2.6-5.5-6.3 0-1.4.5-2.6 1.3-3.5-.2-1-.2-2.3.4-3.7 0 0 1.4-.2 3.4 1.3a11 11 0 0 1 6.8 0c2-1.5 3.4-1.3 3.4-1.3.6 1.4.6 2.7.4 3.7.8.9 1.3 2.1 1.3 3.5 0 3.7-1.9 5.7-5.5 6.3V21"/><path d="M9 18.6c-3 .9-3.8-1.2-5.6-1.8"/>"#
+        }
+        Icon::Figure => r#"<rect x="3.5" y="3.5" width="17" height="17" rx="2.2"/><path d="M3.5 8h17M6.5 15.5c1.5-4.2 3-4.2 4.5 0s3 4.2 4.5 0"/>"#,
+        Icon::Palette => {
+            r#"<path d="M12 3.5a8.5 8.5 0 0 0 0 17c1 0 1.6-.7 1.6-1.5 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6h1.9a4.4 4.4 0 0 0 4.4-4.4C20.5 6.9 16.7 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1.2" fill="white" stroke="none"/><circle cx="10.5" cy="7.4" r="1.2" fill="white" stroke="none"/><circle cx="15" cy="7.6" r="1.2" fill="white" stroke="none"/>"#
+        }
     };
     s.to_string()
 }
@@ -170,7 +200,7 @@ pub fn paint_logo(p: &Painter, rect: Rect) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 44] = [
+    const ALL: [Icon; 57] = [
         Icon::Play,
         Icon::Stop,
         Icon::Single,
@@ -215,6 +245,19 @@ mod tests {
         Icon::Check,
         Icon::Search,
         Icon::Logo,
+        Icon::Text,
+        Icon::Arrow,
+        Icon::Line,
+        Icon::Shape,
+        Icon::Ellipse,
+        Icon::Highlight,
+        Icon::CursorX,
+        Icon::CursorY,
+        Icon::Dot,
+        Icon::Redo,
+        Icon::Github,
+        Icon::Figure,
+        Icon::Palette,
     ];
 
     /// Every icon parses and draws something.
