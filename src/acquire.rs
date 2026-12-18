@@ -7,7 +7,7 @@
 //! link off hands the scope back to its own keys.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -112,6 +112,8 @@ pub struct Acquirer {
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     link: Arc<AtomicBool>,
+    /// The background refresh reads one setting every this many records.
+    refresh_every: Arc<AtomicU32>,
     handle: Option<JoinHandle<()>>,
     demo: bool,
 }
@@ -143,10 +145,12 @@ impl Acquirer {
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let link = Arc::new(AtomicBool::new(true));
-        let worker = Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), resource, demo, notify: Box::new(notify) };
+        let refresh_every = Arc::new(AtomicU32::new(1));
+        let worker =
+            Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), refresh_every: refresh_every.clone(), resource, demo, notify: Box::new(notify) };
         let handle =
             std::thread::Builder::new().name(if demo { "acquisition-demo" } else { "acquisition" }.into()).spawn(move || worker.run()).expect("spawn acquisition thread");
-        Self { tx, shared, stop, link, handle: Some(handle), demo }
+        Self { tx, shared, stop, link, refresh_every, handle: Some(handle), demo }
     }
 
     pub fn send(&self, cmd: Command) {
@@ -169,6 +173,14 @@ impl Acquirer {
     pub fn is_demo(&self) -> bool {
         self.demo
     }
+
+    /// Reads one of the scope's settings in the background every `n` records (1: with every
+    /// record). Each query costs the DSO2D15 about 0.2 s, so a larger `n` gives more records per
+    /// second, and changes made on the scope's own keys show up later. Settings changed from
+    /// HUSBB are read back at once either way.
+    pub fn set_refresh_every(&self, n: u32) {
+        self.refresh_every.store(n.max(1), Ordering::Relaxed);
+    }
 }
 
 impl Drop for Acquirer {
@@ -185,6 +197,7 @@ struct Worker {
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     link: Arc<AtomicBool>,
+    refresh_every: Arc<AtomicU32>,
     resource: Option<String>,
     demo: bool,
     notify: Box<dyn Fn() + Send>,
@@ -403,8 +416,10 @@ impl Worker {
             }
             let (acq, settings) = sim.acquire();
             publisher.publish(self, Arc::new(acq), &settings);
-            // about the real DSO2D15's pace
-            self.sleep(Duration::from_millis(550));
+            // about the real DSO2D15's pace: three 190 ms packets a record, and a setting query
+            // with every record or only now and then
+            let fast = self.refresh_every.load(Ordering::Relaxed) > 1;
+            self.sleep(Duration::from_millis(if fast { 440 } else { 550 }));
         }
     }
 
@@ -427,6 +442,8 @@ impl Worker {
         let mut poll_i = 5usize;
         let mut last_rate = 0.0;
         let mut publisher = Publisher::new();
+        // records since the last background query
+        let mut since_poll = 0u32;
 
         loop {
             if self.stopped() {
@@ -459,25 +476,29 @@ impl Worker {
                         scope.poll(s, &mut settings)?;
                     }
                 } else {
-                    if poll_i >= polls.len() {
-                        let mode = self.shared.lock().expect("acquisition state").props.get(&Prop::TrigMode).cloned().unwrap_or_default();
-                        polls = cycle(&mode);
-                        poll_i = 0;
-                    }
-                    match polls[poll_i] {
-                        Poll::Setting(s) => scope.poll(s, &mut settings)?,
-                        Poll::Prop(p) => {
-                            let v = scope.read_prop(p)?;
-                            self.store([(p, v)]);
+                    since_poll += 1;
+                    if since_poll >= self.refresh_every.load(Ordering::Relaxed) {
+                        since_poll = 0;
+                        if poll_i >= polls.len() {
+                            let mode = self.shared.lock().expect("acquisition state").props.get(&Prop::TrigMode).cloned().unwrap_or_default();
+                            polls = cycle(&mode);
+                            poll_i = 0;
                         }
-                        Poll::Generator => {
-                            // older firmware may not answer; that is not a lost connection
-                            if let Ok(fields) = scope.dds_setup() {
-                                self.store(fields);
+                        match polls[poll_i] {
+                            Poll::Setting(s) => scope.poll(s, &mut settings)?,
+                            Poll::Prop(p) => {
+                                let v = scope.read_prop(p)?;
+                                self.store([(p, v)]);
+                            }
+                            Poll::Generator => {
+                                // older firmware may not answer; that is not a lost connection
+                                if let Ok(fields) = scope.dds_setup() {
+                                    self.store(fields);
+                                }
                             }
                         }
+                        poll_i += 1;
                     }
-                    poll_i += 1;
                 }
                 Ok(Some(Arc::new(acq)))
             })();

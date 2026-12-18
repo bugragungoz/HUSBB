@@ -84,6 +84,26 @@ pub enum BottomTab {
     Decode,
 }
 
+/// How often the acquisition reads the scope's own settings between records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Pace {
+    /// One setting with every record: changes made on the scope show up within seconds.
+    #[default]
+    Balanced,
+    /// One setting every few records: more records a second.
+    Fast,
+}
+
+impl Pace {
+    /// Records between two background setting queries.
+    pub fn refresh_every(self) -> u32 {
+        match self {
+            Pace::Balanced => 1,
+            Pace::Fast => 4,
+        }
+    }
+}
+
 /// Remembered between runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,6 +161,8 @@ pub struct Prefs {
     pub csv: husbb::formats::CsvFormat,
     /// The start of exported files' names; empty for HUSBB_DSO2D15.
     pub file_prefix: String,
+    /// How often the scope's own settings are read back between records.
+    pub pace: Pace,
 }
 
 impl Default for Prefs {
@@ -186,6 +208,7 @@ impl Default for Prefs {
             per_cycle: false,
             csv: husbb::formats::CsvFormat::default(),
             file_prefix: String::new(),
+            pace: Pace::Balanced,
             theme: theme::ThemeId::default(),
         }
     }
@@ -1101,6 +1124,7 @@ impl HusbbApp {
         analysis::set_names(&self.prefs.names);
         let shared = self.acq.shared();
         let cfg = self.proc_cfg();
+        self.acq.set_refresh_every(self.prefs.pace.refresh_every());
         self.pipe.history_cap = self.prefs.history_cap;
         self.pipe.set_formula(&self.prefs.math_formula);
         session_file::poll(self);
@@ -2718,6 +2742,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
+        ("pace", v) => p.pace = if v == "fast" { Pace::Fast } else { Pace::Balanced },
         ("figcurve", v) => {
             p.figure.curve = match v {
                 "sinc" => husbb::figure::Curve::Sinc,

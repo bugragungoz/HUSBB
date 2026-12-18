@@ -9,7 +9,7 @@ use super::analysis::Derived;
 use super::figure_view::{self, SIZES};
 use super::icons::{self, Icon};
 use super::theme::{self, ThemeId};
-use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, widgets};
+use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, Pace, widgets};
 
 /// The project's page and the author's.
 pub const REPO_URL: &str = "https://github.com/bugragungoz/HUSBB";
@@ -44,7 +44,7 @@ impl Section {
             Section::Appearance => "The theme and the size of the interface.",
             Section::Images => "What exported images carry, and what new figures for reports start with.",
             Section::Files => "Where Export saves, what it saves, and how numbers are written to CSV.",
-            Section::Acquisition => "The record history and the source of the records.",
+            Section::Acquisition => "The record history, the record rate and where the records come from.",
             Section::Remote => "Control HUSBB from scripts on this computer.",
             Section::About => "",
         }
@@ -427,6 +427,24 @@ fn acquisition(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
         widgets::combo(ui, "hist_cap", &mut app.prefs.history_cap, 160.0, &items);
     });
     widgets::caption(ui, "Kept in memory to browse on hold (H, arrow keys) and to save as a session.");
+    heading(ui, "Record rate");
+    setting(ui, "Settings read-back", |ui| {
+        widgets::segmented(ui, &mut app.prefs.pace, &[(Pace::Balanced, "With every record"), (Pace::Fast, "Every 4th record")]);
+    });
+    widgets::caption(
+        ui,
+        match app.prefs.pace {
+            Pace::Balanced => {
+                "Each USB query takes the DSO2D15 about 0.2 s. With every record HUSBB also reads back one of the scope's settings, \
+                 so a change made with the scope's own knobs shows up within seconds."
+            }
+            Pace::Fast => {
+                "A quarter to a third more records a second: the screen, history and recordings update faster. A change made with \
+                 the scope's own keys (trigger, coupling, probe) can take a minute or so to show. The volts, offsets and sample \
+                 rate come with every record, and changes made in HUSBB are read back at once."
+            }
+        },
+    );
     heading(ui, "Source");
     let demo = app.acq.is_demo();
     let mut on = demo;

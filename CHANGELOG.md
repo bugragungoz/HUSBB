@@ -55,6 +55,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   few samples per period) or *Smoothed* (a gaussian over a chosen number of samples: no 8-bit
   steps and less noise, for the eye). New figures take the default from Settings, Images and
   figures. Values, cursors and tracking dots always read the samples.
+- **A faster record rate.** Settings, Acquisition, *Settings read-back*: with every record (as
+  before) or every 4th record, for a quarter to a third more records a second. Each USB query
+  takes the DSO2D15 about 0.2 s; the volts, offsets and sample rate come with every record either
+  way, and changes made in HUSBB are read back at once.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
