@@ -477,6 +477,7 @@ fn about(ui: &mut Ui) {
         ("F", "The next view"),
         ("Ctrl+Z", "Undo"),
         ("Ctrl+K", "Find a command"),
+        ("Ctrl+O", "Open a file"),
         ("F1", "All keys and mouse actions"),
     ];
     egui::Grid::new("about_keys").num_columns(2).spacing(vec2(18.0, 6.0)).show(ui, |ui| {

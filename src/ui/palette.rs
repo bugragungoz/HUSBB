@@ -54,6 +54,12 @@ pub enum Act {
     /// A file of the recent list, by its place in it.
     OpenRecent(usize),
     Settings,
+    /// Settings at a section.
+    SettingsAt(super::settings::Section),
+    /// Open a session, setup, figure or data file.
+    OpenAny,
+    ToFigure,
+    Github,
     Help,
     Manual(bool),
     Tips,
@@ -156,6 +162,8 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Copy the measurement table", "", Act::CopyTable, !app.prefs.items.is_empty()));
     v.push(Entry::new("Copy the screen", "", Act::CopyScreen, d.is_some()));
     v.push(Entry::new("Export to the export folder", "E", Act::Export, d.is_some()));
+    v.push(Entry::new("Send to figure (for a report)", "", Act::ToFigure, d.is_some()));
+    v.push(Entry::new("Open a file (session, setup, figure, CSV)...", "Ctrl+O", Act::OpenAny, app.session_job.is_none()));
     v.push(Entry::new("Save setup...", "", Act::SaveSetup, true));
     v.push(Entry::new("Open setup...", "", Act::OpenSetup, true));
     v.push(Entry::new("Save session...", "", Act::SaveSession, app.session_job.is_none() && !app.pipe.history.is_empty()));
@@ -164,7 +172,11 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         v.push(Entry::new(format!("Open recent: {name}"), "", Act::OpenRecent(i), app.session_job.is_none()));
     }
-    v.push(Entry::new("Settings", "", Act::Settings, true));
+    v.push(Entry::new("Settings", "Ctrl+,", Act::Settings, true));
+    for section in super::settings::Section::ALL {
+        v.push(Entry::new(format!("Settings: {}", section.label()), "", Act::SettingsAt(section), true));
+    }
+    v.push(Entry::new("GitHub: github.com/bugragungoz", "", Act::Github, true));
     v.push(Entry::new("Keys and mouse", "F1", Act::Help, true));
     v.push(Entry::new("User manual (online)", "", Act::Manual(false), true));
     v.push(Entry::new("Kullanım kılavuzu (Türkçe, online)", "", Act::Manual(true), true));
@@ -331,6 +343,14 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
             }
         }
         Act::Settings => app.settings_open = true,
+        Act::SettingsAt(section) => app.open_settings(section),
+        Act::OpenAny => super::app_menu::open_dialog(app),
+        Act::ToFigure => {
+            if let Some(d) = d {
+                super::figure_view::run(app, super::figure_view::Act::FromScreen, Some(d));
+            }
+        }
+        Act::Github => ctx.open_url(egui::OpenUrl::new_tab(husbb::figure::URL)),
         Act::Help => app.help_open = true,
         Act::Manual(tr) => ctx.open_url(egui::OpenUrl::new_tab(if tr { super::MANUAL_TR_URL } else { super::MANUAL_URL })),
         Act::Tips => {

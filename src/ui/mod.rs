@@ -2,6 +2,7 @@
 //! (Scope / Analysis / Measure / Generator / Record), measurement table and trend, status bar.
 
 mod analysis;
+mod app_menu;
 mod bode;
 mod bottom;
 mod brand;
@@ -263,6 +264,8 @@ pub struct HusbbApp {
     view_divs: (f32, f32),
     settings_open: bool,
     settings_tab: settings::Section,
+    /// Automation: a toolbar menu to open for a screenshot ("app" or "export").
+    open_menu: Option<&'static str>,
     snack: Option<Snack>,
     /// Changes Ctrl+Z puts back.
     undo: undo::History,
@@ -393,6 +396,7 @@ impl HusbbApp {
             view_divs: (0.0, 0.0),
             settings_open: false,
             settings_tab: settings::Section::default(),
+            open_menu: None,
             snack: None,
             undo: undo::History::default(),
             ephemeral: opts.screenshot.is_some(),
@@ -497,6 +501,8 @@ impl HusbbApp {
                     app.settings_tab = settings::Section::from_key(&kv["open=settings:".len()..]).unwrap_or_default();
                 }
                 "open=export" => app.graph.open_export(),
+                "open=appmenu" => app.open_menu = Some("app"),
+                "open=exportmenu" => app.open_menu = Some("export"),
                 "open=commands" => app.palette = Some(palette::Palette::default()),
                 "link=off" => app.acq.set_link(false),
                 "tips=on" => app.prefs.tips_seen = false,
@@ -543,7 +549,13 @@ impl HusbbApp {
         let mut pick = None;
         for path in &self.prefs.recent {
             let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-            let kind = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ron")) { "setup" } else { "session" };
+            let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let kind = match ext.as_str() {
+                "ron" => "setup",
+                husbb::figure::EXT => "figure",
+                "csv" | "txt" | "tsv" => "data",
+                _ => "session",
+            };
             if ui.add(egui::Button::new(name).right_text(RichText::new(kind).color(theme::p().faint))).on_hover_text(path.display().to_string()).clicked() {
                 pick = Some(path.clone());
                 ui.close();
@@ -710,9 +722,15 @@ impl HusbbApp {
         });
     }
 
+    /// Opens Settings at a section.
+    fn open_settings(&mut self, section: settings::Section) {
+        self.settings_tab = section;
+        self.settings_open = true;
+    }
+
     fn export_now(&mut self, ctx: &egui::Context, d: Option<&Derived>) {
         let Some(dir) = self.prefs.export_dir.clone() else {
-            self.settings_open = true;
+            self.open_settings(settings::Section::Files);
             self.snack("Choose an export folder first.");
             return;
         };
@@ -721,13 +739,13 @@ impl HusbbApp {
             return;
         };
         if !self.prefs.export_png && !self.prefs.export_csv && !self.prefs.export_wav {
-            self.settings_open = true;
+            self.open_settings(settings::Section::Files);
             self.snack("Turn on PNG, CSV or WAV export in Settings.");
             return;
         }
         if !dir.is_dir() {
             // deleted, or on a drive that is not plugged in
-            self.settings_open = true;
+            self.open_settings(settings::Section::Files);
             self.snack(format!("Error: the export folder {} is not there; choose another one.", dir.display()));
             return;
         }
@@ -820,6 +838,12 @@ impl HusbbApp {
     fn keyboard(&mut self, ctx: &egui::Context, d: Option<&Derived>, scope_ready: bool) {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K)) {
             self.palette = if self.palette.is_some() { None } else { Some(palette::Palette::default()) };
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::O)) && self.session_job.is_none() {
+            app_menu::open_dialog(self);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = true;
         }
         if self.palette.is_some() || ctx.memory(|m| m.focused().is_some()) {
             return;
@@ -1396,13 +1420,15 @@ impl HusbbApp {
         let narrow = w < 1040.0; // the views in a drop-down
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let (lr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
-            icons::paint_logo(ui.painter(), lr);
-            ui.add_space(2.0);
-            ui.label(RichText::new(APP_NAME).font(FontId::new(15.0, theme::semibold())).color(t.brand));
-            if !compact {
-                ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(t.muted));
+            // files, layout, help and settings
+            let menu = app_menu::button(ui, compact);
+            if self.open_menu == Some("app") && d.is_some() {
+                self.open_menu = None;
+                egui::Popup::open_id(ctx, egui::Popup::default_response_id(&menu));
             }
+            egui::Popup::menu(&menu).width(260.0).show(|ui| {
+                app_menu::menu(self, ui, ctx, d);
+            });
             widgets::divider(ui, 24.0);
 
             let running = d.map(|d| d.frame.acq.header.running);
@@ -1489,7 +1515,11 @@ impl HusbbApp {
                 widgets::divider(ui, 24.0);
                 // export: one click to the folder from Settings; the caret opens Save as
                 let (export, caret) = widgets::split_button(ui, Icon::Export, "Export");
-                egui::Popup::menu(&caret).width(220.0).show(|ui| {
+                if self.open_menu == Some("export") && d.is_some() {
+                    self.open_menu = None;
+                    egui::Popup::open_id(ctx, egui::Popup::default_response_id(&caret));
+                }
+                egui::Popup::menu(&caret).width(230.0).show(|ui| {
                     self.save_as_menu(ui, ctx, d);
                 });
                 let export = export.on_hover_text(match &self.prefs.export_dir {
@@ -1499,7 +1529,7 @@ impl HusbbApp {
                 if export.clicked() {
                     self.export_now(ctx, d);
                 }
-                caret.on_hover_text("Save as, copy, report");
+                caret.on_hover_text("Images, the report and the data, one at a time");
                 widgets::divider(ui, 24.0);
                 let mut link = self.acq.link();
                 if widgets::toggle(ui, &mut link)
@@ -1525,16 +1555,53 @@ impl HusbbApp {
         });
     }
 
+    /// The Export menu: images first, then data; files and settings are in the app menu.
     fn save_as_menu(&mut self, ui: &mut Ui, ctx: &egui::Context, d: Option<&Derived>) {
-        if ui.button("Screen as PNG...").clicked() {
+        let have = d.is_some();
+        ui.label(widgets::small_label("Image"));
+        if ui
+            .add_enabled(have, egui::Button::new("Send to figure"))
+            .on_hover_text("A figure for a report: title, notes, arrows, cursors and dots; PNG, SVG or PDF")
+            .clicked()
+        {
+            if let Some(d) = d {
+                figure_view::run(self, figure_view::Act::FromScreen, Some(d));
+            }
+            ui.close();
+        }
+        if ui.button("Screen as PNG...").on_hover_text("With the title band and the signature, as set in Settings").clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name(file_name("png")).add_filter("PNG", &["png"]).save_file() {
                 self.save_png(ctx, path.clone(), Some(self.screen_rect), false);
                 self.snack(format!("Saved {}", path.display()));
             }
             ui.close();
         }
-        let have = d.is_some();
-        if ui.add_enabled(have, egui::Button::new("Data as CSV...")).clicked() {
+        if ui.add_enabled(have, egui::Button::new("Report as PDF...")).on_hover_text("The screen, the settings and the measurements on one page").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("pdf")).add_filter("PDF", &["pdf"]).save_file()
+            {
+                let lines = self.report_lines(d);
+                self.save_pdf(ctx, path, self.screen_rect, lines);
+            }
+            ui.close();
+        }
+        if ui.button("Copy screen").clicked() {
+            self.copy_screen(ctx, false);
+            ui.close();
+        }
+        if ui.button("Copy screen, inverted for print").clicked() {
+            self.copy_screen(ctx, true);
+            ui.close();
+        }
+        let ready = self.acq.link() && matches!(self.acq.shared().status, Status::Connected { .. } | Status::Demo);
+        if ui.add_enabled(ready, egui::Button::new("The DSO2D15's own screen...")).on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)").clicked() {
+            self.acq.send(Command::Screenshot);
+            self.snack("Fetching the scope's screen...");
+            ui.close();
+        }
+        ui.separator();
+        ui.label(widgets::small_label("Data of the visible traces"));
+        if ui.add_enabled(have, egui::Button::new("CSV...")).on_hover_text("Separator, decimal mark and digits as set in Settings").clicked() {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("csv")).add_filter("CSV", &["csv"]).save_file()
             {
@@ -1545,7 +1612,16 @@ impl HusbbApp {
             }
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("Data as WAV...")).on_hover_text("32-bit float; full screen height is ±1.0").clicked() {
+        if ui.add_enabled(have, egui::Button::new("TXT for Excel...")).on_hover_text("Tab-separated").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("txt")).add_filter("Text", &["txt"]).save_file()
+            {
+                let fmt = husbb::formats::CsvFormat { sep: husbb::formats::Sep::Tab, ..self.prefs.csv };
+                self.report(data_table_in(d, self.prefs.show, &fmt, |t| t.write_csv(&path, &fmt, &csv_comments(d, self.prefs.show))), &path);
+            }
+            ui.close();
+        }
+        if ui.add_enabled(have, egui::Button::new("WAV...")).on_hover_text("32-bit float; full screen height is ±1.0").clicked() {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("wav")).add_filter("WAV", &["wav"]).save_file()
             {
@@ -1556,16 +1632,7 @@ impl HusbbApp {
             }
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("Data as TXT (Excel)...")).on_hover_text("Tab-separated, opens in Excel").clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("txt")).add_filter("Text", &["txt"]).save_file()
-            {
-                let fmt = husbb::formats::CsvFormat { sep: husbb::formats::Sep::Tab, ..self.prefs.csv };
-                self.report(data_table_in(d, self.prefs.show, &fmt, |t| t.write_csv(&path, &fmt, &csv_comments(d, self.prefs.show))), &path);
-            }
-            ui.close();
-        }
-        if ui.add_enabled(have, egui::Button::new("Data as JSON...")).clicked() {
+        if ui.add_enabled(have, egui::Button::new("JSON...")).clicked() {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("json")).add_filter("JSON", &["json"]).save_file()
             {
@@ -1574,7 +1641,7 @@ impl HusbbApp {
             }
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("Data as NumPy (.npy)...")).on_hover_text("float64, columns: time, then the visible traces").clicked() {
+        if ui.add_enabled(have, egui::Button::new("NumPy (.npy)...")).on_hover_text("float64, columns: time, then the visible traces").clicked() {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("npy")).add_filter("NumPy", &["npy"]).save_file()
             {
@@ -1595,79 +1662,14 @@ impl HusbbApp {
             ui.close();
         }
         ui.separator();
-        if ui.add_enabled(have, egui::Button::new("Report as PDF...")).on_hover_text("The screen, the settings and the measurements on one page").clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("pdf")).add_filter("PDF", &["pdf"]).save_file()
-            {
-                let lines = self.report_lines(d);
-                self.save_pdf(ctx, path, self.screen_rect, lines);
-            }
-            ui.close();
-        }
-        if ui.button("Copy screen").clicked() {
-            self.copy_screen(ctx, false);
-            ui.close();
-        }
-        if ui.button("Copy screen (inverted, for printing)").clicked() {
-            self.copy_screen(ctx, true);
-            ui.close();
-        }
-        let ready = self.acq.link() && matches!(self.acq.shared().status, Status::Connected { .. } | Status::Demo);
-        if ui.add_enabled(ready, egui::Button::new("The DSO2D15's own screen...")).on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)").clicked() {
-            self.acq.send(Command::Screenshot);
-            self.snack("Fetching the scope's screen...");
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Save setup...").on_hover_text("Analysis settings and the scope's channels, timebase, trigger and generator in one file").clicked() {
-            self.save_setup_dialog();
-            ui.close();
-        }
-        if ui
-            .button("Open setup...")
-            .on_hover_text("Loads the analysis settings; the scope settings are sent when the scope is connected (the generator output is left off)")
-            .clicked()
-        {
-            self.open_setup_dialog();
-            ui.close();
-        }
-        ui.separator();
-        let idle = self.session_job.is_none();
-        let n = self.pipe.history.len();
-        if ui
-            .add_enabled(idle && n > 0, egui::Button::new("Save session..."))
-            .on_hover_text(format!("The {n} records of the history with their settings, to browse and measure later without the scope"))
-            .clicked()
-        {
-            session_file::save_dialog(self);
-            ui.close();
-        }
-        if ui
-            .add_enabled(idle, egui::Button::new("Open session..."))
-            .on_hover_text("Shows a saved session in place of the live scope (you can also drop the file on the window)")
-            .clicked()
-        {
-            session_file::open_dialog(self);
-            ui.close();
-        }
-        if self.session.is_some() && ui.button("Close session").clicked() {
-            session_file::close(self);
-            ui.close();
-        }
-        if !self.prefs.recent.is_empty() {
-            ui.add_enabled_ui(idle, |ui| {
-                ui.menu_button("Open recent", |ui| {
-                    if let Some(path) = self.recent_menu(ui) {
-                        session_file::open_any(self, path);
-                    }
-                });
-            });
-        }
-        ui.separator();
         if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
             if let Some(dir) = &self.prefs.export_dir {
                 open_folder(dir);
             }
+            ui.close();
+        }
+        if ui.button("Export settings...").on_hover_text("The folder, what E saves, file names and the CSV format").clicked() {
+            self.open_settings(settings::Section::Files);
             ui.close();
         }
     }
@@ -2294,6 +2296,8 @@ impl HusbbApp {
                         ("F", "Next view: Time, FFT, XY, Graphs, Bode"),
                         ("E", "Export (Graphs: the selected graph as PNG)"),
                         ("Ctrl+K", "Find a command by name"),
+                        ("Ctrl+O", "Open a session, setup, figure or CSV"),
+                        ("Ctrl+,", "Settings"),
                         ("Ctrl + / - / 0", "Interface larger, smaller, 100 %"),
                         ("F11", "Full screen"),
                         ("F1", "This list"),

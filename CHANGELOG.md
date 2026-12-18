@@ -46,7 +46,17 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   plots and the scope's own screen (in the Hantek style). Graphs keep the chosen size. Both are on
   by default and switch off in Settings, Images and figures.
 
+- **An app menu on the logo**: Open (any HUSBB file: session, setup, figure or CSV; Ctrl+O),
+  Open recent, Save session, Save setup, Close session and the export folder; the side panel,
+  the table, full screen and command search; the keys, the manuals in English and Turkish, the
+  tips, Settings (Ctrl+,), About HUSBB and the GitHub link. Command search finds these too, and
+  each section of Settings.
+
 ### Changed
+- **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
+  the PDF report, Copy, an inverted copy for print, the scope's own screen) and Data (CSV, TXT,
+  WAV, JSON, NumPy, spectrum CSV), then the export folder and the export settings. Sessions and
+  setups moved to the app menu.
 - **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
   the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
   figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
