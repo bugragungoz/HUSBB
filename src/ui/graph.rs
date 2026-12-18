@@ -8,10 +8,12 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use serde::{Deserialize, Serialize};
 
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
+use husbb::figure::Bands;
 use husbb::formats::write_pdf;
 use husbb::spectrum::{Spectrum, Window, db};
 
 use super::analysis::{Derived, MeasItem, Pipeline, Source, format_value};
+use super::brand::Branding;
 use super::icons::Icon;
 use super::plot::{self, Action, PlotView, Tool};
 use super::{APP_NAME, HusbbApp, MODEL, theme, widgets};
@@ -1212,14 +1214,65 @@ fn figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>, 
     (charts, cols)
 }
 
-/// SVG of the figure and the scale that renders it at the chosen pixel size.
-fn figure_svg(charts: &[Chart], cols: usize, cfg: &ExportCfg) -> (String, f32) {
-    let (w, h) = (cfg.size.0.max(320) as f64, cfg.size.1.max(200) as f64);
-    // lay out at a fixed logical width so that text keeps its size relative to the graph
-    let logical_w = if charts.len() > 1 { 1600.0 } else { 1280.0 };
-    let scale = w / logical_w;
-    let theme = if cfg.light { chart::Theme::light() } else { chart::Theme::dark() };
-    (chart::grid_svg(charts, cols, logical_w, h / scale, &theme), scale as f32)
+/// The graphs laid out for export between the title band and the signature (as switched in
+/// Settings), at the scale that renders them at the chosen pixel size.
+struct Picture {
+    graphs: String,
+    /// Height of the graphs alone, in layout units.
+    h: f32,
+    bands: Bands,
+    scale: f32,
+}
+
+impl Picture {
+    fn new(app: &HusbbApp, charts: &[Chart], cols: usize, cfg: &ExportCfg) -> Self {
+        let (w, h) = (cfg.size.0.max(320) as f64, cfg.size.1.max(200) as f64);
+        // lay out at a fixed logical width so that text keeps its size relative to the graph
+        let logical_w = if charts.len() > 1 { 1600.0 } else { 1280.0 };
+        let scale = w / logical_w;
+        let theme = chart_theme(cfg.light);
+        // the bands take their height from the graphs: the image keeps the chosen size
+        let brand = if cfg.light { Branding::for_image(app, true) } else { Branding::new(app, app.prefs.theme) };
+        let bands = brand.bands(logical_w as f32);
+        let (top, bottom) = bands.heights();
+        let graphs_h = (h / scale - (top + bottom) as f64).round().max(160.0);
+        Picture { graphs: chart::grid_svg(charts, cols, logical_w, graphs_h, &theme), h: graphs_h as f32, bands, scale: scale as f32 }
+    }
+
+    fn svg(&self) -> String {
+        self.bands.around_svg(&self.graphs, self.h)
+    }
+
+    fn pixels(&self) -> Result<(Vec<u8>, u32, u32), String> {
+        let (rgba, w, h) = chart::render(&self.graphs, self.scale)?;
+        self.bands.around_pixels(&rgba, w, h, self.scale)
+    }
+}
+
+/// The colours of an exported graph: the theme's, as on screen, or white paper for print.
+fn chart_theme(light: bool) -> chart::Theme {
+    if light {
+        return chart::Theme::light();
+    }
+    let p = theme::p();
+    // the palette's translucent lines, drawn over what they lie on; the grid a little stronger
+    // than on screen, for print
+    let over = |bg: Color32, c: Color32, min_alpha: f32| -> Rgb {
+        let a = c.a() as f32 / 255.0;
+        let k = if a > 0.0 { a.max(min_alpha) / a } else { 0.0 };
+        let ch = |b: u8, x: u8| (b as f32 * (1.0 - a * k) + x as f32 * k).round().clamp(0.0, 255.0) as u8;
+        Rgb(ch(bg.r(), c.r()), ch(bg.g(), c.g()), ch(bg.b(), c.b()))
+    };
+    chart::Theme {
+        light: !p.dark,
+        bg: over(p.bg, p.panel, 0.0),
+        plot: over(p.bg, p.screen, 0.0),
+        grid: over(p.screen, p.grid, 0.16),
+        grid_minor: over(p.screen, p.grid.gamma_multiply(0.5), 0.08),
+        frame: over(p.panel, p.line_strong, 0.0),
+        text: over(p.panel, p.ink, 0.0),
+        muted: over(p.panel, p.muted, 0.0),
+    }
 }
 
 fn copy_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<(), String> {
@@ -1227,8 +1280,7 @@ fn copy_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<(
     if charts.is_empty() {
         return Err("nothing to copy".into());
     }
-    let (svg, scale) = figure_svg(&charts, cols, cfg);
-    let (rgba, w, h) = chart::render(&svg, scale)?;
+    let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
     super::clipboard_image(w as usize, h as usize, rgba)
 }
 
@@ -1239,20 +1291,14 @@ fn save_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path
     }
     match cfg.format {
         Format::Csv => chart::write_csv(&charts[0], path).map_err(|e| e.to_string()),
-        Format::Svg => {
-            let (svg, scale) = figure_svg(&charts, cols, cfg);
-            // the SVG keeps the logical size; viewers scale it freely
-            let _ = scale;
-            std::fs::write(path, svg).map_err(|e| e.to_string())
-        }
+        // the SVG keeps the layout size; viewers scale it freely
+        Format::Svg => std::fs::write(path, Picture::new(app, &charts, cols, cfg).svg()).map_err(|e| e.to_string()),
         Format::Png => {
-            let (svg, scale) = figure_svg(&charts, cols, cfg);
-            let (rgba, w, h) = chart::render(&svg, scale)?;
+            let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
             chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
         }
         Format::Pdf => {
-            let (svg, scale) = figure_svg(&charts, cols, cfg);
-            let (rgba, w, h) = chart::render(&svg, scale)?;
+            let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
             let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL} - {}", charts.iter().map(|c| c.title.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
             write_pdf(path, &title, &[subtitle(d)], &rgb, w, h).map_err(|e| e.to_string())
@@ -1299,7 +1345,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
                 });
             }
             widgets::row(ui, "Colours", |ui| {
-                widgets::segmented(ui, &mut cfg.light, &[(false, "Dark (as on screen)"), (true, "Light (for print)")]);
+                widgets::segmented(ui, &mut cfg.light, &[(false, "As on screen"), (true, "White, for print")]);
             });
             widgets::row(ui, "Include", |ui| {
                 widgets::check(ui, &mut cfg.title, "Title and date");

@@ -4,6 +4,7 @@
 mod analysis;
 mod bode;
 mod bottom;
+mod brand;
 mod connect;
 mod controls;
 mod dock;
@@ -445,6 +446,7 @@ impl HusbbApp {
                         "figdemo=",
                         "figexport=",
                         "figsel=",
+                        "screenpng=",
                     ]
                     .iter()
                     .any(|k| s.starts_with(k))
@@ -691,11 +693,14 @@ impl HusbbApp {
         (if self.prefs.per_cycle { format!("{text} · per cycle") } else { text }, off)
     }
 
+    /// Saves the window as PNG; a part of it (the scope screen) with the title band and the
+    /// signature, as switched in Settings.
     fn save_png(&self, ctx: &egui::Context, path: PathBuf, crop: Option<Rect>, then_quit: bool) {
         let ppp = ctx.pixels_per_point();
         let quit_ctx = ctx.clone();
+        let brand = crop.map(|_| brand::Branding::new(self, self.prefs.theme));
         ctx.request_screenshot(move |img| {
-            match save_color_image(&img, crop, ppp, &path) {
+            match save_color_image(&img, crop, ppp, brand.as_ref(), &path) {
                 Ok(()) => log::info!("saved {}", path.display()),
                 Err(e) => log::error!("saving {}: {e}", path.display()),
             }
@@ -1054,22 +1059,14 @@ fn write_spectrum_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
     f.flush()
 }
 
-fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, path: &Path) -> Result<(), String> {
-    let [w, h] = img.size;
-    let (x0, y0, x1, y1) = match crop {
-        Some(r) if r.is_positive() => {
-            (((r.min.x * ppp) as usize).min(w), ((r.min.y * ppp) as usize).min(h), ((r.max.x * ppp).ceil() as usize).min(w), ((r.max.y * ppp).ceil() as usize).min(h))
-        }
-        _ => (0, 0, w, h),
+fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
+    let (rgb, w, h) = crop_rgb(img, crop, ppp, false);
+    let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+    let (rgba, w, h) = match brand {
+        Some(b) => b.pixels(rgba, w, h, ppp),
+        None => (rgba, w, h),
     };
-    let mut out = image::RgbaImage::new((x1 - x0) as u32, (y1 - y0) as u32);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let c = img.pixels[y * w + x];
-            out.put_pixel((x - x0) as u32, (y - y0) as u32, image::Rgba([c.r(), c.g(), c.b(), 255]));
-        }
-    }
-    out.save(path).map_err(|e| e.to_string())
+    husbb::chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
 }
 
 impl HusbbApp {
@@ -1348,6 +1345,10 @@ impl HusbbApp {
                         if let Err(e) = bode::export_to(self, Path::new(p), k == "bodepng") {
                             log::error!("bode export {p}: {e}");
                         }
+                        continue;
+                    }
+                    Some(("screenpng", p)) => {
+                        self.save_png(&ctx, PathBuf::from(p), Some(self.screen_rect), false);
                         continue;
                     }
                     _ => continue,
@@ -2430,8 +2431,12 @@ impl HusbbApp {
 
     fn save_pdf(&self, ctx: &egui::Context, path: PathBuf, crop: Rect, lines: Vec<String>) {
         let ppp = ctx.pixels_per_point();
+        let brand = brand::Branding::new(self, self.prefs.theme);
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, false);
+            let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+            let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
+            let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL}");
             match write_pdf(&path, &title, &lines, &rgb, w, h) {
                 Ok(()) => log::info!("saved {}", path.display()),
@@ -2443,9 +2448,12 @@ impl HusbbApp {
     fn copy_screen(&mut self, ctx: &egui::Context, inverted: bool) {
         let ppp = ctx.pixels_per_point();
         let crop = self.screen_rect;
+        // inverted for print: a light band, whatever the theme
+        let brand = if inverted { brand::Branding::for_image(self, true) } else { brand::Branding::new(self, self.prefs.theme) };
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, inverted);
             let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+            let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
             if let Err(e) = clipboard_image(w as usize, h as usize, rgba) {
                 log::error!("clipboard: {e}");
             }
@@ -2473,9 +2481,9 @@ impl HusbbApp {
             });
         });
         if save && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file() {
-            let r = image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, pixels.clone())
-                .ok_or_else(|| "bad image".to_string())
-                .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
+            // the DSO2D15's own screen, in the bands of its own look
+            let (rgba, w, h) = brand::Branding::new(self, theme::ThemeId::Hantek).pixels(pixels.clone(), size[0] as u32, size[1] as u32, 1.0);
+            let r = husbb::chart::save_png(&path, &rgba, w, h).map_err(|e| e.to_string());
             match r {
                 Ok(()) => self.snack(format!("Saved {}", path.display())),
                 Err(e) => self.snack(format!("Error: {e}")),
@@ -2708,7 +2716,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figtheme", v) => p.figure.theme = v.to_string(),
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figsel",
+            | "figsel" | "screenpng",
             _,
         ) => {
             return false;

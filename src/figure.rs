@@ -1001,7 +1001,7 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     // bands
     let mut top = 0.0;
     if fig.header {
-        top = header(&mut p, fig, w);
+        top = header(&mut p, &fig.source, w);
     }
     let mut bottom = h;
     if fig.footer {
@@ -1195,9 +1195,13 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     Scene { frame, prims: p.out, hits: p.hits }
 }
 
-fn header(p: &mut Painter, fig: &Figure, w: f32) -> f32 {
+/// Heights of the title band and the signature at k = 1.
+const HEADER_H: f32 = 62.0;
+const FOOTER_H: f32 = 40.0;
+
+fn header(p: &mut Painter, source: &str, w: f32) -> f32 {
     let (k, look) = (p.k, p.look);
-    let h = 62.0 * k;
+    let h = (HEADER_H * k).round();
     let band = Bx::new(0.0, 0.0, w, h);
     let pad = 28.0 * k;
     let cy = h / 2.0;
@@ -1212,16 +1216,18 @@ fn header(p: &mut Painter, fig: &Figure, w: f32) -> f32 {
     {
         t.italic = true;
     }
-    p.text_mid(b.x1 + 12.0 * k, cy, BRAND_LONG, 19.0 * k, Font::Medium, look.band_muted, Anchor::Start);
-    if !fig.source.is_empty() {
-        p.text_mid(w - pad, cy, fig.source.clone(), 14.0 * k, Font::Regular, look.band_muted, Anchor::End);
+    let name = p.text_mid(b.x1 + 12.0 * k, cy, BRAND_LONG, 19.0 * k, Font::Medium, look.band_muted, Anchor::Start);
+    // the source only where it fits beside the name (narrow images)
+    let size = 14.0 * k;
+    if !source.is_empty() && w - pad - fonts::width(source, size, Font::Regular) > name.x1 + 24.0 * k {
+        p.text_mid(w - pad, cy, source.to_string(), size, Font::Regular, look.band_muted, Anchor::End);
     }
     h
 }
 
 fn footer(p: &mut Painter, w: f32, h: f32) -> f32 {
     let (k, look) = (p.k, p.look);
-    let fh = 40.0 * k;
+    let fh = (FOOTER_H * k).round();
     let top = h - fh;
     let pad = 28.0 * k;
     let cy = top + fh / 2.0;
@@ -2196,6 +2202,120 @@ pub fn png(svg: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((pm.data().to_vec(), w, h))
 }
 
+// --- bands around other images -------------------------------------------------------------------
+
+/// The title band and the signature of an image that is not a figure (a screenshot, a graph),
+/// each a scene as wide as the image.
+pub struct Bands {
+    pub top: Option<Scene>,
+    pub bottom: Option<Scene>,
+}
+
+impl Bands {
+    /// Bands `w` units wide in the style of `look`, drawn at `k` (1: as on a 1600-pixel-wide
+    /// figure); `source` goes at the right of the title band.
+    pub fn new(look: &Look, w: f32, k: f32, source: &str, top: bool, bottom: bool) -> Bands {
+        let w = w.round().max(1.0);
+        let scene = |h: f32, draw: &dyn Fn(&mut Painter)| -> Scene {
+            let mut p = Painter { look, k, out: Vec::new(), hits: Vec::new() };
+            let canvas = Bx::new(0.0, 0.0, w, h);
+            p.rect(canvas, Some(look.page), None, 0.0);
+            draw(&mut p);
+            Scene { frame: Frame { canvas, plot: canvas, view: View::default(), k }, prims: p.out, hits: p.hits }
+        };
+        let fh = (FOOTER_H * k).round();
+        Bands {
+            top: top.then(|| {
+                scene((HEADER_H * k).round(), &|p| {
+                    header(p, source, w);
+                })
+            }),
+            bottom: bottom.then(|| {
+                scene(fh, &|p| {
+                    footer(p, w, fh);
+                })
+            }),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.top.is_none() && self.bottom.is_none()
+    }
+
+    /// Heights of the title band and the signature (0 when off).
+    pub fn heights(&self) -> (f32, f32) {
+        let h = |s: &Option<Scene>| s.as_ref().map_or(0.0, |s| s.frame.canvas.h());
+        (h(&self.top), h(&self.bottom))
+    }
+
+    fn width(&self) -> f32 {
+        self.top.as_ref().or(self.bottom.as_ref()).map_or(0.0, |s| s.frame.canvas.w())
+    }
+
+    /// An SVG document `h` units high, as wide as the bands, between them.
+    pub fn around_svg(&self, inner: &str, h: f32) -> String {
+        if self.is_empty() {
+            return inner.to_string();
+        }
+        let (ht, hb) = self.heights();
+        let (w, total) = (self.width(), ht + h.round() + hb);
+        let mut s = String::with_capacity(inner.len() + 16 * 1024);
+        let _ =
+            writeln!(s, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{total}" viewBox="0 0 {w} {total}">"#);
+        if let Some(t) = &self.top {
+            s.push_str(&svg(t));
+        }
+        // an XML declaration may only start a document
+        let inner = match inner.trim_start().strip_prefix("<?xml") {
+            Some(rest) => rest.split_once("?>").map_or(inner, |(_, body)| body),
+            None => inner,
+        };
+        let _ = writeln!(s, r#"<g transform="translate(0 {ht})">"#);
+        s.push_str(inner.trim());
+        s.push_str("\n</g>\n");
+        if let Some(b) = &self.bottom {
+            let _ = writeln!(s, r#"<g transform="translate(0 {})">"#, ht + h.round());
+            s.push_str(&svg(b));
+            s.push_str("</g>\n");
+        }
+        s.push_str("</svg>\n");
+        s
+    }
+
+    /// Pixels (RGBA, `w` x `h`, rendered at `scale` x the bands' units) between the bands.
+    pub fn around_pixels(&self, rgba: &[u8], w: u32, h: u32, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
+        if self.is_empty() || w == 0 {
+            return Ok((rgba.to_vec(), w, h));
+        }
+        let band = |s: &Option<Scene>| s.as_ref().map(|s| png(&svg(s), scale)).transpose();
+        let (top, bottom) = (band(&self.top)?, band(&self.bottom)?);
+        let rows = |b: &Option<(Vec<u8>, u32, u32)>| b.as_ref().map_or(0, |b| b.2);
+        let total = rows(&top) + h + rows(&bottom);
+        let mut out = Vec::with_capacity(w as usize * total as usize * 4);
+        // a band a pixel narrower or wider than the image (rounding): cut, or widen with its
+        // last column
+        let mut put = |px: &[u8], pw: u32, ph: u32| {
+            let (pw, w) = (pw as usize, w as usize);
+            for y in 0..ph as usize {
+                let row = &px[y * pw * 4..(y + 1) * pw * 4];
+                let n = pw.min(w);
+                out.extend_from_slice(&row[..n * 4]);
+                for _ in n..w {
+                    out.extend_from_slice(&row[(pw - 1) * 4..pw * 4]);
+                }
+            }
+        };
+        if let Some((px, pw, ph)) = &top {
+            put(px, *pw, *ph);
+        }
+        put(rgba, w, h);
+        if let Some((px, pw, ph)) = &bottom {
+            put(px, *pw, *ph);
+        }
+        Ok((out, w, total))
+    }
+}
+
 /// Reads a saved figure.
 pub fn read(text: &str) -> Result<Figure, String> {
     ron::from_str(text).map_err(|e| e.to_string())
@@ -2451,6 +2571,38 @@ mod tests {
         assert_eq!(fig.traces[0].unit, "dB");
         assert_eq!(fig.y_unit, "");
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn bands_frame_other_images() {
+        let look = Look::light();
+        let bands = Bands::new(&look, 800.0, 0.8, "DSO2D15", true, true);
+        let (top, bottom) = bands.heights();
+        assert_eq!((top, bottom), ((HEADER_H * 0.8).round(), (FOOTER_H * 0.8).round()));
+        let px = |rgba: &[u8], w: u32, x: u32, y: u32| -> [u8; 3] {
+            let i = ((y * w + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        // an SVG document between the bands, drawn where it belongs at twice the size
+        let inner = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="800" height="300" viewBox="0 0 800 300"><rect width="800" height="300" fill="#ff0000"/></svg>"##;
+        let svg = bands.around_svg(inner, 300.0);
+        assert!(!svg.contains("<?xml"));
+        let (rgba, w, h) = png(&svg, 2.0).unwrap();
+        assert_eq!((w, h), (1600, ((top + 300.0 + bottom) * 2.0) as u32));
+        assert_eq!(px(&rgba, w, 800, (top * 2.0) as u32 + 300), [255, 0, 0]);
+        assert_eq!(px(&rgba, w, 1500, 4), [255, 255, 255], "the page above the accent rule");
+        assert_eq!(px(&rgba, w, 1500, h - 4), [255, 255, 255]);
+        // pixels between the bands, with a band a pixel off the image's width
+        let image = [0u8, 0, 255, 255].repeat(801 * 100);
+        let (out, w, h) = bands.around_pixels(&image, 801, 100, 1.0).unwrap();
+        assert_eq!((w, h), (801, top as u32 + 100 + bottom as u32));
+        assert_eq!(out.len(), (w * h * 4) as usize);
+        assert_eq!(px(&out, w, 400, top as u32 + 50), [0, 0, 255]);
+        assert_eq!(px(&out, w, 800, 2), [255, 255, 255]);
+        // nothing switched on: the image as it is
+        let none = Bands::new(&look, 801.0, 1.0, "", false, false);
+        assert_eq!(none.around_pixels(&image, 801, 100, 1.0).unwrap(), (image.clone(), 801, 100));
+        assert_eq!(none.around_svg(inner, 300.0), inner);
     }
 
     #[test]

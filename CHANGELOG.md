@@ -41,6 +41,14 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the data, with a preview and two presets. HUSBB reads every one of these forms back, and
   columns named in ms, µs, mV or kHz are read in base units.
 - **A file-name prefix** for exports (HUSBB_DSO2D15 by default), followed by the date and time.
+- **Every exported image carries the title band and the signature**, in the style of the theme:
+  the scope screen (Export, E, Save as PNG or PDF, Copy), graphs (PNG, SVG, PDF, Copy), Bode
+  plots and the scope's own screen (in the Hantek style). Graphs keep the chosen size. Both are on
+  by default and switch off in Settings, Images and figures.
+
+### Changed
+- Graph exports *as on screen* take the theme's colours (Paper exports white, Hantek black with
+  the scope's yellow and green) instead of one dark palette.
 
 ## [0.4.0] - 2026-12-10
 

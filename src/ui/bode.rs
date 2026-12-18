@@ -465,7 +465,11 @@ fn write_png(app: &HusbbApp, path: &std::path::Path) -> Result<(), String> {
     gain.title = format!("{APP_NAME} - Hantek {MODEL} - frequency response: gain");
     phase.title = "Phase".into();
     phase.footer = footer(&s);
-    let svg = chart::grid_svg(&[gain, phase], 1, 1280.0, 1000.0, &chart::Theme::light());
+    // between the title band and the signature, as switched in Settings; 1920 x 1500 in all
+    let bands = super::brand::Branding::for_image(app, true).bands(1280.0);
+    let (top, bottom) = bands.heights();
+    let svg = chart::grid_svg(&[gain, phase], 1, 1280.0, (1000.0 - (top + bottom) as f64).round(), &chart::Theme::light());
     let (rgba, w, h) = chart::render(&svg, 1.5)?;
+    let (rgba, w, h) = bands.around_pixels(&rgba, w, h, 1.5)?;
     chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
 }
