@@ -10,6 +10,8 @@ pub mod demo;
 pub mod dsp;
 pub mod export;
 pub mod expr;
+pub mod figure;
+pub mod fonts;
 pub mod formats;
 pub mod limits;
 pub mod mask;

@@ -1,0 +1,2241 @@
+//! Report figures: a record (or imported data) laid out for a report - a title, the traces on a
+//! scope graticule or on plain axes, cursors, tracking dots, notes and arrows, a measurement
+//! table, and a branded band along the top and the bottom - drawn the same way in the editor and
+//! in the exported PNG, SVG and PDF.
+//!
+//! A [`Figure`] is the document. [`render`] lays it out on a canvas of its size in the colours of
+//! a [`Look`] and returns [`Prim`]itives in canvas pixels: the editor paints them with egui,
+//! [`svg`] writes them as SVG and [`png`] rasterises that with the bundled fonts, so a file looks
+//! as the figure did on screen.
+
+use std::fmt::Write as _;
+use std::sync::{Arc, LazyLock};
+
+use serde::{Deserialize, Serialize};
+
+use crate::chart::{self, Axis};
+use crate::fonts::{self, Font};
+use crate::measure::{ceil_125, si};
+
+pub const BRAND: &str = "HUSBB";
+pub const BRAND_LONG: &str = "HantekUSBBridge";
+pub const AUTHOR: &str = "bugra";
+pub const LINK: &str = "github.com/bugragungoz";
+pub const URL: &str = "https://github.com/bugragungoz";
+/// File extension of a saved figure.
+pub const EXT: &str = "husbbfig";
+
+// --- colours ---------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
+
+impl Rgba {
+    pub const fn rgb(hex: u32) -> Self {
+        Rgba((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255)
+    }
+
+    /// The colour with its opacity multiplied by `a`.
+    pub fn alpha(self, a: f32) -> Self {
+        Rgba(self.0, self.1, self.2, (self.3 as f32 * a.clamp(0.0, 1.0)).round() as u8)
+    }
+
+    /// `self` moved towards `o` by `t`.
+    pub fn mix(self, o: Rgba, t: f32) -> Self {
+        let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t.clamp(0.0, 1.0)).round() as u8;
+        Rgba(l(self.0, o.0), l(self.1, o.1), l(self.2, o.2), l(self.3, o.3))
+    }
+
+    /// `#rrggbb`.
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+    }
+
+    pub fn from_hex(s: &str) -> Option<Self> {
+        let s = s.trim().trim_start_matches('#');
+        if s.len() != 6 {
+            return None;
+        }
+        u32::from_str_radix(s, 16).ok().map(Rgba::rgb)
+    }
+
+    fn opacity(self) -> f32 {
+        self.3 as f32 / 255.0
+    }
+
+    /// Relative luminance, 0 (black) to 1 (white).
+    pub fn luma(self) -> f32 {
+        (0.2126 * self.0 as f32 + 0.7152 * self.1 as f32 + 0.0722 * self.2 as f32) / 255.0
+    }
+}
+
+/// How the bands along the top and the bottom are drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BandStyle {
+    /// A filled band.
+    Solid,
+    /// No fill: a rule in the accent colour.
+    Rule,
+    /// As the DSO2D15's top bar: black, the name as its logo, cyan letter boxes.
+    Hantek,
+}
+
+/// The colours and shapes of a figure, from one of the app's themes.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub dark: bool,
+    pub page: Rgba,
+    pub plot: Rgba,
+    pub grid: Rgba,
+    pub axis: Rgba,
+    pub ink: Rgba,
+    pub muted: Rgba,
+    pub accent: Rgba,
+    pub on_accent: Rgba,
+    pub band: Rgba,
+    pub band_ink: Rgba,
+    pub band_muted: Rgba,
+    /// The name "HUSBB" in the band.
+    pub brand: Rgba,
+    pub band_style: BandStyle,
+    /// Legend, table and read-out boxes.
+    pub panel: Rgba,
+    pub panel_line: Rgba,
+    /// CH1, CH2 and math.
+    pub traces: [Rgba; 3],
+    /// Other traces: references, imported columns.
+    pub extra: [Rgba; 6],
+    pub cursor: Rgba,
+    pub note: Rgba,
+    pub highlight: Rgba,
+    /// The DSO2D15's graticule (rulers, single dots) and solid boxes.
+    pub hantek: bool,
+    /// Corner radius of boxes.
+    pub radius: f32,
+}
+
+impl Look {
+    /// A plain light look for print.
+    pub fn light() -> Self {
+        Look {
+            dark: false,
+            page: Rgba::rgb(0xffffff),
+            plot: Rgba::rgb(0xffffff),
+            grid: Rgba::rgb(0x111317).alpha(0.12),
+            axis: Rgba::rgb(0x111317).alpha(0.45),
+            ink: Rgba::rgb(0x111317),
+            muted: Rgba::rgb(0x5f6670),
+            accent: Rgba::rgb(0x1f5fd1),
+            on_accent: Rgba::rgb(0xffffff),
+            band: Rgba::rgb(0xf4f5f7),
+            band_ink: Rgba::rgb(0x111317),
+            band_muted: Rgba::rgb(0x5f6670),
+            brand: Rgba::rgb(0x1f5fd1),
+            band_style: BandStyle::Rule,
+            panel: Rgba::rgb(0xffffff).alpha(0.92),
+            panel_line: Rgba::rgb(0x111317).alpha(0.18),
+            traces: [Rgba::rgb(0xc88a00), Rgba::rgb(0x0f7b3e), Rgba::rgb(0xa3207f)],
+            extra: [Rgba::rgb(0x1f5fd1), Rgba::rgb(0xd35400), Rgba::rgb(0x5f6670), Rgba::rgb(0x6b3fb0), Rgba::rgb(0x0e7490), Rgba::rgb(0xb91c1c)],
+            cursor: Rgba::rgb(0x1f5fd1),
+            note: Rgba::rgb(0xc0392b),
+            highlight: Rgba::rgb(0x1f5fd1),
+            hantek: false,
+            radius: 6.0,
+        }
+    }
+
+    pub fn trace(&self, t: &Trace) -> Rgba {
+        t.color.unwrap_or_else(|| self.role(t.role))
+    }
+
+    pub fn role(&self, r: Role) -> Rgba {
+        match r {
+            Role::Ch1 => self.traces[0],
+            Role::Ch2 => self.traces[1],
+            Role::Math => self.traces[2],
+            Role::Other(k) => self.extra[k as usize % self.extra.len()],
+        }
+    }
+
+    /// Text on a fill of colour `c`.
+    pub fn ink_on(&self, c: Rgba) -> Rgba {
+        if c.luma() > 0.55 { Rgba::rgb(0x000000) } else { Rgba::rgb(0xffffff) }
+    }
+}
+
+// --- the document ----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Style {
+    /// The scope's screen: eight divisions, each trace on its own scale and position.
+    #[default]
+    Scope,
+    /// Plain axes in the traces' units.
+    Plot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Grid {
+    /// Dotted division lines and a centre cross (the scope's graticule in the Hantek look).
+    #[default]
+    Dotted,
+    /// Light solid lines.
+    Lines,
+    Off,
+}
+
+impl Grid {
+    pub const ALL: [Grid; 3] = [Grid::Dotted, Grid::Lines, Grid::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            Grid::Dotted => "Dotted",
+            Grid::Lines => "Lines",
+            Grid::Off => "Off",
+        }
+    }
+}
+
+/// Where a box goes: inside a corner of the plot, beside it or under it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Place {
+    Off,
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Right,
+    Below,
+}
+
+impl Place {
+    pub const ALL: [Place; 7] = [Place::Off, Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight, Place::Right, Place::Below];
+    pub fn label(self) -> &'static str {
+        match self {
+            Place::Off => "Off",
+            Place::TopLeft => "Top left",
+            Place::TopRight => "Top right",
+            Place::BottomLeft => "Bottom left",
+            Place::BottomRight => "Bottom right",
+            Place::Right => "Right of the plot",
+            Place::Below => "Below the plot",
+        }
+    }
+    fn inside(self) -> bool {
+        matches!(self, Place::TopLeft | Place::TopRight | Place::BottomLeft | Place::BottomRight)
+    }
+}
+
+/// What a trace is, for its default colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Role {
+    Ch1,
+    Ch2,
+    Math,
+    Other(u8),
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Samples {
+    /// Ascending.
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trace {
+    pub name: String,
+    pub unit: String,
+    pub role: Role,
+    /// None: the look's colour for the role.
+    pub color: Option<Rgba>,
+    /// Line width in canvas pixels.
+    pub width: f32,
+    pub dashed: bool,
+    pub visible: bool,
+    /// Scope style: units per division, and where zero is, in divisions from the centre.
+    pub per_div: f64,
+    pub offset: f64,
+    pub data: Arc<Samples>,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Trace {
+            name: String::new(),
+            unit: "V".into(),
+            role: Role::Other(0),
+            color: None,
+            width: 2.0,
+            dashed: false,
+            visible: true,
+            per_div: 1.0,
+            offset: 0.0,
+            data: Arc::default(),
+        }
+    }
+}
+
+impl Trace {
+    /// The vertical position of value `v`: divisions (scope style) or the value itself.
+    pub fn y_of(&self, style: Style, v: f64) -> f64 {
+        match style {
+            Style::Scope => v / self.per_div + self.offset,
+            Style::Plot => v,
+        }
+    }
+
+    /// The value at vertical position `y` (inverse of [`Trace::y_of`]).
+    pub fn value_of(&self, style: Style, y: f64) -> f64 {
+        match style {
+            Style::Scope => (y - self.offset) * self.per_div,
+            Style::Plot => y,
+        }
+    }
+
+    pub fn x_range(&self) -> Option<(f64, f64)> {
+        Some((*self.data.x.first()?, *self.data.x.last()?))
+    }
+
+    /// Index of the first sample at or after `x`.
+    fn lower(&self, x: f64) -> usize {
+        self.data.x.partition_point(|&v| v < x)
+    }
+
+    /// The value at `x`, interpolated between the samples around it.
+    pub fn value_at(&self, x: f64) -> Option<f64> {
+        let d = &self.data;
+        let (x0, x1) = self.x_range()?;
+        if !(x >= x0 && x <= x1) {
+            return None;
+        }
+        let i = self.lower(x).min(d.x.len() - 1);
+        if i == 0 || d.x[i] == x {
+            return d.y.get(i).copied().filter(|v| v.is_finite());
+        }
+        let (xa, xb, ya, yb) = (d.x[i - 1], d.x[i], d.y[i - 1], d.y[i]);
+        let f = if xb > xa { (x - xa) / (xb - xa) } else { 0.0 };
+        let v = ya + (yb - ya) * f;
+        v.is_finite().then_some(v)
+    }
+
+    /// The sample with the highest (or lowest) value between `x0` and `x1`.
+    pub fn extreme(&self, x0: f64, x1: f64, max: bool) -> Option<(f64, f64)> {
+        let d = &self.data;
+        let (a, b) = (self.lower(x0.min(x1)), self.lower(x0.max(x1)).min(d.x.len()));
+        (a..b).filter(|&i| d.y[i].is_finite()).map(|i| (d.x[i], d.y[i])).reduce(|best, p| if (p.1 > best.1) == max && p.1 != best.1 { p } else { best })
+    }
+
+    /// Lowest and highest value between `x0` and `x1`.
+    pub fn extent(&self, x0: f64, x1: f64) -> Option<(f64, f64)> {
+        let d = &self.data;
+        let (a, b) = (self.lower(x0.min(x1)), self.lower(x0.max(x1)).min(d.x.len()));
+        d.y[a..b].iter().filter(|v| v.is_finite()).fold(None, |acc, &v| match acc {
+            None => Some((v, v)),
+            Some((lo, hi)) => Some((lo.min(v), hi.max(v))),
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct View {
+    pub x0: f64,
+    pub x1: f64,
+    /// Vertical, in divisions (scope style) or units (plot style).
+    pub y0: f64,
+    pub y1: f64,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View { x0: 0.0, x1: 1.0, y0: -4.0, y1: 4.0 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum CursorAxis {
+    /// A vertical line at a time.
+    X,
+    /// A horizontal line at a level.
+    Y,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cursor {
+    pub axis: CursorAxis,
+    /// Time (X), or vertical position (Y) as the view's.
+    pub at: f64,
+    pub color: Option<Rgba>,
+    /// The trace a Y cursor reads its value from (scope style).
+    pub trace: usize,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Cursor { axis: CursorAxis::X, at: 0.0, color: None, trace: 0 }
+    }
+}
+
+/// A point that stays on a trace: dragged, it follows the waveform.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dot {
+    pub trace: usize,
+    pub x: f64,
+    pub color: Option<Rgba>,
+    /// Shows the time and the value beside the dot.
+    pub label: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum NoteKind {
+    #[default]
+    Text,
+    Arrow,
+    Line,
+    Rect,
+    Ellipse,
+    /// A highlighted span of time, the whole height of the plot.
+    Band,
+}
+
+impl NoteKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            NoteKind::Text => "Text",
+            NoteKind::Arrow => "Arrow",
+            NoteKind::Line => "Line",
+            NoteKind::Rect => "Box",
+            NoteKind::Ellipse => "Ellipse",
+            NoteKind::Band => "Highlight",
+        }
+    }
+}
+
+/// An annotation, placed in data coordinates so it stays with the waveform when zooming.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub kind: NoteKind,
+    /// Text: its top left corner. Arrow: the tail (where its text goes). Others: one corner.
+    pub a: [f64; 2],
+    /// Arrow: the head. Others: the opposite corner.
+    pub b: [f64; 2],
+    pub text: String,
+    pub color: Option<Rgba>,
+    /// Text size in canvas pixels.
+    pub size: f32,
+    /// Line width in canvas pixels.
+    pub width: f32,
+    /// Boxes and ellipses: filled lightly.
+    pub fill: bool,
+    /// Text: on a box.
+    pub boxed: bool,
+    pub dashed: bool,
+}
+
+impl Default for Note {
+    fn default() -> Self {
+        Note { kind: NoteKind::Text, a: [0.0; 2], b: [0.0; 2], text: String::new(), color: None, size: 18.0, width: 2.0, fill: false, boxed: true, dashed: false }
+    }
+}
+
+/// A measurement in the figure's table, already formatted.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Row {
+    pub name: String,
+    pub value: String,
+    /// Mean, minimum, maximum (when the record had statistics).
+    pub stats: Vec<String>,
+    pub role: Option<Role>,
+}
+
+/// One item of the settings line under the plot: "1  1 V/div DC 10x", "H  200 µs/div".
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Info {
+    pub tag: String,
+    pub text: String,
+    pub role: Option<Role>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Figure {
+    pub title: String,
+    pub subtitle: String,
+    /// The theme's key ("hantek", "paper"...); empty follows the app.
+    pub theme: String,
+    pub style: Style,
+    /// Canvas size in pixels (the size of a PNG at 1x).
+    pub width: u32,
+    pub height: u32,
+    /// Text size, 1 = normal.
+    pub text: f32,
+    pub x_label: String,
+    pub x_unit: String,
+    pub y_label: String,
+    pub y_unit: String,
+    /// Scope style: the record's time per division (the grid's step when the whole record shows).
+    pub x_per_div: f64,
+    pub traces: Vec<Trace>,
+    pub view: View,
+    pub grid: Grid,
+    pub cursors: Vec<Cursor>,
+    pub dots: Vec<Dot>,
+    pub notes: Vec<Note>,
+    pub legend: Place,
+    pub readout: Place,
+    pub table: Vec<Row>,
+    pub table_place: Place,
+    pub table_stats: bool,
+    pub info: Vec<Info>,
+    pub show_info: bool,
+    pub header: bool,
+    pub footer: bool,
+    /// Where the data came from, on the right of the header: "DSO2D15 · 2026-12-18 14:03".
+    pub source: String,
+}
+
+impl Default for Figure {
+    fn default() -> Self {
+        Figure {
+            title: String::new(),
+            subtitle: String::new(),
+            theme: String::new(),
+            style: Style::Scope,
+            width: 1600,
+            height: 900,
+            text: 1.0,
+            x_label: "Time".into(),
+            x_unit: "s".into(),
+            y_label: "Voltage".into(),
+            y_unit: "V".into(),
+            x_per_div: 0.0,
+            traces: Vec::new(),
+            view: View::default(),
+            grid: Grid::Dotted,
+            cursors: Vec::new(),
+            dots: Vec::new(),
+            notes: Vec::new(),
+            legend: Place::TopRight,
+            readout: Place::TopLeft,
+            table: Vec::new(),
+            table_place: Place::Right,
+            table_stats: true,
+            info: Vec::new(),
+            show_info: true,
+            header: true,
+            footer: true,
+            source: String::new(),
+        }
+    }
+}
+
+impl Figure {
+    /// Time span of all the traces.
+    pub fn data_x(&self) -> Option<(f64, f64)> {
+        self.traces.iter().filter_map(Trace::x_range).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// Vertical extent of the visible traces over the view's time span, in view units.
+    fn data_y(&self) -> Option<(f64, f64)> {
+        self.traces
+            .iter()
+            .filter(|t| t.visible)
+            .filter_map(|t| {
+                let (lo, hi) = t.extent(self.view.x0, self.view.x1)?;
+                let (a, b) = (t.y_of(self.style, lo), t.y_of(self.style, hi));
+                Some((a.min(b), a.max(b)))
+            })
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// The whole record: all of its time and eight divisions (scope style) or the traces' extent
+    /// with a margin (plot style).
+    pub fn fit(&mut self) {
+        if let Some((x0, x1)) = self.data_x() {
+            self.view.x0 = x0;
+            self.view.x1 = if x1 > x0 { x1 } else { x0 + 1.0 };
+        }
+        self.fit_y();
+    }
+
+    pub fn fit_y(&mut self) {
+        match self.style {
+            Style::Scope => (self.view.y0, self.view.y1) = (-4.0, 4.0),
+            Style::Plot => {
+                let (lo, hi) = self.data_y().unwrap_or((-1.0, 1.0));
+                let (lo, hi) = if hi - lo > 0.0 { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
+                let m = (hi - lo) * 0.08;
+                (self.view.y0, self.view.y1) = (lo - m, hi + m);
+            }
+        }
+    }
+
+    /// Switches between scope and plot style, keeping the cursors and notes where they were on
+    /// the waveform (their heights read through the first visible trace).
+    pub fn set_style(&mut self, style: Style) {
+        if style == self.style {
+            return;
+        }
+        let Some(t) = self.traces.iter().find(|t| t.visible).or(self.traces.first()).cloned() else {
+            self.style = style;
+            self.fit_y();
+            return;
+        };
+        let old = self.style;
+        let conv = |y: f64| t.y_of(style, t.value_of(old, y));
+        for c in self.cursors.iter_mut().filter(|c| c.axis == CursorAxis::Y) {
+            let tr = self.traces.get(c.trace).unwrap_or(&t);
+            c.at = tr.y_of(style, tr.value_of(old, c.at));
+        }
+        for n in &mut self.notes {
+            n.a[1] = conv(n.a[1]);
+            n.b[1] = conv(n.b[1]);
+        }
+        self.style = style;
+        self.fit_y();
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = (usize, &Trace)> {
+        self.traces.iter().enumerate().filter(|(_, t)| t.visible && !t.data.x.is_empty())
+    }
+
+    /// Name of cursor `i`: A, B, C... counted among the cursors of its axis.
+    pub fn cursor_name(&self, i: usize) -> String {
+        let Some(c) = self.cursors.get(i) else { return String::new() };
+        let k = self.cursors[..i].iter().filter(|o| o.axis == c.axis).count();
+        char::from(b'A' + (k % 26) as u8).to_string()
+    }
+
+    /// The cursor read-out: each cursor's position (and the traces' values at time cursors),
+    /// then the difference of each pair (A-B, C-D...).
+    pub fn readout_lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let fmt = |v: f64, unit: &str| chart::fmt_value(v, unit, 4);
+        for axis in [CursorAxis::X, CursorAxis::Y] {
+            let list: Vec<(usize, &Cursor)> = self.cursors.iter().enumerate().filter(|(_, c)| c.axis == axis).collect();
+            let a = if axis == CursorAxis::X { "X" } else { "Y" };
+            for (i, c) in &list {
+                let name = self.cursor_name(*i);
+                match axis {
+                    CursorAxis::X => {
+                        let mut line = format!("{name}{a} = {}", fmt(c.at, &self.x_unit));
+                        for (_, t) in self.visible() {
+                            if let Some(v) = t.value_at(c.at) {
+                                let _ = write!(line, "   {} {}", t.name, fmt(v, &t.unit));
+                            }
+                        }
+                        out.push(line);
+                    }
+                    CursorAxis::Y => {
+                        let (v, unit) = self.cursor_value(c);
+                        out.push(format!("{name}{a} = {}", fmt(v, &unit)));
+                    }
+                }
+            }
+            for pair in list.chunks(2) {
+                let [(i, c), (j, d)] = pair else { continue };
+                let (n1, n2) = (self.cursor_name(*i), self.cursor_name(*j));
+                match axis {
+                    CursorAxis::X => {
+                        let dx = d.at - c.at;
+                        out.push(format!("{n2}{a}-{n1}{a} = {}", fmt(dx, &self.x_unit)));
+                        if dx != 0.0 && self.x_unit == "s" {
+                            out.push(format!("1/|d{a}| = {}", fmt(1.0 / dx.abs(), "Hz")));
+                        }
+                    }
+                    CursorAxis::Y => {
+                        let ((v1, unit), (v2, _)) = (self.cursor_value(c), self.cursor_value(d));
+                        out.push(format!("{n2}{a}-{n1}{a} = {}", fmt(v2 - v1, &unit)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The value at a level cursor and its unit.
+    pub fn cursor_value(&self, c: &Cursor) -> (f64, String) {
+        match (self.style, self.traces.get(c.trace)) {
+            (Style::Scope, Some(t)) => (t.value_of(Style::Scope, c.at), t.unit.clone()),
+            (Style::Scope, None) => (c.at, "div".into()),
+            (Style::Plot, _) => (c.at, self.y_unit.clone()),
+        }
+    }
+
+    /// The point a dot marks, in view coordinates, and the value there.
+    pub fn dot_point(&self, d: &Dot) -> Option<(f64, f64, f64)> {
+        let t = self.traces.get(d.trace)?;
+        let v = t.value_at(d.x)?;
+        Some((d.x, t.y_of(self.style, v), v))
+    }
+}
+
+// --- primitives --------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Bx {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl Bx {
+    pub fn new(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
+        Bx { x0: x0.min(x1), y0: y0.min(y1), x1: x0.max(x1), y1: y0.max(y1) }
+    }
+    pub fn w(&self) -> f32 {
+        self.x1 - self.x0
+    }
+    pub fn h(&self) -> f32 {
+        self.y1 - self.y0
+    }
+    pub fn contains(&self, p: [f32; 2]) -> bool {
+        p[0] >= self.x0 && p[0] <= self.x1 && p[1] >= self.y0 && p[1] <= self.y1
+    }
+    pub fn expand(&self, m: f32) -> Bx {
+        Bx { x0: self.x0 - m, y0: self.y0 - m, x1: self.x1 + m, y1: self.y1 + m }
+    }
+    pub fn center(&self) -> [f32; 2] {
+        [(self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pen {
+    pub width: f32,
+    pub color: Rgba,
+    /// Dash and gap lengths.
+    pub dash: Option<[f32; 2]>,
+}
+
+impl Pen {
+    pub fn new(width: f32, color: Rgba) -> Self {
+        Pen { width, color, dash: None }
+    }
+    pub fn dashed(mut self, dash: f32, gap: f32) -> Self {
+        self.dash = Some([dash, gap]);
+        self
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Text {
+    /// The anchor point: x by `anchor`, y on the baseline.
+    pub at: [f32; 2],
+    pub text: String,
+    pub size: f32,
+    pub font: Font,
+    pub color: Rgba,
+    pub anchor: Anchor,
+    /// Turned to read upwards (around `at`).
+    pub vertical: bool,
+    /// Slanted, as the scope's logo.
+    pub italic: bool,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Prim {
+    Rect {
+        r: Bx,
+        fill: Option<Rgba>,
+        stroke: Option<Pen>,
+        radius: f32,
+    },
+    Line {
+        pts: Vec<[f32; 2]>,
+        pen: Pen,
+    },
+    /// A filled convex polygon.
+    Poly {
+        pts: Vec<[f32; 2]>,
+        fill: Rgba,
+    },
+    Ellipse {
+        c: [f32; 2],
+        r: [f32; 2],
+        fill: Option<Rgba>,
+        stroke: Option<Pen>,
+    },
+    /// Square dots of side `size` centred on the points.
+    Dots {
+        pts: Vec<[f32; 2]>,
+        size: f32,
+        color: Rgba,
+    },
+    Text(Text),
+    /// Clips what follows to the box, or ends the clipping.
+    Clip(Option<Bx>),
+}
+
+/// Something in the figure the editor can pick.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Note(usize),
+    Cursor(usize),
+    Dot(usize),
+    Legend,
+    Readout,
+    Table,
+    Title,
+}
+
+/// Where an item is on the canvas: a box, or for lines and arrows their segment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Hit {
+    pub item: Item,
+    pub bx: Bx,
+    pub seg: Option<[[f32; 2]; 2]>,
+}
+
+impl Hit {
+    /// Distance from `p` (0 inside a box).
+    pub fn distance(&self, p: [f32; 2]) -> f32 {
+        match self.seg {
+            Some([a, b]) => seg_distance(p, a, b),
+            None => {
+                let dx = (self.bx.x0 - p[0]).max(p[0] - self.bx.x1).max(0.0);
+                let dy = (self.bx.y0 - p[1]).max(p[1] - self.bx.y1).max(0.0);
+                dx.hypot(dy)
+            }
+        }
+    }
+}
+
+pub fn seg_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+/// The plot's place on the canvas and the mapping between data and canvas.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Frame {
+    pub canvas: Bx,
+    pub plot: Bx,
+    pub view: View,
+    /// Size factor: 1 on a 1600 x 900 canvas at normal text size.
+    pub k: f32,
+}
+
+impl Frame {
+    pub fn px(&self, x: f64) -> f32 {
+        self.plot.x0 + ((x - self.view.x0) / (self.view.x1 - self.view.x0)) as f32 * self.plot.w()
+    }
+    pub fn py(&self, y: f64) -> f32 {
+        self.plot.y1 - ((y - self.view.y0) / (self.view.y1 - self.view.y0)) as f32 * self.plot.h()
+    }
+    pub fn x_at(&self, px: f32) -> f64 {
+        self.view.x0 + ((px - self.plot.x0) / self.plot.w()) as f64 * (self.view.x1 - self.view.x0)
+    }
+    pub fn y_at(&self, py: f32) -> f64 {
+        self.view.y0 + ((self.plot.y1 - py) / self.plot.h()) as f64 * (self.view.y1 - self.view.y0)
+    }
+    pub fn at(&self, p: [f64; 2]) -> [f32; 2] {
+        [self.px(p[0]), self.py(p[1])]
+    }
+}
+
+/// A rendered figure.
+pub struct Scene {
+    pub frame: Frame,
+    pub prims: Vec<Prim>,
+    /// Pickable items, last drawn last.
+    pub hits: Vec<Hit>,
+}
+
+// --- layout and drawing ------------------------------------------------------------------------
+
+struct Painter<'a> {
+    look: &'a Look,
+    k: f32,
+    out: Vec<Prim>,
+    hits: Vec<Hit>,
+}
+
+impl Painter<'_> {
+    fn rect(&mut self, r: Bx, fill: Option<Rgba>, stroke: Option<Pen>, radius: f32) {
+        self.out.push(Prim::Rect { r, fill, stroke, radius });
+    }
+
+    fn line(&mut self, pts: Vec<[f32; 2]>, pen: Pen) {
+        if pts.len() >= 2 {
+            self.out.push(Prim::Line { pts, pen });
+        }
+    }
+
+    fn seg(&mut self, a: [f32; 2], b: [f32; 2], pen: Pen) {
+        self.line(vec![a, b], pen);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text(&mut self, at: [f32; 2], text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
+        let text = text.into();
+        let w = fonts::width(&text, size, font);
+        let x0 = match anchor {
+            Anchor::Start => at[0],
+            Anchor::Middle => at[0] - w / 2.0,
+            Anchor::End => at[0] - w,
+        };
+        let bx = Bx::new(x0, at[1] - fonts::ascent(size, font), x0 + w, at[1] + fonts::descent(size, font));
+        self.out.push(Prim::Text(Text { at, text, size, font, color, anchor, vertical: false, italic: false, link: None }));
+        bx
+    }
+
+    /// Text centred vertically on `y` (on half its capital height).
+    #[allow(clippy::too_many_arguments)]
+    fn text_mid(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
+        self.text([x, y + fonts::cap_height(size, font) / 2.0], text, size, font, color, anchor)
+    }
+
+    fn last_text(&mut self) -> Option<&mut Text> {
+        match self.out.last_mut() {
+            Some(Prim::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// Lines in the format of `chart::fmt_value` for ticks of a linear axis.
+fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64) -> Vec<(f64, String)> {
+    let axis = Axis { label: String::new(), unit: unit.to_string(), log: false, min: lo, max: hi };
+    let t = chart::ticks(&axis, target);
+    t.major.iter().map(|&v| (v, chart::tick_label(v, &t, &axis))).collect()
+}
+
+/// The time grid of the scope style as (step, anchor): one line per division from the record's
+/// centre while the whole record shows, round steps from zero once zoomed.
+fn scope_x_grid(fig: &Figure) -> (f64, f64) {
+    let span = fig.view.x1 - fig.view.x0;
+    if let Some((d0, d1)) = fig.data_x() {
+        let whole = (fig.view.x0 - d0).abs() < span * 1e-6 && (fig.view.x1 - d1).abs() < span * 1e-6;
+        if whole && fig.x_per_div > 0.0 && (4.0..=40.0).contains(&(span / fig.x_per_div)) {
+            // from the trigger point when it shows, so the labels are round; else the centre
+            let anchor = if fig.view.x0 <= 0.0 && fig.view.x1 >= 0.0 { 0.0 } else { (d0 + d1) / 2.0 };
+            return (fig.x_per_div, anchor);
+        }
+    }
+    (ceil_125((span / 12.0).max(1e-15)), 0.0)
+}
+
+/// The points to draw for the visible part of a trace: all of them when few, otherwise the
+/// first, lowest, highest and last of every column, so narrow peaks survive.
+pub fn decimate(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+    let d = &t.data;
+    let n = d.x.len().min(d.y.len());
+    if n == 0 {
+        return Vec::new();
+    }
+    let a = t.lower(x0).saturating_sub(1);
+    let b = (t.lower(x1) + 1).min(n);
+    if a >= b {
+        return Vec::new();
+    }
+    if b - a <= columns.max(1) * 4 {
+        return (a..b).map(|i| (d.x[i], d.y[i])).collect();
+    }
+    let mut out = Vec::with_capacity(columns * 4);
+    let span = (x1 - x0).max(f64::MIN_POSITIVE);
+    let col = |x: f64| (((x - x0) / span) * columns as f64).floor() as i64;
+    let mut i = a;
+    while i < b {
+        let c = col(d.x[i]);
+        let start = i;
+        let (mut lo, mut hi) = (i, i);
+        while i < b && col(d.x[i]) == c {
+            if d.y[i] < d.y[lo] {
+                lo = i;
+            }
+            if d.y[i] > d.y[hi] {
+                hi = i;
+            }
+            i += 1;
+        }
+        let last = i - 1;
+        let mut idx = [start, lo, hi, last];
+        idx.sort_unstable();
+        let mut prev = usize::MAX;
+        for j in idx {
+            if j != prev {
+                out.push((d.x[j], d.y[j]));
+                prev = j;
+            }
+        }
+    }
+    out
+}
+
+/// Lays the figure out on its canvas and draws it.
+pub fn render(fig: &Figure, look: &Look) -> Scene {
+    let (w, h) = (fig.width.max(200) as f32, fig.height.max(150) as f32);
+    let k = (w.min(h * 16.0 / 9.0) / 1600.0).max(0.25) * fig.text.clamp(0.5, 3.0);
+    let mut p = Painter { look, k, out: Vec::new(), hits: Vec::new() };
+    let canvas = Bx::new(0.0, 0.0, w, h);
+    p.rect(canvas, Some(look.page), None, 0.0);
+    let pad = 28.0 * k;
+
+    // bands
+    let mut top = 0.0;
+    if fig.header {
+        top = header(&mut p, fig, w);
+    }
+    let mut bottom = h;
+    if fig.footer {
+        bottom = footer(&mut p, w, h);
+    }
+
+    // title
+    let mut y = top + pad * 0.85;
+    let title_size = 30.0 * k;
+    if !fig.title.trim().is_empty() {
+        let b = p.text([pad, y + fonts::ascent(title_size, Font::Bold)], fig.title.trim(), title_size, Font::Bold, look.ink, Anchor::Start);
+        p.hits.push(Hit { item: Item::Title, bx: b.expand(4.0 * k), seg: None });
+        y = b.y1 + 4.0 * k;
+    }
+    if !fig.subtitle.trim().is_empty() {
+        let s = 17.0 * k;
+        let b = p.text([pad, y + fonts::ascent(s, Font::Regular)], fig.subtitle.trim(), s, Font::Regular, look.muted, Anchor::Start);
+        y = b.y1;
+    }
+    let plot_top = if fig.title.trim().is_empty() && fig.subtitle.trim().is_empty() { top + pad } else { y + 18.0 * k };
+
+    // what goes under the plot, from the bottom up
+    let mut yb = bottom - pad * 0.7;
+    let info_h = 28.0 * k;
+    let info_y = if fig.show_info && !fig.info.is_empty() {
+        yb -= info_h;
+        let at = yb;
+        yb -= 14.0 * k;
+        Some(at)
+    } else {
+        None
+    };
+    let row_h = 27.0 * k;
+    let table_rows = fig.table.len();
+    let show_table = table_rows > 0 && fig.table_place != Place::Off;
+    let table_below_h = if show_table && fig.table_place == Place::Below { row_h * (table_rows + 1) as f32 + 12.0 * k } else { 0.0 };
+    if table_below_h > 0.0 {
+        yb -= table_below_h + 10.0 * k;
+    }
+    let legend_below = fig.legend == Place::Below && fig.visible().next().is_some();
+    if legend_below {
+        yb -= 30.0 * k;
+    }
+    let tick_size = 15.0 * k;
+    let axis_size = 16.0 * k;
+    yb -= tick_size * 1.9;
+    if fig.style == Style::Plot && !fig.x_label.is_empty() {
+        yb -= axis_size * 1.5;
+    }
+    let plot_bottom = yb.max(plot_top + 60.0 * k);
+
+    // the side: tick labels on the left, the table on the right
+    let y_ticks: Vec<(f64, String, Rgba)> = match fig.style {
+        Style::Plot => axis_ticks(fig.view.y0, fig.view.y1, &fig.y_unit, ((plot_bottom - plot_top) / (60.0 * k)).clamp(3.0, 12.0) as f64)
+            .into_iter()
+            .map(|(v, s)| (v, s, look.muted))
+            .collect(),
+        Style::Scope => scope_y_labels(fig, look),
+    };
+    let label_w = y_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+    let mut xl = pad + label_w + 12.0 * k;
+    if fig.style == Style::Plot && !fig.y_label.is_empty() {
+        xl += axis_size * 1.6;
+    }
+    if fig.style == Style::Scope {
+        // room for the channel flags
+        xl += 26.0 * k;
+    }
+    let mut xr = w - pad;
+    let table_w = if show_table { table_width(fig, k) } else { 0.0 };
+    if show_table && fig.table_place == Place::Right {
+        xr -= table_w + 22.0 * k;
+    }
+    let plot = Bx::new(xl, plot_top, xr.max(xl + 100.0 * k), plot_bottom);
+    let mut view = fig.view;
+    if view.x1.partial_cmp(&view.x0) != Some(std::cmp::Ordering::Greater) {
+        view.x1 = view.x0 + 1.0;
+    }
+    if view.y1.partial_cmp(&view.y0) != Some(std::cmp::Ordering::Greater) {
+        view.y1 = view.y0 + 1.0;
+    }
+    let frame = Frame { canvas, plot, view, k };
+
+    // the plot
+    p.rect(plot, Some(look.plot), None, 0.0);
+    p.out.push(Prim::Clip(Some(plot)));
+    grid(&mut p, fig, &frame);
+    for (i, n) in fig.notes.iter().enumerate() {
+        if n.kind == NoteKind::Band {
+            note(&mut p, fig, &frame, i, n);
+        }
+    }
+    let columns = (plot.w() as usize).max(16);
+    for (_, t) in fig.visible() {
+        let c = look.trace(t);
+        let pts: Vec<[f32; 2]> =
+            decimate(t, view.x0, view.x1, columns).into_iter().filter(|(_, v)| v.is_finite()).map(|(x, v)| [frame.px(x), frame.py(t.y_of(fig.style, v))]).collect();
+        let mut pen = Pen::new(t.width.max(0.3) * k, c);
+        if t.dashed {
+            pen = pen.dashed(8.0 * k, 5.0 * k);
+        }
+        // a sample every few pixels or more: mark the samples
+        let sparse = pts.len() >= 2 && (pts[pts.len() - 1][0] - pts[0][0]) / (pts.len() as f32) > 9.0 * k;
+        if sparse {
+            for q in &pts {
+                p.out.push(Prim::Ellipse { c: *q, r: [2.4 * k; 2], fill: Some(c), stroke: None });
+            }
+        }
+        p.line(pts, pen);
+    }
+    for (i, c) in fig.cursors.iter().enumerate() {
+        cursor(&mut p, fig, &frame, i, c);
+    }
+    for (i, n) in fig.notes.iter().enumerate() {
+        if n.kind != NoteKind::Band {
+            note(&mut p, fig, &frame, i, n);
+        }
+    }
+    for (i, d) in fig.dots.iter().enumerate() {
+        dot(&mut p, fig, &frame, i, d);
+    }
+    p.out.push(Prim::Clip(None));
+
+    // the frame, labels and flags
+    frame_and_labels(&mut p, fig, &frame, &y_ticks, tick_size, axis_size);
+
+    // boxes over the plot
+    let mut used: Vec<Place> = Vec::new();
+    if fig.legend.inside() || legend_below {
+        legend(
+            &mut p,
+            fig,
+            &frame,
+            fig.legend,
+            legend_below.then_some(plot.y1 + tick_size * 1.9 + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 }),
+        );
+        used.push(fig.legend);
+    }
+    let lines = fig.readout_lines();
+    if !lines.is_empty() && fig.readout != Place::Off {
+        // never on top of the legend
+        let place = if used.contains(&fig.readout) || !fig.readout.inside() {
+            [Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::TopLeft)
+        } else {
+            fig.readout
+        };
+        readout(&mut p, &frame, place, &lines);
+        used.push(place);
+    }
+    if show_table {
+        let below_y = plot.y1
+            + tick_size * 1.9
+            + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 }
+            + if legend_below { 30.0 * k } else { 0.0 }
+            + 10.0 * k;
+        let place = if fig.table_place.inside() && used.contains(&fig.table_place) {
+            [Place::BottomRight, Place::BottomLeft, Place::TopRight, Place::TopLeft].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::BottomRight)
+        } else {
+            fig.table_place
+        };
+        table(&mut p, fig, &frame, place, table_w, below_y, w - pad);
+    }
+    if let Some(iy) = info_y {
+        info_line(&mut p, fig, iy, info_h, plot.x0, w - pad);
+    }
+    Scene { frame, prims: p.out, hits: p.hits }
+}
+
+fn header(p: &mut Painter, fig: &Figure, w: f32) -> f32 {
+    let (k, look) = (p.k, p.look);
+    let h = 62.0 * k;
+    let band = Bx::new(0.0, 0.0, w, h);
+    let pad = 28.0 * k;
+    let cy = h / 2.0;
+    match look.band_style {
+        BandStyle::Solid | BandStyle::Hantek => p.rect(band, Some(look.band), None, 0.0),
+        BandStyle::Rule => p.rect(Bx::new(0.0, h - 3.0 * k, w, h), Some(look.accent), None, 0.0),
+    }
+    let big = if look.band_style == BandStyle::Hantek { 30.0 * k } else { 26.0 * k };
+    let b = p.text_mid(pad, cy, BRAND, big, Font::Bold, look.brand, Anchor::Start);
+    if look.band_style == BandStyle::Hantek
+        && let Some(t) = p.last_text()
+    {
+        t.italic = true;
+    }
+    p.text_mid(b.x1 + 12.0 * k, cy, BRAND_LONG, 19.0 * k, Font::Medium, look.band_muted, Anchor::Start);
+    if !fig.source.is_empty() {
+        p.text_mid(w - pad, cy, fig.source.clone(), 14.0 * k, Font::Regular, look.band_muted, Anchor::End);
+    }
+    h
+}
+
+fn footer(p: &mut Painter, w: f32, h: f32) -> f32 {
+    let (k, look) = (p.k, p.look);
+    let fh = 40.0 * k;
+    let top = h - fh;
+    let pad = 28.0 * k;
+    let cy = top + fh / 2.0;
+    let size = 15.0 * k;
+    match look.band_style {
+        BandStyle::Solid | BandStyle::Hantek => p.rect(Bx::new(0.0, top, w, h), Some(look.band), None, 0.0),
+        BandStyle::Rule => p.rect(Bx::new(0.0, top, w, top + 1.5 * k), Some(look.accent), None, 0.0),
+    }
+    let letter = |p: &mut Painter, x: f32, l: &str| -> f32 {
+        let s = 20.0 * k;
+        p.rect(Bx::new(x, cy - s / 2.0, x + s, cy + s / 2.0), Some(look.accent), None, 2.0 * k);
+        p.text_mid(x + s / 2.0, cy, l, 14.0 * k, Font::Bold, look.on_accent, Anchor::Middle);
+        x + s + 8.0 * k
+    };
+    let mut x = pad;
+    if look.band_style == BandStyle::Hantek {
+        x = letter(p, x, "B");
+    }
+    p.text_mid(x, cy, AUTHOR, size, Font::Medium, look.band_ink, Anchor::Start);
+    let lw = fonts::width(LINK, size, Font::Medium);
+    let mut xr = w - pad - lw;
+    if look.band_style == BandStyle::Hantek {
+        xr -= 28.0 * k;
+        letter(p, xr, "G");
+        xr += 28.0 * k;
+    }
+    p.text_mid(xr, cy, LINK, size, Font::Medium, if look.band_style == BandStyle::Hantek { look.band_ink } else { look.accent }, Anchor::Start);
+    if let Some(t) = p.last_text() {
+        t.link = Some(URL.to_string());
+    }
+    top
+}
+
+/// The scope style's labels on the left: the divisions in the units of the first visible trace.
+fn scope_y_labels(fig: &Figure, look: &Look) -> Vec<(f64, String, Rgba)> {
+    let Some((_, t)) = fig.visible().next() else { return Vec::new() };
+    let c = look.trace(t).mix(look.page, 0.15);
+    let span = fig.view.y1 - fig.view.y0;
+    let step = if span <= 16.0 { if span <= 4.0 { 0.5 } else { 1.0 } } else { ceil_125(span / 8.0) };
+    let first = (fig.view.y0 / step).ceil() as i64;
+    let last = (fig.view.y1 / step).floor() as i64;
+    (first..=last)
+        .map(|j| {
+            let y = j as f64 * step;
+            let v = t.value_of(Style::Scope, y);
+            let v = if v.abs() < t.per_div * 1e-6 { 0.0 } else { v };
+            (y, si(v, &t.unit), c)
+        })
+        .collect()
+}
+
+fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
+    let (k, look) = (p.k, p.look);
+    let r = f.plot;
+    let line = Pen::new((1.0 * k).max(0.6), look.grid);
+    let axis = Pen::new((1.0 * k).max(0.6), look.axis);
+    match fig.style {
+        Style::Plot => {
+            if fig.grid == Grid::Off {
+                return;
+            }
+            let xt = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64);
+            let yt = axis_ticks(f.view.y0, f.view.y1, &fig.y_unit, (r.h() / (60.0 * k)).clamp(3.0, 12.0) as f64);
+            let pen = if fig.grid == Grid::Dotted { line.dashed(1.5 * k, 3.5 * k) } else { line };
+            for (x, _) in xt {
+                let px = f.px(x);
+                p.seg([px, r.y0], [px, r.y1], pen);
+            }
+            for (y, _) in yt {
+                let py = f.py(y);
+                p.seg([r.x0, py], [r.x1, py], pen);
+            }
+            // zero lines
+            if f.view.y0 < 0.0 && f.view.y1 > 0.0 {
+                p.seg([r.x0, f.py(0.0)], [r.x1, f.py(0.0)], axis);
+            }
+        }
+        Style::Scope => {
+            let (step, anchor) = scope_x_grid(fig);
+            let span_y = f.view.y1 - f.view.y0;
+            let ystep = if span_y <= 16.0 { 1.0 } else { ceil_125(span_y / 8.0) };
+            let xs: Vec<f64> = {
+                let a = ((f.view.x0 - anchor) / step).ceil() as i64;
+                let b = ((f.view.x1 - anchor) / step).floor() as i64;
+                if b - a > 400 { Vec::new() } else { (a..=b).map(|i| anchor + i as f64 * step).collect() }
+            };
+            let ys: Vec<f64> = {
+                let a = (f.view.y0 / ystep).ceil() as i64;
+                let b = (f.view.y1 / ystep).floor() as i64;
+                if b - a > 400 { Vec::new() } else { (a..=b).map(|i| i as f64 * ystep).collect() }
+            };
+            let centre_x = (anchor >= f.view.x0 && anchor <= f.view.x1).then(|| f.px(anchor));
+            let centre_y = (f.view.y0 <= 0.0 && f.view.y1 >= 0.0).then(|| f.py(0.0));
+            if fig.grid != Grid::Off {
+                let fx = (f.px(anchor + step) - f.px(anchor)).abs() / 5.0;
+                let fy = (f.py(0.0) - f.py(ystep)).abs() / 5.0;
+                // positions of the fifths of a division across and down the plot
+                let fifths = |lo: f32, hi: f32, at: f32, d: f32| -> Vec<f32> {
+                    if d < 2.0 * k {
+                        return Vec::new();
+                    }
+                    let a = ((lo - at) / d).ceil() as i32;
+                    let b = ((hi - at) / d).floor() as i32;
+                    (a..=b).map(|i| at + i as f32 * d).collect()
+                };
+                let fxs = fifths(r.x0, r.x1, centre_x.unwrap_or(f.px(anchor)), fx);
+                let fys = fifths(r.y0, r.y1, centre_y.unwrap_or(f.py(0.0)), fy);
+                if fig.grid == Grid::Dotted {
+                    let size = (1.5 * k).max(1.0);
+                    let mut dots = Vec::new();
+                    for &x in &xs {
+                        let px = f.px(x);
+                        if Some(px) == centre_x || px - r.x0 < 2.0 || r.x1 - px < 2.0 {
+                            continue;
+                        }
+                        dots.extend(fys.iter().map(|&y| [px, y]));
+                    }
+                    for &y in &ys {
+                        let py = f.py(y);
+                        if Some(py) == centre_y || py - r.y0 < 2.0 || r.y1 - py < 2.0 {
+                            continue;
+                        }
+                        dots.extend(fxs.iter().map(|&x| [x, py]));
+                    }
+                    p.out.push(Prim::Dots { pts: dots, size, color: if look.hantek { look.axis } else { look.grid.mix(look.axis, 0.5) } });
+                } else {
+                    for &x in &xs {
+                        p.seg([f.px(x), r.y0], [f.px(x), r.y1], line);
+                    }
+                    for &y in &ys {
+                        p.seg([r.x0, f.py(y)], [r.x1, f.py(y)], line);
+                    }
+                }
+                // the centre cross with ticks every fifth
+                let tick = 4.0 * k;
+                if let Some(cy) = centre_y {
+                    p.seg([r.x0, cy], [r.x1, cy], axis);
+                    for &x in &fxs {
+                        p.seg([x, cy - tick], [x, cy + tick], axis);
+                    }
+                }
+                if let Some(cx) = centre_x {
+                    p.seg([cx, r.y0], [cx, r.y1], axis);
+                    for &y in &fys {
+                        p.seg([cx - tick, y], [cx + tick, y], axis);
+                    }
+                }
+                // the scope's rulers on the frame
+                if look.hantek {
+                    for &x in &fxs {
+                        p.seg([x, r.y0], [x, r.y0 + tick], axis);
+                        p.seg([x, r.y1 - tick], [x, r.y1], axis);
+                    }
+                    for &y in &fys {
+                        p.seg([r.x0, y], [r.x0 + tick, y], axis);
+                        p.seg([r.x1 - tick, y], [r.x1, y], axis);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, String, Rgba)], tick_size: f32, axis_size: f32) {
+    let (k, look) = (p.k, p.look);
+    let r = f.plot;
+    p.rect(r, None, Some(Pen::new((1.2 * k).max(0.8), look.axis)), 0.0);
+    // time labels
+    let xt: Vec<(f64, String)> = match fig.style {
+        Style::Plot => axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64),
+        Style::Scope => {
+            let (step, anchor) = scope_x_grid(fig);
+            let a = ((f.view.x0 - anchor) / step).ceil() as i64;
+            let b = ((f.view.x1 - anchor) / step).floor() as i64;
+            if b - a > 400 {
+                Vec::new()
+            } else {
+                (a..=b)
+                    .map(|i| {
+                        let t = anchor + i as f64 * step;
+                        let t = if t.abs() < step * 1e-6 { 0.0 } else { t };
+                        (t, si(t, &fig.x_unit))
+                    })
+                    .collect()
+            }
+        }
+    };
+    // every other label when they would touch
+    let widest = xt.iter().map(|(_, s)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+    let gap = if xt.len() >= 2 { (f.px(xt[1].0) - f.px(xt[0].0)).abs() } else { f32::MAX };
+    let every = if gap < widest + 10.0 * k { 2 } else { 1 };
+    let base = r.y1 + 8.0 * k + fonts::ascent(tick_size, Font::Mono);
+    for (i, (x, s)) in xt.iter().enumerate() {
+        if i % every != 0 {
+            continue;
+        }
+        let px = f.px(*x);
+        let anchor = if px - r.x0 < widest / 2.0 {
+            Anchor::Start
+        } else if r.x1 - px < widest / 2.0 {
+            Anchor::End
+        } else {
+            Anchor::Middle
+        };
+        p.text([px, base], s.clone(), tick_size, Font::Mono, look.muted, anchor);
+    }
+    // vertical labels
+    let every = if y_ticks.len() > 1 && (f.py(y_ticks[0].0) - f.py(y_ticks[1].0)).abs() < tick_size * 1.3 { 2 } else { 1 };
+    let flag_room = if fig.style == Style::Scope { 26.0 * k } else { 0.0 };
+    for (i, (y, s, c)) in y_ticks.iter().enumerate() {
+        if i % every != 0 {
+            continue;
+        }
+        p.text_mid(r.x0 - 10.0 * k - flag_room, f.py(*y), s.clone(), tick_size, Font::Mono, *c, Anchor::End);
+    }
+    if fig.style == Style::Plot {
+        if !fig.x_label.is_empty() {
+            let t = axis_title(&fig.x_label, &fig.x_unit);
+            p.text([(r.x0 + r.x1) / 2.0, base + tick_size * 0.6 + axis_size * 1.2], t, axis_size, Font::Medium, look.muted, Anchor::Middle);
+        }
+        if !fig.y_label.is_empty() {
+            let t = axis_title(&fig.y_label, &fig.y_unit);
+            let lw = y_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+            let x = r.x0 - 10.0 * k - lw - axis_size * 0.6;
+            p.text([x, (r.y0 + r.y1) / 2.0], t, axis_size, Font::Medium, look.muted, Anchor::Middle);
+            if let Some(t) = p.last_text() {
+                t.vertical = true;
+            }
+        }
+    }
+    // channel flags at each trace's zero
+    if fig.style == Style::Scope {
+        for (_, t) in fig.visible().collect::<Vec<_>>().into_iter().rev() {
+            let y = f.py(t.offset.clamp(f.view.y0, f.view.y1));
+            let c = look.trace(t);
+            let tag = match t.role {
+                Role::Ch1 => "1".to_string(),
+                Role::Ch2 => "2".to_string(),
+                Role::Math => "M".to_string(),
+                Role::Other(_) => t.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(),
+            };
+            let (fw, fh) = (18.0 * k, 16.0 * k);
+            let tip = r.x0 - 2.0 * k;
+            let x0 = tip - fw - 6.0 * k;
+            p.out.push(Prim::Poly { pts: vec![[x0, y - fh / 2.0], [tip - 6.0 * k, y - fh / 2.0], [tip, y], [tip - 6.0 * k, y + fh / 2.0], [x0, y + fh / 2.0]], fill: c });
+            p.text_mid(x0 + fw / 2.0, y, tag, 12.0 * k, Font::MonoBold, look.ink_on(c), Anchor::Middle);
+        }
+    }
+}
+
+fn axis_title(label: &str, unit: &str) -> String {
+    if unit.is_empty() || chart::uses_si(unit) && unit != "s" && unit != "V" && unit != "Hz" && unit != "A" { label.to_string() } else { format!("{label} ({unit})") }
+}
+
+fn cursor(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, c: &Cursor) {
+    let (k, look) = (p.k, p.look);
+    let r = f.plot;
+    let col = c.color.unwrap_or(look.cursor);
+    let pen = Pen::new((1.3 * k).max(0.8), col).dashed(7.0 * k, 4.0 * k);
+    let name = fig.cursor_name(i);
+    let tag = |p: &mut Painter, x: f32, y: f32, anchor: Anchor| -> Bx {
+        let s = 13.0 * k;
+        let w = fonts::width(&name, s, Font::MonoBold) + 12.0 * k;
+        let h = 20.0 * k;
+        let x0 = match anchor {
+            Anchor::Start => x,
+            Anchor::Middle => x - w / 2.0,
+            Anchor::End => x - w,
+        };
+        let b = Bx::new(x0, y, x0 + w, y + h);
+        p.rect(b, Some(col), None, 3.0 * k);
+        p.text_mid(b.center()[0], b.center()[1], name.clone(), s, Font::MonoBold, look.ink_on(col), Anchor::Middle);
+        b
+    };
+    match c.axis {
+        CursorAxis::X => {
+            let x = f.px(c.at);
+            p.seg([x, r.y0], [x, r.y1], pen);
+            let b = tag(p, x, r.y0 + 2.0 * k, Anchor::Middle);
+            // where it crosses the traces
+            for (_, t) in fig.visible() {
+                if let Some(v) = t.value_at(c.at) {
+                    let at = [x, f.py(t.y_of(fig.style, v))];
+                    let s = 4.5 * k;
+                    if look.hantek {
+                        p.rect(Bx::new(at[0] - s, at[1] - s, at[0] + s, at[1] + s), None, Some(Pen::new(1.2 * k, look.ink)), 0.0);
+                    } else {
+                        p.out.push(Prim::Ellipse { c: at, r: [s; 2], fill: Some(look.trace(t)), stroke: Some(Pen::new(1.5 * k, look.plot)) });
+                    }
+                }
+            }
+            p.hits.push(Hit { item: Item::Cursor(i), bx: Bx::new(x - 6.0 * k, r.y0, x + 6.0 * k, r.y1), seg: None });
+            p.hits.push(Hit { item: Item::Cursor(i), bx: b, seg: None });
+        }
+        CursorAxis::Y => {
+            let y = f.py(c.at);
+            p.seg([r.x0, y], [r.x1, y], pen);
+            let b = tag(p, r.x1 - 4.0 * k, y - 10.0 * k, Anchor::End);
+            p.hits.push(Hit { item: Item::Cursor(i), bx: Bx::new(r.x0, y - 6.0 * k, r.x1, y + 6.0 * k), seg: None });
+            p.hits.push(Hit { item: Item::Cursor(i), bx: b, seg: None });
+        }
+    }
+}
+
+fn dot(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, d: &Dot) {
+    let (k, look) = (p.k, p.look);
+    let Some((x, y, v)) = fig.dot_point(d) else { return };
+    let Some(t) = fig.traces.get(d.trace) else { return };
+    let c = d.color.unwrap_or_else(|| look.trace(t));
+    let at = f.at([x, y]);
+    let r = 6.0 * k;
+    p.out.push(Prim::Ellipse { c: at, r: [r + 2.5 * k; 2], fill: Some(look.plot.alpha(0.85)), stroke: None });
+    p.out.push(Prim::Ellipse { c: at, r: [r; 2], fill: Some(c), stroke: Some(Pen::new(1.5 * k, look.ink_on(look.plot).mix(look.plot, 0.1))) });
+    let mut bx = Bx::new(at[0] - r, at[1] - r, at[0] + r, at[1] + r);
+    if d.label {
+        let text = format!("{}  @ {}", chart::fmt_value(v, &t.unit, 4), chart::fmt_value(x, &fig.x_unit, 4));
+        let s = 14.0 * k;
+        let w = fonts::width(&text, s, Font::Mono) + 14.0 * k;
+        let h = 24.0 * k;
+        let right = at[0] + 12.0 * k + w < f.plot.x1;
+        let up = at[1] - 12.0 * k - h > f.plot.y0;
+        let x0 = if right { at[0] + 10.0 * k } else { at[0] - 10.0 * k - w };
+        let y0 = if up { at[1] - 10.0 * k - h } else { at[1] + 10.0 * k };
+        let b = Bx::new(x0, y0, x0 + w, y0 + h);
+        p.rect(b, Some(look.panel), Some(Pen::new(1.2 * k, c)), look.radius * k);
+        p.text_mid(b.x0 + 7.0 * k, b.center()[1], text, s, Font::Mono, look.ink, Anchor::Start);
+        bx = Bx::new(bx.x0.min(b.x0), bx.y0.min(b.y0), bx.x1.max(b.x1), bx.y1.max(b.y1));
+    }
+    p.hits.push(Hit { item: Item::Dot(i), bx: bx.expand(3.0 * k), seg: None });
+}
+
+/// Where a note's text box goes and how large it is.
+pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
+    let k = f.k;
+    let size = n.size * k;
+    let lines: Vec<&str> = n.text.lines().collect();
+    let w = lines.iter().map(|l| fonts::width(l, size, Font::Medium)).fold(0.0, f32::max);
+    let lh = size * 1.3;
+    let h = lh * lines.len().max(1) as f32;
+    let pad = if n.boxed { 8.0 * k } else { 0.0 };
+    let a = f.at(n.a);
+    match n.kind {
+        NoteKind::Arrow => {
+            // the text sits at the tail, on the side away from the head
+            let b = f.at(n.b);
+            let (bw, bh) = (w + 2.0 * pad, h + 2.0 * pad);
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let x0 = if dx.abs() >= dy.abs() * 0.5 { if dx >= 0.0 { a[0] - bw - 4.0 * k } else { a[0] + 4.0 * k } } else { a[0] - bw / 2.0 };
+            let y0 = if dy.abs() > dx.abs() * 0.5 { if dy >= 0.0 { a[1] - bh - 4.0 * k } else { a[1] + 4.0 * k } } else { a[1] - bh / 2.0 };
+            Bx::new(x0, y0, x0 + bw, y0 + bh)
+        }
+        NoteKind::Band => {
+            let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
+            let cx = (x0 + x1) / 2.0;
+            Bx::new(cx - w / 2.0 - pad, f.plot.y0 + 6.0 * k, cx + w / 2.0 + pad, f.plot.y0 + 6.0 * k + h + 2.0 * pad)
+        }
+        _ => Bx::new(a[0], a[1], a[0] + w + 2.0 * pad, a[1] + h + 2.0 * pad),
+    }
+}
+
+fn note_text(p: &mut Painter, n: &Note, f: &Frame, col: Rgba) -> Option<Bx> {
+    if n.text.trim().is_empty() {
+        return None;
+    }
+    let (k, look) = (p.k, p.look);
+    let b = note_text_box(n, f);
+    let size = n.size * k;
+    if n.boxed {
+        p.rect(b, Some(look.panel), Some(Pen::new(1.2 * k, col)), look.radius * k);
+    }
+    let pad = if n.boxed { 8.0 * k } else { 0.0 };
+    let ink = if n.boxed || n.kind == NoteKind::Text && n.color.is_none() { look.ink } else { col };
+    let ink = if n.kind == NoteKind::Text && !n.boxed { col } else { ink };
+    for (i, line) in n.text.lines().enumerate() {
+        let y = b.y0 + pad + size * 1.3 * i as f32 + size * 1.3 / 2.0;
+        p.text_mid(b.x0 + pad, y, line, size, Font::Medium, ink, Anchor::Start);
+    }
+    Some(b)
+}
+
+fn note(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, n: &Note) {
+    let (k, look) = (p.k, p.look);
+    let col = n.color.unwrap_or(match n.kind {
+        NoteKind::Band => look.highlight,
+        _ => look.note,
+    });
+    let mut pen = Pen::new(n.width.max(0.3) * k, col);
+    if n.dashed {
+        pen = pen.dashed(8.0 * k, 5.0 * k);
+    }
+    let (a, b) = (f.at(n.a), f.at(n.b));
+    let _ = fig;
+    match n.kind {
+        NoteKind::Text => {
+            let bx = note_text(p, n, f, col).unwrap_or_else(|| Bx::new(a[0], a[1], a[0] + 20.0 * k, a[1] + 20.0 * k));
+            p.hits.push(Hit { item: Item::Note(i), bx, seg: None });
+        }
+        NoteKind::Arrow | NoteKind::Line => {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = dx.hypot(dy).max(1e-3);
+            let (ux, uy) = (dx / len, dy / len);
+            let mut end = b;
+            if n.kind == NoteKind::Arrow {
+                let hl = (12.0 + 3.0 * n.width) * k;
+                let hw = hl * 0.45;
+                let base = [b[0] - ux * hl, b[1] - uy * hl];
+                p.out.push(Prim::Poly { pts: vec![b, [base[0] - uy * hw, base[1] + ux * hw], [base[0] + uy * hw, base[1] - ux * hw]], fill: col });
+                end = [b[0] - ux * hl * 0.8, b[1] - uy * hl * 0.8];
+            }
+            p.line(vec![a, end], pen);
+            let tb = note_text(p, n, f, col);
+            p.hits.push(Hit { item: Item::Note(i), bx: Bx::new(a[0], a[1], b[0], b[1]).expand(6.0 * k), seg: Some([a, b]) });
+            if let Some(tb) = tb {
+                p.hits.push(Hit { item: Item::Note(i), bx: tb, seg: None });
+            }
+        }
+        NoteKind::Rect => {
+            let r = Bx::new(a[0], a[1], b[0], b[1]);
+            p.rect(r, n.fill.then(|| col.alpha(0.14)), Some(pen), 2.0 * k);
+            let tb = note_text_under(p, n, f, col, r);
+            p.hits.push(Hit { item: Item::Note(i), bx: r.expand(4.0 * k), seg: None });
+            if let Some(tb) = tb {
+                p.hits.push(Hit { item: Item::Note(i), bx: tb, seg: None });
+            }
+        }
+        NoteKind::Ellipse => {
+            let r = Bx::new(a[0], a[1], b[0], b[1]);
+            p.out.push(Prim::Ellipse { c: r.center(), r: [r.w() / 2.0, r.h() / 2.0], fill: n.fill.then(|| col.alpha(0.14)), stroke: Some(pen) });
+            let tb = note_text_under(p, n, f, col, r);
+            p.hits.push(Hit { item: Item::Note(i), bx: r.expand(4.0 * k), seg: None });
+            if let Some(tb) = tb {
+                p.hits.push(Hit { item: Item::Note(i), bx: tb, seg: None });
+            }
+        }
+        NoteKind::Band => {
+            let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
+            let r = Bx::new(x0, f.plot.y0, x1, f.plot.y1);
+            p.rect(r, Some(col.alpha(0.13)), None, 0.0);
+            let edge = Pen::new((1.2 * k).max(0.8), col.alpha(0.8)).dashed(6.0 * k, 4.0 * k);
+            p.seg([x0, r.y0], [x0, r.y1], edge);
+            p.seg([x1, r.y0], [x1, r.y1], edge);
+            note_text(p, n, f, col);
+            p.hits.push(Hit { item: Item::Note(i), bx: r, seg: None });
+        }
+    }
+}
+
+/// The label of a box or an ellipse, centred under it.
+fn note_text_under(p: &mut Painter, n: &Note, f: &Frame, col: Rgba, r: Bx) -> Option<Bx> {
+    if n.text.trim().is_empty() {
+        return None;
+    }
+    let k = f.k;
+    let tb = note_text_box(n, f);
+    let moved = Note { a: [f.x_at(r.center()[0] - tb.w() / 2.0), f.y_at(r.y1 + 6.0 * k)], ..n.clone() };
+    note_text(p, &Note { kind: NoteKind::Text, ..moved }, f, col)
+}
+
+/// The box of a group of lines in a corner of the plot.
+fn corner_box(f: &Frame, place: Place, w: f32, h: f32) -> Bx {
+    let m = 12.0 * f.k;
+    let r = f.plot;
+    let (x0, y0) = match place {
+        Place::TopLeft => (r.x0 + m, r.y0 + m),
+        Place::BottomLeft => (r.x0 + m, r.y1 - m - h),
+        Place::BottomRight => (r.x1 - m - w, r.y1 - m - h),
+        _ => (r.x1 - m - w, r.y0 + m),
+    };
+    Bx::new(x0, y0, x0 + w, y0 + h)
+}
+
+fn legend(p: &mut Painter, fig: &Figure, f: &Frame, place: Place, below: Option<f32>) {
+    let (k, look) = (p.k, p.look);
+    let size = 15.0 * k;
+    let entries: Vec<(String, Rgba, bool)> = fig
+        .visible()
+        .map(|(_, t)| {
+            let scale = if fig.style == Style::Scope { format!("  {}/div", si(t.per_div, &t.unit)) } else { String::new() };
+            (format!("{}{scale}", t.name), look.trace(t), t.dashed)
+        })
+        .collect();
+    if entries.is_empty() {
+        return;
+    }
+    let sample = 26.0 * k;
+    let gap = 10.0 * k;
+    let row = 24.0 * k;
+    let pad = 10.0 * k;
+    let widths: Vec<f32> = entries.iter().map(|(s, _, _)| sample + gap + fonts::width(s, size, Font::Medium)).collect();
+    let draw = |p: &mut Painter, x: f32, cy: f32, (s, c, dashed): &(String, Rgba, bool)| {
+        let mut pen = Pen::new(3.0 * k, *c);
+        if *dashed {
+            pen = pen.dashed(6.0 * k, 4.0 * k);
+        }
+        p.seg([x, cy], [x + sample, cy], pen);
+        p.text_mid(x + sample + gap, cy, s.clone(), size, Font::Medium, look.ink, Anchor::Start);
+    };
+    if let Some(y) = below {
+        let total: f32 = widths.iter().sum::<f32>() + 28.0 * k * (entries.len() - 1) as f32;
+        let mut x = (f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0;
+        let cy = y + 15.0 * k;
+        for (e, w) in entries.iter().zip(&widths) {
+            draw(p, x, cy, e);
+            x += w + 28.0 * k;
+        }
+        p.hits.push(Hit {
+            item: Item::Legend,
+            bx: Bx::new((f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0, y, (f.plot.x0 + f.plot.x1) / 2.0 + total / 2.0, y + 30.0 * k),
+            seg: None,
+        });
+        return;
+    }
+    let w = widths.iter().copied().fold(0.0, f32::max) + 2.0 * pad;
+    let h = row * entries.len() as f32 + 2.0 * pad - (row - size * 1.2);
+    let b = corner_box(f, place, w, h);
+    p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
+    for (i, e) in entries.iter().enumerate() {
+        draw(p, b.x0 + pad, b.y0 + pad + size * 0.6 + row * i as f32, e);
+    }
+    p.hits.push(Hit { item: Item::Legend, bx: b, seg: None });
+}
+
+fn readout(p: &mut Painter, f: &Frame, place: Place, lines: &[String]) {
+    let (k, look) = (p.k, p.look);
+    let size = 14.0 * k;
+    let pad = 9.0 * k;
+    let w = lines.iter().map(|l| fonts::width(l, size, Font::Mono)).fold(0.0, f32::max) + 2.0 * pad;
+    if look.hantek {
+        // as on the scope: each line in a box of its own
+        let row = 25.0 * k;
+        let gap = 4.0 * k;
+        let b = corner_box(f, place, w, row * lines.len() as f32 + gap * (lines.len() - 1) as f32);
+        for (i, l) in lines.iter().enumerate() {
+            let y = b.y0 + (row + gap) * i as f32;
+            let r = Bx::new(b.x0, y, b.x1, y + row);
+            p.rect(r, Some(look.panel), None, 5.0 * k);
+            p.text_mid(r.x0 + pad, r.center()[1], l.clone(), size, Font::Mono, look.ink, Anchor::Start);
+        }
+        p.hits.push(Hit { item: Item::Readout, bx: b, seg: None });
+        return;
+    }
+    let row = 21.0 * k;
+    let b = corner_box(f, place, w, row * lines.len() as f32 + 2.0 * pad - (row - size));
+    p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
+    for (i, l) in lines.iter().enumerate() {
+        p.text_mid(b.x0 + pad, b.y0 + pad + size / 2.0 + row * i as f32, l.clone(), size, Font::Mono, look.ink, Anchor::Start);
+    }
+    p.hits.push(Hit { item: Item::Readout, bx: b, seg: None });
+}
+
+/// Column widths of the table: name, value, then the statistics.
+fn table_columns(fig: &Figure, k: f32) -> Vec<f32> {
+    let size = 14.5 * k;
+    let head = ["Measurement", "Value", "Mean", "Min", "Max"];
+    let n = if fig.table_stats && fig.table.iter().any(|r| !r.stats.is_empty()) { 5 } else { 2 };
+    (0..n)
+        .map(|c| {
+            let font = if c == 0 { Font::Medium } else { Font::Mono };
+            let cells = fig.table.iter().map(|r| match c {
+                0 => fonts::width(&r.name, size, font) + 16.0 * k,
+                1 => fonts::width(&r.value, size, Font::MonoBold),
+                _ => r.stats.get(c - 2).map_or(0.0, |s| fonts::width(s, size, font)),
+            });
+            cells.fold(fonts::width(head[c], 12.5 * k, Font::Medium), f32::max) + 18.0 * k
+        })
+        .collect()
+}
+
+fn table_width(fig: &Figure, k: f32) -> f32 {
+    table_columns(fig, k).iter().sum::<f32>() + 16.0 * k
+}
+
+#[allow(clippy::too_many_arguments)]
+fn table(p: &mut Painter, fig: &Figure, f: &Frame, place: Place, w: f32, below_y: f32, right_edge: f32) {
+    let (k, look) = (p.k, p.look);
+    let cols = table_columns(fig, k);
+    let row = 27.0 * k;
+    let size = 14.5 * k;
+    let h = row * (fig.table.len() + 1) as f32 + 12.0 * k;
+    let b = match place {
+        Place::Right => Bx::new(right_edge - w, f.plot.y0, right_edge, f.plot.y0 + h),
+        Place::Below => Bx::new(f.plot.x0, below_y, f.plot.x0 + w, below_y + h),
+        _ => corner_box(f, place, w, h),
+    };
+    p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
+    let head = ["Measurement", "Value", "Mean", "Min", "Max"];
+    let mut x = b.x0 + 8.0 * k;
+    let hy = b.y0 + 6.0 * k + row / 2.0;
+    for (c, cw) in cols.iter().enumerate() {
+        let (tx, anchor) = if c == 0 { (x + 9.0 * k, Anchor::Start) } else { (x + cw - 9.0 * k, Anchor::End) };
+        p.text_mid(tx, hy, head[c], 12.5 * k, Font::Medium, look.muted, anchor);
+        x += cw;
+    }
+    p.seg([b.x0 + 8.0 * k, b.y0 + 6.0 * k + row], [b.x1 - 8.0 * k, b.y0 + 6.0 * k + row], Pen::new(1.0 * k, look.panel_line));
+    for (i, r) in fig.table.iter().enumerate() {
+        let cy = b.y0 + 6.0 * k + row * (i + 1) as f32 + row / 2.0;
+        let mut x = b.x0 + 8.0 * k;
+        let c = r.role.map_or(look.muted, |role| look.role(role));
+        p.rect(Bx::new(x + 2.0 * k, cy - 7.0 * k, x + 5.0 * k, cy + 7.0 * k), Some(c), None, 1.5 * k);
+        for (j, cw) in cols.iter().enumerate() {
+            match j {
+                0 => {
+                    p.text_mid(x + 13.0 * k, cy, r.name.clone(), size, Font::Medium, look.ink, Anchor::Start);
+                }
+                1 => {
+                    p.text_mid(x + cw - 9.0 * k, cy, r.value.clone(), size, Font::MonoBold, look.ink, Anchor::End);
+                }
+                _ => {
+                    if let Some(s) = r.stats.get(j - 2) {
+                        p.text_mid(x + cw - 9.0 * k, cy, s.clone(), size, Font::Mono, look.muted, Anchor::End);
+                    }
+                }
+            }
+            x += cw;
+        }
+    }
+    p.hits.push(Hit { item: Item::Table, bx: b, seg: None });
+}
+
+fn info_line(p: &mut Painter, fig: &Figure, y: f32, h: f32, x0: f32, x1: f32) {
+    let (k, look) = (p.k, p.look);
+    let size = 14.0 * k;
+    let mut x = x0;
+    for it in &fig.info {
+        let c = it.role.map_or(look.ink, |r| look.role(r));
+        let tag_w = fonts::width(&it.tag, size, Font::MonoBold) + 12.0 * k;
+        let text_w = fonts::width(&it.text, size, Font::Mono);
+        if look.hantek {
+            // a solid box: the tag on the left, the text on the right
+            let w = (tag_w + text_w + 28.0 * k).max(150.0 * k);
+            if x + w > x1 {
+                break;
+            }
+            let b = Bx::new(x, y, x + w, y + h);
+            let fill = if it.role.is_some() { c } else { Rgba::rgb(0xa8a6a1) };
+            p.rect(b, Some(fill), None, 2.0 * k);
+            let ink = look.ink_on(fill);
+            p.text_mid(b.x0 + 8.0 * k, b.center()[1], it.tag.clone(), 17.0 * k, Font::Bold, ink, Anchor::Start);
+            p.text_mid(b.x1 - 8.0 * k, b.center()[1], it.text.clone(), size, Font::Medium, ink, Anchor::End);
+            x = b.x1 + 8.0 * k;
+        } else {
+            let w = tag_w + 8.0 * k + text_w;
+            if x + w > x1 {
+                break;
+            }
+            let tb = Bx::new(x, y + h / 2.0 - 10.0 * k, x + tag_w, y + h / 2.0 + 10.0 * k);
+            p.rect(tb, Some(c), None, 4.0 * k);
+            p.text_mid(tb.center()[0], tb.center()[1], it.tag.clone(), size, Font::MonoBold, look.ink_on(c), Anchor::Middle);
+            p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() { c } else { look.ink }, Anchor::Start);
+            x += w + 22.0 * k;
+        }
+    }
+    let _ = fig;
+}
+
+// --- files -------------------------------------------------------------------------------------
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn fill_attr(c: Rgba) -> String {
+    if c.3 == 255 { format!(r#"fill="{}""#, c.hex()) } else { format!(r#"fill="{}" fill-opacity="{:.3}""#, c.hex(), c.opacity()) }
+}
+
+fn stroke_attr(p: &Pen) -> String {
+    let mut s = format!(r#"stroke="{}" stroke-width="{:.2}""#, p.color.hex(), p.width);
+    if p.color.3 != 255 {
+        let _ = write!(s, r#" stroke-opacity="{:.3}""#, p.color.opacity());
+    }
+    if let Some([d, g]) = p.dash {
+        let _ = write!(s, r#" stroke-dasharray="{d:.2} {g:.2}""#);
+    }
+    s
+}
+
+/// The figure as an SVG document.
+pub fn svg(scene: &Scene) -> String {
+    let c = scene.frame.canvas;
+    let mut s = String::with_capacity(64 * 1024);
+    let _ = writeln!(
+        s,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#,
+        w = c.w().round(),
+        h = c.h().round()
+    );
+    let mut clips = 0;
+    let mut open = false;
+    for prim in &scene.prims {
+        match prim {
+            Prim::Rect { r, fill, stroke, radius } => {
+                let f = fill.map_or(r#"fill="none""#.to_string(), fill_attr);
+                let st = stroke.as_ref().map(stroke_attr).unwrap_or_default();
+                let _ = writeln!(s, r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="{radius:.2}" {f} {st}/>"#, r.x0, r.y0, r.w(), r.h());
+            }
+            Prim::Line { pts, pen } => {
+                let mut d = String::with_capacity(pts.len() * 14);
+                for (i, q) in pts.iter().enumerate() {
+                    let _ = write!(d, "{}{:.2} {:.2}", if i == 0 { "M" } else { "L" }, q[0], q[1]);
+                }
+                let _ = writeln!(s, r#"<path d="{d}" fill="none" {} stroke-linejoin="round" stroke-linecap="round"/>"#, stroke_attr(pen));
+            }
+            Prim::Poly { pts, fill } => {
+                let points: Vec<String> = pts.iter().map(|q| format!("{:.2},{:.2}", q[0], q[1])).collect();
+                let _ = writeln!(s, r#"<polygon points="{}" {}/>"#, points.join(" "), fill_attr(*fill));
+            }
+            Prim::Ellipse { c, r, fill, stroke } => {
+                let f = fill.map_or(r#"fill="none""#.to_string(), fill_attr);
+                let st = stroke.as_ref().map(stroke_attr).unwrap_or_default();
+                let _ = writeln!(s, r#"<ellipse cx="{:.2}" cy="{:.2}" rx="{:.2}" ry="{:.2}" {f} {st}/>"#, c[0], c[1], r[0], r[1]);
+            }
+            Prim::Dots { pts, size, color } => {
+                if pts.is_empty() {
+                    continue;
+                }
+                let mut d = String::with_capacity(pts.len() * 24);
+                for q in pts {
+                    let _ = write!(d, "M{:.2} {:.2}h{size:.2}v{size:.2}h-{size:.2}z", q[0] - size / 2.0, q[1] - size / 2.0);
+                }
+                let _ = writeln!(s, r#"<path d="{d}" {}/>"#, fill_attr(*color));
+            }
+            Prim::Text(t) => {
+                let anchor = match t.anchor {
+                    Anchor::Start => "start",
+                    Anchor::Middle => "middle",
+                    Anchor::End => "end",
+                };
+                let mut transform = String::new();
+                if t.vertical {
+                    transform = format!(r#" transform="rotate(-90 {:.2} {:.2})""#, t.at[0], t.at[1]);
+                } else if t.italic {
+                    // slant around the baseline point
+                    transform =
+                        format!(r#" transform="translate({x:.2} {y:.2}) skewX(-12) translate({nx:.2} {ny:.2})""#, x = t.at[0], y = t.at[1], nx = -t.at[0], ny = -t.at[1]);
+                }
+                // characters the font lacks go in runs of their own font, each placed by hand (a
+                // run with its own x is shaped alone; otherwise resvg would draw the whole line in
+                // the font that has them all)
+                let runs = fonts::runs(&t.text, t.font);
+                let (anchor, body) = if runs.len() <= 1 {
+                    (anchor, esc(&t.text))
+                } else {
+                    let total: f32 = runs.iter().map(|(f, s)| fonts::width(s, t.size, *f)).sum();
+                    let mut x = match t.anchor {
+                        Anchor::Start => t.at[0],
+                        Anchor::Middle => t.at[0] - total / 2.0,
+                        Anchor::End => t.at[0] - total,
+                    };
+                    let mut body = String::new();
+                    for (f, run) in &runs {
+                        let _ = write!(body, r#"<tspan x="{x:.2}" font-family="{}" font-weight="{}">{}</tspan>"#, f.family(), f.weight(), esc(run));
+                        x += fonts::width(run, t.size, *f);
+                    }
+                    ("start", body)
+                };
+                let text = format!(
+                    r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{transform} xml:space="preserve">{body}</text>"#,
+                    t.at[0],
+                    t.at[1],
+                    t.font.family(),
+                    t.size,
+                    t.font.weight(),
+                    fill_attr(t.color),
+                );
+                match &t.link {
+                    Some(url) => {
+                        let _ = writeln!(s, r#"<a xlink:href="{}" href="{}">{text}</a>"#, esc(url), esc(url));
+                    }
+                    None => {
+                        let _ = writeln!(s, "{text}");
+                    }
+                }
+            }
+            Prim::Clip(Some(r)) => {
+                if open {
+                    s.push_str("</g>\n");
+                }
+                clips += 1;
+                let _ = writeln!(
+                    s,
+                    r#"<clipPath id="clip{clips}"><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}"/></clipPath><g clip-path="url(#clip{clips})">"#,
+                    r.x0,
+                    r.y0,
+                    r.w(),
+                    r.h()
+                );
+                open = true;
+            }
+            Prim::Clip(None) => {
+                if open {
+                    s.push_str("</g>\n");
+                    open = false;
+                }
+            }
+        }
+    }
+    if open {
+        s.push_str("</g>\n");
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
+static FONTDB: LazyLock<resvg::usvg::FontdbResolver> = LazyLock::new(|| {
+    resvg::usvg::FontdbResolver::new(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        for f in Font::ALL {
+            db.load_font_data(f.data().to_vec());
+        }
+        db.set_sans_serif_family("Geist");
+        db.set_monospace_family("JetBrains Mono");
+        db
+    })
+});
+
+/// Renders the SVG of a figure at `scale` x its size with the bundled fonts: RGBA pixels, width,
+/// height.
+pub fn png(svg: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
+    let resolvers = resvg::usvg::Resolvers { font: &*FONTDB, ..Default::default() };
+    let opt = resvg::usvg::Options { font_family: "Geist".into(), ..Default::default() };
+    let tree = resvg::usvg::Tree::from_str(svg, &opt, &resolvers).map_err(|e| e.to_string())?;
+    let size = tree.size();
+    let w = (size.width() * scale).round().max(1.0) as u32;
+    let h = (size.height() * scale).round().max(1.0) as u32;
+    if (w as u64) * (h as u64) > 150_000_000 {
+        return Err("the image would be too large".into());
+    }
+    let mut pm = resvg::tiny_skia::Pixmap::new(w, h).ok_or("the image would be too large")?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
+    Ok((pm.data().to_vec(), w, h))
+}
+
+/// Reads a saved figure.
+pub fn read(text: &str) -> Result<Figure, String> {
+    ron::from_str(text).map_err(|e| e.to_string())
+}
+
+/// A figure as the text of a `.husbbfig` file.
+pub fn write(fig: &Figure) -> Result<String, String> {
+    ron::ser::to_string_pretty(fig, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
+}
+
+/// A figure of the columns of a table (a CSV file): the first column across, the others as
+/// traces, on plain axes.
+pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<Figure> {
+    let (xs, rest) = cols.split_first()?;
+    if rest.is_empty() || xs.len() < 2 {
+        return None;
+    }
+    let (x_label, x_unit) = split_unit(names.first().map_or("x", String::as_str));
+    let mut order: Vec<usize> = (0..xs.len()).filter(|&i| xs[i].is_finite()).collect();
+    order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    let x: Vec<f64> = order.iter().map(|&i| xs[i]).collect();
+    let mut fig = Figure {
+        title: title.to_string(),
+        style: Style::Plot,
+        x_label,
+        x_unit: x_unit.clone(),
+        x_per_div: 0.0,
+        grid: Grid::Lines,
+        legend: Place::TopRight,
+        ..Figure::default()
+    };
+    let mut units = Vec::new();
+    for (k, (name, col)) in names.iter().skip(1).zip(rest).enumerate() {
+        let (label, unit) = split_unit(name);
+        let y: Vec<f64> = order.iter().map(|&i| col.get(i).copied().unwrap_or(f64::NAN)).collect();
+        units.push(unit.clone());
+        fig.traces.push(Trace { name: label, unit, role: Role::Other(k as u8), data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
+    }
+    let unit = units.first().cloned().unwrap_or_default();
+    if units.iter().all(|u| *u == unit) {
+        fig.y_unit = unit;
+        fig.y_label = if fig.y_unit == "V" { "Voltage".into() } else { "Value".into() };
+    } else {
+        fig.y_unit = String::new();
+        fig.y_label = "Value".into();
+    }
+    if x_unit != "s" {
+        fig.cursors.clear();
+    }
+    fig.fit();
+    Some(fig)
+}
+
+/// "CH1 (V)" -> ("CH1", "V"); "Time [s]" -> ("Time", "s").
+fn split_unit(name: &str) -> (String, String) {
+    let name = name.trim();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        if let Some(stripped) = name.strip_suffix(close)
+            && let Some(i) = stripped.rfind(open)
+        {
+            return (stripped[..i].trim().to_string(), stripped[i + 1..].trim().to_string());
+        }
+    }
+    (name.to_string(), String::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine_figure() -> Figure {
+        let n = 2000;
+        let x: Vec<f64> = (0..n).map(|i| -1e-3 + i as f64 * 1e-6).collect();
+        let y1: Vec<f64> = x.iter().map(|t| 2.0 * (t * 2.0 * std::f64::consts::PI * 1e3).sin()).collect();
+        let y2: Vec<f64> = x.iter().map(|t| if (t * 1e3).rem_euclid(1.0) < 0.5 { 3.3 } else { 0.0 }).collect();
+        let mut fig = Figure { title: "Test".into(), x_per_div: 200e-6, ..Figure::default() };
+        fig.traces.push(Trace { name: "CH1".into(), role: Role::Ch1, per_div: 1.0, offset: 1.0, data: Arc::new(Samples { x: x.clone(), y: y1 }), ..Trace::default() });
+        fig.traces.push(Trace { name: "CH2".into(), role: Role::Ch2, per_div: 2.0, offset: -2.0, data: Arc::new(Samples { x, y: y2 }), ..Trace::default() });
+        fig.fit();
+        fig
+    }
+
+    #[test]
+    fn values_and_extremes_on_a_trace() {
+        let fig = sine_figure();
+        let t = &fig.traces[0];
+        assert!((t.value_at(0.25e-3).unwrap() - 2.0).abs() < 1e-3);
+        assert!(t.value_at(5.0).is_none());
+        let (x, v) = t.extreme(-1e-3, 0.0, true).unwrap();
+        assert!((v - 2.0).abs() < 1e-3 && (x + 0.75e-3).abs() < 2e-6, "{x} {v}");
+        let (_, v) = t.extreme(-1e-3, 0.0, false).unwrap();
+        assert!((v + 2.0).abs() < 1e-3);
+        // scope style: 2 V at 1 V/div, zero one division up
+        assert_eq!(t.y_of(Style::Scope, 2.0), 3.0);
+        assert_eq!(t.value_of(Style::Scope, 3.0), 2.0);
+    }
+
+    #[test]
+    fn decimation_keeps_the_peaks() {
+        let fig = sine_figure();
+        let t = &fig.traces[0];
+        let pts = decimate(t, fig.view.x0, fig.view.x1, 100);
+        assert!(pts.len() <= 400 && pts.len() > 100, "{}", pts.len());
+        let hi = pts.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        let lo = pts.iter().map(|p| p.1).fold(f64::MAX, f64::min);
+        assert!((hi - 2.0).abs() < 1e-3 && (lo + 2.0).abs() < 1e-3);
+        assert!(pts.windows(2).all(|w| w[0].0 <= w[1].0));
+    }
+
+    #[test]
+    fn cursor_readout() {
+        let mut fig = sine_figure();
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: 0.0, ..Cursor::default() });
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: 0.5e-3, ..Cursor::default() });
+        fig.cursors.push(Cursor { axis: CursorAxis::Y, at: 3.0, trace: 0, ..Cursor::default() });
+        fig.cursors.push(Cursor { axis: CursorAxis::Y, at: 1.0, trace: 0, ..Cursor::default() });
+        assert_eq!(fig.cursor_name(1), "B");
+        assert_eq!(fig.cursor_name(3), "B");
+        let lines = fig.readout_lines();
+        assert!(lines[0].starts_with("AX = 0s"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "BX-AX = 500.0µs"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "1/|dX| = 2.000kHz"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "AY = 2.000V"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "BY-AY = -2.000V"), "{lines:?}");
+    }
+
+    #[test]
+    fn renders_to_svg_and_png() {
+        let mut fig = sine_figure();
+        fig.source = "DSO2D15 test".into();
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: 0.1e-3, ..Cursor::default() });
+        fig.dots.push(Dot { trace: 0, x: 0.25e-3, label: true, ..Dot::default() });
+        fig.notes.push(Note { kind: NoteKind::Arrow, a: [-0.5e-3, 3.0], b: [0.25e-3, 3.0], text: "peak".into(), ..Note::default() });
+        fig.notes.push(Note { kind: NoteKind::Band, a: [0.6e-3, 0.0], b: [0.8e-3, 0.0], text: "fall".into(), ..Note::default() });
+        fig.table.push(Row { name: "Frequency".into(), value: "1.000kHz".into(), stats: vec!["1kHz".into(), "999Hz".into(), "1.001kHz".into()], role: Some(Role::Ch1) });
+        fig.info.push(Info { tag: "1".into(), text: "1V/div DC".into(), role: Some(Role::Ch1) });
+        for look in [Look::light(), Look { hantek: true, band_style: BandStyle::Hantek, ..Look::light() }] {
+            let scene = render(&fig, &look);
+            let f = scene.frame;
+            assert!(f.plot.w() > 600.0 && f.plot.h() > 300.0, "{:?}", f.plot);
+            // the mapping goes both ways
+            assert!((f.x_at(f.px(1e-4)) - 1e-4).abs() < 1e-9);
+            assert!((f.y_at(f.py(1.5)) - 1.5).abs() < 1e-6);
+            assert!(scene.hits.iter().any(|h| h.item == Item::Dot(0)));
+            assert!(scene.hits.iter().any(|h| h.item == Item::Note(0) && h.seg.is_some()));
+            assert!(scene.hits.iter().any(|h| h.item == Item::Table));
+            let s = svg(&scene);
+            assert!(s.starts_with("<svg") && s.trim_end().ends_with("</svg>"));
+            for text in [BRAND, BRAND_LONG, AUTHOR, LINK, "Test", "peak", "Frequency", "DSO2D15 test"] {
+                assert!(s.contains(text), "{text} missing");
+            }
+            assert!(s.contains(URL));
+            let (px, w, h) = png(&s, 0.5).unwrap();
+            assert_eq!((w, h), (800, 450));
+            assert_eq!(px.len(), (w * h * 4) as usize);
+        }
+        // the bands can be turned off
+        fig.header = false;
+        fig.footer = false;
+        let s = svg(&render(&fig, &Look::light()));
+        assert!(!s.contains(BRAND_LONG) && !s.contains(LINK));
+    }
+
+    #[test]
+    fn style_switch_keeps_notes_on_the_waveform() {
+        let mut fig = sine_figure();
+        fig.notes.push(Note { kind: NoteKind::Text, a: [0.0, 3.0], ..Note::default() });
+        fig.set_style(Style::Plot);
+        // 3 divisions with zero one division up at 1 V/div: 2 V
+        assert!((fig.notes[0].a[1] - 2.0).abs() < 1e-9);
+        assert!(fig.view.y0 < -2.0 && fig.view.y1 > 3.3);
+        fig.set_style(Style::Scope);
+        assert!((fig.notes[0].a[1] - 3.0).abs() < 1e-9);
+        assert_eq!((fig.view.y0, fig.view.y1), (-4.0, 4.0));
+    }
+
+    #[test]
+    fn saved_and_read_back() {
+        let mut fig = sine_figure();
+        fig.notes.push(Note { kind: NoteKind::Text, text: "a \"quoted\" note".into(), color: Some(Rgba::rgb(0x123456)), ..Note::default() });
+        let text = write(&fig).unwrap();
+        let back = read(&text).unwrap();
+        assert_eq!(back.traces.len(), 2);
+        assert_eq!(back.traces[1].data.y.len(), 2000);
+        assert_eq!(back.notes[0].text, "a \"quoted\" note");
+        assert_eq!(back.notes[0].color, Some(Rgba::rgb(0x123456)));
+        // a file from an older version, with fields missing, still opens
+        let old = read("(title: \"old\", traces: [])").unwrap();
+        assert_eq!(old.title, "old");
+        assert!(old.header && old.footer);
+    }
+
+    #[test]
+    fn columns_make_a_plot() {
+        let names = vec!["Frequency (Hz)".to_string(), "Gain (dB)".to_string(), "Phase (°)".to_string()];
+        let cols = vec![vec![1000.0, 10.0, 100.0], vec![-3.0, 0.0, -0.1], vec![-45.0, -0.6, -5.7]];
+        let fig = from_columns(&names, &cols, "Bode").unwrap();
+        assert_eq!(fig.style, Style::Plot);
+        assert_eq!(fig.x_unit, "Hz");
+        assert_eq!(fig.traces.len(), 2);
+        // sorted by the first column
+        assert_eq!(fig.traces[0].data.x, vec![10.0, 100.0, 1000.0]);
+        assert_eq!(fig.traces[0].data.y, vec![0.0, -0.1, -3.0]);
+        assert_eq!(fig.traces[0].unit, "dB");
+        assert_eq!(fig.y_unit, "");
+        assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn colours() {
+        assert_eq!(Rgba::from_hex("#18d0e0"), Some(Rgba::rgb(0x18d0e0)));
+        assert_eq!(Rgba::rgb(0x18d0e0).hex(), "#18d0e0");
+        assert_eq!(Rgba::from_hex("nope"), None);
+        let l = Look::light();
+        assert_eq!(l.ink_on(Rgba::rgb(0xf8f601)), Rgba::rgb(0));
+        assert_eq!(l.ink_on(Rgba::rgb(0x0b1020)), Rgba::rgb(0xffffff));
+    }
+}

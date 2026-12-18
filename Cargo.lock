@@ -1569,6 +1569,7 @@ dependencies = [
  "ron",
  "rustfft",
  "serde",
+ "skrifa 0.50.0",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
  "winresource",
