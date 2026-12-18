@@ -66,7 +66,7 @@ fn outline_colors(enabled: bool, hovered: bool, pressed: bool, active: bool) -> 
     let t = theme::p();
     if active {
         // switched on: a quiet filled state, so a row of toggles does not turn into a row of accents
-        return (if hovered { theme::mix(t.selected, t.ink, 0.06) } else { t.selected }, t.line_strong, t.ink);
+        return (if hovered { theme::mix(t.seg_on, t.seg_on_ink, 0.06) } else { t.seg_on }, t.line_strong, t.seg_on_ink);
     }
     let fill = if !enabled {
         Color32::TRANSPARENT
@@ -180,14 +180,23 @@ pub fn run_stop(ui: &mut Ui, running: Option<bool>, enabled: bool) -> Response {
     if ui.is_rect_visible(rect) {
         let hovered = enabled && resp.hovered();
         let pa = ui.painter();
-        let (fill, stroke) = if enabled && running.is_some() {
+        let solid = theme::hantek_screen() && enabled && running.is_some();
+        let (fill, stroke) = if solid {
+            (if hovered { theme::mix(state, Color32::WHITE, 0.2) } else { state }, Color32::TRANSPARENT)
+        } else if enabled && running.is_some() {
             (state.gamma_multiply(if hovered { 0.22 } else { 0.13 }), state.gamma_multiply(0.75))
         } else {
             (if hovered { t.hover } else { Color32::TRANSPARENT }, t.line_strong)
         };
         pa.rect(rect, theme::ctl_radius(h), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
-        let fg = if enabled { t.ink } else { t.disabled };
-        let ic = if enabled && running.is_some() { state } else { fg };
+        let fg = if solid {
+            Color32::BLACK
+        } else if enabled {
+            t.ink
+        } else {
+            t.disabled
+        };
+        let ic = if enabled && running.is_some() && !solid { state } else { fg };
         icons::paint(pa, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(15.0)), icon, ic);
         pa.text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, label, font(), fg);
     }
@@ -217,11 +226,17 @@ pub fn icon_toggle(ui: &mut Ui, icon: Icon, on: bool, tooltip: &str) -> Response
     if ui.is_rect_visible(rect) {
         let pa = ui.painter();
         if on {
-            pa.rect_filled(rect, theme::ctl_radius(size), t.selected);
+            pa.rect_filled(rect, theme::ctl_radius(size), t.seg_on);
         } else if resp.hovered() {
             pa.rect_filled(rect, theme::ctl_radius(size), t.hover);
         }
-        let c = if on || resp.hovered() { t.ink } else { t.muted };
+        let c = if on {
+            t.seg_on_ink
+        } else if resp.hovered() {
+            t.ink
+        } else {
+            t.muted
+        };
         icons::paint(pa, Rect::from_center_size(rect.center(), Vec2::splat(17.0)), icon, c);
     }
     resp.on_hover_text(tooltip)
@@ -281,11 +296,17 @@ fn segmented_sized<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T,
         }
         let inner = r.shrink(inset);
         if selected {
-            pa.rect_filled(inner, inner_r, t.selected);
+            pa.rect_filled(inner, inner_r, t.seg_on);
         } else if resp.hovered() {
             pa.rect_filled(inner, inner_r, t.hover);
         }
-        let fg = if selected || resp.hovered() { t.ink } else { t.muted };
+        let fg = if selected {
+            t.seg_on_ink
+        } else if resp.hovered() {
+            t.ink
+        } else {
+            t.muted
+        };
         match seg {
             Seg::Text(s) => {
                 pa.text(r.center(), Align2::CENTER_CENTER, *s, font(), fg);
@@ -392,6 +413,8 @@ pub fn spin(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, text: 
     let id = ui.scope_id().with(("spin", id_salt));
     let pa = ui.painter().clone();
     pa.rect(rect, CornerRadius::same(t.r_field), t.field, Stroke::new(1.0, t.border), StrokeKind::Inside);
+    let field_hover = theme::field_hover();
+    let field_muted = theme::mix(t.field, t.field_ink, 0.62);
     let cell = h;
     let minus = Rect::from_min_size(rect.min, vec2(cell, h));
     let plus = Rect::from_min_size(pos2(rect.right() - cell, rect.top()), vec2(cell, h));
@@ -400,18 +423,18 @@ pub fn spin(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, text: 
     for (r, icon, d, salt) in [(minus, Icon::Minus, -1, "m"), (plus, Icon::Plus, 1, "p")] {
         let resp = ui.interact(r, id.with(salt), Sense::click());
         if resp.hovered() {
-            pa.rect_filled(r.shrink(4.0), hover_r, t.hover);
+            pa.rect_filled(r.shrink(4.0), hover_r, field_hover);
         }
         if resp.clicked() {
             out.step = d;
         }
-        icons::paint(&pa, Rect::from_center_size(r.center(), Vec2::splat(14.0)), icon, if resp.hovered() { t.ink } else { t.muted });
+        icons::paint(&pa, Rect::from_center_size(r.center(), Vec2::splat(14.0)), icon, if resp.hovered() { t.field_ink } else { field_muted });
     }
     let value_resp = ui.interact(mid, id.with("v"), if menu.is_some() { Sense::click() } else { Sense::hover() });
     if value_resp.hovered() && menu.is_some() {
-        pa.rect_filled(mid.shrink2(vec2(0.0, 4.0)), CornerRadius::same(t.r_row.saturating_sub(1)), t.hover);
+        pa.rect_filled(mid.shrink2(vec2(0.0, 4.0)), CornerRadius::same(t.r_row.saturating_sub(1)), field_hover);
     }
-    pa.text(mid.center(), Align2::CENTER_CENTER, text, FontId::new(12.5, theme::mono_bold()), t.ink);
+    pa.text(mid.center(), Align2::CENTER_CENTER, text, FontId::new(12.5, theme::mono_bold()), t.field_ink);
     if let Some(items) = menu {
         egui::Popup::menu(&value_resp).width(mid.width().max(120.0)).show(|ui| {
             egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
@@ -468,8 +491,8 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
     if reveal {
         state.set_open(true);
     }
-    match t.chrome {
-        Chrome::Flat => {
+    match t.cards {
+        false => {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
             if reveal {
                 resp.scroll_to_me(Some(egui::Align::TOP));
@@ -486,14 +509,14 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
             ui.painter().line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, t.line));
             ui.add_space(1.0);
         }
-        Chrome::Floating => {
+        true => {
             let stroke = match color {
                 Some(c) => Stroke::new(1.5, c.gamma_multiply(0.8)),
                 None => Stroke::new(1.0, t.line_strong),
             };
             let open = state.is_open();
             egui::Frame::new()
-                .fill(t.surface)
+                .fill(t.card)
                 .stroke(stroke)
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin { left: 10, right: 8, top: 2, bottom: if open { 10 } else { 2 } })
@@ -531,10 +554,10 @@ fn header(ui: &Ui, rect: Rect, resp: &Response, title: &str, summary: Option<&st
         }
         Some(c) => {
             pa.circle_filled(pos2(rect.left() + 4.5, cy), 4.5, c);
-            pa.text(pos2(rect.left() + 16.0, cy), Align2::LEFT_CENTER, title, title_font, t.ink);
+            pa.text(pos2(rect.left() + 16.0, cy), Align2::LEFT_CENTER, title, title_font, t.title_ink);
         }
         None => {
-            pa.text(pos2(rect.left(), cy), Align2::LEFT_CENTER, title, title_font, t.ink);
+            pa.text(pos2(rect.left(), cy), Align2::LEFT_CENTER, title, title_font, t.title_ink);
         }
     }
     let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -582,7 +605,7 @@ pub fn tab_bar_full<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T
 
 /// A styled drop-down.
 pub fn combo<T: PartialEq + Copy>(ui: &mut Ui, id_salt: &str, value: &mut T, width: f32, items: &[(T, String)]) -> bool {
-    let current = items.iter().find(|(v, _)| v == value).map_or(String::new(), |(_, l)| l.clone());
+    let current = items.iter().find(|(v, _)| v == value).map_or("--".to_string(), |(_, l)| l.clone());
     let mut changed = false;
     let t = theme::p();
     ui.scope(|ui| {
@@ -590,9 +613,17 @@ pub fn combo<T: PartialEq + Copy>(ui: &mut Ui, id_salt: &str, value: &mut T, wid
         for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
             s.corner_radius = CornerRadius::same(t.r_field);
         }
+        let menu_widgets = w.clone();
         w.inactive.bg_stroke = Stroke::new(1.0, t.border);
         w.inactive.weak_bg_fill = t.field;
-        egui::ComboBox::from_id_salt(id_salt).width(width).height(320.0).selected_text(RichText::new(current).size(12.5)).show_ui(ui, |ui| {
+        w.hovered.weak_bg_fill = theme::field_hover();
+        w.open.weak_bg_fill = theme::field_hover();
+        let arrow = theme::mix(t.field, t.field_ink, 0.62);
+        w.inactive.fg_stroke = Stroke::new(1.3, arrow);
+        w.hovered.fg_stroke = Stroke::new(1.3, t.field_ink);
+        w.open.fg_stroke = Stroke::new(1.3, t.field_ink);
+        egui::ComboBox::from_id_salt(id_salt).width(width).height(320.0).selected_text(RichText::new(current).size(12.5).color(t.field_ink)).show_ui(ui, |ui| {
+            ui.visuals_mut().widgets = menu_widgets;
             for (v, label) in items {
                 if ui.selectable_label(*value == *v, RichText::new(label).size(12.5)).clicked() && *value != *v {
                     *value = *v;
@@ -632,45 +663,49 @@ pub fn status_chip(pa: &egui::Painter, pos: Pos2, align: Align2, text: &str, dot
     r
 }
 
-/// Three theme cards, each a small picture of the window in that theme. Returns true on a change.
+/// The theme cards, each a small picture of the window in that theme, in rows of four (three
+/// when narrow). Returns true on a change.
 pub fn theme_picker(ui: &mut Ui, value: &mut theme::ThemeId) -> bool {
     let mut changed = false;
     let gap = 10.0;
-    let w = ((ui.available_width() - 2.0 * gap) / 3.0).floor();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for id in theme::ThemeId::ALL {
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
-            if resp.clicked() && *value != id {
-                *value = id;
-                changed = true;
+    let cols = if ui.available_width() >= 600.0 { 4 } else { 3 };
+    let w = ((ui.available_width() - (cols - 1) as f32 * gap) / cols as f32).floor();
+    for row in theme::ThemeId::ALL.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &id in row {
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
+                if resp.clicked() && *value != id {
+                    *value = id;
+                    changed = true;
+                }
+                let cur = theme::p();
+                let pal = theme::palette(id);
+                let pa = ui.painter();
+                let shot = Rect::from_min_size(rect.min, vec2(w, 82.0));
+                paint_theme_preview(pa, shot.shrink(1.0), pal);
+                let selected = *value == id;
+                let edge = if selected {
+                    Stroke::new(2.0, cur.accent_ink)
+                } else if resp.hovered() {
+                    Stroke::new(1.0, cur.ink.gamma_multiply(0.6))
+                } else {
+                    Stroke::new(1.0, cur.line_strong)
+                };
+                pa.rect_stroke(shot, CornerRadius::same(10), edge, StrokeKind::Inside);
+                let mut x = rect.left() + 2.0;
+                if selected {
+                    let b = Rect::from_center_size(pos2(x + 7.0, shot.bottom() + 15.0), Vec2::splat(14.0));
+                    pa.circle_filled(b.center(), 7.0, cur.accent);
+                    icons::paint(pa, b.shrink(1.5), Icon::Check, cur.on_accent);
+                    x += 20.0;
+                }
+                pa.text(pos2(x, shot.bottom() + 15.0), Align2::LEFT_CENTER, id.label(), FontId::new(12.5, theme::semibold()), cur.ink);
+                let g = pa.layout(id.blurb().to_string(), FontId::proportional(11.0), cur.muted, w - 4.0);
+                pa.galley(pos2(rect.left() + 2.0, shot.bottom() + 26.0), g, cur.muted);
             }
-            let cur = theme::p();
-            let pal = theme::palette(id);
-            let pa = ui.painter();
-            let shot = Rect::from_min_size(rect.min, vec2(w, 82.0));
-            paint_theme_preview(pa, shot.shrink(1.0), pal);
-            let selected = *value == id;
-            let edge = if selected {
-                Stroke::new(2.0, cur.accent_ink)
-            } else if resp.hovered() {
-                Stroke::new(1.0, cur.ink.gamma_multiply(0.6))
-            } else {
-                Stroke::new(1.0, cur.line_strong)
-            };
-            pa.rect_stroke(shot, CornerRadius::same(10), edge, StrokeKind::Inside);
-            let mut x = rect.left() + 2.0;
-            if selected {
-                let b = Rect::from_center_size(pos2(x + 7.0, shot.bottom() + 15.0), Vec2::splat(14.0));
-                pa.circle_filled(b.center(), 7.0, cur.accent);
-                icons::paint(pa, b.shrink(1.5), Icon::Check, cur.on_accent);
-                x += 20.0;
-            }
-            pa.text(pos2(x, shot.bottom() + 15.0), Align2::LEFT_CENTER, id.label(), FontId::new(12.5, theme::semibold()), cur.ink);
-            let g = pa.layout(id.blurb().to_string(), FontId::proportional(11.0), cur.muted, w - 4.0);
-            pa.galley(pos2(rect.left() + 2.0, shot.bottom() + 26.0), g, cur.muted);
-        }
-    });
+        });
+    }
     changed
 }
 
@@ -685,7 +720,7 @@ fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
     let g = if t.chrome == Chrome::Floating { 4.0 } else { 0.0 };
     let pane_r = if t.chrome == Chrome::Floating { CornerRadius::same(4) } else { CornerRadius::ZERO };
     let bar = Rect::from_min_size(r.min + vec2(g, g), vec2(r.width() - 2.0 * g, 14.0));
-    let bar_fill = if t.chrome == Chrome::Floating { t.panel } else { t.bg };
+    let bar_fill = if t.chrome == Chrome::Floating { t.panel } else { t.toolbar };
     pa.rect_filled(bar, if g > 0.0 { pane_r } else { CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 } }, bar_fill);
     pa.circle_filled(pos2(bar.left() + 8.0, bar.center().y), 2.5, t.accent);
     for k in 0..3 {
@@ -697,8 +732,8 @@ fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
     for (k, c) in [t.ch1, t.ch2].into_iter().enumerate() {
         let y = dock.top() + 7.0 + k as f32 * 13.0;
         let card = Rect::from_min_size(pos2(dock.left() + 4.0, y), vec2(dock.width() - 8.0, 10.0));
-        if t.chrome == Chrome::Floating {
-            pa.rect_stroke(card, CornerRadius::same(3), Stroke::new(1.0, c), StrokeKind::Inside);
+        if t.cards {
+            pa.rect(card, CornerRadius::same(3), t.card, Stroke::new(1.0, c), StrokeKind::Inside);
         } else {
             pa.circle_filled(pos2(card.left() + 3.0, card.center().y), 2.0, c);
             pa.line_segment([pos2(card.left() + 8.0, card.center().y), pos2(card.right() - 6.0, card.center().y)], Stroke::new(2.0, t.line_strong));

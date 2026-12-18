@@ -174,16 +174,7 @@ pub fn prop_control(ui: &mut Ui, p: Prop, props: &BTreeMap<Prop, String>, acq: &
             let mut sel = cur.and_then(|c| list.iter().copied().find(|v| (v - c).abs() <= 1e-6 * v.abs().max(1.0))).unwrap_or(f64::NAN);
             let before = sel;
             let items: Vec<(f64, String)> = list.iter().map(|v| (*v, value_label(p, *v))).collect();
-            egui::ComboBox::from_id_salt(format!("{p:?}"))
-                .width(120.0)
-                .selected_text(RichText::new(if sel.is_nan() { "--".to_string() } else { value_label(p, sel) }).size(12.5))
-                .show_ui(ui, |ui| {
-                    for (v, l) in &items {
-                        if ui.selectable_label(*v == sel, RichText::new(l).size(12.5)).clicked() {
-                            sel = *v;
-                        }
-                    }
-                });
+            widgets::combo(ui, &format!("{p:?}"), &mut sel, 120.0, &items);
             if sel != before && !sel.is_nan() {
                 acq.send(Command::Set(p, Value::Num(sel)));
             }

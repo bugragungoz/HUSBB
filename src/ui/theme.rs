@@ -5,6 +5,12 @@
 //! - **Bugra light**: the derived light counterpart, with a paper-white screen that prints well.
 //! - **Lab**: a bench look: slate panes floating on a deep blue ground, system colours, channel
 //!   cards with coloured borders, the system UI font.
+//! - **Hantek**: the DSO2D15's own screen, colour for colour from its screenshots: black screen,
+//!   grey dotted graticule with rulers, yellow CH1, green CH2, cyan labels, grey menu cards with
+//!   white value pills.
+//! - **Graphite**: neutral greys with a blue accent, square controls.
+//! - **Midnight**: deep navy with a teal accent.
+//! - **Paper**: cool white with a blue accent, for printing and daylight.
 //!
 //! Colour carries meaning: trace colours, run and stop, the live link, the one primary action.
 //! Everything else stays neutral. Code reads tokens through [`p`]; nothing outside this file
@@ -23,16 +29,24 @@ pub enum ThemeId {
     Bugra,
     BugraLight,
     Lab,
+    Hantek,
+    Graphite,
+    Midnight,
+    Paper,
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 3] = [ThemeId::Bugra, ThemeId::BugraLight, ThemeId::Lab];
+    pub const ALL: [ThemeId; 7] = [ThemeId::Bugra, ThemeId::BugraLight, ThemeId::Lab, ThemeId::Hantek, ThemeId::Graphite, ThemeId::Midnight, ThemeId::Paper];
 
     pub fn label(self) -> &'static str {
         match self {
             ThemeId::Bugra => "Bugra",
             ThemeId::BugraLight => "Bugra light",
             ThemeId::Lab => "Lab",
+            ThemeId::Hantek => "Hantek",
+            ThemeId::Graphite => "Graphite",
+            ThemeId::Midnight => "Midnight",
+            ThemeId::Paper => "Paper",
         }
     }
 
@@ -41,6 +55,10 @@ impl ThemeId {
             ThemeId::Bugra => "Warm black, one green accent, pill controls.",
             ThemeId::BugraLight => "Warm paper, dark ink, a white screen for printing.",
             ThemeId::Lab => "Slate panes on deep blue, channel cards, system font.",
+            ThemeId::Hantek => "The DSO2D15's own look: black, yellow, green, cyan.",
+            ThemeId::Graphite => "Neutral greys, a blue accent, square controls.",
+            ThemeId::Midnight => "Deep navy with a teal accent.",
+            ThemeId::Paper => "Cool white with a blue accent, made for print.",
         }
     }
 
@@ -49,6 +67,10 @@ impl ThemeId {
             ThemeId::Bugra => "bugra",
             ThemeId::BugraLight => "bugra-light",
             ThemeId::Lab => "lab",
+            ThemeId::Hantek => "hantek",
+            ThemeId::Graphite => "graphite",
+            ThemeId::Midnight => "midnight",
+            ThemeId::Paper => "paper",
         }
     }
 
@@ -68,25 +90,49 @@ pub enum Chrome {
     Floating,
 }
 
+/// How the scope screen is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScreenStyle {
+    /// HUSBB's own: dotted lines on round time steps, status chips, a line of badges.
+    Modern,
+    /// As on the DSO2D15: a line on every division with a dot every fifth, rulers on the frame,
+    /// a status box and cyan H, D and T labels on top, solid channel boxes below.
+    Hantek,
+}
+
 pub struct Palette {
     pub id: ThemeId,
     pub dark: bool,
     pub chrome: Chrome,
+    /// The side panel's sections are cards (otherwise ruled blocks).
+    pub cards: bool,
+    pub screen_style: ScreenStyle,
 
     // grounds
     /// The window ground; with floating chrome, the backdrop's first colour.
     pub bg: Color32,
     /// The backdrop's second colour (floating chrome only).
     pub bg2: Color32,
+    /// The toolbar along the top.
+    pub toolbar: Color32,
     /// Side and bottom panes, the toolbar with floating chrome.
     pub panel: Color32,
-    /// Cards, menus and dialogs.
+    /// Menus and dialogs.
     pub surface: Color32,
-    /// Inside of text fields and spin boxes.
+    /// The side panel's section cards.
+    pub card: Color32,
+    /// Inside of spin boxes and drop-downs (the value of a setting).
     pub field: Color32,
+    /// Text on `field`.
+    pub field_ink: Color32,
+    /// Inside of text boxes.
+    pub edit_bg: Color32,
     pub hover: Color32,
-    /// The selected segment of a segmented control, the selected tab.
+    /// A selected row, a pressed control, the selected menu item.
     pub selected: Color32,
+    /// The chosen segment of a segmented control and a switched-on button, and its text.
+    pub seg_on: Color32,
+    pub seg_on_ink: Color32,
     /// The scope screen.
     pub screen: Color32,
     /// Read-outs drawn over the screen.
@@ -97,6 +143,10 @@ pub struct Palette {
     pub muted: Color32,
     pub faint: Color32,
     pub disabled: Color32,
+    /// Section titles.
+    pub title_ink: Color32,
+    /// The app's name in the toolbar.
+    pub brand: Color32,
 
     // rules and outlines
     /// Hairline dividers; decorative only.
@@ -163,148 +213,425 @@ fn rgba(hex: u32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, (a * 255.0).round() as u8)
 }
 
-static PALETTES: LazyLock<[Palette; 3]> = LazyLock::new(|| {
-    [
-        Palette {
-            id: ThemeId::Bugra,
-            dark: true,
-            chrome: Chrome::Flat,
-            bg: rgb(0x131110),
-            bg2: rgb(0x131110),
-            panel: rgb(0x1b1917),
-            surface: rgb(0x1b1917),
-            field: rgb(0x151311),
-            hover: rgb(0x24211e),
-            selected: rgb(0x322e2a),
-            screen: rgb(0x0c0b0a),
-            overlay: rgba(0x0c0b0a, 0.92),
-            ink: rgb(0xf4f1ec),
-            muted: rgb(0xa29b91),
-            faint: rgb(0x7a736a),
-            disabled: rgb(0x6d6a66),
-            line: rgba(0xf4f1ec, 0.09),
-            line_strong: rgba(0xf4f1ec, 0.18),
-            border: rgb(0x857e74),
-            accent: rgb(0x3ddc84),
-            accent_hover: rgb(0x6ff0a8),
-            accent_ink: rgb(0x3ddc84),
-            on_accent: rgb(0x131110),
-            run: rgb(0x3ddc84),
-            stop: rgb(0xe8705a),
-            warn: rgb(0xe8a25a),
-            info: rgb(0x8ab8e8),
-            ch1: rgb(0xf5d54a),
-            ch2: rgb(0x62dd95),
-            math: rgb(0xe87ad8),
-            trigger: rgb(0xf0a04b),
-            refs: [rgb(0xd8d2c8), rgb(0x9cc8ff)],
-            markers: [rgb(0x8ab8e8), rgb(0xf0b46a)],
-            grid: rgba(0xf4f1ec, 0.07),
-            grid_axis: rgba(0xf4f1ec, 0.2),
-            cursor: rgb(0x8ab8e8),
-            decode: rgb(0xc9a2f2),
-            r_box: 14,
-            r_field: 10,
-            r_ctl: 10,
-            r_row: 7,
-            pill: true,
-            control_h: 28.0,
-            fonts: FontSet::Geist,
-        },
-        Palette {
-            id: ThemeId::BugraLight,
-            dark: false,
-            chrome: Chrome::Flat,
-            bg: rgb(0xf6f3ee),
-            bg2: rgb(0xf6f3ee),
-            panel: rgb(0xffffff),
-            surface: rgb(0xffffff),
-            field: rgb(0xfaf8f4),
-            hover: rgb(0xebe7e0),
-            selected: rgb(0xdfd9d0),
-            screen: rgb(0xfdfcfa),
-            overlay: rgba(0xfdfcfa, 0.94),
-            ink: rgb(0x131110),
-            muted: rgb(0x5f5850),
-            faint: rgb(0x8a8279),
-            disabled: rgb(0xa29d96),
-            line: rgba(0x131110, 0.1),
-            line_strong: rgba(0x131110, 0.2),
-            border: rgb(0x7a7369),
-            accent: rgb(0x3ddc84),
-            accent_hover: rgb(0x2fc274),
-            accent_ink: rgb(0x086b37),
-            on_accent: rgb(0x131110),
-            run: rgb(0x1a8a45),
-            stop: rgb(0xa63a25),
-            warn: rgb(0x9a5a0c),
-            info: rgb(0x1a5a94),
-            ch1: rgb(0xa87d00),
-            ch2: rgb(0x138a4a),
-            math: rgb(0xb0289b),
-            trigger: rgb(0xc45f00),
-            refs: [rgb(0x6b645b), rgb(0x1a5a94)],
-            markers: [rgb(0x1a5a94), rgb(0xb8661a)],
-            grid: rgba(0x131110, 0.07),
-            grid_axis: rgba(0x131110, 0.22),
-            cursor: rgb(0x1a5a94),
-            decode: rgb(0x6a3fb0),
-            r_box: 14,
-            r_field: 10,
-            r_ctl: 10,
-            r_row: 7,
-            pill: true,
-            control_h: 28.0,
-            fonts: FontSet::Geist,
-        },
-        Palette {
-            id: ThemeId::Lab,
-            dark: true,
-            chrome: Chrome::Floating,
-            bg: rgb(0x0b1733),
-            bg2: rgb(0x1d3f86),
-            panel: rgb(0x2a2b37),
-            surface: rgb(0x323341),
-            field: rgb(0x1f2028),
-            hover: rgb(0x3a3b4a),
-            selected: rgb(0x4c4d60),
-            screen: rgb(0x16161d),
-            overlay: rgba(0x16161d, 0.92),
-            ink: rgb(0xf5f5f7),
-            muted: rgb(0xa0a0ab),
-            faint: rgb(0x72727e),
-            disabled: rgb(0x5d5d68),
-            line: rgba(0xffffff, 0.07),
-            line_strong: rgba(0xffffff, 0.15),
-            border: rgb(0x55566a),
-            accent: rgb(0x0a84ff),
-            accent_hover: rgb(0x409cff),
-            accent_ink: rgb(0x5aa9ff),
-            on_accent: rgb(0xffffff),
-            run: rgb(0x34c759),
-            stop: rgb(0xff453a),
-            warn: rgb(0xff9f0a),
-            info: rgb(0x64d2ff),
-            ch1: rgb(0xffcc00),
-            ch2: rgb(0x34c759),
-            math: rgb(0xbf5af2),
-            trigger: rgb(0xff9500),
-            refs: [rgb(0xd1d1d6), rgb(0x5ac8fa)],
-            markers: [rgb(0x64d2ff), rgb(0xff9f0a)],
-            grid: rgba(0xffffff, 0.07),
-            grid_axis: rgba(0xffffff, 0.2),
-            cursor: rgb(0x64d2ff),
-            decode: rgb(0xd0a2ff),
-            r_box: 12,
-            r_field: 6,
-            r_ctl: 6,
-            r_row: 5,
-            pill: false,
-            control_h: 28.0,
-            fonts: FontSet::System,
-        },
-    ]
-});
+fn bugra() -> Palette {
+    Palette {
+        id: ThemeId::Bugra,
+        dark: true,
+        chrome: Chrome::Flat,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0x131110),
+        bg2: rgb(0x131110),
+        toolbar: rgb(0x131110),
+        panel: rgb(0x1b1917),
+        surface: rgb(0x1b1917),
+        card: rgb(0x1b1917),
+        field: rgb(0x151311),
+        field_ink: rgb(0xf4f1ec),
+        edit_bg: rgb(0x151311),
+        hover: rgb(0x24211e),
+        selected: rgb(0x322e2a),
+        seg_on: rgb(0x322e2a),
+        seg_on_ink: rgb(0xf4f1ec),
+        screen: rgb(0x0c0b0a),
+        overlay: rgba(0x0c0b0a, 0.92),
+        ink: rgb(0xf4f1ec),
+        muted: rgb(0xa29b91),
+        faint: rgb(0x7a736a),
+        disabled: rgb(0x6d6a66),
+        title_ink: rgb(0xf4f1ec),
+        brand: rgb(0xf4f1ec),
+        line: rgba(0xf4f1ec, 0.09),
+        line_strong: rgba(0xf4f1ec, 0.18),
+        border: rgb(0x857e74),
+        accent: rgb(0x3ddc84),
+        accent_hover: rgb(0x6ff0a8),
+        accent_ink: rgb(0x3ddc84),
+        on_accent: rgb(0x131110),
+        run: rgb(0x3ddc84),
+        stop: rgb(0xe8705a),
+        warn: rgb(0xe8a25a),
+        info: rgb(0x8ab8e8),
+        ch1: rgb(0xf5d54a),
+        ch2: rgb(0x62dd95),
+        math: rgb(0xe87ad8),
+        trigger: rgb(0xf0a04b),
+        refs: [rgb(0xd8d2c8), rgb(0x9cc8ff)],
+        markers: [rgb(0x8ab8e8), rgb(0xf0b46a)],
+        grid: rgba(0xf4f1ec, 0.07),
+        grid_axis: rgba(0xf4f1ec, 0.2),
+        cursor: rgb(0x8ab8e8),
+        decode: rgb(0xc9a2f2),
+        r_box: 14,
+        r_field: 10,
+        r_ctl: 10,
+        r_row: 7,
+        pill: true,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+fn bugra_light() -> Palette {
+    Palette {
+        id: ThemeId::BugraLight,
+        dark: false,
+        chrome: Chrome::Flat,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0xf6f3ee),
+        bg2: rgb(0xf6f3ee),
+        toolbar: rgb(0xf6f3ee),
+        panel: rgb(0xffffff),
+        surface: rgb(0xffffff),
+        card: rgb(0xffffff),
+        field: rgb(0xfaf8f4),
+        field_ink: rgb(0x131110),
+        edit_bg: rgb(0xfaf8f4),
+        hover: rgb(0xebe7e0),
+        selected: rgb(0xdfd9d0),
+        seg_on: rgb(0xdfd9d0),
+        seg_on_ink: rgb(0x131110),
+        screen: rgb(0xfdfcfa),
+        overlay: rgba(0xfdfcfa, 0.94),
+        ink: rgb(0x131110),
+        muted: rgb(0x5f5850),
+        faint: rgb(0x8a8279),
+        disabled: rgb(0xa29d96),
+        title_ink: rgb(0x131110),
+        brand: rgb(0x131110),
+        line: rgba(0x131110, 0.1),
+        line_strong: rgba(0x131110, 0.2),
+        border: rgb(0x7a7369),
+        accent: rgb(0x3ddc84),
+        accent_hover: rgb(0x2fc274),
+        accent_ink: rgb(0x086b37),
+        on_accent: rgb(0x131110),
+        run: rgb(0x1a8a45),
+        stop: rgb(0xa63a25),
+        warn: rgb(0x9a5a0c),
+        info: rgb(0x1a5a94),
+        ch1: rgb(0xa87d00),
+        ch2: rgb(0x138a4a),
+        math: rgb(0xb0289b),
+        trigger: rgb(0xc45f00),
+        refs: [rgb(0x6b645b), rgb(0x1a5a94)],
+        markers: [rgb(0x1a5a94), rgb(0xb8661a)],
+        grid: rgba(0x131110, 0.07),
+        grid_axis: rgba(0x131110, 0.22),
+        cursor: rgb(0x1a5a94),
+        decode: rgb(0x6a3fb0),
+        r_box: 14,
+        r_field: 10,
+        r_ctl: 10,
+        r_row: 7,
+        pill: true,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+fn lab() -> Palette {
+    Palette {
+        id: ThemeId::Lab,
+        dark: true,
+        chrome: Chrome::Floating,
+        cards: true,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0x0b1733),
+        bg2: rgb(0x1d3f86),
+        toolbar: rgb(0x2a2b37),
+        panel: rgb(0x2a2b37),
+        surface: rgb(0x323341),
+        card: rgb(0x323341),
+        field: rgb(0x1f2028),
+        field_ink: rgb(0xf5f5f7),
+        edit_bg: rgb(0x1f2028),
+        hover: rgb(0x3a3b4a),
+        selected: rgb(0x4c4d60),
+        seg_on: rgb(0x4c4d60),
+        seg_on_ink: rgb(0xf5f5f7),
+        screen: rgb(0x16161d),
+        overlay: rgba(0x16161d, 0.92),
+        ink: rgb(0xf5f5f7),
+        muted: rgb(0xa0a0ab),
+        faint: rgb(0x72727e),
+        disabled: rgb(0x5d5d68),
+        title_ink: rgb(0xf5f5f7),
+        brand: rgb(0xf5f5f7),
+        line: rgba(0xffffff, 0.07),
+        line_strong: rgba(0xffffff, 0.15),
+        border: rgb(0x55566a),
+        accent: rgb(0x0a84ff),
+        accent_hover: rgb(0x409cff),
+        accent_ink: rgb(0x5aa9ff),
+        on_accent: rgb(0xffffff),
+        run: rgb(0x34c759),
+        stop: rgb(0xff453a),
+        warn: rgb(0xff9f0a),
+        info: rgb(0x64d2ff),
+        ch1: rgb(0xffcc00),
+        ch2: rgb(0x34c759),
+        math: rgb(0xbf5af2),
+        trigger: rgb(0xff9500),
+        refs: [rgb(0xd1d1d6), rgb(0x5ac8fa)],
+        markers: [rgb(0x64d2ff), rgb(0xff9f0a)],
+        grid: rgba(0xffffff, 0.07),
+        grid_axis: rgba(0xffffff, 0.2),
+        cursor: rgb(0x64d2ff),
+        decode: rgb(0xd0a2ff),
+        r_box: 12,
+        r_field: 6,
+        r_ctl: 6,
+        r_row: 5,
+        pill: false,
+        control_h: 28.0,
+        fonts: FontSet::System,
+    }
+}
+
+/// The DSO2D15's screen. Colours sampled from its own screenshots (800 x 480, RGB565): screen
+/// `#000000`, graticule and frame `#787471`, CH1 `#F8F601`, CH2 `#00F401`, the H/D/T labels
+/// `#18D0E0`, STOP `#F80200`, the trigger position `#00A0E1`, the menu `#202021` with cards
+/// `#606461` and value pills `#F8F6F1`, cursor read-outs `#303031`.
+fn hantek() -> Palette {
+    Palette {
+        id: ThemeId::Hantek,
+        dark: true,
+        chrome: Chrome::Flat,
+        cards: true,
+        screen_style: ScreenStyle::Hantek,
+        bg: rgb(0x000000),
+        bg2: rgb(0x000000),
+        toolbar: rgb(0x000000),
+        panel: rgb(0x202021),
+        surface: rgb(0x2c2c2d),
+        card: rgb(0x606461),
+        field: rgb(0xf8f6f1),
+        field_ink: rgb(0x000000),
+        edit_bg: rgb(0x303031),
+        hover: rgb(0x48484a),
+        selected: rgb(0x505052),
+        seg_on: rgb(0xf8f6f1),
+        seg_on_ink: rgb(0x000000),
+        screen: rgb(0x000000),
+        overlay: rgba(0x303031, 0.94),
+        ink: rgb(0xf8f6f1),
+        muted: rgb(0xd2d0cb),
+        faint: rgb(0xa8a6a1),
+        disabled: rgb(0x8a8884),
+        title_ink: rgb(0x18d0e0),
+        brand: rgb(0x0074f1),
+        line: rgba(0xf8f6f1, 0.10),
+        line_strong: rgba(0xf8f6f1, 0.24),
+        border: rgb(0xa8a6a1),
+        accent: rgb(0x18d0e0),
+        accent_hover: rgb(0x5ce2ee),
+        accent_ink: rgb(0x18d0e0),
+        on_accent: rgb(0x000000),
+        run: rgb(0x00f401),
+        stop: rgb(0xf80200),
+        warn: rgb(0xf8a400),
+        info: rgb(0x00a0e1),
+        ch1: rgb(0xf8f601),
+        ch2: rgb(0x00f401),
+        math: rgb(0xf800f8),
+        trigger: rgb(0x00a0e1),
+        refs: [rgb(0xf8f6f1), rgb(0xf890c8)],
+        markers: [rgb(0x18d0e0), rgb(0xf8a400)],
+        grid: rgba(0x787471, 0.6),
+        grid_axis: rgb(0x787471),
+        cursor: rgb(0x8c8884),
+        decode: rgb(0x18d0e0),
+        r_box: 8,
+        r_field: 10,
+        r_ctl: 6,
+        r_row: 5,
+        pill: true,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+fn graphite() -> Palette {
+    Palette {
+        id: ThemeId::Graphite,
+        dark: true,
+        chrome: Chrome::Flat,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0x1e1f22),
+        bg2: rgb(0x1e1f22),
+        toolbar: rgb(0x1e1f22),
+        panel: rgb(0x2b2d30),
+        surface: rgb(0x2b2d30),
+        card: rgb(0x2b2d30),
+        field: rgb(0x1e1f22),
+        field_ink: rgb(0xdfe1e5),
+        edit_bg: rgb(0x1e1f22),
+        hover: rgb(0x393b40),
+        selected: rgb(0x43454a),
+        seg_on: rgb(0x43454a),
+        seg_on_ink: rgb(0xdfe1e5),
+        screen: rgb(0x141517),
+        overlay: rgba(0x141517, 0.92),
+        ink: rgb(0xdfe1e5),
+        muted: rgb(0xa0a4ab),
+        faint: rgb(0x7a7e85),
+        disabled: rgb(0x5e6167),
+        title_ink: rgb(0xdfe1e5),
+        brand: rgb(0xdfe1e5),
+        line: rgba(0xdfe1e5, 0.08),
+        line_strong: rgba(0xdfe1e5, 0.17),
+        border: rgb(0x6f737a),
+        accent: rgb(0x3574f0),
+        accent_hover: rgb(0x4d85f5),
+        accent_ink: rgb(0x6ea0ff),
+        on_accent: rgb(0xffffff),
+        run: rgb(0x5fb865),
+        stop: rgb(0xe5534b),
+        warn: rgb(0xe2a33d),
+        info: rgb(0x6ea0ff),
+        ch1: rgb(0xf2c94c),
+        ch2: rgb(0x4fc1c9),
+        math: rgb(0xc77dff),
+        trigger: rgb(0xf0883e),
+        refs: [rgb(0xc9ccd1), rgb(0x82aaff)],
+        markers: [rgb(0x6ea0ff), rgb(0xf0883e)],
+        grid: rgba(0xdfe1e5, 0.07),
+        grid_axis: rgba(0xdfe1e5, 0.22),
+        cursor: rgb(0x6ea0ff),
+        decode: rgb(0xc77dff),
+        r_box: 10,
+        r_field: 6,
+        r_ctl: 6,
+        r_row: 5,
+        pill: false,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+fn midnight() -> Palette {
+    Palette {
+        id: ThemeId::Midnight,
+        dark: true,
+        chrome: Chrome::Flat,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0x0b1020),
+        bg2: rgb(0x0b1020),
+        toolbar: rgb(0x0b1020),
+        panel: rgb(0x111830),
+        surface: rgb(0x151d38),
+        card: rgb(0x151d38),
+        field: rgb(0x0e1428),
+        field_ink: rgb(0xe6ecff),
+        edit_bg: rgb(0x0e1428),
+        hover: rgb(0x1c2647),
+        selected: rgb(0x253159),
+        seg_on: rgb(0x253159),
+        seg_on_ink: rgb(0xe6ecff),
+        screen: rgb(0x060a16),
+        overlay: rgba(0x060a16, 0.92),
+        ink: rgb(0xe6ecff),
+        muted: rgb(0x9aa6c8),
+        faint: rgb(0x6e7aa0),
+        disabled: rgb(0x4e5878),
+        title_ink: rgb(0xe6ecff),
+        brand: rgb(0xe6ecff),
+        line: rgba(0xe6ecff, 0.08),
+        line_strong: rgba(0xe6ecff, 0.16),
+        border: rgb(0x6672a0),
+        accent: rgb(0x2dd4bf),
+        accent_hover: rgb(0x5eead4),
+        accent_ink: rgb(0x2dd4bf),
+        on_accent: rgb(0x04121a),
+        run: rgb(0x34d399),
+        stop: rgb(0xf87171),
+        warn: rgb(0xfbbf24),
+        info: rgb(0x60a5fa),
+        ch1: rgb(0xfde047),
+        ch2: rgb(0x22d3ee),
+        math: rgb(0xf472b6),
+        trigger: rgb(0xfb923c),
+        refs: [rgb(0xcbd5e1), rgb(0xa78bfa)],
+        markers: [rgb(0x60a5fa), rgb(0xfb923c)],
+        grid: rgba(0xe6ecff, 0.07),
+        grid_axis: rgba(0xe6ecff, 0.2),
+        cursor: rgb(0x60a5fa),
+        decode: rgb(0xa78bfa),
+        r_box: 12,
+        r_field: 8,
+        r_ctl: 8,
+        r_row: 6,
+        pill: true,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+fn paper() -> Palette {
+    Palette {
+        id: ThemeId::Paper,
+        dark: false,
+        chrome: Chrome::Flat,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(0xf4f5f7),
+        bg2: rgb(0xf4f5f7),
+        toolbar: rgb(0xf4f5f7),
+        panel: rgb(0xffffff),
+        surface: rgb(0xffffff),
+        card: rgb(0xffffff),
+        field: rgb(0xf7f8fa),
+        field_ink: rgb(0x111317),
+        edit_bg: rgb(0xffffff),
+        hover: rgb(0xeaecef),
+        selected: rgb(0xdde1e6),
+        seg_on: rgb(0xdbe6fb),
+        seg_on_ink: rgb(0x0f2f6b),
+        screen: rgb(0xffffff),
+        overlay: rgba(0xffffff, 0.94),
+        ink: rgb(0x111317),
+        muted: rgb(0x555b66),
+        faint: rgb(0x858b96),
+        disabled: rgb(0xa9aeb7),
+        title_ink: rgb(0x111317),
+        brand: rgb(0x111317),
+        line: rgba(0x111317, 0.09),
+        line_strong: rgba(0x111317, 0.18),
+        border: rgb(0x7d838d),
+        accent: rgb(0x1f5fd1),
+        accent_hover: rgb(0x174cab),
+        accent_ink: rgb(0x1f5fd1),
+        on_accent: rgb(0xffffff),
+        run: rgb(0x16803c),
+        stop: rgb(0xc0392b),
+        warn: rgb(0xa35f00),
+        info: rgb(0x1f5fd1),
+        ch1: rgb(0xc88a00),
+        ch2: rgb(0x0f7b3e),
+        math: rgb(0xa3207f),
+        trigger: rgb(0xd35400),
+        refs: [rgb(0x5f6670), rgb(0x1f5fd1)],
+        markers: [rgb(0x1f5fd1), rgb(0xc2570c)],
+        grid: rgba(0x111317, 0.08),
+        grid_axis: rgba(0x111317, 0.28),
+        cursor: rgb(0x1f5fd1),
+        decode: rgb(0x6b3fb0),
+        r_box: 10,
+        r_field: 6,
+        r_ctl: 6,
+        r_row: 5,
+        pill: false,
+        control_h: 28.0,
+        fonts: FontSet::Geist,
+    }
+}
+
+/// Indexed by [`ThemeId::index`].
+static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| vec![bugra(), bugra_light(), lab(), hantek(), graphite(), midnight(), paper()]);
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 /// The font set in the context now: 0 none yet, 1 Geist, 2 system.
@@ -312,7 +639,12 @@ static FONTS_IN: AtomicU8 = AtomicU8::new(0);
 
 /// The active palette.
 pub fn p() -> &'static Palette {
-    &PALETTES[CURRENT.load(Ordering::Relaxed) as usize % 3]
+    &PALETTES[CURRENT.load(Ordering::Relaxed) as usize % PALETTES.len()]
+}
+
+/// The screen is drawn as on the DSO2D15.
+pub fn hantek_screen() -> bool {
+    p().screen_style == ScreenStyle::Hantek
 }
 
 pub fn palette(id: ThemeId) -> &'static Palette {
@@ -331,6 +663,11 @@ pub fn channel(ch: usize) -> Color32 {
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
     Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+}
+
+/// The hover fill inside a field (spin box, drop-down): the field shaded towards its ink.
+pub fn field_hover() -> Color32 {
+    mix(p().field, p().field_ink, 0.09)
 }
 
 /// A colour faded into the pane ground: a fill behind text in that colour.
@@ -435,8 +772,8 @@ pub fn apply(ctx: &egui::Context, id: ThemeId) {
         let shade = if p.dark { 150 } else { 40 };
         v.window_shadow = egui::epaint::Shadow { offset: [0, 16], blur: 48, spread: 0, color: Color32::from_black_alpha(shade) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(shade) };
-        v.extreme_bg_color = p.field;
-        v.text_edit_bg_color = Some(p.field);
+        v.extreme_bg_color = p.edit_bg;
+        v.text_edit_bg_color = Some(p.edit_bg);
         v.faint_bg_color = mix(p.panel, p.ink, 0.035);
         v.code_bg_color = p.screen;
         v.warn_fg_color = p.warn;
@@ -454,8 +791,9 @@ pub fn apply(ctx: &egui::Context, id: ThemeId) {
         w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
         w.noninteractive.fg_stroke = Stroke::new(1.0, p.ink);
         w.noninteractive.corner_radius = CornerRadius::same(p.r_row);
+        let generic = if p.field_ink == p.ink { p.field } else { p.edit_bg };
         for (state, fill, stroke) in [
-            (&mut w.inactive, p.field, p.line_strong),
+            (&mut w.inactive, generic, p.line_strong),
             (&mut w.hovered, p.hover, p.line_strong),
             (&mut w.active, p.selected, p.border),
             (&mut w.open, p.hover, p.line_strong),

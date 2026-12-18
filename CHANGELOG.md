@@ -2,6 +2,19 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Four new themes, among them Hantek.** Hantek is the DSO2D15's own look, colour for colour
+  from its screenshots: a black screen with the scope's graticule (a frame with ruler ticks every
+  fifth of a division, a line of single dots on every division, a solid centre cross with ticks,
+  one division per time/div from the record's centre), the state box (STOP, TD, AUTO, WAIT) and
+  the cyan H, D and T labels on top, solid channel boxes below, the read-outs in boxes of their
+  own, hollow squares where the cursors cross the traces, the blue trigger-point marker and grey
+  menu cards with white value pills. Graphite (neutral greys, a blue accent), Midnight (deep navy,
+  a teal accent) and Paper (cool white for print) join Bugra, Bugra light and Lab. The theme
+  picker in Settings shows them in a grid.
+
 ## [0.4.0] - 2026-12-10
 
 HUSBB 0.4.0 makes the scope screen the place to work - drag the traces and the trigger, right-click

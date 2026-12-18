@@ -1094,7 +1094,7 @@ fn chip(ui: &mut Ui, label: &str, color: Option<Color32>, on: &mut bool) -> egui
     }
     let p = ui.painter();
     let fill = if *on {
-        t.selected
+        t.seg_on
     } else if resp.hovered() {
         t.hover
     } else {
@@ -1111,7 +1111,7 @@ fn chip(ui: &mut Ui, label: &str, color: Option<Color32>, on: &mut bool) -> egui
         }
         x += 12.0;
     }
-    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, if *on { t.ink } else { t.muted });
+    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, if *on { t.seg_on_ink } else { t.muted });
     resp
 }
 

@@ -9,7 +9,7 @@ use husbb::decode::{Annotation, Kind as DecodeKind};
 use husbb::dsp;
 use husbb::measure::{ceil_125, si};
 use husbb::record::Waveform;
-use husbb::scope::Slope;
+use husbb::scope::{Slope, Sweep};
 
 use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source, TraceData};
 use super::meas_marks::{Mark, Marks};
@@ -223,6 +223,9 @@ impl Geom {
 
 /// A translucent panel with lines of text, anchored by `align` at `anchor`.
 pub fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, Color32)]) -> Rect {
+    if theme::hantek_screen() {
+        return line_boxes(p, anchor, align, lines);
+    }
     let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout_no_wrap(t.clone(), theme::mono(12.0), *c)).collect();
     let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let h: f32 = galleys.iter().map(|g| g.size().y).sum::<f32>() + 2.0 * galleys.len().saturating_sub(1) as f32;
@@ -233,6 +236,25 @@ pub fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(Stri
         let gh = g.size().y;
         p.galley(pos2(rect.left() + 8.0, y), g, theme::p().ink);
         y += gh + 2.0;
+    }
+    rect
+}
+
+/// The DSO2D15's read-out: each line in a box of its own, the boxes as wide as the widest.
+fn line_boxes(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, Color32)]) -> Rect {
+    let pal = theme::p();
+    let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout_no_wrap(t.clone(), theme::mono(12.0), *c)).collect();
+    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 14.0;
+    let row = galleys.iter().map(|g| g.size().y).fold(14.0, f32::max) + 6.0;
+    let gap = 3.0;
+    let h = galleys.len() as f32 * (row + gap) - gap;
+    let rect = align.anchor_size(anchor, vec2(w, h.max(0.0)));
+    let mut y = rect.top();
+    for g in galleys {
+        let r = Rect::from_min_size(pos2(rect.left(), y), vec2(w, row));
+        p.rect_filled(r, CornerRadius::same(4), pal.overlay);
+        p.galley(pos2(r.left() + 7.0, r.center().y - g.size().y / 2.0), g, pal.ink);
+        y += row + gap;
     }
     rect
 }
@@ -399,9 +421,14 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     {
         painter.image(tex.id(), plot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    let step = nice_step(g.t1 - g.t0, 14.0);
-    graticule(&painter, &g, step);
-    axis_labels(&painter, &g, step, d, input.axis);
+    let hantek = theme::hantek_screen();
+    let (step, anchor) = time_grid(&g, tb, st.zoom.window.is_some(), hantek);
+    if hantek {
+        graticule_hantek(&painter, &g, step, anchor);
+    } else {
+        graticule(&painter, &g, step);
+    }
+    axis_labels(&painter, &g, step, anchor, d, input.axis);
 
     let clip = painter.with_clip_rect(plot.expand(1.0));
     // references
@@ -499,9 +526,17 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         meas_marks(&clip, &g, d, marks, color);
     }
     level_markers(&painter, &g, d, input.show, st.grab);
-    tags(&painter, outer, &g, &input.tags);
-    if input.footer {
-        footer(&painter, Rect::from_min_max(pos2(outer.left(), outer.bottom() - FOOTER), outer.max), d, input.show);
+    let footer_rect = Rect::from_min_max(pos2(outer.left(), outer.bottom() - FOOTER), outer.max);
+    if hantek {
+        tags_hantek(&painter, outer, &g, &input.tags, d);
+        if input.footer {
+            footer_hantek(&painter, footer_rect, g.plot, d, input.show);
+        }
+    } else {
+        tags(&painter, outer, &g, &input.tags);
+        if input.footer {
+            footer(&painter, footer_rect, d, input.show);
+        }
     }
 
     let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors) || st.grab.is_some();
@@ -764,6 +799,93 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
     action
 }
 
+/// The time grid as (step, anchor): lines at `anchor + k * step`. Round steps from the trigger
+/// point; on the Hantek screen one line per division from the record's centre, as on the scope
+/// (round steps from near the middle once zoomed in).
+fn time_grid(g: &Geom, tb: f64, zoomed: bool, hantek: bool) -> (f64, f64) {
+    let span = g.t1 - g.t0;
+    if !hantek {
+        return (nice_step(span, 14.0), 0.0);
+    }
+    if !zoomed && (4.0..=40.0).contains(&(span / tb)) {
+        return (tb, (g.t0 + g.t1) / 2.0);
+    }
+    let step = nice_step(span, 14.0);
+    (step, ((g.t0 + g.t1) / 2.0 / step).round() * step)
+}
+
+/// The DSO2D15's graticule: a frame with ruler ticks every fifth of a division on all four
+/// sides, a line of single dots (one every fifth) on every division, and a solid centre cross
+/// with ticks. Everything sits on whole pixels so the dots stay crisp.
+fn graticule_hantek(p: &egui::Painter, g: &Geom, step: f64, anchor: f64) {
+    let r = g.plot;
+    let c = theme::p().grid_axis;
+    let ppp = p.pixels_per_point();
+    // lines and dots a whole number of device pixels wide, centred so they cover whole pixels
+    let wpx = ppp.round().max(1.0);
+    let odd = wpx as i32 % 2 == 1;
+    let px = |v: f32| if odd { ((v * ppp).floor() + 0.5) / ppp } else { (v * ppp).round() / ppp };
+    let line = Stroke::new(wpx / ppp, c);
+    let fifth_x = (g.x(anchor + step) - g.x(anchor)).abs() / 5.0;
+    let fifth_y = r.height() / V_DIVS / 5.0;
+    let ax = g.x(anchor);
+    let cy = r.center().y;
+    let xs: Vec<f32> = if fifth_x >= 2.0 {
+        let k0 = ((r.left() - ax) / fifth_x).ceil() as i32;
+        let k1 = ((r.right() - ax) / fifth_x).floor() as i32;
+        (k0..=k1).map(|k| ax + k as f32 * fifth_x).collect()
+    } else {
+        Vec::new()
+    };
+    let ys: Vec<f32> = (0..=(V_DIVS as i32 * 5)).map(|k| r.top() + k as f32 * fifth_y).collect();
+    let mut dots = Mesh::default();
+    let size = Vec2::splat(wpx / ppp);
+    let mut dot = |x: f32, y: f32| dots.add_colored_rect(Rect::from_center_size(pos2(px(x), px(y)), size), c);
+    let k0 = ((g.t0 - anchor) / step).ceil() as i64;
+    let k1 = ((g.t1 - anchor) / step).floor() as i64;
+    for k in k0..=k1 {
+        let x = g.x(anchor + k as f64 * step);
+        if k == 0 || x - r.left() < 2.0 || r.right() - x < 2.0 {
+            continue;
+        }
+        for &y in &ys[1..ys.len() - 1] {
+            dot(x, y);
+        }
+    }
+    for j in -3..=3 {
+        if j == 0 {
+            continue;
+        }
+        let y = g.y(j as f64);
+        for &x in &xs {
+            dot(x, y);
+        }
+    }
+    p.add(Shape::mesh(dots));
+    let tick = 3.0;
+    for &x in &xs {
+        let x = px(x);
+        p.line_segment([pos2(x, r.top()), pos2(x, r.top() + tick)], line);
+        p.line_segment([pos2(x, r.bottom() - tick), pos2(x, r.bottom())], line);
+        p.line_segment([pos2(x, cy - tick), pos2(x, cy + tick + 1.0)], line);
+    }
+    let centre_x = (r.left()..=r.right()).contains(&ax).then_some(px(ax));
+    for &y in &ys {
+        let y = px(y);
+        p.line_segment([pos2(r.left(), y), pos2(r.left() + tick, y)], line);
+        p.line_segment([pos2(r.right() - tick, y), pos2(r.right(), y)], line);
+        if let Some(x) = centre_x {
+            p.line_segment([pos2(x - tick, y), pos2(x + tick + 1.0, y)], line);
+        }
+    }
+    let cyp = px(cy);
+    p.line_segment([pos2(r.left(), cyp), pos2(r.right(), cyp)], line);
+    if let Some(x) = centre_x {
+        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], line);
+    }
+    p.rect_stroke(Rect::from_min_max(pos2(px(r.left()), px(r.top())), pos2(px(r.right()), px(r.bottom()))), 0.0, line, StrokeKind::Middle);
+}
+
 fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
     let r = g.plot;
     let first = (g.t0 / step).ceil() as i64;
@@ -805,18 +927,18 @@ fn graticule(p: &egui::Painter, g: &Geom, step: f64) {
     p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
 }
 
-fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, d: &Derived, axis: Source) {
+fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, d: &Derived, axis: Source) {
     let r = g.plot;
     let font = theme::mono(10.5);
-    let first = (g.t0 / step).ceil() as i64;
-    let last = (g.t1 / step).floor() as i64;
+    let first = ((g.t0 - anchor) / step).ceil() as i64;
+    let last = ((g.t1 - anchor) / step).floor() as i64;
     let count = (last - first + 1).max(1) as f32;
     let every = if r.width() / count < 54.0 { 2 } else { 1 };
     for k in first..=last {
         if k % every != 0 {
             continue;
         }
-        let t = k as f64 * step;
+        let t = anchor + k as f64 * step;
         p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::p().faint);
     }
     if let Some(t) = d.trace(axis) {
@@ -890,7 +1012,8 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab
             p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.trigger.gamma_multiply(0.8)), 6.0, 4.0));
             tag(p, pos2(r.right() - 6.0, y - 4.0), Align2::RIGHT_BOTTOM, &format!("Trigger {}", si(level, "V")), pal.screen, pal.trigger);
         }
-        flag_right(p, y, r.right() + 1.0, "T", pal.trigger);
+        let flag = if theme::hantek_screen() { t.source.color() } else { pal.trigger };
+        flag_right(p, y, r.right() + 1.0, "T", flag);
     }
     let shift = match grab {
         Some(Grab::Shift(dt)) => Some(dt),
@@ -905,7 +1028,16 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab
             let align = if x > r.center().x { Align2::RIGHT_TOP } else { Align2::LEFT_TOP };
             tag(p, pos2(x + if x > r.center().x { -6.0 } else { 6.0 }, r.top() + 6.0), align, &text, pal.screen, pal.trigger);
         }
-        p.add(Shape::convex_polygon(vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)], pal.trigger, Stroke::NONE));
+        if theme::hantek_screen() {
+            let top = r.top() - 10.0;
+            p.add(Shape::convex_polygon(
+                vec![pos2(x - 6.0, top), pos2(x + 6.0, top), pos2(x + 6.0, top + 6.0), pos2(x, top + 11.0), pos2(x - 6.0, top + 6.0)],
+                pal.trigger,
+                Stroke::NONE,
+            ));
+        } else {
+            p.add(Shape::convex_polygon(vec![pos2(x - 6.0, r.top() - 9.0), pos2(x + 6.0, r.top() - 9.0), pos2(x, r.top() - 1.0)], pal.trigger, Stroke::NONE));
+        }
     } else {
         // trigger point outside the zoomed window: an arrow on that side
         let (x, dir) = if g.t1 < at { (r.right() - 2.0, 1.0) } else { (r.left() + 2.0, -1.0) };
@@ -941,6 +1073,117 @@ fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
         p.galley(pos2(xr - w, y - g.size().y / 2.0), g, *c);
         xr -= w + 14.0;
     }
+}
+
+/// Samples in a record as the scope writes them: "4Kpt", "1.2Mpt", "600pt".
+fn points_label(n: usize) -> String {
+    let short = |v: f64| {
+        let s = format!("{v:.1}");
+        s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+    };
+    match n {
+        0..1000 => format!("{n}pt"),
+        1000..1_000_000 => format!("{}Kpt", short(n as f64 / 1e3)),
+        _ => format!("{}Mpt", short(n as f64 / 1e6)),
+    }
+}
+
+/// The DSO2D15's top line: the state box, then H (time/div, sample rate, points), D (where the
+/// screen's centre is from the trigger point) and T (the trigger level in its source's colour).
+/// HUSBB's own states (averaging, hold, mask...) follow in read-out boxes.
+fn tags_hantek(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags, d: &Derived) {
+    let pal = theme::p();
+    let y = outer.top() + TOP / 2.0;
+    let s = &d.frame.settings;
+    let (state, fill) = match t.running {
+        Some(false) => ("STOP", pal.stop),
+        Some(true) if t.triggered => ("TD", pal.run),
+        Some(true) if s.trigger_sweep == Sweep::Auto => ("AUTO", pal.run),
+        Some(true) => ("WAIT", pal.warn),
+        None => ("----", pal.faint),
+    };
+    let box_font = FontId::new(13.0, theme::semibold());
+    let text_font = FontId::new(13.0, theme::medium());
+    // the right end first, so the left items stop before they reach it
+    let mut xr = g.plot.right();
+    for (s, c) in t.right.iter().rev() {
+        xr = line_boxes(p, pos2(xr, y), Align2::RIGHT_CENTER, &[(s.clone(), *c)]).left() - 6.0;
+    }
+    let text_w = |s: &str| p.layout_no_wrap(s.to_string(), text_font.clone(), pal.ink).size().x;
+    let mut x = g.plot.left();
+    let gl = p.layout_no_wrap(state.to_string(), box_font.clone(), Color32::BLACK);
+    let sr = Rect::from_min_size(pos2(x, y - 10.0), vec2((gl.size().x + 18.0).max(58.0), 20.0));
+    p.rect_filled(sr, CornerRadius::same(2), fill);
+    p.galley(sr.center() - gl.size() / 2.0, gl, Color32::BLACK);
+    x = sr.right() + 16.0;
+    let delay = (d.time(0.0) + d.time(d.points().saturating_sub(1) as f64)) / 2.0;
+    let delay = if delay.abs() < d.dt / 2.0 { "0.00s".to_string() } else { signed_time(delay).trim_start_matches('+').to_string() };
+    let trig = d.trace(if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 }).map(|tr| (si(s.trigger_level, "V"), tr.source.color()));
+    let mut groups: Vec<(&str, Vec<(String, Color32)>)> =
+        vec![("H", vec![(si(s.timebase, "s"), pal.ink), (si(1.0 / d.dt, "Sa/s"), pal.ink), (points_label(d.points()), pal.ink)]), ("D", vec![(delay, pal.ink)])];
+    if let Some((level, c)) = trig {
+        groups.push(("T", vec![(level, c)]));
+    }
+    for (letter, items) in groups {
+        let w = 28.0 + items.iter().map(|(s, _)| text_w(s) + 16.0).sum::<f32>();
+        if x + w > xr {
+            return;
+        }
+        let lr = Rect::from_min_size(pos2(x, y - 10.0), vec2(20.0, 20.0));
+        p.rect_filled(lr, CornerRadius::same(2), pal.accent);
+        p.text(lr.center(), Align2::CENTER_CENTER, letter, box_font.clone(), Color32::BLACK);
+        x = lr.right() + 8.0;
+        for (s, c) in items {
+            p.text(pos2(x, y), Align2::LEFT_CENTER, &s, text_font.clone(), c);
+            x += text_w(&s) + 16.0;
+        }
+        x += 6.0;
+    }
+    for (s, c) in &t.left {
+        let w = p.layout_no_wrap(s.clone(), theme::mono(12.0), *c).size().x + 14.0;
+        if x + w > xr {
+            break;
+        }
+        x = line_boxes(p, pos2(x, y), Align2::LEFT_CENTER, &[(s.clone(), *c)]).right() + 6.0;
+    }
+}
+
+/// The DSO2D15's channel boxes under the screen: the channel's number and coupling on the left,
+/// its volts per division on the right, black on the channel's colour (an outline when hidden).
+fn footer_hantek(p: &egui::Painter, r: Rect, plot: Rect, d: &Derived, show: [bool; 3]) {
+    let s = &d.frame.settings;
+    let pal = theme::p();
+    let w = ((plot.width() - 18.0) / 4.0).clamp(120.0, 210.0);
+    let mut x = plot.left();
+    let big = FontId::new(17.0, theme::semibold());
+    let small = FontId::new(11.5, theme::semibold());
+    let value = FontId::new(14.0, theme::medium());
+    for (src, name) in [(Source::Ch1, "1"), (Source::Ch2, "2"), (Source::Math, "M")] {
+        let Some(t) = d.trace(src) else { continue };
+        if x + w > r.right() {
+            break;
+        }
+        let b = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(w, r.height() - 4.0));
+        let c = src.color();
+        let on = show[src.index()];
+        let ink = if on { Color32::BLACK } else { c };
+        if on {
+            p.rect_filled(b, CornerRadius::same(2), c);
+        } else {
+            p.rect_stroke(b, CornerRadius::same(2), Stroke::new(1.0, c), StrokeKind::Inside);
+        }
+        let n = p.layout_no_wrap(name.to_string(), big.clone(), ink);
+        let nw = n.size().x;
+        p.galley(pos2(b.left() + 6.0, b.center().y - n.size().y / 2.0), n, ink);
+        let sub = match src.channel() {
+            Some(ch) => s.coupling[ch - 1].clone(),
+            None => t.label.clone(),
+        };
+        p.text(pos2(b.left() + 8.0 + nw, b.center().y + 1.0), Align2::LEFT_CENTER, sub, small.clone(), ink);
+        p.text(pos2(b.right() - 7.0, b.center().y), Align2::RIGHT_CENTER, si(t.vdiv, t.unit), value.clone(), ink);
+        x = b.right() + 6.0;
+    }
+    let _ = pal;
 }
 
 fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
@@ -1128,7 +1371,12 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
                         && let Some(&v) = t.volts.get(idx as usize)
                         && v.is_finite()
                     {
-                        p.circle(pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0))), 3.5, t.source.color(), Stroke::new(1.5, theme::p().screen));
+                        let at = pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0)));
+                        if theme::hantek_screen() {
+                            p.rect_stroke(Rect::from_center_size(at, vec2(8.0, 8.0)), 0.0, Stroke::new(1.0, theme::p().ink), StrokeKind::Middle);
+                        } else {
+                            p.circle(at, 3.5, t.source.color(), Stroke::new(1.5, theme::p().screen));
+                        }
                     }
                 }
             }
@@ -1451,4 +1699,33 @@ pub fn paint_idle(ui: &mut egui::Ui) -> (Rect, Rect) {
     let g = Geom { plot, t0: -7.0, t1: 7.0 };
     graticule(&p, &g, 1.0);
     (outer, plot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_as_the_scope_writes_them() {
+        assert_eq!(points_label(600), "600pt");
+        assert_eq!(points_label(4000), "4Kpt");
+        assert_eq!(points_label(3850), "3.9Kpt");
+        assert_eq!(points_label(1_200_000), "1.2Mpt");
+    }
+
+    #[test]
+    fn hantek_grid_is_one_line_per_division_from_the_centre() {
+        let plot = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 400.0));
+        // a record from -6.4 to +9.6 divisions of 2 µs: lines every 2 µs through its centre
+        let g = Geom { plot, t0: -12.8e-6, t1: 19.2e-6 };
+        let (step, anchor) = time_grid(&g, 2e-6, false, true);
+        assert_eq!(step, 2e-6);
+        assert!((anchor - 3.2e-6).abs() < 1e-12);
+        // zoomed in: round steps again, from near the middle
+        let (step, anchor) = time_grid(&g, 2e-6, true, true);
+        assert_eq!(step, nice_step(32e-6, 14.0));
+        assert!((anchor / step - (anchor / step).round()).abs() < 1e-9);
+        // HUSBB's own screen: round steps from the trigger point
+        assert_eq!(time_grid(&g, 2e-6, false, false).1, 0.0);
+    }
 }

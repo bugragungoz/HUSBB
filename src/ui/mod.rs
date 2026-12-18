@@ -1160,7 +1160,7 @@ impl HusbbApp {
         egui::Panel::top("toolbar")
             .exact_size(if floating { 60.0 } else { 52.0 })
             .show_separator_line(!floating)
-            .frame(theme::pane(if floating { t.panel } else { t.bg }, Margin::symmetric(14, 0), Margin { left: gap, right: gap, top: gap, bottom: 0 }))
+            .frame(theme::pane(if floating { t.panel } else { t.toolbar }, Margin::symmetric(14, 0), Margin { left: gap, right: gap, top: gap, bottom: 0 }))
             .show(ui, |ui| {
                 self.toolbar(ui, &ctx, &shared, d.as_ref(), scope_ready);
             });
@@ -1311,7 +1311,7 @@ impl HusbbApp {
             let (lr, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
             icons::paint_logo(ui.painter(), lr);
             ui.add_space(2.0);
-            ui.label(RichText::new(APP_NAME).font(FontId::new(15.0, theme::semibold())).color(t.ink));
+            ui.label(RichText::new(APP_NAME).font(FontId::new(15.0, theme::semibold())).color(t.brand));
             if !compact {
                 ui.label(RichText::new(MODEL).font(theme::mono(11.5)).color(t.muted));
             }
@@ -1834,7 +1834,8 @@ impl HusbbApp {
         if self.acq.is_demo() && self.session.is_none() {
             left_tags.push(("Demo".into(), theme::p().info));
         }
-        let mut right_tags = vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)];
+        // the Hantek screen has the rate and the points in its H group
+        let mut right_tags = if theme::hantek_screen() { Vec::new() } else { vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)] };
         if let Some((a, b)) = self.time.zoom.window {
             let full_span = d.dt * d.points().saturating_sub(1) as f64;
             right_tags.insert(0, (format!("Zoom {:.1}x", full_span / (b - a)), theme::p().info));
