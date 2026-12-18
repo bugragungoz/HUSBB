@@ -994,12 +994,13 @@ pub fn read_columns(text: &str) -> Result<(Vec<String>, Vec<Vec<f64>>), String> 
     let mut names: Vec<String> = Vec::new();
     let mut cols: Vec<Vec<f64>> = Vec::new();
     let split = |line: &str| -> Vec<String> {
-        let sep = if line.contains(',') && !line.contains(';') {
-            ','
+        // tabs and semicolons first: with them a comma is a decimal comma
+        let sep = if line.contains('\t') {
+            '\t'
         } else if line.contains(';') {
             ';'
-        } else if line.contains('\t') {
-            '\t'
+        } else if line.contains(',') {
+            ','
         } else {
             ' '
         };

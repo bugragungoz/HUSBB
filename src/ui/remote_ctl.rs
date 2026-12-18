@@ -706,7 +706,7 @@ fn husbb_own(app: &mut HusbbApp, ctx: &egui::Context, _shared: &Shared, c: &Comm
     let result = if c.matches("SAVE:CSV").is_some() {
         out_path(app, c, "csv").and_then(|p| {
             let d = app.displayed().ok_or_else(|| failed("no record yet"))?;
-            super::write_derived_csv(&p, &d, app.prefs.show).map_err(|e| failed(format!("{}: {e}", p.display())))
+            super::write_derived_csv(&p, &d, app.prefs.show, &app.prefs.csv).map_err(|e| failed(format!("{}: {e}", p.display())))
         })
     } else if c.matches("SAVE:IMAGe").is_some() {
         out_path(app, c, "png").map(|p| app.save_png(ctx, p, Some(app.screen_rect), false))

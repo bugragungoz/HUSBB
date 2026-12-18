@@ -2215,14 +2215,17 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
     }
     let (x_label, x_unit) = split_unit(names.first().map_or("x", String::as_str));
     let x_label = if x_label.eq_ignore_ascii_case("time") { "Time".to_string() } else { x_label };
+    // ms, µs, mV...: in the base unit, so the labels get their prefixes as anywhere else
+    let (kx, x_unit) = base_unit(&x_unit);
     let mut order: Vec<usize> = (0..xs.len()).filter(|&i| xs[i].is_finite()).collect();
     order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
-    let x: Vec<f64> = order.iter().map(|&i| xs[i]).collect();
+    let x: Vec<f64> = order.iter().map(|&i| xs[i] * kx).collect();
     let mut fig = Figure { title: title.to_string(), style: Style::Plot, x_label, x_unit: x_unit.clone(), x_per_div: 0.0, grid: Grid::Lines, ..Figure::default() };
     let mut units = Vec::new();
     let mut others = 0u8;
     for (name, col) in names.iter().skip(1).zip(rest) {
         let (label, unit) = split_unit(name);
+        let (ky, unit) = base_unit(&unit);
         // HUSBB's own columns (ch1_V, ch2_V, math_V) keep the channel colours
         let role = match label.to_ascii_lowercase().as_str() {
             "ch1" => Role::Ch1,
@@ -2234,7 +2237,7 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
             }
         };
         let label = if matches!(role, Role::Other(_)) { label } else { label.to_ascii_uppercase() };
-        let y: Vec<f64> = order.iter().map(|&i| col.get(i).copied().unwrap_or(f64::NAN)).collect();
+        let y: Vec<f64> = order.iter().map(|&i| col.get(i).map_or(f64::NAN, |v| v * ky)).collect();
         units.push(unit.clone());
         fig.traces.push(Trace { name: label, unit, role, data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
     }
@@ -2274,6 +2277,20 @@ pub fn stack(fig: &mut Figure) {
     }
 }
 
+/// A unit with an SI prefix as its factor and base unit: "ms" -> (1e-3, "s").
+fn base_unit(unit: &str) -> (f64, String) {
+    let k = match unit {
+        "ms" | "mV" | "mA" | "mW" => 1e-3,
+        "us" | "\u{b5}s" | "\u{3bc}s" | "uV" | "\u{b5}V" | "uA" | "\u{b5}A" => 1e-6,
+        "ns" => 1e-9,
+        "kHz" | "kV" => 1e3,
+        "MHz" => 1e6,
+        _ => return (1.0, unit.to_string()),
+    };
+    let base: String = unit.chars().skip(1).collect();
+    (k, base)
+}
+
 /// "CH1 (V)" -> ("CH1", "V"); "Time [s]" -> ("Time", "s").
 fn split_unit(name: &str) -> (String, String) {
     let name = name.trim();
@@ -2287,7 +2304,7 @@ fn split_unit(name: &str) -> (String, String) {
     // HUSBB's own CSV: time_s, ch1_V
     if let Some((base, unit)) = name.rsplit_once('_')
         && !base.is_empty()
-        && matches!(unit, "s" | "ms" | "us" | "V" | "mV" | "A" | "mA" | "Hz" | "kHz" | "dB" | "dBV" | "W" | "%" | "deg" | "V2")
+        && matches!(unit, "s" | "ms" | "us" | "ns" | "V" | "mV" | "A" | "mA" | "Hz" | "kHz" | "MHz" | "dB" | "dBV" | "W" | "%" | "deg" | "V2")
     {
         return (base.to_string(), unit.to_string());
     }
@@ -2434,6 +2451,15 @@ mod tests {
         assert_eq!(fig.traces[0].unit, "dB");
         assert_eq!(fig.y_unit, "");
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+    }
+
+    #[test]
+    fn prefixed_units_read_in_base_units() {
+        let names = vec!["time_ms".to_string(), "ch1_mV".to_string()];
+        let cols = vec![vec![0.0, 0.5, 1.0], vec![100.0, 200.0, 300.0]];
+        let fig = from_columns(&names, &cols, "").unwrap();
+        assert_eq!((fig.x_unit.as_str(), fig.y_unit.as_str(), fig.style), ("s", "V", Style::Scope));
+        assert!((fig.traces[0].data.x[2] - 1e-3).abs() < 1e-15 && (fig.traces[0].data.y[0] - 0.1).abs() < 1e-12);
     }
 
     #[test]

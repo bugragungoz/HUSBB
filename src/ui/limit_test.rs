@@ -190,7 +190,7 @@ pub fn on_record(app: &mut HusbbApp, ctx: &egui::Context, d: &Derived) {
                     app.limits.saved += 1;
                     let base = dir.join(format!("{}_fail{:04}", file_stem(), app.limits.saved));
                     if cfg.save_csv
-                        && let Err(e) = write_derived_csv(&base.with_extension("csv"), d, app.prefs.show)
+                        && let Err(e) = write_derived_csv(&base.with_extension("csv"), d, app.prefs.show, &app.prefs.csv)
                     {
                         problems.push(format!("CSV: {e}"));
                     }

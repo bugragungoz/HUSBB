@@ -30,6 +30,17 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
   and export PNG (1x, 2x, 4x), SVG or PDF, or copy the image; E saves a PNG in one key.
 - **A GitHub button** at the top right opens github.com/bugragungoz.
+- **Settings in sections.** Appearance, Images and figures, Export and files, Acquisition, Remote
+  control and About HUSBB, each on a page of its own with a short description. Images and figures
+  sets what every new figure starts with (theme, size, PNG resolution, text size, grid, where the
+  legend and the cursor read-out go, the measurement table, the scope's settings) and shows a live
+  preview of the record on the screen.
+- **CSV the way the spreadsheet wants it.** Comma, semicolon or tab between columns, a decimal
+  point or a decimal comma (Turkish and European Excel), scientific or plain numbers, 4 to 12
+  significant digits, time in s, ms or µs, and optional `#` lines with the scope's settings above
+  the data, with a preview and two presets. HUSBB reads every one of these forms back, and
+  columns named in ms, µs, mV or kHz are read in base units.
+- **A file-name prefix** for exports (HUSBB_DSO2D15 by default), followed by the date and time.
 
 ## [0.4.0] - 2026-12-10
 

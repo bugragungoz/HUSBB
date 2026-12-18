@@ -4,6 +4,102 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
+/// What separates the columns of a CSV file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Sep {
+    #[default]
+    Comma,
+    /// For Excel where numbers are written 1,5 (Turkish, German, French...).
+    Semicolon,
+    Tab,
+}
+
+impl Sep {
+    pub const ALL: [Sep; 3] = [Sep::Comma, Sep::Semicolon, Sep::Tab];
+    pub fn char(self) -> char {
+        match self {
+            Sep::Comma => ',',
+            Sep::Semicolon => ';',
+            Sep::Tab => '\t',
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Sep::Comma => "Comma",
+            Sep::Semicolon => "Semicolon",
+            Sep::Tab => "Tab",
+        }
+    }
+}
+
+/// How numbers are written to CSV and text files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CsvFormat {
+    pub sep: Sep,
+    /// 1,5 rather than 1.5 (then the columns cannot be separated by commas).
+    pub decimal_comma: bool,
+    /// Significant digits of the values; the time column gets at least nine.
+    pub digits: u8,
+    /// 0.001234 rather than 1.234e-3.
+    pub plain: bool,
+    /// The unit of the time column as a power of ten: 0 s, -3 ms, -6 µs.
+    pub time_exp: i8,
+    /// Lines starting with # above the column names, with the scope's settings.
+    pub header: bool,
+}
+
+impl Default for CsvFormat {
+    fn default() -> Self {
+        CsvFormat { sep: Sep::Comma, decimal_comma: false, digits: 7, plain: false, time_exp: 0, header: false }
+    }
+}
+
+impl CsvFormat {
+    #[cfg(test)]
+    fn csv_preview_of(&self, t: &Table) -> String {
+        t.csv_preview(self, &[], usize::MAX)
+    }
+
+    /// The separator actually used: never a comma with decimal commas.
+    pub fn sep_char(&self) -> char {
+        if self.decimal_comma && self.sep == Sep::Comma { ';' } else { self.sep.char() }
+    }
+
+    /// "s", "ms" or "us" for the time column's name.
+    pub fn time_unit(&self) -> &'static str {
+        match self.time_exp {
+            -3 => "ms",
+            -6 => "us",
+            -9 => "ns",
+            _ => "s",
+        }
+    }
+
+    /// Seconds to the time column's unit.
+    pub fn time_scale(&self) -> f64 {
+        10f64.powi(-(self.time_exp as i32))
+    }
+
+    /// A value with `digits` significant digits; empty for NaN.
+    pub fn num(&self, v: f64, digits: u8) -> String {
+        if !v.is_finite() {
+            return String::new();
+        }
+        let digits = digits.clamp(1, 17) as i32;
+        let s = if self.plain {
+            let mag = if v == 0.0 { 0 } else { v.abs().log10().floor() as i32 };
+            let decimals = (digits - 1 - mag).clamp(0, 18) as usize;
+            format!("{v:.decimals$}")
+        } else {
+            format!("{v:.*e}", (digits - 1) as usize)
+        };
+        if self.decimal_comma { s.replace('.', ",") } else { s }
+    }
+}
+
 /// Columns of equal length (shorter ones are padded with NaN).
 pub struct Table<'a> {
     pub names: Vec<String>,
@@ -34,6 +130,37 @@ impl Table<'_> {
             writeln!(f, "{}", line.join(&sep))?;
         }
         f.flush()
+    }
+
+    /// CSV (or tab-separated text) as `fmt` says, the first column being time: `comments` go
+    /// first as `# ` lines when the format has a header.
+    pub fn write_csv(&self, path: &Path, fmt: &CsvFormat, comments: &[String]) -> io::Result<()> {
+        let mut f = BufWriter::new(File::create(path)?);
+        self.csv_to(&mut f, fmt, comments, usize::MAX)?;
+        f.flush()
+    }
+
+    /// The first `rows` rows as [`Table::write_csv`] writes them, for a preview.
+    pub fn csv_preview(&self, fmt: &CsvFormat, comments: &[String], rows: usize) -> String {
+        let mut out = Vec::new();
+        let _ = self.csv_to(&mut out, fmt, comments, rows);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn csv_to(&self, f: &mut impl Write, fmt: &CsvFormat, comments: &[String], rows: usize) -> io::Result<()> {
+        let sep = fmt.sep_char().to_string();
+        if fmt.header {
+            for c in comments {
+                writeln!(f, "# {c}")?;
+            }
+        }
+        writeln!(f, "{}", self.names.join(&sep))?;
+        let time_digits = fmt.digits.max(9);
+        for r in 0..self.rows().min(rows) {
+            let line: Vec<String> = (0..self.columns.len()).map(|c| fmt.num(self.at(c, r), if c == 0 { time_digits } else { fmt.digits })).collect();
+            writeln!(f, "{}", line.join(&sep))?;
+        }
+        Ok(())
     }
 
     /// NumPy `.npy` (format 1.0): float64, shape (rows, columns), columns in table order.
@@ -190,6 +317,28 @@ fn pdf_file(objs: &[Vec<u8>]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_formats_for_any_spreadsheet() {
+        let t = [-1.0e-3, -0.9992e-3];
+        let v = [1.5, f64::NAN];
+        let table = Table { names: vec!["time_s".into(), "ch1_V".into()], columns: vec![&t, &v] };
+        let plain = CsvFormat::default().csv_preview_of(&table);
+        assert_eq!(plain, "time_s,ch1_V\n-1.00000000e-3,1.500000e0\n-9.99200000e-4,\n");
+        // Excel in Turkish: semicolons and decimal commas, plain numbers, comments above
+        let tr = CsvFormat { decimal_comma: true, plain: true, digits: 4, header: true, ..CsvFormat::default() };
+        let out = table.csv_preview(&tr, &["DSO2D15".into()], 10);
+        assert_eq!(out, "# DSO2D15\ntime_s;ch1_V\n-0,00100000000;1,500\n-0,000999200000;\n");
+        // and it reads back
+        let (names, cols) = crate::chart::read_columns(&out).unwrap();
+        assert_eq!(names, ["time_s", "ch1_V"]);
+        assert!((cols[0][1] + 0.9992e-3).abs() < 1e-12 && cols[1][0] == 1.5 && cols[1][1].is_nan());
+        // tabs with decimal commas read back too
+        let tab = table.csv_preview(&CsvFormat { sep: Sep::Tab, decimal_comma: true, ..CsvFormat::default() }, &[], 10);
+        let (_, cols) = crate::chart::read_columns(&tab).unwrap();
+        assert!((cols[0][0] + 1e-3).abs() < 1e-12 && cols[1][0] == 1.5, "{tab}");
+        assert_eq!(CsvFormat { time_exp: -6, ..CsvFormat::default() }.time_unit(), "us");
+    }
 
     #[test]
     fn npy_json_pdf() {

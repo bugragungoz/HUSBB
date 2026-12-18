@@ -1,0 +1,491 @@
+//! Settings: the sections on the left, the chosen section's settings on the right.
+
+use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+
+use husbb::figure::{Grid, Place};
+use husbb::formats::{CsvFormat, Sep, Table};
+
+use super::analysis::Derived;
+use super::figure_view::{self, SIZES};
+use super::icons::{self, Icon};
+use super::theme::{self, ThemeId};
+use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, widgets};
+
+/// The project's page and the author's.
+pub const REPO_URL: &str = "https://github.com/bugragungoz/HUSBB";
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Section {
+    #[default]
+    Appearance,
+    Images,
+    Files,
+    Acquisition,
+    Remote,
+    About,
+}
+
+impl Section {
+    pub const ALL: [Section; 6] = [Section::Appearance, Section::Images, Section::Files, Section::Acquisition, Section::Remote, Section::About];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Appearance => "Appearance",
+            Section::Images => "Images and figures",
+            Section::Files => "Export and files",
+            Section::Acquisition => "Acquisition",
+            Section::Remote => "Remote control",
+            Section::About => "About HUSBB",
+        }
+    }
+
+    fn blurb(self) -> &'static str {
+        match self {
+            Section::Appearance => "The theme and the size of the interface.",
+            Section::Images => "What exported images carry, and what new figures for reports start with.",
+            Section::Files => "Where Export saves, what it saves, and how numbers are written to CSV.",
+            Section::Acquisition => "The record history and the source of the records.",
+            Section::Remote => "Control HUSBB from scripts on this computer.",
+            Section::About => "",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Section::Appearance => Icon::Palette,
+            Section::Images => Icon::Figure,
+            Section::Files => Icon::Folder,
+            Section::Acquisition => Icon::Record,
+            Section::Remote => Icon::Link,
+            Section::About => Icon::Logo,
+        }
+    }
+
+    /// For `--set open=settings:files` and the command search.
+    pub fn from_key(key: &str) -> Option<Section> {
+        Some(match key {
+            "appearance" | "theme" => Section::Appearance,
+            "images" | "figures" => Section::Images,
+            "files" | "export" | "csv" => Section::Files,
+            "acquisition" => Section::Acquisition,
+            "remote" => Section::Remote,
+            "about" => Section::About,
+            _ => return None,
+        })
+    }
+}
+
+const NAV_W: f32 = 210.0;
+
+/// The Settings window, when open.
+pub fn show(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>) {
+    if !app.settings_open {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let size = vec2((screen.width() - 48.0).clamp(560.0, 900.0), (screen.height() - 64.0).clamp(380.0, 640.0));
+    let mut done = false;
+    let t = theme::p();
+    let frame = theme::dialog(0);
+    let resp = egui::Modal::new(egui::Id::unique("husbb_settings")).frame(frame).show(ctx, |ui| {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let round = t.r_box;
+        let nav = Rect::from_min_size(rect.min, vec2(NAV_W, size.y));
+        ui.painter().rect_filled(nav, CornerRadius { nw: round, sw: round, ne: 0, se: 0 }, t.panel);
+        ui.painter().line_segment([nav.right_top(), nav.right_bottom()], Stroke::new(1.0, t.line));
+
+        // the sections
+        let mut nav_ui = ui.new_child(UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 16.0))).layout(Layout::top_down(Align::Min)));
+        nav_ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Settings").font(FontId::new(17.0, theme::semibold())).color(t.ink));
+        });
+        nav_ui.add_space(12.0);
+        for s in Section::ALL {
+            if nav_item(&mut nav_ui, s, app.settings_tab == s).clicked() {
+                app.settings_tab = s;
+            }
+        }
+        let foot = Rect::from_min_max(pos2(nav.left() + 18.0, nav.bottom() - 34.0), pos2(nav.right() - 12.0, nav.bottom() - 12.0));
+        ui.painter().text(foot.left_center(), Align2::LEFT_CENTER, format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION")), theme::mono(11.5), t.faint);
+
+        // the chosen section
+        let body = Rect::from_min_max(pos2(nav.right() + 1.0, rect.top()), rect.max);
+        let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(26.0, 18.0))).layout(Layout::top_down(Align::Min)));
+        let tab = app.settings_tab;
+        body_ui.horizontal(|ui| {
+            ui.label(RichText::new(tab.label()).font(FontId::new(17.0, theme::semibold())).color(t.ink));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::icon_button(ui, Icon::Close, "Close (Esc)", 28.0).clicked() {
+                    done = true;
+                }
+            });
+        });
+        if !tab.blurb().is_empty() {
+            widgets::caption(&mut body_ui, tab.blurb());
+        }
+        body_ui.add_space(8.0);
+        let bottom_h = 44.0;
+        let scroll_h = (body_ui.available_height() - bottom_h).max(120.0);
+        egui::ScrollArea::vertical().id_salt(("settings_body", tab)).max_height(scroll_h).auto_shrink([false, false]).show(&mut body_ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.set_width(ui.available_width() - 10.0);
+            match tab {
+                Section::Appearance => appearance(app, ui, ctx),
+                Section::Images => images(app, ui, d),
+                Section::Files => files(app, ui, d),
+                Section::Acquisition => acquisition(app, ui, ctx),
+                Section::Remote => app.remote_settings(ui),
+                Section::About => about(ui),
+            }
+        });
+        body_ui.add_space(8.0);
+        body_ui.horizontal(|ui| {
+            widgets::caption(ui, "Saved as you go");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::primary(ui, None, "Done", true).clicked() {
+                    done = true;
+                }
+            });
+        });
+    });
+    if done || resp.should_close() {
+        app.settings_open = false;
+    }
+}
+
+fn nav_item(ui: &mut Ui, s: Section, on: bool) -> egui::Response {
+    let t = theme::p();
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let fill = if on {
+        t.selected
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(r, CornerRadius::same(t.r_field), fill);
+    if on {
+        let bar = Rect::from_min_size(pos2(r.left(), r.top() + 8.0), vec2(3.0, r.height() - 16.0));
+        ui.painter().rect_filled(bar, CornerRadius::same(2), t.accent_ink);
+    }
+    let ink = if on { t.ink } else { t.muted };
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(17.0, 17.0)), s.icon(), if on { t.accent_ink } else { t.muted });
+    let font = if on { FontId::new(13.0, theme::semibold()) } else { FontId::proportional(13.0) };
+    ui.painter().text(pos2(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, s.label(), font, ink);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A heading inside a section.
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(widgets::small_label(text));
+}
+
+/// `label`  [control]  with the label in a column of its own.
+fn setting<R>(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let t = theme::p();
+        let (r, _) = ui.allocate_exact_size(vec2(150.0, t.control_h), Sense::hover());
+        ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.ink);
+        body(ui)
+    })
+    .inner
+}
+
+/// A switch with its label and a line under it.
+fn switch(ui: &mut Ui, on: &mut bool, label: &str, note: &str) -> bool {
+    let t = theme::p();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        changed = widgets::toggle(ui, on).changed();
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(label).size(13.0).color(t.ink));
+            if !note.is_empty() {
+                ui.label(RichText::new(note).size(11.5).color(t.muted));
+            }
+        });
+    });
+    changed
+}
+
+// --- sections ------------------------------------------------------------------------------------
+
+fn appearance(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
+    heading(ui, "Theme");
+    if widgets::theme_picker(ui, &mut app.prefs.theme) {
+        theme::apply(ctx, app.prefs.theme);
+    }
+    heading(ui, "Interface size");
+    ui.horizontal(|ui| {
+        let zoom = ctx.zoom_factor();
+        let sizes = [0.9f32, 1.0, 1.1, 1.25, 1.5];
+        let pick = sizes.iter().copied().min_by(|a, b| (a - zoom).abs().total_cmp(&(b - zoom).abs())).unwrap_or(1.0);
+        let items: Vec<(u32, String)> = sizes.iter().map(|z| ((z * 100.0).round() as u32, format!("{:.0} %", z * 100.0))).collect();
+        let mut key = (pick * 100.0).round() as u32;
+        let labels: Vec<(u32, &str)> = items.iter().map(|(k, l)| (*k, l.as_str())).collect();
+        if widgets::segmented(ui, &mut key, &labels) {
+            ctx.set_zoom_factor(key as f32 / 100.0);
+        }
+        widgets::caption(ui, "Ctrl + and Ctrl - too; Ctrl 0 resets");
+    });
+    heading(ui, "Channel names");
+    widgets::caption(ui, "Shown on the screen, in the tables, in exported files and in figures (CH1 when empty).");
+    for (i, default) in ["CH1", "CH2", "MATH"].iter().enumerate() {
+        setting(ui, default, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.prefs.names[i]).hint_text(format!("{default} (e.g. {})", ["Vin", "Vout", "Vin - Vout"][i])).desired_width(220.0));
+        });
+    }
+}
+
+fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
+    let fp = &mut app.prefs.figure;
+    heading(ui, "On every image");
+    switch(ui, &mut fp.header, "Title band", "HUSBB  HantekUSBBridge along the top, with the instrument and the time");
+    switch(ui, &mut fp.footer, "Signature", "bugra on the left and github.com/bugragungoz on the right, along the bottom");
+    widgets::caption(
+        ui,
+        "On exported and copied screens, graphs and Bode plots, and on new figures; drawn in the style of the theme. A figure has its own switches too.",
+    );
+
+    heading(ui, "New figures");
+    setting(ui, "Theme", |ui| {
+        let mut th = ThemeId::from_key(&fp.theme);
+        let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, "Like the app".to_string())];
+        items.extend(ThemeId::ALL.iter().map(|t| (Some(*t), t.label().to_string())));
+        if widgets::combo(ui, "set-fig-theme", &mut th, 200.0, &items) {
+            fp.theme = th.map_or_else(String::new, |t| t.key().to_string());
+        }
+        widgets::caption(ui, "Paper prints well");
+    });
+    setting(ui, "Size", |ui| {
+        let mut sel = SIZES.iter().position(|(w, h, _)| *w == fp.width && *h == fp.height).unwrap_or(0);
+        let items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, l))| (i, l.to_string())).collect();
+        if widgets::combo(ui, "set-fig-size", &mut sel, 200.0, &items) {
+            (fp.width, fp.height) = (SIZES[sel].0, SIZES[sel].1);
+        }
+    });
+    setting(ui, "PNG resolution", |ui| {
+        let mut k = (fp.scale.round() as u32).clamp(1, 4);
+        if widgets::segmented(ui, &mut k, &[(1, "1x"), (2, "2x"), (3, "3x"), (4, "4x")]) {
+            fp.scale = k as f32;
+        }
+        widgets::caption(ui, format!("{} x {} px", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale));
+    });
+    setting(ui, "Text size", |ui| {
+        ui.spacing_mut().slider_width = 180.0;
+        ui.add(egui::Slider::new(&mut fp.text, 0.6..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
+    });
+    setting(ui, "Grid", |ui| {
+        let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
+        widgets::segmented(ui, &mut fp.grid, &items);
+    });
+    setting(ui, "Legend", |ui| {
+        let items: Vec<(Place, String)> = Place::LEGEND.iter().map(|p| (*p, p.label().to_string())).collect();
+        widgets::combo(ui, "set-fig-legend", &mut fp.legend, 200.0, &items);
+    });
+    setting(ui, "Cursor read-out", |ui| {
+        let items: Vec<(Place, String)> = Place::READOUT.iter().map(|p| (*p, p.label().to_string())).collect();
+        widgets::combo(ui, "set-fig-readout", &mut fp.readout, 200.0, &items);
+    });
+    setting(ui, "Measurements", |ui| {
+        widgets::check(ui, &mut fp.table, "Table beside the plot");
+        ui.add_enabled_ui(fp.table, |ui| widgets::check(ui, &mut fp.table_stats, "with mean, min and max"));
+    });
+    setting(ui, "Scope settings", |ui| {
+        widgets::check(ui, &mut fp.info, "V/div, time/div and trigger under the plot");
+    });
+
+    heading(ui, "Preview");
+    let fig = match d {
+        Some(d) => figure_view::from_record(app, d),
+        None => figure_view::sample(&app.prefs.figure),
+    };
+    let theme = figure_view::theme_of(&fig, app.prefs.theme);
+    let w = ui.available_width().min(560.0);
+    figure_view::paint_page(ui, &fig, theme, w);
+    widgets::caption(ui, if d.is_some() { "The record on the screen, as Send to figure would make it." } else { "A sample; with a record on the screen, the record." });
+}
+
+fn files(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
+    let t = theme::p();
+    heading(ui, "Export folder");
+    ui.horizontal(|ui| {
+        let text = app.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
+        let w = (ui.available_width() - 200.0).max(160.0);
+        ui.allocate_ui_with_layout(vec2(w, 26.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(t.muted)).truncate());
+        });
+        if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            app.prefs.export_dir = Some(dir);
+        }
+        if let Some(dir) = &app.prefs.export_dir
+            && widgets::button(ui, None, "Open").clicked()
+        {
+            super::open_folder(dir);
+        }
+    });
+    heading(ui, "Export (E) saves");
+    ui.horizontal(|ui| {
+        widgets::check(ui, &mut app.prefs.export_png, "The screen as PNG");
+        widgets::check(ui, &mut app.prefs.export_csv, "The data as CSV");
+        widgets::check(ui, &mut app.prefs.export_wav, "The data as WAV");
+    });
+    widgets::caption(ui, "In the Figure view, E saves the figure as PNG instead.");
+    heading(ui, "File names");
+    setting(ui, "Start with", |ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut app.prefs.file_prefix).hint_text(format!("{APP_NAME}_{MODEL}")).desired_width(200.0));
+        if r.changed() {
+            super::set_file_prefix(&app.prefs.file_prefix);
+        }
+    });
+    widgets::caption(ui, format!("Then the date and time: {}.csv", super::file_stem()));
+
+    heading(ui, "CSV and text files");
+    let csv = &mut app.prefs.csv;
+    setting(ui, "Columns separated by", |ui| {
+        let items: Vec<(Sep, &str)> = Sep::ALL.iter().map(|s| (*s, s.label())).collect();
+        if widgets::segmented(ui, &mut csv.sep, &items) && csv.sep == Sep::Comma {
+            csv.decimal_comma = false;
+        }
+    });
+    setting(ui, "Decimal mark", |ui| {
+        let mut comma = csv.decimal_comma;
+        if widgets::segmented(ui, &mut comma, &[(false, "Point  1.5"), (true, "Comma  1,5")]) {
+            csv.decimal_comma = comma;
+            if comma && csv.sep == Sep::Comma {
+                csv.sep = Sep::Semicolon;
+            }
+        }
+    });
+    setting(ui, "Numbers", |ui| {
+        widgets::segmented(ui, &mut csv.plain, &[(false, "1.234e-3"), (true, "0.001234")]);
+    });
+    setting(ui, "Significant digits", |ui| {
+        let items: Vec<(u8, String)> = [4u8, 5, 6, 7, 9, 12].iter().map(|n| (*n, n.to_string())).collect();
+        widgets::combo(ui, "set-csv-digits", &mut csv.digits, 80.0, &items);
+        widgets::caption(ui, "the time column gets at least 9");
+    });
+    setting(ui, "Time in", |ui| {
+        widgets::segmented(ui, &mut csv.time_exp, &[(0, "s"), (-3, "ms"), (-6, "\u{b5}s")]);
+    });
+    setting(ui, "Settings above", |ui| {
+        widgets::check(ui, &mut csv.header, "# lines with the scope's settings");
+    });
+    ui.horizontal(|ui| {
+        if widgets::button(ui, None, "Excel, Turkish and European").on_hover_text("Semicolons and decimal commas").clicked() {
+            *csv = CsvFormat { sep: Sep::Semicolon, decimal_comma: true, plain: true, ..*csv };
+        }
+        if widgets::button(ui, None, "Python, MATLAB, English Excel").on_hover_text("Commas and decimal points").clicked() {
+            *csv = CsvFormat { sep: Sep::Comma, decimal_comma: false, ..*csv };
+        }
+    });
+    let fmt = app.prefs.csv;
+    let preview = match d {
+        Some(d) => super::data_csv_preview(d, app.prefs.show, &fmt, 4),
+        None => {
+            let (x, y) = ([-1.0e-3, -0.9992e-3, -0.9984e-3, -0.9976e-3], [0.08, 0.1012, 0.1224, 0.1433]);
+            let table = Table { names: vec![format!("time_{}", fmt.time_unit()), "ch1_V".into()], columns: vec![&x, &y] };
+            let x: Vec<f64> = x.iter().map(|v| v * fmt.time_scale()).collect();
+            let table = Table { columns: vec![&x, table.columns[1]], ..table };
+            table.csv_preview(&fmt, &[format!("{APP_NAME} {}, {MODEL}", env!("CARGO_PKG_VERSION"))], 4)
+        }
+    };
+    egui::Frame::new().fill(t.edit_bg).stroke(Stroke::new(1.0, t.line)).corner_radius(CornerRadius::same(t.r_field)).inner_margin(egui::Margin::same(10)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(preview.trim_end()).font(theme::mono(11.5)).color(t.ink));
+        },
+    );
+    widgets::caption(ui, "Applies to CSV and TXT exports; HUSBB reads all these forms back (Open, or drop the file on the window).");
+}
+
+fn acquisition(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
+    heading(ui, "History");
+    setting(ui, "Records kept", |ui| {
+        let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
+        widgets::combo(ui, "hist_cap", &mut app.prefs.history_cap, 160.0, &items);
+    });
+    widgets::caption(ui, "Kept in memory to browse on hold (H, arrow keys) and to save as a session.");
+    heading(ui, "Source");
+    let demo = app.acq.is_demo();
+    let mut on = demo;
+    if switch(ui, &mut on, "Demo mode", if demo { "A simulated DSO2D15: an RC filter on a 1 kHz square wave." } else { "Try HUSBB without the scope." }) {
+        app.set_demo(ctx, on);
+    }
+}
+
+fn about(ui: &mut Ui) {
+    let t = theme::p();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+        ui.painter().rect_filled(r, CornerRadius::same(14), t.selected);
+        icons::paint_logo(ui.painter(), r.shrink(12.0));
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(APP_NAME).font(FontId::new(22.0, theme::semibold())).color(t.brand));
+                ui.label(RichText::new("HantekUSBBridge").font(FontId::new(15.0, theme::semibold())).color(t.muted));
+            });
+            ui.label(RichText::new(format!("Version {}  ·  MIT license", env!("CARGO_PKG_VERSION"))).font(theme::mono(11.5)).color(t.muted));
+        });
+    });
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(
+            "A desktop bridge for the Hantek DSO2D15 over USB: the live screen, measurements with statistics, FFT, XY, \
+             Bode plots, decoding, pass/fail tests, sessions, and figures for reports.",
+        )
+        .size(13.0)
+        .color(t.ink),
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Made by").size(13.0).color(t.muted));
+        ui.label(RichText::new("bugra").size(13.0).strong().color(t.ink));
+    });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if widgets::button(ui, Some(Icon::Github), "github.com/bugragungoz").on_hover_text(husbb::figure::URL).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
+        }
+        if widgets::button(ui, Some(Icon::Github), "The HUSBB project").on_hover_text(REPO_URL).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if widgets::button(ui, Some(Icon::Help), "User manual").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(MANUAL_URL));
+        }
+        if widgets::button(ui, Some(Icon::Help), "Kullanım kılavuzu").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(MANUAL_TR_URL));
+        }
+    });
+    heading(ui, "Keys");
+    let keys = [
+        ("Space", "Run or stop"),
+        ("S", "Single"),
+        ("H", "Hold, then ← → through the history"),
+        ("E", "Export (the figure in the Figure view)"),
+        ("F", "The next view"),
+        ("Ctrl+Z", "Undo"),
+        ("Ctrl+K", "Find a command"),
+        ("F1", "All keys and mouse actions"),
+    ];
+    egui::Grid::new("about_keys").num_columns(2).spacing(vec2(18.0, 6.0)).show(ui, |ui| {
+        for (k, what) in keys {
+            ui.label(RichText::new(k).font(theme::mono(12.0)).color(t.ink));
+            ui.label(RichText::new(what).size(12.5).color(t.muted));
+            ui.end_row();
+        }
+    });
+    ui.add_space(6.0);
+    ui.label(RichText::new("Built with Rust and egui. Not affiliated with Hantek.").size(11.5).color(t.faint));
+}

@@ -84,7 +84,7 @@ pub const SIZES: [(u32, u32, &str); 6] = [
 ];
 
 impl FigurePrefs {
-    fn apply(&self, fig: &mut Figure) {
+    pub fn apply(&self, fig: &mut Figure) {
         fig.header = self.header;
         fig.footer = self.footer;
         fig.width = self.width.clamp(400, 8000);
@@ -309,6 +309,24 @@ fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
     };
     out.push(Info { tag: "T".into(), text: format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), role: None });
     out
+}
+
+/// The scope's settings as text lines: "CH1: 1V/div  DC  10x", "Timebase: ...", "Trigger: ...".
+pub fn settings_lines(d: &Derived, show: [bool; 3]) -> Vec<String> {
+    settings_line(d, show)
+        .into_iter()
+        .map(|it| {
+            let name = match it.tag.as_str() {
+                "1" => "CH1",
+                "2" => "CH2",
+                "M" => "Math",
+                "H" => "Timebase",
+                "T" => "Trigger",
+                other => other,
+            };
+            format!("{name}: {}", it.text.replace('\u{2191}', "rising").replace('\u{2193}', "falling").replace('\u{2195}', "either edge"))
+        })
+        .collect()
 }
 
 // --- the editor --------------------------------------------------------------------------------
@@ -720,8 +738,40 @@ fn exists(fig: &Figure, item: Item) -> bool {
     }
 }
 
-fn theme_of(fig: &Figure, app: ThemeId) -> ThemeId {
+pub fn theme_of(fig: &Figure, app: ThemeId) -> ThemeId {
     ThemeId::from_key(&fig.theme).unwrap_or(app)
+}
+
+/// A figure like the ones the settings make, for a preview when there is no record: a square
+/// wave through an RC filter.
+pub fn sample(prefs: &FigurePrefs) -> Figure {
+    let mut fig = Figure { title: "RC low-pass, 1 kHz square wave".into(), subtitle: "R = 1.2 k\u{3a9}, C = 100 nF".into(), x_per_div: 200e-6, ..Figure::default() };
+    prefs.apply(&mut fig);
+    let x: Vec<f64> = (0..1200).map(|i| -1.2e-3 + i as f64 * 2e-6).collect();
+    let sq = |t: f64| if (t * 1e3).rem_euclid(1.0) < 0.5 { 3.3 } else { 0.0 };
+    let mut v = 0.0;
+    let rc: Vec<f64> = x
+        .iter()
+        .map(|&t| {
+            v += (sq(t) - v) * (2e-6 / 120e-6);
+            v
+        })
+        .collect();
+    let input: Vec<f64> = x.iter().map(|&t| sq(t)).collect();
+    fig.traces.push(Trace { name: "CH1".into(), role: Role::Ch1, per_div: 1.0, offset: -3.4, data: Arc::new(Samples { x: x.clone(), y: rc }), ..Trace::default() });
+    fig.traces.push(Trace { name: "CH2".into(), role: Role::Ch2, per_div: 1.0, offset: 0.4, data: Arc::new(Samples { x, y: input }), ..Trace::default() });
+    fig.fit();
+    fig
+}
+
+/// Paints `fig` `width` points wide, as it will be exported; returns where.
+pub fn paint_page(ui: &mut Ui, fig: &Figure, theme: ThemeId, width: f32) -> Rect {
+    let scene = figure::render(fig, &look(theme));
+    let k = width / fig.width.max(1) as f32;
+    let (r, _) = ui.allocate_exact_size(vec2(width, fig.height as f32 * k), Sense::hover());
+    paint_scene(ui.painter(), &scene, Xf { origin: r.min, k });
+    ui.painter().rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, theme::p().line_strong), StrokeKind::Outside);
+    r
 }
 
 // --- drawing the page with egui ----------------------------------------------------------------

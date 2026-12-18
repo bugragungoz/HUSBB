@@ -19,6 +19,7 @@ mod plot;
 mod remote_ctl;
 mod screen;
 mod session_file;
+mod settings;
 mod setup_file;
 mod spectrum_view;
 pub mod theme;
@@ -134,6 +135,10 @@ pub struct Prefs {
     pub gate: analysis::Gate,
     /// Statistics of timing measurements count every cycle of a record.
     pub per_cycle: bool,
+    /// How CSV and TXT exports write numbers.
+    pub csv: husbb::formats::CsvFormat,
+    /// The start of exported files' names; empty for HUSBB_DSO2D15.
+    pub file_prefix: String,
 }
 
 impl Default for Prefs {
@@ -177,6 +182,8 @@ impl Default for Prefs {
             names: Default::default(),
             gate: analysis::Gate::Record,
             per_cycle: false,
+            csv: husbb::formats::CsvFormat::default(),
+            file_prefix: String::new(),
             theme: theme::ThemeId::default(),
         }
     }
@@ -254,6 +261,7 @@ pub struct HusbbApp {
     screen_rect: Rect,
     view_divs: (f32, f32),
     settings_open: bool,
+    settings_tab: settings::Section,
     snack: Option<Snack>,
     /// Changes Ctrl+Z puts back.
     undo: undo::History,
@@ -309,6 +317,7 @@ pub struct HusbbApp {
 impl HusbbApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         let mut prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        set_file_prefix(&prefs.file_prefix);
         let ctx = cc.egui_ctx.clone();
         let notify = move || ctx.request_repaint();
         let acq = if opts.demo { Acquirer::spawn_demo(notify) } else { Acquirer::spawn(opts.resource.clone(), notify) };
@@ -382,6 +391,7 @@ impl HusbbApp {
             screen_rect: Rect::NOTHING,
             view_divs: (0.0, 0.0),
             settings_open: false,
+            settings_tab: settings::Section::default(),
             snack: None,
             undo: undo::History::default(),
             ephemeral: opts.screenshot.is_some(),
@@ -480,6 +490,10 @@ impl HusbbApp {
             match s.as_str() {
                 "open=help" => app.help_open = true,
                 "open=settings" => app.settings_open = true,
+                kv if kv.starts_with("open=settings:") => {
+                    app.settings_open = true;
+                    app.settings_tab = settings::Section::from_key(&kv["open=settings:".len()..]).unwrap_or_default();
+                }
                 "open=export" => app.graph.open_export(),
                 "open=commands" => app.palette = Some(palette::Palette::default()),
                 "link=off" => app.acq.set_link(false),
@@ -716,7 +730,7 @@ impl HusbbApp {
         let mut saved = Vec::new();
         let result = (|| -> std::io::Result<()> {
             if self.prefs.export_csv {
-                write_derived_csv(&base.with_extension("csv"), d, self.prefs.show)?;
+                write_derived_csv(&base.with_extension("csv"), d, self.prefs.show, &self.prefs.csv)?;
                 saved.push("CSV");
                 if !d.spectra.is_empty() && matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft) {
                     write_spectrum_csv(&dir.join(format!("{}_fft.csv", file_stem())), d)?;
@@ -960,8 +974,21 @@ pub(crate) fn open_folder(dir: &std::path::Path) {
     }
 }
 
+/// The start of exported files' names (Settings), for [`file_stem`].
+static FILE_PREFIX: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+fn set_file_prefix(prefix: &str) {
+    // only what file names may hold on Windows, macOS and Linux
+    let clean: String = prefix.trim().chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    if let Ok(mut p) = FILE_PREFIX.write() {
+        *p = clean;
+    }
+}
+
 fn file_stem() -> String {
-    format!("{APP_NAME}_{MODEL}_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
+    let prefix = FILE_PREFIX.read().map(|p| p.clone()).unwrap_or_default();
+    let prefix = if prefix.is_empty() { format!("{APP_NAME}_{MODEL}") } else { prefix };
+    format!("{prefix}_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
 }
 
 fn file_name(ext: &str) -> String {
@@ -972,27 +999,41 @@ fn visible_channels(d: &Derived, show: [bool; 3]) -> Vec<usize> {
     (1..=2).filter(|&c| show[c - 1] && d.frame.acq.trace(c).is_some()).collect()
 }
 
-/// CSV of what is on screen: time, the visible channels (averaged if averaging is on) and math.
-fn write_derived_csv(path: &Path, d: &Derived, show: [bool; 3]) -> std::io::Result<()> {
+/// CSV of what is on screen: time, the visible channels (averaged if averaging is on) and math,
+/// written as Settings say.
+fn write_derived_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat) -> std::io::Result<()> {
+    data_table_in(d, show, fmt, |t| t.write_csv(path, fmt, &csv_comments(d, show)))
+}
+
+/// The first rows of [`write_derived_csv`]'s file, for Settings.
+fn data_csv_preview(d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat, rows: usize) -> String {
+    let mut out = String::new();
+    let _ = data_table_in(d, show, fmt, |t| {
+        out = t.csv_preview(fmt, &csv_comments(d, show), rows);
+        Ok(())
+    });
+    out
+}
+
+/// The visible traces of a record as a table, the time in the unit of `fmt`.
+fn data_table_in(d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat, write: impl FnOnce(&Table) -> std::io::Result<()>) -> std::io::Result<()> {
+    let k = fmt.time_scale();
+    let time: Vec<f64> = (0..d.points()).map(|i| d.time(i as f64) * k).collect();
     let cols: Vec<&analysis::TraceData> = d.traces.iter().filter(|t| show[t.source.index()]).collect();
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
-    write!(f, "time_s")?;
-    for t in &cols {
-        let unit = t.unit.replace('²', "2");
-        write!(f, ",{}_{unit}", t.source.label().to_lowercase())?;
+    let mut names = vec![format!("time_{}", fmt.time_unit())];
+    names.extend(cols.iter().map(|t| format!("{}_{}", t.source.label().to_lowercase(), t.unit.replace('\u{b2}', "2"))));
+    let mut columns: Vec<&[f64]> = vec![&time];
+    columns.extend(cols.iter().map(|t| t.volts.as_slice()));
+    write(&Table { names, columns })
+}
+
+/// The scope's settings for the "# " lines above a CSV file's columns.
+fn csv_comments(d: &Derived, show: [bool; 3]) -> Vec<String> {
+    let mut out = vec![format!("{APP_NAME} {} - {MODEL} - {}", env!("CARGO_PKG_VERSION"), chrono::Local::now().format("%Y-%m-%d %H:%M:%S"))];
+    for it in figure_view::settings_lines(d, show) {
+        out.push(it);
     }
-    writeln!(f)?;
-    for i in 0..d.points() {
-        write!(f, "{:.9e}", d.time(i as f64))?;
-        for t in &cols {
-            match t.volts.get(i) {
-                Some(v) if v.is_finite() => write!(f, ",{v:.6e}")?,
-                _ => write!(f, ",")?,
-            }
-        }
-        writeln!(f)?;
-    }
-    f.flush()
+    out
 }
 
 fn write_spectrum_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
@@ -1243,7 +1284,7 @@ impl HusbbApp {
                 self.central(ui, &shared, d.as_ref());
             });
 
-        self.settings_dialog(&ctx);
+        settings::show(self, &ctx, d.as_ref());
         self.scope_shot_window(&ctx);
         self.help_dialog(&ctx);
         if let Some(mut p) = self.palette.take() {
@@ -1496,7 +1537,7 @@ impl HusbbApp {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("csv")).add_filter("CSV", &["csv"]).save_file()
             {
-                match write_derived_csv(&path, d, self.prefs.show) {
+                match write_derived_csv(&path, d, self.prefs.show, &self.prefs.csv) {
                     Ok(()) => self.snack(format!("Saved {}", path.display())),
                     Err(e) => self.snack(format!("Error: {e}")),
                 }
@@ -1518,7 +1559,8 @@ impl HusbbApp {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("txt")).add_filter("Text", &["txt"]).save_file()
             {
-                self.report(data_table(d, self.prefs.show, |t| t.write_text(&path, '\t')), &path);
+                let fmt = husbb::formats::CsvFormat { sep: husbb::formats::Sep::Tab, ..self.prefs.csv };
+                self.report(data_table_in(d, self.prefs.show, &fmt, |t| t.write_csv(&path, &fmt, &csv_comments(d, self.prefs.show))), &path);
             }
             ui.close();
         }
@@ -2126,107 +2168,6 @@ impl HusbbApp {
                 self.held_cache = None;
             }
         });
-    }
-
-    fn settings_dialog(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
-            return;
-        }
-        let frame = theme::dialog(22);
-        let mut done = false;
-        let resp = egui::Modal::new(egui::Id::unique("husbb_settings")).frame(frame).show(ctx, |ui| {
-            ui.set_width(480.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            ui.label(RichText::new("Settings").font(FontId::new(17.0, theme::semibold())));
-            ui.add_space(2.0);
-            // short laptop screens: the title and Done stay put, the rest scrolls
-            let max_h = (ctx.content_rect().height() - 170.0).max(160.0);
-            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-                ui.label(widgets::small_label("Theme"));
-                if widgets::theme_picker(ui, &mut self.prefs.theme) {
-                    theme::apply(ctx, self.prefs.theme);
-                }
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("Interface size"));
-                ui.horizontal(|ui| {
-                    let zoom = ctx.zoom_factor();
-                    let sizes = [0.9f32, 1.0, 1.1, 1.25, 1.5];
-                    let mut pick = sizes.iter().copied().min_by(|a, b| (a - zoom).abs().total_cmp(&(b - zoom).abs())).unwrap_or(1.0);
-                    let items: Vec<(u32, String)> = sizes.iter().map(|z| ((z * 100.0).round() as u32, format!("{:.0} %", z * 100.0))).collect();
-                    let mut key = (pick * 100.0).round() as u32;
-                    let labels: Vec<(u32, &str)> = items.iter().map(|(k, l)| (*k, l.as_str())).collect();
-                    if widgets::segmented(ui, &mut key, &labels) {
-                        pick = key as f32 / 100.0;
-                        ctx.set_zoom_factor(pick);
-                    }
-                    widgets::caption(ui, "Ctrl + and Ctrl - too; Ctrl 0 resets");
-                });
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("Export folder"));
-                ui.horizontal(|ui| {
-                    let text = self.prefs.export_dir.as_ref().map_or("Not set".to_string(), |d| d.display().to_string());
-                    ui.allocate_ui_with_layout(vec2(340.0, 26.0), Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(text).font(theme::mono(11.5)).color(theme::p().muted)).truncate());
-                    });
-                    if widgets::button(ui, Some(Icon::Folder), "Choose").clicked()
-                        && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                    {
-                        self.prefs.export_dir = Some(dir);
-                    }
-                });
-                widgets::caption(ui, "Export (E) saves the current view here in one click, named HUSBB_DSO2D15_<date>_<time>.");
-                ui.horizontal(|ui| {
-                    widgets::check(ui, &mut self.prefs.export_png, "Screen as PNG");
-                    widgets::check(ui, &mut self.prefs.export_csv, "Data as CSV");
-                    widgets::check(ui, &mut self.prefs.export_wav, "Data as WAV");
-                });
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("History"));
-                ui.horizontal(|ui| {
-                    let items: Vec<(usize, String)> = [100usize, 500, 2000, 5000].iter().map(|&n| (n, format!("{n} records"))).collect();
-                    widgets::combo(ui, "hist_cap", &mut self.prefs.history_cap, 140.0, &items);
-                    widgets::caption(ui, "kept in memory for browsing on hold");
-                });
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("Source"));
-                ui.horizontal(|ui| {
-                    let demo = self.acq.is_demo();
-                    if demo {
-                        if widgets::button(ui, None, "Use the DSO2D15").clicked() {
-                            self.set_demo(ctx, false);
-                        }
-                        widgets::caption(ui, "Demo mode is on: a simulated scope.");
-                    } else {
-                        if widgets::button(ui, None, "Demo mode").clicked() {
-                            self.set_demo(ctx, true);
-                        }
-                        widgets::caption(ui, "Try HUSBB without the scope.");
-                    }
-                });
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("Remote control"));
-                self.remote_settings(ui);
-                ui.add_space(4.0);
-                ui.label(widgets::small_label("Keys"));
-                widgets::caption(
-                    ui,
-                    "Space run/stop   S single   H hold   ←/→ history   E export   F view   Ctrl+Z undo   Ctrl+K commands   F1 all keys and mouse actions",
-                );
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                widgets::caption(ui, format!("HUSBB {} - MIT - github.com/bugragungoz/HUSBB", env!("CARGO_PKG_VERSION")));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::primary(ui, None, "Done", true).clicked() {
-                        done = true;
-                    }
-                });
-            });
-        });
-        if done || resp.should_close() {
-            self.settings_open = false;
-        }
     }
 }
 
