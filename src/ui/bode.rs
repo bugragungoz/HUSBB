@@ -411,7 +411,7 @@ fn save_csv(app: &mut HusbbApp) {
         return;
     }
     let Some(path) = pick_path(app, &format!("{}_bode.csv", super::file_stem()), "CSV", "csv") else { return };
-    let msg = match bode::write_csv(&path, &points) {
+    let msg = match bode::write_csv(&path, &points, &app.prefs.csv, &csv_comments(&points)) {
         Ok(()) => format!("Saved {}", path.display()),
         Err(e) => format!("Error: {e}"),
     };
@@ -437,7 +437,17 @@ pub fn export_to(app: &HusbbApp, path: &std::path::Path, png: bool) -> Result<()
     if points.is_empty() {
         return Err("no sweep".into());
     }
-    if png { write_png(app, path) } else { bode::write_csv(path, points).map_err(|e| e.to_string()) }
+    if png { write_png(app, path) } else { bode::write_csv(path, points, &app.prefs.csv, &csv_comments(points)).map_err(|e| e.to_string()) }
+}
+
+/// The `#` lines above a sweep's columns.
+fn csv_comments(points: &[bode::Point]) -> Vec<String> {
+    let mut out =
+        vec![format!("{} {} - {} - Bode plot - {}", super::APP_NAME, env!("CARGO_PKG_VERSION"), super::MODEL, chrono::Local::now().format("%Y-%m-%d %H:%M:%S"))];
+    if let (Some(a), Some(b)) = (points.first(), points.last()) {
+        out.push(format!("{} points from {} to {}", points.len(), husbb::measure::si(a.freq, "Hz"), husbb::measure::si(b.freq, "Hz")));
+    }
+    out
 }
 
 /// The chart with the ranges shown on screen, or its whole data before it was ever drawn.

@@ -28,7 +28,6 @@ pub mod theme;
 mod undo;
 mod widgets;
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -163,6 +162,10 @@ pub struct Prefs {
     pub file_prefix: String,
     /// How often the scope's own settings are read back between records.
     pub pace: Pace,
+    /// Records a waveform recording saves before it stops; 0 until stopped.
+    pub rec_limit: u64,
+    /// Minutes a measurement log runs before it stops; 0 until stopped.
+    pub log_minutes: u32,
 }
 
 impl Default for Prefs {
@@ -209,6 +212,8 @@ impl Default for Prefs {
             csv: husbb::formats::CsvFormat::default(),
             file_prefix: String::new(),
             pace: Pace::Balanced,
+            rec_limit: 0,
+            log_minutes: 0,
             theme: theme::ThemeId::default(),
         }
     }
@@ -474,6 +479,8 @@ impl HusbbApp {
                         "figexport=",
                         "figsel=",
                         "screenpng=",
+                        "record=",
+                        "measlog=",
                     ]
                     .iter()
                     .any(|k| s.starts_with(k))
@@ -779,7 +786,7 @@ impl HusbbApp {
                 write_derived_csv(&base.with_extension("csv"), d, self.prefs.show, &self.prefs.csv)?;
                 saved.push("CSV");
                 if !d.spectra.is_empty() && matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft) {
-                    write_spectrum_csv(&dir.join(format!("{}_fft.csv", file_stem())), d)?;
+                    write_spectrum_csv(&dir.join(format!("{}_fft.csv", file_stem())), d, self.prefs.show, &self.prefs.csv)?;
                     saved.push("spectrum CSV");
                 }
             }
@@ -1043,6 +1050,12 @@ fn file_stem() -> String {
     format!("{prefix}_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
 }
 
+/// A running time as 0:42, 12:05 or 1:02:05.
+pub(crate) fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
 fn file_name(ext: &str) -> String {
     format!("{}.{ext}", file_stem())
 }
@@ -1088,22 +1101,16 @@ fn csv_comments(d: &Derived, show: [bool; 3]) -> Vec<String> {
     out
 }
 
-fn write_spectrum_csv(path: &Path, d: &Derived) -> std::io::Result<()> {
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
-    write!(f, "freq_Hz")?;
-    for (s, _) in &d.spectra {
-        write!(f, ",{}_dBV", s.label().to_lowercase())?;
-    }
-    writeln!(f)?;
-    let (_, first) = &d.spectra[0];
-    for i in 0..first.len() {
-        write!(f, "{:.6e}", i as f64 * first.df)?;
-        for (_, s) in &d.spectra {
-            write!(f, ",{:.3}", s.vrms.get(i).map_or(f64::NAN, |v| db(*v)))?;
-        }
-        writeln!(f)?;
-    }
-    f.flush()
+/// The spectra of a record in dBV against frequency, written as Settings say.
+fn write_spectrum_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat) -> std::io::Result<()> {
+    let Some((_, first)) = d.spectra.first() else { return Err(std::io::Error::other("no spectrum")) };
+    let freq: Vec<f64> = (0..first.len()).map(|i| i as f64 * first.df).collect();
+    let levels: Vec<Vec<f64>> = d.spectra.iter().map(|(_, s)| (0..first.len()).map(|i| s.vrms.get(i).map_or(f64::NAN, |v| db(*v))).collect()).collect();
+    let mut names = vec!["freq_Hz".to_string()];
+    names.extend(d.spectra.iter().map(|(s, _)| format!("{}_dBV", s.label().to_lowercase())));
+    let mut columns: Vec<&[f64]> = vec![&freq];
+    columns.extend(levels.iter().map(Vec::as_slice));
+    Table { names, columns }.write_csv(path, fmt, &csv_comments(d, show))
 }
 
 fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
@@ -1139,7 +1146,8 @@ impl HusbbApp {
             let d = &ing.derived;
             if let Some(rec) = &mut self.wave_rec {
                 let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
-                if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans) {
+                let comments = if self.prefs.csv.header { csv_comments(d, [true, true, false]) } else { Vec::new() };
+                if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans, &comments) {
                     self.wave_rec = None;
                     self.snack = Some(Snack::new(format!("Error: recording stopped: {e}"), false));
                 }
@@ -1167,6 +1175,13 @@ impl HusbbApp {
             if self.view_divs.1 > self.view_divs.0 {
                 self.pipe.persist(tb, self.view_divs, self.prefs.persist);
             }
+        }
+        // a recording or a log with a limit ends by itself
+        if let Some(rec) = self.wave_rec.take_if(|r| r.done()) {
+            self.snack(format!("Saved {} records to {}", rec.count, rec.dir.display()));
+        }
+        if let Some(log) = self.log.take_if(|l| l.done()) {
+            self.snack(format!("Saved {} rows to {}", log.rows, log.path.display()));
         }
         let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
         bode::tick(self, &shared, scope_ready);
@@ -1678,7 +1693,7 @@ impl HusbbApp {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_fft.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
             {
-                match write_spectrum_csv(&path, d) {
+                match write_spectrum_csv(&path, d, self.prefs.show, &self.prefs.csv) {
                     Ok(()) => self.snack(format!("Saved {}", path.display())),
                     Err(e) => self.snack(format!("Error: {e}")),
                 }
@@ -1751,19 +1766,28 @@ impl HusbbApp {
                 let text = if n > 0 { format!("remote :{port}, {n} connected") } else { format!("remote :{port}") };
                 ui.label(small(text, if n > 0 { t.run } else { muted })).on_hover_text("Remote control is on (Settings): scripts on this computer can control HUSBB");
             }
-            let busy = |ui: &mut Ui, s: String| {
+            let busy = |ui: &mut Ui, s: String| -> egui::Response {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (lr, _) = ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
                     widgets::led(ui.painter(), lr.center(), t.stop, 3.0);
-                    ui.label(RichText::new(s).font(theme::mono(11.0)).color(t.stop));
-                });
+                    ui.add(egui::Label::new(RichText::new(s).font(theme::mono(11.0)).color(t.stop)).sense(egui::Sense::click()))
+                        .on_hover_text("Show it in the Record tab")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                })
+                .inner
             };
+            let mut to_record_tab = false;
             if let Some(rec) = &self.wave_rec {
-                busy(ui, format!("Recording, {} records", rec.count));
+                let of = if rec.limit > 0 { format!(" of {}", rec.limit) } else { String::new() };
+                to_record_tab |= busy(ui, format!("Recording {}, {}{of} records", clock(rec.started.elapsed()), rec.count)).clicked();
             }
             if let Some(log) = &self.log {
-                busy(ui, format!("Logging, {} rows", log.rows));
+                to_record_tab |= busy(ui, format!("Logging {}, {} rows", clock(log.started.elapsed()), log.rows)).clicked();
+            }
+            if to_record_tab {
+                self.prefs.dock = DockTab::Record;
+                self.prefs.dock_visible = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(small(format!("{}  v{}", t.id.label(), env!("CARGO_PKG_VERSION")), muted));
@@ -2273,6 +2297,8 @@ impl HusbbApp {
                 "figure" if records >= v.parse().unwrap_or(4) => {
                     figure_view::run(self, figure_view::Act::FromScreen, Some(d));
                 }
+                "record" if records >= 2 => dock::start_recording(self),
+                "measlog" if records >= 2 => dock::start_log(self, Some(d)),
                 "figdemo" if self.figure.fig.is_some() => figure_view::demo(&mut self.figure),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "note" if records >= 4 => {
@@ -2743,6 +2769,18 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
         ("pace", v) => p.pace = if v == "fast" { Pace::Fast } else { Pace::Balanced },
+        ("reclimit", v) => p.rec_limit = v.parse().unwrap_or(0),
+        ("logmin", v) => p.log_minutes = v.parse().unwrap_or(0),
+        ("csvsep", v) => {
+            p.csv.sep = match v {
+                "semicolon" => husbb::formats::Sep::Semicolon,
+                "tab" => husbb::formats::Sep::Tab,
+                _ => husbb::formats::Sep::Comma,
+            }
+        }
+        ("csvcomma", v) => p.csv.decimal_comma = v == "on",
+        ("csvheader", v) => p.csv.header = v == "on",
+        ("csvtime", v) => p.csv.time_exp = v.parse().unwrap_or(0),
         ("figcurve", v) => {
             p.figure.curve = match v {
                 "sinc" => husbb::figure::Curve::Sinc,
@@ -2752,7 +2790,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figsel" | "screenpng",
+            | "figsel" | "screenpng" | "record" | "measlog",
             _,
         ) => {
             return false;

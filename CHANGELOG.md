@@ -59,6 +59,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   before) or every 4th record, for a quarter to a third more records a second. Each USB query
   takes the DSO2D15 about 0.2 s; the volts, offsets and sample rate come with every record either
   way, and changes made in HUSBB are read back at once.
+- **Recordings that stop by themselves.** A waveform recording can stop after 10 to 1000
+  records and a measurement log after a minute to a day; both show how long they have run, have
+  a button to show their folder, and the status bar's recording line opens the Record tab.
+- **A measurement log opens as a figure** (Open, Ctrl+O): elapsed time across, the time of day
+  left out, and one quantity at a time on its own axis (both frequencies, say), the others a
+  click away in the list of traces. Any CSV with columns of several units opens the same way.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
@@ -68,8 +74,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
   the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
   figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
+- **Every CSV is written in the CSV format of Settings**: waveform recordings, the measurement
+  log, graphs, Bode sweeps and spectra too, not only Export. Recordings, logs and Bode sweeps
+  carry the `#` lines with the scope's settings when the format has them.
 - Graph exports *as on screen* take the theme's colours (Paper exports white, Hantek black with
   the scope's yellow and green) instead of one dark palette.
+
+### Fixed
+- A reference waveform loaded from a CSV with decimal commas (`1,5;2,5`) was read in pieces, and
+  one with time in ms or µs on a time axis a thousand times too long. References now read every
+  form HUSBB writes.
 
 ## [0.4.0] - 2026-12-10
 

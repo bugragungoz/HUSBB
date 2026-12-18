@@ -11,7 +11,7 @@
 //! converted correctly. A record that still shows the previous frequency is recognised because
 //! the input channel's tone at the new frequency then holds only a small part of its AC power.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -507,14 +507,14 @@ pub fn summary(points: &[Point]) -> Summary {
 }
 
 /// Frequency, gain, unwrapped phase and the two amplitudes, one row per frequency.
-pub fn write_csv(path: &Path, points: &[Point]) -> io::Result<()> {
-    let mut out = io::BufWriter::new(std::fs::File::create(path)?);
-    writeln!(out, "frequency_hz,gain_db,phase_deg,input_vrms,output_vrms")?;
-    let cell = |x: f64| if x.is_finite() { format!("{x:.6e}") } else { String::new() };
-    for (p, ph) in points.iter().zip(unwrapped_phase(points)) {
-        writeln!(out, "{},{},{},{},{}", cell(p.freq), cell(p.gain_db), cell(ph), cell(p.vin), cell(p.vout))?;
-    }
-    out.flush()
+/// The sweep as CSV in `fmt`: frequency, gain, unwrapped phase and both RMS levels; `comments`
+/// go above the columns when the format has them.
+pub fn write_csv(path: &Path, points: &[Point], fmt: &crate::formats::CsvFormat, comments: &[String]) -> io::Result<()> {
+    let col = |f: fn(&Point) -> f64| -> Vec<f64> { points.iter().map(f).collect() };
+    let (freq, gain, vin, vout) = (col(|p| p.freq), col(|p| p.gain_db), col(|p| p.vin), col(|p| p.vout));
+    let phase = unwrapped_phase(points);
+    let names = ["frequency_hz", "gain_db", "phase_deg", "input_vrms", "output_vrms"].map(String::from).to_vec();
+    crate::formats::Table { names, columns: vec![&freq, &gain, &phase, &vin, &vout] }.write_csv(path, fmt, comments)
 }
 
 #[cfg(test)]

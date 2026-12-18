@@ -935,64 +935,62 @@ pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> io::Result<()> {
     image::save_buffer(path, rgba, w, h, image::ExtendedColorType::Rgba8).map_err(io::Error::other)
 }
 
-fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
-}
-
 fn column_title(label: &str, unit: &str) -> String {
     if unit.is_empty() { label.to_string() } else { format!("{label} ({unit})") }
 }
 
-/// The visible data (x within the axis range) as CSV: one x column when all series share it,
-/// otherwise an x and a y column per series.
-pub fn write_csv(c: &Chart, path: &Path) -> io::Result<()> {
+/// The visible data (x within the axis range) as CSV in `fmt`: one x column when all series
+/// share it, otherwise an x and a y column per series. Time goes in the format's unit.
+pub fn write_csv(c: &Chart, path: &Path, fmt: &crate::formats::CsvFormat) -> io::Result<()> {
     let mut f = io::BufWriter::new(std::fs::File::create(path)?);
+    let sep = fmt.sep_char();
+    let field = |s: &str| if s.contains([sep, '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let (kx, x_unit) = if c.x.unit == "s" { (fmt.time_scale(), fmt.time_unit().to_string()) } else { (1.0, c.x.unit.clone()) };
+    let (xd, yd) = (fmt.digits.max(9), fmt.digits);
     let (x0, x1) = (c.x.min.min(c.x.max), c.x.min.max(c.x.max));
     let inside = |s: &Series| -> Vec<usize> { s.span(x0, x1).filter(|&i| s.xs[i] >= x0 && s.xs[i] <= x1).collect() };
     let shared = c.series.windows(2).all(|w| w[0].len() == w[1].len() && w[0].xs[..w[0].len()] == w[1].xs[..w[1].len()]);
+    let mut put = |cells: Vec<String>| writeln!(f, "{}", cells.join(&sep.to_string()));
     if shared && let Some(first) = c.series.first() {
-        let idx = inside(first);
-        let mut head = vec![csv_field(&column_title(&c.x.label, &c.x.unit))];
-        head.extend(c.series.iter().map(|s| csv_field(&column_title(&s.name, &s.unit))));
-        writeln!(f, "{}", head.join(","))?;
-        for i in idx {
-            write!(f, "{:.9e}", first.xs[i])?;
-            for s in &c.series {
-                if s.ys[i].is_finite() { write!(f, ",{:.6e}", s.ys[i])? } else { write!(f, ",")? }
-            }
-            writeln!(f)?;
+        let mut head = vec![field(&column_title(&c.x.label, &x_unit))];
+        head.extend(c.series.iter().map(|s| field(&column_title(&s.name, &s.unit))));
+        put(head)?;
+        for i in inside(first) {
+            let mut cells = vec![fmt.num(first.xs[i] * kx, xd)];
+            cells.extend(c.series.iter().map(|s| fmt.num(s.ys[i], yd)));
+            put(cells)?;
         }
     } else {
         let cols: Vec<Vec<usize>> = c.series.iter().map(inside).collect();
         let mut head = Vec::new();
         for s in &c.series {
-            head.push(csv_field(&column_title(&format!("{} {}", s.name, c.x.label), &c.x.unit)));
-            head.push(csv_field(&column_title(&s.name, &s.unit)));
+            head.push(field(&column_title(&format!("{} {}", s.name, c.x.label), &x_unit)));
+            head.push(field(&column_title(&s.name, &s.unit)));
         }
-        writeln!(f, "{}", head.join(","))?;
+        put(head)?;
         let rows = cols.iter().map(|c| c.len()).max().unwrap_or(0);
         for r in 0..rows {
             let mut cells = Vec::new();
             for (s, idx) in c.series.iter().zip(&cols) {
                 match idx.get(r) {
-                    Some(&i) => {
-                        cells.push(format!("{:.9e}", s.xs[i]));
-                        cells.push(if s.ys[i].is_finite() { format!("{:.6e}", s.ys[i]) } else { String::new() });
-                    }
+                    Some(&i) => cells.extend([fmt.num(s.xs[i] * kx, xd), fmt.num(s.ys[i], yd)]),
                     None => cells.extend([String::new(), String::new()]),
                 }
             }
-            writeln!(f, "{}", cells.join(","))?;
+            put(cells)?;
         }
     }
     f.flush()
 }
 
 /// Reads numeric columns from a CSV or text file: the first column is x, every other column a
-/// series. Header lines are used for names; separators `,` `;` tab or spaces.
+/// series. Header lines are used for names; separators `,` `;` tab or spaces. Columns of text
+/// (the time of day in a measurement log) are left out.
 pub fn read_columns(text: &str) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
     let mut names: Vec<String> = Vec::new();
     let mut cols: Vec<Vec<f64>> = Vec::new();
+    // the columns kept, as the first row of numbers shows them
+    let mut keep: Vec<bool> = Vec::new();
     let split = |line: &str| -> Vec<String> {
         // tabs and semicolons first: with them a comma is a decimal comma
         let sep = if line.contains('\t') {
@@ -1006,34 +1004,45 @@ pub fn read_columns(text: &str) -> Result<(Vec<String>, Vec<Vec<f64>>), String> 
         };
         line.split(sep).map(|c| c.trim().trim_matches('"').to_string()).filter(|c| sep != ' ' || !c.is_empty()).collect()
     };
+    let number = |c: &str| c.replace(',', ".").parse::<f64>().ok();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let cells = split(line);
-        let nums: Vec<Option<f64>> = cells.iter().map(|c| c.replace(',', ".").parse::<f64>().ok()).collect();
+        let nums: Vec<Option<f64>> = cells.iter().map(|c| number(c)).collect();
         if nums.iter().all(|n| n.is_none()) {
             if cols.is_empty() {
                 names = cells;
             }
             continue;
         }
-        if nums.len() < 2 || nums[0].is_none() {
+        if keep.is_empty() {
+            // an empty cell is a missing value; a cell of text marks a column of text
+            keep = cells.iter().zip(&nums).map(|(c, n)| n.is_some() || c.is_empty()).collect();
+            if keep.iter().filter(|&&k| k).count() < 2 {
+                keep.clear();
+                continue;
+            }
+            cols = vec![Vec::new(); keep.iter().filter(|&&k| k).count()];
+        }
+        if nums.len() != keep.len() {
             continue;
         }
-        if cols.is_empty() {
-            cols = vec![Vec::new(); nums.len()];
-        }
-        if nums.len() != cols.len() {
+        let row: Vec<f64> = nums.iter().zip(&keep).filter(|(_, k)| **k).map(|(n, _)| n.unwrap_or(f64::NAN)).collect();
+        if row[0].is_nan() {
             continue;
         }
-        for (c, n) in cols.iter_mut().zip(&nums) {
-            c.push(n.unwrap_or(f64::NAN));
+        for (c, v) in cols.iter_mut().zip(row) {
+            c.push(v);
         }
     }
     if cols.len() < 2 || cols[0].len() < 2 {
         return Err("no numeric columns found (expected x, y1, y2...)".into());
+    }
+    if names.len() == keep.len() {
+        names = names.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(n, _)| n).collect();
     }
     while names.len() < cols.len() {
         names.push(format!("column {}", names.len() + 1));
@@ -1172,12 +1181,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("husbb_chart_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.csv");
-        write_csv(&c, &p).unwrap();
+        write_csv(&c, &p, &crate::formats::CsvFormat::default()).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.starts_with("Time (s),s (V),s (V)"));
         let (names, cols) = read_columns(&text).unwrap();
         assert_eq!(names.len(), 3);
         assert_eq!(cols[1], vec![0.0, 1.0, 0.5]);
+        // in the format of Settings: time in ms, semicolons and decimal commas
+        let fmt = crate::formats::CsvFormat { decimal_comma: true, time_exp: -3, plain: true, ..Default::default() };
+        write_csv(&c, &p, &fmt).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.starts_with("Time (ms);s (V);s (V)\n0,00000000;0,000000;1,000000\n1,00000000;1,000000;0,000000\n"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
         let (_, cols) = read_columns("t;v\n0;1,5\n1;2,5\n").unwrap();
         assert_eq!(cols[1], vec![1.5, 2.5]);

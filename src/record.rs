@@ -4,8 +4,10 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use crate::export::{time_axis, write_csv};
+use crate::export::time_axis;
+use crate::formats::{CsvFormat, Table};
 use crate::protocol::Acquisition;
 use crate::scope::Settings;
 
@@ -13,60 +15,98 @@ pub(crate) fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d_%H%M%S").to_string()
 }
 
-/// Writes each record to `<folder>/rec_000001.csv`, `rec_000002.csv`, ...
+/// Writes each record to `<folder>/rec_000001.csv`, `rec_000002.csv`, ... in the CSV format of
+/// Settings.
 pub struct WaveRecorder {
     pub dir: PathBuf,
     pub count: u64,
+    /// Records to save before the recording ends by itself; 0 for no limit.
+    pub limit: u64,
+    pub started: Instant,
+    fmt: CsvFormat,
 }
 
 impl WaveRecorder {
     /// Creates a new folder `HUSBB_DSO2D15_rec_<date>_<time>` inside `parent`.
-    pub fn start(parent: &Path, prefix: &str) -> io::Result<Self> {
+    pub fn start(parent: &Path, prefix: &str, fmt: CsvFormat, limit: u64) -> io::Result<Self> {
         let dir = parent.join(format!("{prefix}_rec_{}", stamp()));
         std::fs::create_dir_all(&dir)?;
-        Ok(Self { dir, count: 0 })
+        Ok(Self { dir, count: 0, limit, started: Instant::now(), fmt })
     }
 
-    pub fn write(&mut self, acq: &Acquisition, settings: &Settings, channels: &[usize]) -> io::Result<()> {
+    /// Saves the next record: time, then the channels in volts. `comments` (the first one a title)
+    /// go above the columns as `#` lines when the format has them, with the record's number.
+    pub fn write(&mut self, acq: &Acquisition, settings: &Settings, channels: &[usize], comments: &[String]) -> io::Result<()> {
         self.count += 1;
-        write_csv(&self.dir.join(format!("rec_{:06}.csv", self.count)), acq, settings, channels)
+        let k = self.fmt.time_scale();
+        let time: Vec<f64> = time_axis(acq, settings).into_iter().map(|t| t * k).collect();
+        let volts: Vec<(usize, Vec<f64>)> = channels.iter().filter_map(|&ch| acq.volts(ch).map(|v| (ch, v))).collect();
+        let mut names = vec![format!("time_{}", self.fmt.time_unit())];
+        names.extend(volts.iter().map(|(ch, _)| format!("ch{ch}_V")));
+        let mut columns: Vec<&[f64]> = vec![&time];
+        columns.extend(volts.iter().map(|(_, v)| v.as_slice()));
+        let mut lines = comments.to_vec();
+        lines.insert(lines.len().min(1), format!("record {} of the recording", self.count));
+        Table { names, columns }.write_csv(&self.dir.join(format!("rec_{:06}.csv", self.count)), &self.fmt, &lines)
+    }
+
+    /// The limit is reached.
+    pub fn done(&self) -> bool {
+        self.limit > 0 && self.count >= self.limit
     }
 }
 
-/// CSV with a timestamp and one column per measurement, one row per record.
+/// CSV with a timestamp and one column per measurement, one row per record, in the CSV format of
+/// Settings.
 pub struct MeasureLog {
     out: BufWriter<File>,
     pub path: PathBuf,
     pub rows: u64,
-    t0: std::time::Instant,
+    pub started: Instant,
+    /// How long to log before the log ends by itself.
+    pub limit: Option<Duration>,
+    fmt: CsvFormat,
 }
 
 impl MeasureLog {
-    pub fn start(parent: &Path, prefix: &str, columns: &[String]) -> io::Result<Self> {
+    /// `comments` go above the column names as `#` lines when the format has them.
+    pub fn start(parent: &Path, prefix: &str, columns: &[String], fmt: CsvFormat, comments: &[String], limit: Option<Duration>) -> io::Result<Self> {
         let path = parent.join(format!("{prefix}_log_{}.csv", stamp()));
         let mut out = BufWriter::new(File::create(&path)?);
-        write!(out, "time,elapsed_s")?;
+        let sep = fmt.sep_char();
+        if fmt.header {
+            for c in comments {
+                writeln!(out, "# {c}")?;
+            }
+        }
+        write!(out, "time{sep}elapsed_s")?;
         for c in columns {
-            write!(out, ",{}", c.replace(',', ";"))?;
+            // a name never splits a column
+            write!(out, "{sep}{}", c.replace(sep, " "))?;
         }
         writeln!(out)?;
         out.flush()?;
-        Ok(Self { out, path, rows: 0, t0: std::time::Instant::now() })
+        Ok(Self { out, path, rows: 0, started: Instant::now(), limit, fmt })
     }
 
     pub fn row(&mut self, values: &[Option<f64>]) -> io::Result<()> {
+        let sep = self.fmt.sep_char();
         let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f");
-        write!(self.out, "{now},{:.3}", self.t0.elapsed().as_secs_f64())?;
+        let elapsed = format!("{:.3}", self.started.elapsed().as_secs_f64());
+        let elapsed = if self.fmt.decimal_comma { elapsed.replace('.', ",") } else { elapsed };
+        write!(self.out, "{now}{sep}{elapsed}")?;
         for v in values {
-            match v {
-                Some(x) if x.is_finite() => write!(self.out, ",{x:.6e}")?,
-                _ => write!(self.out, ",")?,
-            }
+            write!(self.out, "{sep}{}", v.map_or(String::new(), |x| self.fmt.num(x, self.fmt.digits)))?;
         }
         writeln!(self.out)?;
         self.rows += 1;
         // flushed every row: a log that stops with the app (or a lost USB link) keeps its data
         self.out.flush()
+    }
+
+    /// The time limit is reached.
+    pub fn done(&self) -> bool {
+        self.limit.is_some_and(|l| self.started.elapsed() >= l)
     }
 }
 
@@ -132,18 +172,14 @@ impl Waveform {
         f.flush()
     }
 
-    /// Reads the first two numeric columns of a CSV (header lines and comments are skipped), as
-    /// written by HUSBB's own CSV export.
+    /// Reads the first two numeric columns of a CSV or text file, in any of the forms HUSBB
+    /// writes (comma, semicolon or tab, decimal commas, `#` lines); a column named in ms, µs or mV
+    /// is read in seconds or volts.
     pub fn load_csv(path: &Path) -> io::Result<Self> {
         let text = std::fs::read_to_string(path)?;
-        let (mut time, mut values) = (Vec::new(), Vec::new());
-        for line in text.lines() {
-            let mut it = line.split([',', ';', '\t']).map(str::trim);
-            if let (Some(Ok(t)), Some(Ok(v))) = (it.next().map(str::parse::<f64>), it.next().map(str::parse::<f64>)) {
-                time.push(t);
-                values.push(v);
-            }
-        }
+        let (names, cols) = crate::chart::read_columns(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let (kt, kv) = (crate::figure::column_scale(&names[0]), crate::figure::column_scale(&names[1]));
+        let (time, values): (Vec<f64>, Vec<f64>) = cols[0].iter().zip(&cols[1]).filter(|(t, v)| t.is_finite() && v.is_finite()).map(|(t, v)| (t * kt, v * kv)).unzip();
         if time.len() < 2 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "no time/value columns found"));
         }
@@ -189,6 +225,49 @@ mod tests {
         let w = Waveform { time: vec![0.0, 1.0, 2.0], values: vec![1.0, 2.0, 3.0] };
         w.save_csv(&ref_path, "ch1_V").unwrap();
         assert_eq!(Waveform::load_csv(&ref_path).unwrap(), w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recordings_and_logs_follow_the_csv_format() {
+        let dir = std::env::temp_dir().join(format!("husbb_rec_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Turkish Excel: semicolons, decimal commas; time in ms; the settings above the columns
+        let fmt = CsvFormat { decimal_comma: true, time_exp: -3, header: true, ..CsvFormat::default() };
+        let settings = Settings::default();
+        let mut rec = WaveRecorder::start(&dir, "T", fmt, 2).unwrap();
+        rec.write(&acq(), &settings, &[1, 2], &["HUSBB test".into(), "CH1 1 V/div".into()]).unwrap();
+        assert!(!rec.done());
+        rec.write(&acq(), &settings, &[1], &[]).unwrap();
+        assert!(rec.done());
+        let first = rec.dir.join("rec_000001.csv");
+        let text = std::fs::read_to_string(&first).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(&lines[..4], &["# HUSBB test", "# record 1 of the recording", "# CH1 1 V/div", "time_ms;ch1_V;ch2_V"]);
+        assert!(lines[5].contains(','), "{}", lines[5]);
+        // read back as a reference in seconds and volts
+        let w = Waveform::load_csv(&first).unwrap();
+        assert_eq!(w.values, acq().volts(1).unwrap());
+        let t = time_axis(&acq(), &settings);
+        assert!(w.time.iter().zip(&t).all(|(a, b)| (a - b).abs() < 1e-12), "{:?} {t:?}", w.time);
+        assert_eq!(std::fs::read_to_string(rec.dir.join("rec_000002.csv")).unwrap().lines().next(), Some("# record 2 of the recording"));
+
+        let cols = ["Frequency CH1 [Hz]".to_string(), "Peak;peak CH1 [V]".to_string()];
+        let mut log = MeasureLog::start(&dir, "T", &cols, fmt, &["HUSBB test".into()], None).unwrap();
+        log.row(&[Some(1000.5), None]).unwrap();
+        log.row(&[Some(999.25), Some(2.5)]).unwrap();
+        assert!(!log.done());
+        let text = std::fs::read_to_string(&log.path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(&lines[..2], &["# HUSBB test", "time;elapsed_s;Frequency CH1 [Hz];Peak peak CH1 [V]"]);
+        assert!(lines[2].ends_with(";1,000500e3;"), "{}", lines[2]);
+        // a log opens as columns: the time of day is left out, elapsed seconds come first
+        let (names, cols) = crate::chart::read_columns(&text).unwrap();
+        assert_eq!(names, ["elapsed_s", "Frequency CH1 [Hz]", "Peak peak CH1 [V]"]);
+        assert_eq!(cols[1], vec![1000.5, 999.25]);
+        assert!(cols[2][0].is_nan() && cols[2][1] == 2.5);
+        let timed = MeasureLog::start(&dir, "U", &["RMS CH1 [V]".to_string()], fmt, &[], Some(Duration::ZERO)).unwrap();
+        assert!(timed.done());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

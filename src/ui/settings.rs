@@ -417,7 +417,10 @@ fn files(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             ui.label(RichText::new(preview.trim_end()).font(theme::mono(11.5)).color(t.ink));
         },
     );
-    widgets::caption(ui, "Applies to CSV and TXT exports; HUSBB reads all these forms back (Open, or drop the file on the window).");
+    widgets::caption(
+        ui,
+        "Applies to every CSV and TXT file: exports, recordings, the measurement log, graphs, Bode sweeps and spectra. HUSBB reads all these forms back (Open, or drop the file on the window).",
+    );
 }
 
 fn acquisition(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {

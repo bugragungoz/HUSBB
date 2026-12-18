@@ -946,7 +946,7 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
             if let Some(path) =
                 rfd::FileDialog::new().set_file_name(format!("{}_{}.csv", super::file_stem(), cfg.kind.file_tag())).add_filter("CSV", &["csv"]).save_file()
             {
-                *snack = Some(match chart::write_csv(&c, &path) {
+                *snack = Some(match chart::write_csv(&c, &path, &app.prefs.csv) {
                     Ok(()) => format!("Saved {}", path.display()),
                     Err(e) => format!("Error: {e}"),
                 });
@@ -1290,7 +1290,7 @@ fn save_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path
         return Err("nothing to export".into());
     }
     match cfg.format {
-        Format::Csv => chart::write_csv(&charts[0], path).map_err(|e| e.to_string()),
+        Format::Csv => chart::write_csv(&charts[0], path, &app.prefs.csv).map_err(|e| e.to_string()),
         // the SVG keeps the layout size; viewers scale it freely
         Format::Svg => std::fs::write(path, Picture::new(app, &charts, cols, cfg).svg()).map_err(|e| e.to_string()),
         Format::Png => {

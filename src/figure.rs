@@ -2502,7 +2502,12 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         return None;
     }
     let (x_label, x_unit) = split_unit(names.first().map_or("x", String::as_str));
-    let x_label = if x_label.eq_ignore_ascii_case("time") { "Time".to_string() } else { x_label };
+    let x_label = match x_label.to_ascii_lowercase().as_str() {
+        "time" => "Time".to_string(),
+        // a measurement log's seconds since it started
+        "elapsed" => "Elapsed time".to_string(),
+        _ => x_label,
+    };
     // ms, µs, mV...: in the base unit, so the labels get their prefixes as anywhere else
     let (kx, x_unit) = base_unit(&x_unit);
     let mut order: Vec<usize> = (0..xs.len()).filter(|&i| xs[i].is_finite()).collect();
@@ -2530,15 +2535,26 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         fig.traces.push(Trace { name: label, unit, role, data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
     }
     let unit = units.first().cloned().unwrap_or_default();
-    if units.iter().all(|u| *u == unit) {
-        fig.y_unit = unit;
-        fig.y_label = if fig.y_unit == "V" { "Voltage".into() } else { "Value".into() };
-    } else {
-        fig.y_unit = String::new();
-        fig.y_label = "Value".into();
+    let same = units.iter().all(|u| *u == unit);
+    if !same {
+        // several quantities (a measurement log): those of the first one's unit on its axis, the
+        // others a click away in the list of traces
+        for t in &mut fig.traces {
+            t.visible = t.unit == unit;
+        }
     }
+    let shown: Vec<&str> = fig.traces.iter().filter(|t| t.visible).map(|t| t.name.as_str()).collect();
+    // "Frequency CH1" and "Frequency CH2" are frequencies
+    let first_word = |n: &str| n.split_whitespace().next().unwrap_or("").to_string();
+    fig.y_label = match shown.as_slice() {
+        _ if unit == "V" => "Voltage".into(),
+        [one] if !same => one.to_string(),
+        [a, rest @ ..] if !same && rest.iter().all(|n| first_word(n) == first_word(a)) && !first_word(a).is_empty() => first_word(a),
+        _ => "Value".into(),
+    };
+    fig.y_unit = unit;
     // a waveform in volts against time reads best as on the scope: one band per trace
-    if x_unit == "s" && fig.y_unit == "V" {
+    if same && x_unit == "s" && fig.y_unit == "V" {
         fig.style = Style::Scope;
         fig.grid = Grid::Dotted;
         let span = x.last().copied().unwrap_or(0.0) - x.first().copied().unwrap_or(0.0);
@@ -2563,6 +2579,12 @@ pub fn stack(fig: &mut Figure) {
         // a round position, a fifth of a division
         t.offset = ((centre - (lo + hi) / 2.0 / t.per_div) * 5.0).round() / 5.0;
     }
+}
+
+/// The factor that takes a column named with a prefixed unit ("time_ms", "CH1 (mV)") to its base
+/// unit; 1 without a unit.
+pub(crate) fn column_scale(name: &str) -> f64 {
+    base_unit(&split_unit(name).1).0
 }
 
 /// A unit with an SI prefix as its factor and base unit: "ms" -> (1e-3, "s").
@@ -2737,7 +2759,9 @@ mod tests {
         assert_eq!(fig.traces[0].data.x, vec![10.0, 100.0, 1000.0]);
         assert_eq!(fig.traces[0].data.y, vec![0.0, -0.1, -3.0]);
         assert_eq!(fig.traces[0].unit, "dB");
-        assert_eq!(fig.y_unit, "");
+        // two quantities: the first on its own axis, the phase a click away
+        assert_eq!((fig.y_label.as_str(), fig.y_unit.as_str()), ("Gain", "dB"));
+        assert!(fig.traces[0].visible && !fig.traces[1].visible);
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
     }
 
@@ -2833,6 +2857,19 @@ mod tests {
         let fig = from_columns(&names, &cols, "").unwrap();
         assert_eq!((fig.x_unit.as_str(), fig.y_unit.as_str(), fig.style), ("s", "V", Style::Scope));
         assert!((fig.traces[0].data.x[2] - 1e-3).abs() < 1e-15 && (fig.traces[0].data.y[0] - 0.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_measurement_log_opens_one_quantity_at_a_time() {
+        let names: Vec<String> = ["elapsed_s", "Frequency CH1 [Hz]", "Peak-peak CH1 [V]", "Frequency CH2 [kHz]"].iter().map(|s| s.to_string()).collect();
+        let cols = vec![vec![0.5, 1.1, 1.7], vec![1000.0, 999.0, 1001.0], vec![3.2, 3.3, 3.2], vec![1.0, 1.001, 0.999]];
+        let fig = from_columns(&names, &cols, "").unwrap();
+        assert_eq!((fig.style, fig.x_label.as_str(), fig.x_unit.as_str()), (Style::Plot, "Elapsed time", "s"));
+        assert_eq!((fig.y_label.as_str(), fig.y_unit.as_str()), ("Frequency", "Hz"));
+        let shown: Vec<bool> = fig.traces.iter().map(|t| t.visible).collect();
+        assert_eq!(shown, [true, false, true]);
+        // kHz read in Hz, on the same axis as the other frequency
+        assert!((fig.traces[2].data.y[1] - 1001.0).abs() < 1e-9);
     }
 
     #[test]
