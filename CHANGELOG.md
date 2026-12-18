@@ -62,6 +62,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Recordings that stop by themselves.** A waveform recording can stop after 10 to 1000
   records and a measurement log after a minute to a day; both show how long they have run, have
   a button to show their folder, and the status bar's recording line opens the Record tab.
+- **The Figure view's keys in the F1 list**, and the README and both manuals describe figures,
+  the new settings, the CSV format and the record rate (a new section, *Figures for reports*).
 - **A measurement log opens as a figure** (Open, Ctrl+O): elapsed time across, the time of day
   left out, and one quantity at a time on its own axis (both frequencies, say), the others a
   click away in the list of traces. Any CSV with columns of several units opens the same way.

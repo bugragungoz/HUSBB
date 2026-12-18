@@ -19,10 +19,11 @@ mouse action is also listed in the program under **F1**, and **Ctrl+K** finds an
 8. [The generator](#8-the-generator)
 9. [Records, files and reports](#9-records-files-and-reports)
 10. [Graphs](#10-graphs)
-11. [Frequency response (Bode)](#11-frequency-response-bode)
-12. [Pass/fail tests: limits and masks](#12-passfail-tests-limits-and-masks)
-13. [Remote control](#13-remote-control)
-14. [Troubleshooting](#14-troubleshooting)
+11. [Figures for reports](#11-figures-for-reports)
+12. [Frequency response (Bode)](#12-frequency-response-bode)
+13. [Pass/fail tests: limits and masks](#13-passfail-tests-limits-and-masks)
+14. [Remote control](#14-remote-control)
+15. [Troubleshooting](#15-troubleshooting)
 
 ## 1. Before you start
 
@@ -35,7 +36,7 @@ You need:
   the VISA installed, the scope appears in Device Manager under *USB Test and Measurement Devices*.
 
 On a laptop whose ports are all USB 3, put a **USB 2.0 hub** between the PC and the scope: without
-it the DSO2D15 may drop off the bus after a few minutes ([details](#14-troubleshooting)).
+it the DSO2D15 may drop off the bus after a few minutes ([details](#15-troubleshooting)).
 
 No scope at hand? Start HUSBB in **demo mode** (on the start screen, or in Settings): a simulated
 DSO2D15 with a working generator, good for learning the program.
@@ -61,14 +62,19 @@ closed.
 
 **Toolbar** (top):
 
+- The **logo** opens the app menu: **Open...** (Ctrl+O: a session, setup, figure or CSV), **Open
+  recent**, **Save session...**, **Close session**, **Save setup...** and the export folder; the side
+  panel, the table, full screen and **Find a command**; the keys, the manuals in English and
+  Turkish, the tips; **Settings** (Ctrl+,), **About HUSBB** and the GitHub link.
 - **Run / Stop** (Space), **Single** (S) and **Auto** (auto setup on the scope; Ctrl+Z puts every
   setting back).
-- The views: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F steps through them).
+- The views: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F steps through them)
+  and **Figure** (section 11).
 - **Hold** (H): freezes the screen while the scope keeps running; the arrow keys and the slider
   under the screen step through the last records. **Resume** (or Esc) goes back to live records.
 - **Live link**, **Export** (E saves the current view to the export folder in one click; the arrow
-  next to it opens Save as, copy, report, setups and sessions), the side panel and table buttons,
-  **Find a command** (Ctrl+K), **Keys and mouse** (F1) and **Settings**.
+  next to it opens the Export menu, section 9), the side panel and table buttons, **Find a
+  command** (Ctrl+K), **Keys and mouse** (F1), **Settings** and a button to github.com/bugragungoz.
 
 **Scope screen** (middle): the traces in the scope's colours (CH1 yellow, CH2 green, math pink), the
 markers of the channels (1, 2, M), the trigger level (T) and the trigger point (▼), and along the
@@ -88,11 +94,21 @@ top the state (Running, Triggered, Held, Demo), the sample rate and the record l
 edge to make it taller.
 
 **Status bar**: the source (scope or demo), records per second, how long ago the record changed,
-the history length, and `remote :port` while remote control is on.
+the history length, `remote :port` while remote control is on, and how long a recording or a log
+has run (click it for the Record tab).
 
-**Settings** (gear icon): theme (**Bugra**, **Bugra light** - a white screen that prints well - and
-**Lab**), interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the export folder and what
-one-click export saves, the history length, demo mode and remote control.
+**Settings** (gear icon, Ctrl+,) has a page for each part:
+
+- **Appearance**: seven themes - **Bugra**, **Bugra light** (a white screen that prints well),
+  **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
+  **Paper** (white, for print) - and the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0).
+- **Images and figures**: what every new figure starts with (theme, size, PNG resolution, text
+  size, grid, curves, where the legend, the cursor read-out and the measurement table go) and the
+  **title band and signature** on exported images, with a preview of the record on the screen.
+- **Export and files**: the export folder, what E saves, the start of file names and the **CSV
+  format**, with a preview.
+- **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
+- **Remote control** (section 14) and **About HUSBB** (version, links, keys).
 
 On a small laptop screen the toolbar folds words into icons; hover over an icon for its name.
 
@@ -150,6 +166,12 @@ them all back.
 
 HUSBB only sends commands from a fixed list: the firmware's factory, EEPROM and calibration
 commands are refused in code.
+
+**Record rate** (Settings > Acquisition): every query takes the DSO2D15 about 0.2 s, and a record
+is a header and one packet per channel. With **With every record** HUSBB also reads back one of the
+scope's settings per record, so a change made with the scope's own keys shows up within seconds.
+**Every 4th record** gives a quarter to a third more records a second; the volts, offsets and
+sample rate come with every record either way, and changes made in HUSBB are read back at once.
 
 ## 6. Measurements
 
@@ -210,7 +232,9 @@ cycle to cycle).
 
 The **Trend** tab charts one measurement over time (the selected row, or the first). The
 **Measurement log** (Record tab) writes a CSV row with the time and every measurement of the table
-for each new record - good for long runs.
+for each new record - good for long runs. **Stop after** ends it after a minute to a day by itself;
+the file follows the CSV format of Settings, and **Open** (Ctrl+O) turns it into a figure of the
+values over time.
 
 ## 7. Analysis on the PC
 
@@ -264,24 +288,36 @@ place of the live scope, on any PC and without the scope: step through it, measu
 export; the statistics and the trend cover the whole session. **Close session** goes back to the
 live scope and the settings from before.
 
-**Setups** (Export menu): **Save setup...** writes the analysis settings and the scope's channels,
+**Setups** (app menu): **Save setup...** writes the analysis settings and the scope's channels,
 timebase, trigger, acquisition and generator to one text file; **Open setup...** brings a bench
 back to that state. A recalled setup never turns the generator output on.
 
 **Waveform recording** (Record tab): **Start recording** writes one CSV per record (time, CH1,
-CH2 in volts) into a new folder until you stop. Its **Choose** button sets the folder, the same
-export folder as in Settings; the measurement log has one too.
+CH2 in volts) into a new folder until you stop, or until **Stop after** (10 to 1000 records). The
+panel shows the count, the running time and a **Show** button for the folder. Its **Choose** button
+sets the folder, the same export folder as in Settings; the measurement log has one too.
+
+**CSV format** (Settings > Export and files): a comma, semicolon or tab between columns, a decimal
+point or a decimal comma (for Turkish and European Excel), scientific or plain numbers, 4 to 12
+significant digits, time in s, ms or µs, and `#` lines with the scope's settings above the columns.
+Every CSV HUSBB writes follows it - exports, recordings, the log, graphs, Bode sweeps and spectra -
+and HUSBB reads all of these forms back (Open, references, figures); columns named in ms, µs or mV
+are read in seconds and volts.
 
 **Export**: choose an **export folder** in Settings, then **E** or the Export button saves the
 current view in one click (PNG, CSV, WAV, spectrum CSV - as set in Settings), named
-`HUSBB_DSO2D15_<date>_<time>`; the message that confirms it has a **Show in folder** link, as
-every message about a saved file has. The arrow next to Export offers:
+`HUSBB_DSO2D15_<date>_<time>` (the start can be changed in Settings); the message that confirms
+it has a **Show in folder** link, as every message about a saved file has. The arrow next to Export
+opens the Export menu:
 
-- Screen as PNG, data as CSV, WAV, TXT (Excel), JSON or NumPy, spectrum as CSV;
-- **Report as PDF**: the screen, the settings and the measurements on one page;
-- **Copy screen** (also inverted, for printing) to paste into a document;
-- **The DSO2D15's own screen**: the scope's LCD as an image;
-- setups, sessions, **Open recent** and **Open export folder**.
+- **Image**: **Send to figure** (section 11), the screen as PNG, the **report as PDF** (the screen,
+  the settings and the measurements on one page), **Copy screen** (also inverted, for printing) and
+  **the DSO2D15's own screen** (the scope's LCD as an image);
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy and the spectrum as CSV;
+- **Open export folder** and **Export settings...**.
+
+Every exported image carries the title band on top and the signature at the bottom, in the style of
+the theme (section 11).
 
 ## 10. Graphs
 
@@ -296,7 +332,57 @@ waveform, spectrum, XY, histogram, measurement trend or distribution with its ow
 - Right-click a graph for log axes, clearing, copying and export: **PNG** (up to 4K), **SVG**,
   **PDF** or **CSV**, dark or light, with title, date and the statistics.
 
-## 11. Frequency response (Bode)
+## 11. Figures for reports
+
+The **Figure** view turns a record into a graphic for a report, and exports it.
+
+**Making a figure**
+
+- **Send to figure** (right-click on the screen, or the Export menu), or **From screen** in the
+  Figure view, takes what the screen shows: the traces and references, the zoom, the cursors and
+  markers, the measurements of the table with their mean, min and max so far, and the scope's
+  settings.
+- **Open** takes a CSV or TXT file - an export, a recording, a measurement log, another program's
+  data - or a saved figure (`.husbbfig`). In a file with columns of several units (a measurement
+  log) the first quantity is shown on its own axis; the others wait, hidden, in the list of traces.
+
+**On the page** (the tools above it; keys in brackets)
+
+- **Select** (V) picks and moves things; **Zoom** (Z) draws a box. The wheel zooms at the pointer,
+  the right or middle button pans, **F** shows the whole record again.
+- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) and **Highlighted span**
+  (H) are placed on the waveform, so they stay with it when zooming.
+- **Time cursor** (X) and **level cursor** (Y), with their differences in the read-out; a
+  **tracking dot** (D) follows a trace and shows its value - **Peak** and **Trough** move it to the
+  highest or lowest point nearby.
+- Ctrl+Z and Ctrl+Y undo and redo every change; Delete removes the selection, Ctrl+D duplicates it,
+  the arrow keys move it (Shift: further).
+
+**The inspector** (right): the title and subtitle; the style - **Scope** (eight divisions, each trace
+on its own scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the
+theme (like the app, or any of the seven); the size and text size; the grid; the title band and the
+signature; for each trace its name, colour, width, dashes, curve, volts per division and position;
+and where the legend, the cursor read-out and the measurement table go (the best place, a corner,
+beside or below the plot - or drag them).
+
+**Curves** between the samples: **As sampled** draws straight lines. **Sin(x)/x** draws the
+band-limited curve through the samples, as the scope does on a fast record, so a sine with few
+samples per period looks round. **Smoothed** averages over a chosen number of samples: the 8-bit
+steps and the noise go, and edges get rounder as it widens. Values, cursors and dots always read
+the samples themselves.
+
+**Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF; **Copy** (Ctrl+C) puts the image on
+the clipboard; **E** saves a PNG to the export folder in one key; **Save** (Ctrl+S) keeps the figure
+as a `.husbbfig` file to change later.
+
+**Title band and signature**: every exported image - figures, the screen, graphs, Bode plots and
+the scope's own screen - gets a band on top (*HUSBB HantekUSBBridge* and the source) and one at the
+bottom (*bugra* on the left, *github.com/bugragungoz* on the right), each in the style of the theme.
+Switch them off in **Settings > Images and figures**, or for one figure in its inspector.
+
+![The Figure view: a record with a note, an arrow, two time cursors and a tracking dot (demo mode)](screenshot-figure.png)
+
+## 12. Frequency response (Bode)
 
 The **Bode** view sweeps the built-in generator and measures the gain and phase of a circuit.
 
@@ -310,7 +396,7 @@ The **Bode** view sweeps the built-in generator and measures the gain and phase 
 The result shows the gain (dB) and phase (°) graphs with the −3 dB bandwidth, peak, and the gain and
 phase margins; **Save PNG** and **Save CSV** keep them.
 
-## 12. Pass/fail tests: limits and masks
+## 13. Pass/fail tests: limits and masks
 
 **Limits** (Measure tab, or right-click a row > Set limits...): give a measurement a low and/or high
 limit (values like `1.5k`, `20m`, `3.3`; an empty field means no limit). A record fails when a
@@ -324,7 +410,7 @@ screen, widened by **Tolerance X** (lets edges move in time) and **Tolerance Y**
 move), both in divisions. Records that leave the band fail; their samples outside the band are
 shown in red. **On failure: stop and hold** keeps the failing record. Masks save and load as files.
 
-## 13. Remote control
+## 14. Remote control
 
 Scripts (Python, MATLAB, LabVIEW, a test sequencer) can drive HUSBB with SCPI-style commands over
 TCP while HUSBB holds the scope: read measurements and waveforms, change settings, save files.
@@ -332,7 +418,7 @@ Switch it on in **Settings > Remote control**; it listens on this computer only.
 [REMOTE.md](REMOTE.md) for the commands and [examples/remote.py](../examples/remote.py) for a
 script.
 
-## 14. Troubleshooting
+## 15. Troubleshooting
 
 **"No VISA library"** - install Keysight IO Libraries Suite or R&S VISA (the start screen links to
 it); HUSBB finds it a few seconds after the installation, no restart needed.

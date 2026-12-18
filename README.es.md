@@ -143,7 +143,29 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   estadísticas - como en pantalla, con marcadores, notas y zoom. **Copiar como imagen** al
   portapapeles.
 
+**Figuras para informes** - la vista Figure convierte un registro en un gráfico para un informe
+- **Send to figure** (menú de la pantalla, menú Export) toma lo que muestra la pantalla: trazas,
+  referencias, zoom, cursores, marcadores, las mediciones con su media, mínimo y máximo hasta ese
+  momento y los ajustes del osciloscopio. También abre archivos CSV y TXT (exportaciones,
+  grabaciones, registros de mediciones, datos de otros programas) y figuras guardadas (`.husbbfig`).
+- **Anotaciones**: texto, flechas, líneas, rectángulos, elipses y tramos resaltados, que siguen a la
+  forma de onda al hacer zoom; **cursores de tiempo y de nivel** con lectura; **puntos de
+  seguimiento** que siguen una traza y muestran su valor.
+- Colores del tema por defecto, y cada color, grosor y trazo se puede cambiar; voltios por división
+  y posición por traza; curvas tal como se muestrearon, **sin(x)/x** o **suavizadas**. Exporta
+  **PNG (1x, 2x, 4x), SVG o PDF**, o copia la imagen.
+- **Toda imagen exportada va firmada**: una banda de título arriba (*HUSBB HantekUSBBridge*) y una
+  banda de firma abajo (*bugra* a la izquierda, *github.com/bugragungoz* a la derecha), con el
+  estilo del tema; ambas se desactivan en Ajustes.
+
+![Vista Figure: un registro enviado a una figura con una nota, una flecha, cursores y puntos de seguimiento, listo para exportar (modo demo)](docs/screenshot-figure.png)
+
 **Grabación y exportación**
+- **CSV como lo quiere la hoja de cálculo**, para cada CSV que escribe HUSBB: coma, punto y coma o
+  tabulador, punto o coma decimal (Excel en español), números científicos o simples, tiempo en s,
+  ms o µs y los ajustes del osciloscopio en líneas `#`. Las grabaciones y los registros de
+  mediciones pueden detenerse solos tras un número de registros o un tiempo; un registro de
+  mediciones se abre como figura de los valores en el tiempo.
 - **Historial** de los últimos 100-5000 registros: congela la pantalla y retrocede con las flechas.
 - **Grabar cada registro** en CSV, o un **registro de mediciones** para pruebas largas.
 - **Exportar** con un clic (PNG, CSV, WAV, CSV del espectro), y Guardar como **TXT (Excel), JSON,
@@ -167,9 +189,12 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 y calibración del firmware se rechazan en el código. El **modo demo** simula un DSO2D15, generador
 incluido.
 
-**Tres temas**, se cambian en Ajustes: **Bugra** (predeterminado) - negro cálido, un solo acento verde,
+**Siete temas**, se cambian en Ajustes: **Bugra** (predeterminado) - negro cálido, un solo acento verde,
 controles redondeados; **Bugra light** - papel cálido con pantalla blanca, ideal para imprimir;
-**Lab** - paneles pizarra sobre azul profundo con tarjetas de canal.
+**Lab** - paneles pizarra sobre azul profundo con tarjetas de canal; **Hantek** - la pantalla del
+propio DSO2D15, color por color, con su retícula, recuadros y etiquetas; **Graphite** - grises
+neutros y azul; **Midnight** - azul marino profundo y turquesa; **Paper** - blanco frío para
+imprimir. Las figuras y las imágenes exportadas siguen el tema o uno propio.
 
 **Rápido de usar** - **Ctrl+K** encuentra cualquier orden con unas pocas letras ("meas rise ch2",
 "export", "xy") y la ejecuta con Intro; el **tamaño de la interfaz** va de 90 a 150 % en Ajustes o

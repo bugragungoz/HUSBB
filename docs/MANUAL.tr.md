@@ -20,10 +20,11 @@ Tüm tuş ve fare işlemleri programda **F1** ile listelenir, **Ctrl+K** ise her
 8. [Sinyal üreteci](#8-sinyal-üreteci)
 9. [Kayıtlar, dosyalar ve raporlar](#9-kayıtlar-dosyalar-ve-raporlar)
 10. [Grafikler](#10-grafikler)
-11. [Frekans yanıtı (Bode)](#11-frekans-yanıtı-bode)
-12. [Geçti/kaldı testleri: limitler ve maskeler](#12-geçtikaldı-testleri-limitler-ve-maskeler)
-13. [Uzaktan kontrol](#13-uzaktan-kontrol)
-14. [Sorun giderme](#14-sorun-giderme)
+11. [Raporlar için figürler](#11-raporlar-için-figürler)
+12. [Frekans yanıtı (Bode)](#12-frekans-yanıtı-bode)
+13. [Geçti/kaldı testleri: limitler ve maskeler](#13-geçtikaldı-testleri-limitler-ve-maskeler)
+14. [Uzaktan kontrol](#14-uzaktan-kontrol)
+15. [Sorun giderme](#15-sorun-giderme)
 
 ## 1. Başlamadan önce
 
@@ -38,7 +39,7 @@ Gerekenler:
 
 Bütün portları USB 3 olan bir dizüstü bilgisayarda, bilgisayarla osiloskop arasına bir **USB 2.0
 hub** takın: hub olmadan DSO2D15 birkaç dakika sonra bağlantıdan düşebilir
-([ayrıntılar](#14-sorun-giderme)).
+([ayrıntılar](#15-sorun-giderme)).
 
 Osiloskop yanınızda değil mi? HUSBB'yi **demo modunda** başlatın (açılış ekranında ya da
 Settings'te): üreteci de çalışan, benzetimi yapılmış bir DSO2D15. Programı öğrenmek için idealdir.
@@ -64,15 +65,19 @@ kapattığınızda bir daha çıkmaz.
 
 **Araç çubuğu** (üstte):
 
+- **Logo** uygulama menüsünü açar: **Open...** (Ctrl+O: oturum, ayar dosyası, figür veya CSV),
+  **Open recent**, **Save session...**, **Close session**, **Save setup...** ve dışa aktarma klasörü;
+  yan panel, tablo, tam ekran ve **Find a command**; tuşlar, İngilizce ve Türkçe kılavuzlar, ipuçları;
+  **Settings** (Ctrl+,), **About HUSBB** ve GitHub bağlantısı.
 - **Run / Stop** (Space), **Single** (S) ve **Auto** (osiloskopta otomatik ayar; Ctrl+Z bütün
   ayarları geri getirir).
 - Görünümler: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F tuşu sırayla
-  geçer).
+  geçer) ve **Figure** (bölüm 11).
 - **Hold** (H): osiloskop çalışmaya devam ederken ekranı dondurur; ok tuşları ve ekranın altındaki
   kaydırıcı son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
 - **Live link**, **Export** (E, geçerli görünümü tek tıkla dışa aktarma klasörüne kaydeder;
-  yanındaki ok farklı kaydet, kopyala, rapor, ayar dosyaları ve oturumları açar), yan panel ve tablo
-  düğmeleri, **Find a command** (Ctrl+K), **Keys and mouse** (F1) ve **Settings**.
+  yanındaki ok Export menüsünü açar, bölüm 9), yan panel ve tablo düğmeleri, **Find a command**
+  (Ctrl+K), **Keys and mouse** (F1), **Settings** ve github.com/bugragungoz'u açan düğme.
 
 **Osiloskop ekranı** (ortada): osiloskobun renklerinde izler (CH1 sarı, CH2 yeşil, matematik
 pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (▼); üstte durum
@@ -92,11 +97,21 @@ pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (�
 kenarını sürükleyin.
 
 **Durum çubuğu**: kaynak (osiloskop veya demo), saniyedeki kayıt sayısı, kaydın en son ne zaman
-değiştiği, geçmişin uzunluğu ve uzaktan kontrol açıkken `remote :port`.
+değiştiği, geçmişin uzunluğu, uzaktan kontrol açıkken `remote :port` ve süren bir kaydın ya da
+logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
 
-**Settings** (dişli simgesi): tema (**Bugra**, **Bugra light** - iyi yazdırılan beyaz ekran - ve
-**Lab**), arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), dışa aktarma klasörü ve tek
-tıkla dışa aktarmanın neleri kaydedeceği, geçmiş uzunluğu, demo modu ve uzaktan kontrol.
+**Settings** (dişli simgesi, Ctrl+,) her konu için bir sayfa sunar:
+
+- **Appearance**: yedi tema - **Bugra**, **Bugra light** (iyi yazdırılan beyaz ekran), **Lab**,
+  **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
+  için beyaz) - ve arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0).
+- **Images and figures**: her yeni figürün başlangıç ayarları (tema, boyut, PNG çözünürlüğü, yazı
+  boyutu, ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
+  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
+- **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
+  önizlemeli **CSV biçimi**.
+- **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
+- **Remote control** (bölüm 14) ve **About HUSBB** (sürüm, bağlantılar, tuşlar).
 
 Küçük dizüstü ekranlarında araç çubuğu yazıları simgelere dönüşür; adını görmek için simgenin
 üzerine gelin.
@@ -155,6 +170,13 @@ Araç çubuğundaki **Auto**, osiloskobun otomatik ayarını çalıştırır; b�
 
 HUSBB yalnızca sabit bir listedeki komutları gönderir: firmware'in fabrika, EEPROM ve kalibrasyon
 komutları kodda reddedilir.
+
+**Kayıt hızı** (Settings > Acquisition): DSO2D15'te her sorgu yaklaşık 0,2 s sürer; bir kayıt bir
+başlık ve kanal başına bir paketten oluşur. **With every record** seçiliyken HUSBB her kayıtta
+osiloskobun ayarlarından birini de geri okur; osiloskobun kendi tuşlarıyla yapılan bir değişiklik
+birkaç saniyede görünür. **Every 4th record** saniyede dörtte bir ile üçte bir arası daha fazla
+kayıt verir; volt, ofset ve örnekleme hızı her durumda her kayıtla gelir, HUSBB'den yapılan
+değişiklikler de hemen geri okunur.
 
 ## 6. Ölçümler
 
@@ -218,7 +240,9 @@ doluluk oranı, yükselmesi ve düşmesi sayılır; böylece min, max ve σ dön
 
 **Trend** sekmesi bir ölçümü zamana karşı çizer (seçili satır, yoksa ilk satır). **Measurement
 log** (Record sekmesi) her yeni kayıt için zamanı ve tablodaki bütün ölçümleri içeren bir CSV satırı
-yazar - uzun süreli testler için uygundur.
+yazar - uzun süreli testler için uygundur. **Stop after** onu bir dakika ile bir gün arasında
+seçilen sürenin sonunda kendiliğinden durdurur; dosya Settings'teki CSV biçimini izler ve **Open**
+(Ctrl+O) onu değerlerin zamana göre figürü olarak açar.
 
 ## 7. Bilgisayarda analiz
 
@@ -275,26 +299,38 @@ onu canlı osiloskobun yerine gösterir; herhangi bir bilgisayarda ve osiloskop 
 arasında gezebilir, ölçebilir, çözümleyebilir ve dışa aktarabilirsiniz; istatistikler ve trend bütün
 oturumu kapsar. **Close session** canlı osiloskoba ve önceki ayarlara döner.
 
-**Ayar dosyaları** (Export menüsü): **Save setup...** analiz ayarlarını ve osiloskobun kanallarını,
+**Ayar dosyaları** (uygulama menüsü): **Save setup...** analiz ayarlarını ve osiloskobun kanallarını,
 zaman tabanını, tetiğini, edinim ayarlarını ve üretecini tek bir metin dosyasına yazar; **Open
 setup...** düzeneği o duruma geri getirir. Geri yüklenen bir ayar dosyası üreteç çıkışını asla
 açmaz.
 
-**Waveform recording** (Record sekmesi): **Start recording**, siz durdurana kadar her kayıt için
-yeni bir klasöre bir CSV (zaman, volt cinsinden CH1, CH2) yazar. **Choose** düğmesi klasörü seçer;
-bu, Settings'teki export folder ile aynıdır. Ölçüm logunda da aynı düğme vardır.
+**Waveform recording** (Record sekmesi): **Start recording**, siz durdurana ya da **Stop after**
+sınırına (10-1000 kayıt) gelene kadar her kayıt için yeni bir klasöre bir CSV (zaman, volt
+cinsinden CH1, CH2) yazar. Panel kayıt sayısını, geçen süreyi ve klasörü açan bir **Show** düğmesini
+gösterir. **Choose** düğmesi klasörü seçer; bu, Settings'teki export folder ile aynıdır. Ölçüm
+logunda da aynı düğme vardır.
+
+**CSV biçimi** (Settings > Export and files): sütunlar arasında virgül, noktalı virgül ya da sekme;
+ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i için), bilimsel ya da düz sayılar,
+4-12 anlamlı basamak, s, ms ya da µs cinsinden zaman ve sütunların üstünde osiloskobun ayarlarını
+içeren `#` satırları. HUSBB'nin yazdığı her CSV bu biçimi izler - dışa aktarmalar, kayıtlar, log,
+grafikler, Bode taramaları ve spektrumlar - ve HUSBB bu biçimlerin hepsini geri okur (Open,
+referanslar, figürler); ms, µs ya da mV ile adlandırılmış sütunlar saniye ve volt olarak okunur.
 
 **Dışa aktarma**: Settings'te bir **export folder** seçin; sonra **E** veya Export düğmesi geçerli
 görünümü tek tıkla kaydeder (PNG, CSV, WAV, spektrum CSV - Settings'te seçildiği gibi), adı
-`HUSBB_DSO2D15_<tarih>_<saat>` olur; bunu bildiren mesajda, kaydedilen her dosyanın mesajında
-olduğu gibi, klasörü açan bir **Show in folder** bağlantısı vardır. Export'un yanındaki ok şunları
-sunar:
+`HUSBB_DSO2D15_<tarih>_<saat>` olur (başı Settings'ten değiştirilebilir); bunu bildiren mesajda,
+kaydedilen her dosyanın mesajında olduğu gibi, klasörü açan bir **Show in folder** bağlantısı
+vardır. Export'un yanındaki ok Export menüsünü açar:
 
-- ekranı PNG, verileri CSV, WAV, TXT (Excel), JSON veya NumPy, spektrumu CSV olarak kaydetme;
-- **Report as PDF**: ekran, ayarlar ve ölçümler tek sayfada;
-- bir belgeye yapıştırmak için **Copy screen** (yazdırma için ters renkli olarak da);
-- **The DSO2D15's own screen**: osiloskobun kendi ekranının görüntüsü;
-- ayar dosyaları, oturumlar, **Open recent** ve **Open export folder**.
+- **Image**: **Send to figure** (bölüm 11), ekranı PNG olarak kaydetme, **Report as PDF** (ekran,
+  ayarlar ve ölçümler tek sayfada), **Copy screen** (yazdırma için ters renkli olarak da) ve **The
+  DSO2D15's own screen** (osiloskobun kendi ekranının görüntüsü);
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve spektrum CSV;
+- **Open export folder** ve **Export settings...**.
+
+Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın
+stilindedir (bölüm 11).
 
 ## 10. Grafikler
 
@@ -312,7 +348,56 @@ dağılım olabilir.
 - Logaritmik eksenler, temizleme, kopyalama ve dışa aktarma için grafiğe sağ tıklayın: **PNG** (4K'ya
   kadar), **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle.
 
-## 11. Frekans yanıtı (Bode)
+## 11. Raporlar için figürler
+
+**Figure** görünümü bir kaydı rapora konacak bir grafiğe dönüştürür ve dışa aktarır.
+
+**Figür oluşturma**
+
+- **Send to figure** (ekranda sağ tık ya da Export menüsü) veya Figure görünümündeki **From screen**
+  ekranda görüneni alır: izler ve referanslar, zoom, imleçler ve işaretler, tablodaki ölçümler o ana
+  kadarki ortalama, en küçük ve en büyük değerleriyle ve osiloskobun ayarları.
+- **Open** bir CSV ya da TXT dosyasını - bir dışa aktarma, kayıt, ölçüm logu ya da başka bir
+  programın verisi - veya kaydedilmiş bir figürü (`.husbbfig`) açar. Farklı birimlerde sütunları
+  olan bir dosyada (ölçüm logu gibi) ilk büyüklük kendi ekseninde gösterilir; diğerleri izler
+  listesinde gizli olarak bekler.
+
+**Sayfada** (araçlar üstte; tuşlar parantez içinde)
+
+- **Select** (V) seçer ve taşır; **Zoom** (Z) bir kutu çizer. Tekerlek imlecin olduğu yerde
+  yakınlaştırır, sağ ya da orta tuş kaydırır, **F** bütün kaydı yeniden gösterir.
+- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) ve **Highlighted span** (H)
+  dalga biçiminin üzerine yerleşir; zoom yapınca onunla birlikte kalırlar.
+- **Zaman imleci** (X) ve **seviye imleci** (Y), farkları okuma kutusunda; **takip noktası** (D) bir
+  izi takip eder ve değerini gösterir - **Peak** ve **Trough** onu yakındaki en yüksek ya da en
+  alçak noktaya taşır.
+- Ctrl+Z ve Ctrl+Y her değişikliği geri alır ve yineler; Delete seçileni siler, Ctrl+D çoğaltır, ok
+  tuşları taşır (Shift: daha uzağa).
+
+**Denetçi** (sağda): başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz
+kendi ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); tema (uygulamadaki
+gibi ya da yedisinden biri); boyut ve yazı boyutu; ızgara; başlık bandı ve imza; her iz için adı,
+rengi, kalınlığı, kesik çizgisi, eğrisi, volt/bölmesi ve konumu; lejantın, imleç okumasının ve ölçüm
+tablosunun yeri (en uygun yer, bir köşe, çizimin yanı ya da altı - ya da sürükleyin).
+
+**Örnekler arasındaki eğriler**: **As sampled** düz çizgiler çizer. **Sin(x)/x** örneklerden geçen
+bant sınırlı eğriyi çizer, osiloskobun hızlı bir kayıtta yaptığı gibi; periyot başına az örneği olan
+bir sinüs yuvarlak görünür. **Smoothed** seçilen sayıda örnek üzerinden ortalama alır: 8-bit
+basamakları ve gürültü kaybolur, genişledikçe kenarlar yuvarlaklaşır. Değerler, imleçler ve noktalar
+her zaman örneklerin kendisini okur.
+
+**Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar; **Copy** (Ctrl+C) görüntüyü
+panoya koyar; **E** tek tuşla dışa aktarma klasörüne bir PNG kaydeder; **Save** (Ctrl+S) figürü daha
+sonra değiştirmek üzere `.husbbfig` dosyası olarak saklar.
+
+**Başlık bandı ve imza**: dışa aktarılan her görüntü - figürler, ekran, grafikler, Bode çizimleri ve
+osiloskobun kendi ekranı - üstte bir bant (*HUSBB HantekUSBBridge* ve kaynak) ve altta bir bant
+(solda *bugra*, sağda *github.com/bugragungoz*) alır; ikisi de temanın stilindedir. **Settings >
+Images and figures**'tan ya da tek bir figür için denetçisinden kapatılabilir.
+
+![Figure görünümü: not, ok, iki zaman imleci ve bir takip noktasıyla bir kayıt (demo modu)](screenshot-figure.png)
+
+## 12. Frekans yanıtı (Bode)
 
 **Bode** görünümü dahili üreteci frekans üzerinde tarar ve bir devrenin kazancını ve fazını ölçer.
 
@@ -326,7 +411,7 @@ dağılım olabilir.
 Sonuç; kazanç (dB) ve faz (°) grafiklerini −3 dB bant genişliği, tepe, kazanç ve faz paylarıyla
 gösterir; **Save PNG** ve **Save CSV** bunları kaydeder.
 
-## 12. Geçti/kaldı testleri: limitler ve maskeler
+## 13. Geçti/kaldı testleri: limitler ve maskeler
 
 **Limits** (Measure sekmesi veya bir satıra sağ tık > Set limits...): bir ölçüme alt ve/veya üst
 limit verin (`1.5k`, `20m`, `3.3` gibi değerler; boş alan limit yok demektir). Limiti olan bir ölçüm
@@ -341,7 +426,7 @@ izin verir) kadar genişletilmiş bir bant oluşturur; ikisi de bölme (division
 dışına çıkan kayıtlar kalır; bandın dışındaki örnekleri kırmızı gösterilir. **On failure: stop and
 hold** kalan kaydı tutar. Maskeler dosya olarak kaydedilip yüklenebilir.
 
-## 13. Uzaktan kontrol
+## 14. Uzaktan kontrol
 
 Betikler (Python, MATLAB, LabVIEW, bir test sıralayıcı), HUSBB osiloskoba bağlıyken onu TCP
 üzerinden SCPI tarzı komutlarla yönetebilir: ölçümleri ve dalga şekillerini okumak, ayarları
@@ -349,7 +434,7 @@ değiştirmek, dosya kaydetmek. **Settings > Remote control** ile açın; yalnı
 bağlantı kabul eder. Komutlar için [REMOTE.md](REMOTE.md), örnek bir betik için
 [examples/remote.py](../examples/remote.py) dosyasına bakın.
 
-## 14. Sorun giderme
+## 15. Sorun giderme
 
 **"No VISA library"** - Keysight IO Libraries Suite veya R&S VISA kurun (açılış ekranında bağlantısı
 vardır); HUSBB kurulumdan birkaç saniye sonra onu bulur, yeniden başlatmak gerekmez.

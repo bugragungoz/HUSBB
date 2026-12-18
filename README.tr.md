@@ -43,7 +43,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 
 **Osiloskop**
 - İki kanal canlı, osiloskobun kendi renkleriyle (CH1 sarı, CH2 yeşil); saniyede yaklaşık 1,5 yeni
-  kayıt - DSO2D15'in USB üzerindeki kendi sınırı.
+  kayıt - DSO2D15'in USB üzerindeki kendi sınırı (her sorgu yaklaşık 0,2 s sürer). Hızlı ayar,
+  osiloskobun ayarlarını yalnızca her 4. kayıtta geri okur: saniyede dörtte bir ile üçte bir
+  arası daha fazla kayıt.
+- Ekrandaki ölçek **yuvarlak değerler** gösterir (0 V, 1 V, 2 V...), her izin kendi renginde; izler
+  ayrı bantlardaysa her birinin kendi ölçeği olur.
 - **Live link anahtarı.** Kapalı: HUSBB hiçbir şey göndermez, DSO2D15 yaklaşık 5 saniye sonra tuş
   kilidini açar. Açık: HUSBB kontrolü yeniden alır.
 - Osiloskobun USB üzerinden sunduğu her şey, her değişiklikten sonra geri okunarak: run / stop,
@@ -134,9 +138,36 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   (vektör), **PDF** veya **CSV**; koyu ya da açık (baskı için), başlık, tarih ve istatistik
   tablosuyla - işaretçiler, notlar ve zoom dahil ekrandaki gibi. Panoya **resim olarak kopyalama**.
 
+**Raporlar için figürler** - Figure görünümü bir kaydı rapora konacak bir grafiğe dönüştürür
+- **Send to figure** (ekran menüsü, Export menüsü) ekranda görüneni alır: izler, referanslar,
+  zoom, imleçler, işaretler, o ana kadarki ortalama, en küçük ve en büyük değerleriyle ölçümler ve
+  osiloskobun ayarları. Bir CSV ya da TXT dosyası (dışa aktarma, kayıt, ölçüm logu, başka bir
+  programın verisi) veya kaydedilmiş bir figür (`.husbbfig`) da aynı şekilde açılır.
+- **Not ekleme**: yazı, ok, çizgi, kutu, elips ve vurgulanmış aralıklar; dalga biçiminin üzerine
+  yerleştikleri için zoom yapınca onunla birlikte kalırlar. Okumalı **zaman ve seviye imleçleri**;
+  bir izi takip edip değerini gösteren **takip noktaları** (istenirse tepe ya da çukura oturur).
+- Varsayılan olarak **temanın renkleri**; her renk, kalınlık ve kesik çizgi değiştirilebilir. İz
+  başına volt/bölme ve konum, bantlarda her ize kendi ölçeği; **eğriler** örneklendiği gibi,
+  **sin(x)/x** ya da **yumuşatılmış** (8-bit basamakları olmadan). Lejant ve okuma kutusu veriyi en
+  az kapatan yere ya da sürüklendikleri yere gider.
+- Tekerlek ya da kutuyla zoom, kaydırma, her değişikliği geri alma ve yineleme; **PNG (1x, 2x,
+  4x), SVG ya da PDF** olarak dışa aktarma veya görüntüyü kopyalama; E bir PNG kaydeder.
+- **Dışa aktarılan her görüntü imzalıdır**: üstte bir başlık bandı (*HUSBB HantekUSBBridge*),
+  altta bir imza bandı (solda *bugra*, sağda *github.com/bugragungoz*), temanın stilinde -
+  figürler, ekran, grafikler, Bode çizimleri ve osiloskobun kendi ekranı. İkisi de Ayarlar'dan
+  kapatılabilir.
+
+![Figure görünümü: not, ok, imleçler ve takip noktalarıyla figüre gönderilmiş, dışa aktarılmaya hazır bir kayıt (demo modu)](docs/screenshot-figure.png)
+
 **Kayıt ve dışa aktarma**
 - Son 100-5000 kaydın **geçmişi**: ekranı dondurup ok tuşlarıyla geriye gidin.
-- **Her kaydı** CSV'ye kaydetme veya uzun ölçümler için **ölçüm logu**.
+- **Her kaydı** CSV'ye kaydetme veya uzun ölçümler için **ölçüm logu**; ikisi de belli sayıda
+  kayıttan ya da belli bir süreden sonra kendiliğinden durabilir. Bir log, değerlerin zamana göre
+  figürü olarak açılır.
+- **Tablonun istediği gibi CSV**, HUSBB'nin yazdığı her CSV için: virgül, noktalı virgül ya da
+  sekme; ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i), bilimsel ya da düz sayılar,
+  4-12 basamak, s, ms ya da µs cinsinden zaman ve en üstte `#` satırlarıyla osiloskobun ayarları.
+  HUSBB bu biçimlerin hepsini geri okur.
 - Tek tıkla **dışa aktarma** (PNG, CSV, WAV, spektrum CSV); Save as ile **TXT (Excel), JSON, NumPy**,
   tek sayfalık **PDF rapor** veya **ekranı panoya kopyalama** (yazdırmak için ters renkli de).
 - **Kurulum dosyaları:** analiz ayarları ile osiloskobun kanal, zaman tabanı, tetik, örnekleme ve
@@ -145,8 +176,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Oturumlar:** tüm geçmişi - her kaydı ayarlarıyla birlikte - sıkıştırılmış tek bir `.husbb`
   dosyası olarak kaydedin; sonra herhangi bir PC'de, osiloskop olmadan açıp kayıtlar arasında
   gezinin, ölçün, çözümleyin ve dışa aktarın. Ölçüm istatistikleri ve trend tüm oturumu kapsar.
-  Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın; **son açılanlar**
-  (Dışa aktar menüsü, Ctrl+K) son oturumları ve ayar dosyalarını listeler.
+  Açmak için bir `.husbb` veya `.ron` dosyasını pencereye sürükleyip bırakın; **Open** (Ctrl+O)
+  her HUSBB dosyasını açar, **son açılanlar** (logodaki uygulama menüsü, Ctrl+K) son oturumları,
+  ayar dosyalarını, figürleri ve veri dosyalarını listeler.
 - **Uzaktan kontrol** (Ayarlar'dan açılana kadar kapalı): aynı bilgisayardaki betikler - Python,
   MATLAB, LabVIEW - TCP üzerinden SCPI tarzı komutlar göndererek ölçümleri ve dalga biçimlerini
   okur, osiloskop ve jeneratör ayarlarını değiştirir ve dosya kaydeder; HUSBB bu sırada osiloskobu
@@ -157,11 +189,18 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
 simüle eder.
 
-Ayarlar'dan değiştirilen **üç tema**: **Bugra** (varsayılan) - sıcak siyah, tek yeşil vurgu,
+Ayarlar'dan değiştirilen **yedi tema**: **Bugra** (varsayılan) - sıcak siyah, tek yeşil vurgu,
 yuvarlak kontroller; **Bugra light** - baskıya uygun beyaz ekranlı sıcak kâğıt tonu; **Lab** - koyu
-mavi zemin üzerinde arduvaz paneller ve kanal kartları.
+mavi zemin üzerinde arduvaz paneller ve kanal kartları; **Hantek** - DSO2D15'in kendi ekranı, renk
+renk, ızgarası, kutuları ve etiketleriyle; **Graphite** - nötr griler ve mavi; **Midnight** - koyu
+lacivert ve turkuaz; **Paper** - baskı için soğuk beyaz. Figürler ve dışa aktarılan görüntüler
+temayı ya da kendilerine seçilen bir temayı izler.
 
-**Hızlı kullanım** - **Ctrl+K** her komutu birkaç harften bulur ("meas rise ch2", "export", "xy")
+**Hızlı kullanım** - logodaki **uygulama menüsü** dosyaları (açma, son açılanlar, oturumlar,
+ayar dosyaları), yerleşimi, kılavuzları ve Ayarlar'ı toplar; Export menüsü yalnızca dışa aktarır
+(Image, Data). **Ayarlar** (Ctrl+,) görünüm, görüntüler ve figürler, dışa aktarma ve dosyalar,
+örnekleme, uzaktan kontrol ve About için birer sayfa sunar; sağ üstteki düğme yazarın GitHub
+sayfasını açar. **Ctrl+K** her komutu birkaç harften bulur ("meas rise ch2", "export", "xy")
 ve Enter ile çalıştırır; **arayüz boyutu** Ayarlar'dan ya da Ctrl + ve Ctrl - ile %90-%150 arası
 ayarlanır; küçük dizüstü ekranlarında araç çubukları simgelere dönüşür. Osiloskop bağlanana kadar
 ekran, bağlantının hangi adımda olduğunu - VISA sürücüsü, USB, oturum - ve her adımda ne
@@ -226,6 +265,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Delete | seçili ölçümü kaldır |
 | F1 | tüm tuşlar ve fare işlemleri |
 | Ctrl+K | komut bul ve çalıştır |
+| Ctrl+O / Ctrl+, | dosya aç (oturum, ayar dosyası, figür, CSV) / Ayarlar |
 | Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ya da taşınan ölçüm, kaldırılan işaret |
 | Ctrl + / Ctrl - / Ctrl 0 | arayüzü büyüt / küçült / %100 |
 | 1, 2, M, T, ▼ sürükle | izi, tetik seviyesini, tetik konumunu kaydır |
@@ -234,6 +274,8 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Grafikler: V Z M N | inceleme, kutu zoom, A/B işaretçileri, not |
 | Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
 | Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
+| Figür: V Z, T A L R O H, X Y D | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası |
+| Figür: F, E, Ctrl+S | tüm kayıt, PNG kaydet, figürü kaydet |
 
 ## Derleme ve çalıştırma
 
@@ -327,7 +369,8 @@ cargo test
 | `src/setup.rs` | osiloskop durumunu kurulum olarak yakalama ve geri yükleme komutları |
 | `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
 | `src/remote.rs` | uzaktan kontrol: SCPI komutları, yerel TCP sunucusu |
-| `src/formats.rs` | TXT, JSON, NumPy ve PDF çıktısı |
+| `src/formats.rs` | CSV biçimleri, TXT, JSON, NumPy ve PDF çıktısı |
+| `src/figure.rs`, `fonts.rs` | figürler: model, SVG / PNG / PDF çizici, eğriler, başlık ve imza bantları |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math kanalı, alçak geçiren filtre, sin(x)/x, istatistik |
@@ -336,6 +379,8 @@ cargo test
 | `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları, uzaktan komutlar |
+| `src/ui/figure_view.rs`, `brand.rs` | figür editörü ve dışa aktarılan her görüntüdeki bantlar |
+| `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Ayarlar, uygulama menüsü, komut arama |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
 | `docs/PROTOCOL.md` | firmware analizinin bulguları |

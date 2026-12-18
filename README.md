@@ -41,7 +41,11 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 **Scope**
 - Both channels live in the scope's own colours (CH1 yellow, CH2 green), about 1.5 new records
-  per second - the DSO2D15's own limit on USB.
+  per second - the DSO2D15's own limit on USB (each query takes it about 0.2 s). A faster
+  setting reads the scope's settings back every 4th record only: a quarter to a third more
+  records a second.
+- The screen's scale shows **round values** (0 V, 1 V, 2 V...) in each trace's colour, one scale
+  per trace when the traces lie apart.
 - **Live link switch.** Off: HUSBB sends nothing and the DSO2D15 unlocks its keys about 5 s later.
   On: HUSBB takes over again.
 - Everything the scope offers over USB, read back after every change: run / stop, single, auto
@@ -127,9 +131,35 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   **PDF** or **CSV**, dark or light (for print), with title, date and the statistics table - drawn
   as on screen, markers, notes and zoom included. **Copy as image** to the clipboard.
 
+**Figures for reports** - the Figure view turns a record into a graphic for a report
+- **Send to figure** (screen menu, Export menu) takes what the screen shows - traces, references,
+  zoom, cursors, markers, the measurements with their mean, min and max so far, and the scope's
+  settings. Open a CSV or TXT file (an export, a recording, a measurement log, another program's
+  data) or a saved figure (`.husbbfig`) the same way.
+- **Annotate**: text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform
+  so they stay with it when zooming; **time and level cursors** with a read-out; **tracking dots**
+  that follow a trace and show its value (snapped to a peak or trough on request).
+- **Colours from the theme** by default, every colour, width and dash free to change; per-trace
+  volts per division and position, one scale per trace in bands; **curves** as sampled,
+  **sin(x)/x** or **smoothed** (no 8-bit steps). The legend and the read-out go where they hide
+  the least data, or wherever they are dragged.
+- Zoom with the wheel or a box, pan, undo and redo every change; export **PNG (1x, 2x, 4x), SVG
+  or PDF**, or copy the image; E saves a PNG.
+- **Every exported image is signed**: a title band on top (*HUSBB HantekUSBBridge*) and a
+  signature band at the bottom (*bugra* on the left, *github.com/bugragungoz* on the right), in
+  the style of the theme - figures, the screen, graphs, Bode plots and the scope's own screen.
+  Both switch off in Settings.
+
+![Figure view: a record sent to a figure with a note, an arrow, cursors and tracking dots, ready to export (demo mode)](docs/screenshot-figure.png)
+
 **Recording and export**
 - **History** of the last 100-5000 records: hold the screen and step back with the arrow keys.
-- **Save every record** to CSV, or **log the measurements** for long runs.
+- **Save every record** to CSV, or **log the measurements** for long runs; both can stop by
+  themselves after a number of records or a time. A log opens as a figure of the values over time.
+- **CSV the way the spreadsheet wants it**, for every CSV HUSBB writes: comma, semicolon or tab,
+  a decimal point or a decimal comma (Turkish and European Excel), scientific or plain numbers,
+  4 to 12 digits, time in s, ms or µs, and the scope's settings as `#` lines on top. HUSBB reads
+  all of these forms back.
 - One-click **export** (PNG, CSV, WAV, spectrum CSV), and Save as **TXT (Excel), JSON, NumPy**,
   a one-page **PDF report**, or **copy the screen** (also inverted, for printing).
 - **Setup files:** the analysis settings and the scope's channels, timebase, trigger, acquisition
@@ -138,8 +168,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Sessions:** save the whole history - every record with its settings - as one compressed
   `.husbb` file, and open it later, on any PC and without the scope, to step through it, measure,
   decode and export; the measurement statistics and the trend then cover the whole session. Drop a
-  `.husbb` or `.ron` file on the window to open it; **Open recent** (Export menu, Ctrl+K) lists the
-  last sessions and setups.
+  `.husbb` or `.ron` file on the window to open it; **Open** (Ctrl+O) takes any HUSBB file, and
+  **Open recent** (the app menu on the logo, Ctrl+K) lists the last sessions, setups, figures and
+  data files.
 - **Remote control** (off until switched on in Settings): scripts on the same computer - Python,
   MATLAB, LabVIEW - send SCPI-style commands over TCP to read measurements and waveforms, change the
   scope and generator settings and save files while HUSBB shows the scope. Only local programs can
@@ -148,12 +179,19 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
 
-**Three themes**, switched in Settings: **Bugra** (default) - warm black, one green accent, rounded
+**Seven themes**, switched in Settings: **Bugra** (default) - warm black, one green accent, rounded
 controls; **Bugra light** - warm paper with a white screen that prints well; **Lab** - slate panes on
-deep blue with channel cards.
+deep blue with channel cards; **Hantek** - the DSO2D15's own screen, colour for colour, graticule,
+boxes and labels included; **Graphite** - neutral greys and blue; **Midnight** - deep navy and teal;
+**Paper** - cool white for print. Figures and exported images follow the theme, or one of their
+own.
 
-**Quick to work with** - **Ctrl+K** finds any command from a few letters ("meas rise ch2",
-"export", "xy") and runs it with Enter; the **interface size** goes from 90 to 150 % in Settings or
+**Quick to work with** - the **app menu** on the logo holds the files (open, recent, sessions,
+setups), the layout, the manuals and Settings, and the Export menu only exports (Image, Data).
+**Settings** (Ctrl+,) has a page each for the appearance, images and figures, export and files,
+acquisition, remote control and About; the button at the top right opens the author's GitHub.
+**Ctrl+K** finds any command from a few letters ("meas rise ch2", "export", "xy") and runs it with
+Enter; the **interface size** goes from 90 to 150 % in Settings or
 with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons. Until the scope
 is connected, the screen shows how far the connection got - VISA driver, USB, session - and what to
 try at each step; on the first run a short card shows what the mouse can do on the screen.
@@ -216,6 +254,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Delete | remove the selected measurement |
 | F1 | all keys and mouse actions |
 | Ctrl+K | find and run any command |
+| Ctrl+O / Ctrl+, | open a file (session, setup, figure, CSV) / Settings |
 | Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a measurement removed or moved, a removed marker |
 | Ctrl + / Ctrl - / Ctrl 0 | interface bigger / smaller / 100 % |
 | Drag 1, 2, M, T, ▼ | move a trace, the trigger level, the trigger point |
@@ -224,6 +263,8 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Graphs: V Z M N | inspect, zoom box, markers A/B, note |
 | Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
 | Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
+| Figure: V Z, T A L R O H, X Y D | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot |
+| Figure: F, E, Ctrl+S | whole record, save a PNG, save the figure |
 
 ## Build and run
 
@@ -317,7 +358,8 @@ cargo test
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
-| `src/formats.rs` | TXT, JSON, NumPy and PDF output |
+| `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
+| `src/figure.rs`, `fonts.rs` | figures: model, renderer to SVG / PNG / PDF, curves, title and signature bands |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math channel, low-pass filter, sin(x)/x, statistics |
@@ -326,6 +368,8 @@ cargo test
 | `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode view, mask test, limits, setup and session files, remote commands |
+| `src/ui/figure_view.rs`, `brand.rs` | the figure editor, and the bands on every exported image |
+| `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Settings, the app menu, command search |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
 | `docs/PROTOCOL.md` | what the firmware analysis found |

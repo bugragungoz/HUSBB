@@ -140,7 +140,30 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   Statistiktabelle - wie auf dem Bildschirm, mit Markern, Notizen und Zoom. **Als Bild kopieren**
   in die Zwischenablage.
 
+**Abbildungen für Berichte** - die Ansicht Figure macht aus einer Aufzeichnung eine Grafik für einen Bericht
+- **Send to figure** (Bildschirmmenü, Export-Menü) übernimmt, was der Bildschirm zeigt: Kurven,
+  Referenzen, Zoom, Cursor, Marker, die Messungen mit ihrem bisherigen Mittelwert, Minimum und
+  Maximum und die Einstellungen des Oszilloskops. CSV- und TXT-Dateien (Exporte, Aufzeichnungen,
+  Messprotokolle, Daten anderer Programme) und gespeicherte Abbildungen (`.husbbfig`) öffnen sich
+  ebenso.
+- **Beschriften**: Text, Pfeile, Linien, Rechtecke, Ellipsen und hervorgehobene Bereiche, die beim
+  Zoomen an der Kurve bleiben; **Zeit- und Pegelcursor** mit Anzeige; **Folgepunkte**, die einer
+  Kurve folgen und ihren Wert zeigen.
+- Farben standardmäßig aus dem Theme, jede Farbe, Linienbreite und Strichart frei wählbar; Volt pro
+  Teilung und Position je Kurve; Kurven wie abgetastet, **sin(x)/x** oder **geglättet**. Export als
+  **PNG (1x, 2x, 4x), SVG oder PDF** oder in die Zwischenablage.
+- **Jedes exportierte Bild ist signiert**: oben ein Titelband (*HUSBB HantekUSBBridge*), unten ein
+  Signaturband (links *bugra*, rechts *github.com/bugragungoz*), im Stil des Themes; beide lassen
+  sich in den Einstellungen abschalten.
+
+![Ansicht Figure: eine Aufzeichnung als Abbildung mit Notiz, Pfeil, Cursorn und Folgepunkten, bereit zum Export (Demo-Modus)](docs/screenshot-figure.png)
+
 **Aufzeichnung und Export**
+- **CSV so, wie die Tabellenkalkulation es will** - für jede CSV, die HUSBB schreibt: Komma,
+  Semikolon oder Tab, Dezimalpunkt oder Dezimalkomma (deutsches Excel), wissenschaftliche oder
+  normale Zahlen, Zeit in s, ms oder µs, die Einstellungen des Oszilloskops als `#`-Zeilen.
+  Aufzeichnungen und Messprotokolle können nach einer Anzahl Aufzeichnungen oder einer Zeit selbst
+  enden; ein Messprotokoll öffnet sich als Abbildung der Werte über der Zeit.
 - **Verlauf** der letzten 100-5000 Datensätze: Bild anhalten und mit den Pfeiltasten zurückblättern.
 - **Jeden Datensatz** als CSV aufzeichnen oder ein **Messprotokoll** für lange Messungen.
 - **Export** per Klick (PNG, CSV, WAV, Spektrum-CSV), Speichern unter als **TXT (Excel), JSON,
@@ -163,9 +186,12 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 Kalibrierbefehle der Firmware werden im Code abgewiesen. Der **Demo-Modus** simuliert ein DSO2D15
 samt Generator.
 
-**Drei Themes**, umschaltbar in den Einstellungen: **Bugra** (Standard) - warmes Schwarz, ein grüner
+**Sieben Themes**, umschaltbar in den Einstellungen: **Bugra** (Standard) - warmes Schwarz, ein grüner
 Akzent, runde Bedienelemente; **Bugra light** - warmes Papierweiß mit weißem Bildschirm, gut zum
-Drucken; **Lab** - schiefergraue Flächen auf tiefem Blau mit Kanalkarten.
+Drucken; **Lab** - schiefergraue Flächen auf tiefem Blau mit Kanalkarten; **Hantek** - der Bildschirm
+des DSO2D15 selbst, Farbe für Farbe, mit Raster, Kästen und Beschriftungen; **Graphite** - neutrale
+Grautöne und Blau; **Midnight** - tiefes Marineblau und Türkis; **Paper** - kühles Weiß für den
+Druck. Abbildungen und exportierte Bilder folgen dem Theme oder einem eigenen.
 
 **Schnell bedient** - **Strg+K** findet jeden Befehl über ein paar Buchstaben ("meas rise ch2",
 "export", "xy") und führt ihn mit Enter aus; die **Oberflächengröße** reicht in den Einstellungen

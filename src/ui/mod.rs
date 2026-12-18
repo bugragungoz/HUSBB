@@ -2329,7 +2329,7 @@ impl HusbbApp {
             ui.add_space(6.0);
             // the first HELP_LEFT groups go in the left column
             const HELP_LEFT: usize = 3;
-            let groups: [(&str, &[(&str, &str)]); 6] = [
+            let groups: [(&str, &[(&str, &str)]); 7] = [
                 (
                     "Scope",
                     &[
@@ -2399,6 +2399,21 @@ impl HusbbApp {
                         ("Middle or right drag", "Pan with any tool"),
                         ("Double-click", "Fit to the data (inspect and zoom tools)"),
                         ("Right-click", "Menu: log axes, clear, export, copy, CSV"),
+                    ],
+                ),
+                (
+                    "Figure view",
+                    &[
+                        ("V  Z", "Select and move; zoom box"),
+                        ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
+                        ("X  Y  D", "Time cursor, level cursor, tracking dot"),
+                        ("Wheel, right drag", "Zoom at the pointer, pan"),
+                        ("F", "The whole record again"),
+                        ("E", "Save the figure as PNG"),
+                        ("Ctrl+Z  Ctrl+Y", "Undo, redo"),
+                        ("Ctrl+D  Ctrl+C", "Duplicate the selection; copy the figure"),
+                        ("Ctrl+S", "Save the figure (.husbbfig)"),
+                        ("Arrows", "Move the selection (Shift: further)"),
                     ],
                 ),
             ];
