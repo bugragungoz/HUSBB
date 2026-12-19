@@ -16,8 +16,9 @@ pub fn small_label(text: &str) -> RichText {
     RichText::new(text).font(FontId::new(11.5, theme::medium())).color(theme::p().muted)
 }
 
+/// Small muted text; it wraps in a row too, so a long one cannot widen a dialog.
 pub fn caption(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(11.5).color(theme::p().muted));
+    ui.add(egui::Label::new(RichText::new(text.into()).size(11.5).color(theme::p().muted)).wrap());
 }
 
 /// A status lamp.
@@ -605,6 +606,8 @@ pub fn tab_bar_full<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T
 
 /// A styled drop-down.
 pub fn combo<T: PartialEq + Copy>(ui: &mut Ui, id_salt: &str, value: &mut T, width: f32, items: &[(T, String)]) -> bool {
+    // never wider than the room left, so a narrow panel does not overflow
+    let width = width.min(ui.available_width() - 4.0).max(80.0);
     let current = items.iter().find(|(v, _)| v == value).map_or("--".to_string(), |(_, l)| l.clone());
     let mut changed = false;
     let t = theme::p();

@@ -395,9 +395,10 @@ Las ideas de funciones vienen de otros proyectos abiertos de Hantek (no se tomó
 [adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
 [hantek1008py](https://github.com/mfg92/hantek1008py) y
 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
-Fuentes: [Geist](https://github.com/vercel/geist-font) y
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), ambas bajo la SIL Open Font License 1.1
-(`assets/fonts/OFL-*.txt`). Sin relación con Hantek; este repositorio no incluye software ni firmware
+Fuentes: [Geist](https://github.com/vercel/geist-font),
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) y
+[Liberation Serif](https://github.com/liberationfonts/liberation-fonts), todas bajo la SIL Open Font
+License 1.1 (`assets/fonts/OFL-*.txt`). Sin relación con Hantek; este repositorio no incluye software ni firmware
 de Hantek.
 
 ## Licencia

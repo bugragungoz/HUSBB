@@ -84,6 +84,23 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   a log axis.
 - **Page sizes for reports.** Page width (16:9, 3:2, 4:3), half a page and a paper's column (4:3,
   with larger text as they print small), a slide, wide and square.
+- **A serif face for figures** (*Font*: Sans or Serif, in the figure's inspector and in Settings,
+  Images and figures). Serif is Liberation Serif, with the widths of Times New Roman, so a figure
+  sits in a report set in Times without a second typeface. Everything on the figure takes it,
+  numbers and read-outs too; the title band and the signature keep the brand's face.
+- **Figure PDFs in vectors.** A figure saved as PDF is now lines, curves and real text with the
+  fonts embedded (only the letters used): sharp at any zoom and in print, the text selectable
+  and searchable, and a few tens of kilobytes. LaTeX (`\includegraphics`) and Word take it as it
+  is.
+- **Figures that hold at large text.** At 150 to 200 % text the page gives way step by step
+  instead of letting boxes run into each other or off the page: the measurement table drops its
+  mean, min and max, moves under the plot in two or three groups, or shrinks, whichever keeps the
+  plot largest; the legend goes under the plot when no corner is free; the scope's settings line
+  shrinks a little or takes a second row; axis labels thin out to every 2nd or 5th division; a
+  long title shrinks or wraps; and the title band and the signature grow at half the rate of the
+  text. Notes stay inside the plot, tracking-dot labels keep off them, and the legend, read-out
+  and table never take the same corner. The inspector says what gave way and that a larger page
+  or smaller text gives it room.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
@@ -93,6 +110,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
   the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
   figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
+- **The toolbar stays on one line** at any window width, theme and interface size: it measures
+  itself and, as the window narrows, drops the model name and the link's label, then shows
+  Single, Auto and Hold as icons, then puts the views in a drop-down. Before, fixed widths decided
+  this, and a large interface size could push the right half off the window.
 - **Every CSV is written in the CSV format of Settings**: waveform recordings, the measurement
   log, graphs, Bode sweeps and spectra too, not only Export. Recordings, logs and Bode sweeps
   carry the `#` lines with the scope's settings when the format has them.
@@ -108,6 +129,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
   stack beside the dots, on a thin leader line when they have to move away.
 - A line in a figure now breaks where the data has a gap instead of joining across it.
+- A cursor value that is zero but for rounding (a sine read at its zero crossing) showed as
+  `-0.000nV`; it now reads `0V`.
+- In narrow windows, long captions in Settings and the figure's inspector ran past the panel and
+  drop-down lists pushed it wider; captions now wrap and lists keep to the panel's width.
 
 ## [0.4.0] - 2026-12-10
 

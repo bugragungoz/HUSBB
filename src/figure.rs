@@ -14,6 +14,7 @@ use std::sync::{Arc, LazyLock};
 use serde::{Deserialize, Serialize};
 
 use crate::chart::{self, Axis};
+pub use crate::fonts::Face;
 use crate::fonts::{self, Font};
 use crate::measure::{ceil_125, si};
 
@@ -549,6 +550,8 @@ pub struct Figure {
     pub height: u32,
     /// Text size, 1 = normal.
     pub text: f32,
+    /// The typeface: the app's sans, or a serif for reports set in Times New Roman.
+    pub face: Face,
     pub x_label: String,
     pub x_unit: String,
     pub y_label: String,
@@ -591,6 +594,7 @@ impl Default for Figure {
             width: 1600,
             height: 900,
             text: 1.0,
+            face: Face::Sans,
             x_label: "Time".into(),
             x_unit: "s".into(),
             y_label: "Voltage".into(),
@@ -932,6 +936,10 @@ impl Bx {
     pub fn center(&self) -> [f32; 2] {
         [(self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0]
     }
+    /// The smallest box around both.
+    pub fn union(&self, o: Bx) -> Bx {
+        Bx { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1137,6 +1145,25 @@ pub struct Scene {
     pub prims: Vec<Prim>,
     /// Pickable items, last drawn last.
     pub hits: Vec<Hit>,
+    pub fitted: Fitted,
+}
+
+/// What gave way for the boxes around the plot to fit the page: nothing, at the sizes they
+/// were made for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fitted {
+    /// The table without its mean, min and max.
+    pub lean: bool,
+    /// Where the table went, when not where it was put.
+    pub moved: Option<Place>,
+    /// The smallest share of their size the boxes were drawn at.
+    pub scale: f32,
+}
+
+impl Default for Fitted {
+    fn default() -> Self {
+        Fitted { lean: false, moved: None, scale: 1.0 }
+    }
 }
 
 // --- layout and drawing ------------------------------------------------------------------------
@@ -1173,6 +1200,8 @@ impl Painter<'_> {
             Anchor::End => at[0] - w,
         };
         let bx = Bx::new(x0, at[1] - fonts::ascent(size, font), x0 + w, at[1] + fonts::descent(size, font));
+        // the font of the figure's face, as it was measured in
+        let font = font.in_face();
         self.out.push(Prim::Text(Text { at, text, size, font, color, anchor, vertical: false, italic: false, link: None }));
         bx
     }
@@ -1394,99 +1423,79 @@ fn sinc_fill(x: &[f64], y: &[f64], up: usize) -> Option<(Vec<f64>, Vec<f64>)> {
 
 /// Lays the figure out on its canvas and draws it.
 pub fn render(fig: &Figure, look: &Look) -> Scene {
+    fonts::with_face(fig.face, || render_in_face(fig, look))
+}
+
+fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let (w, h) = (fig.width.max(200) as f32, fig.height.max(150) as f32);
-    let k = (w.min(h * 16.0 / 9.0) / 1600.0).max(0.25) * fig.text.clamp(0.5, 3.0);
+    let page_k = (w.min(h * 16.0 / 9.0) / 1600.0).max(0.25);
+    let text = fig.text.clamp(0.5, 3.0);
+    let k = page_k * text;
     let mut p = Painter { look, k, out: Vec::new(), hits: Vec::new() };
     let canvas = Bx::new(0.0, 0.0, w, h);
     p.rect(canvas, Some(look.page), None, 0.0);
     let pad = 28.0 * k;
 
-    // bands
+    // bands: they carry the app's mark, so they keep its face; they grow at half the pace of
+    // the text, which leaves the room to the plot on a page set in large type
+    p.k = page_k * band_text(text);
     let mut top = 0.0;
     if fig.header {
-        top = header(&mut p, &fig.source, w);
+        top = fonts::with_face(Face::Sans, || header(&mut p, &fig.source, w, pad));
     }
     let mut bottom = h;
     if fig.footer {
-        bottom = footer(&mut p, w, h);
+        bottom = fonts::with_face(Face::Sans, || footer(&mut p, w, h, pad));
     }
+    p.k = k;
 
-    // title
+    // title and subtitle, on more lines where they are wider than the page
+    let content_w = w - 2.0 * pad;
     let mut y = top + pad * 0.85;
-    let title_size = 30.0 * k;
-    if !fig.title.trim().is_empty() {
-        let b = p.text([pad, y + fonts::ascent(title_size, Font::Bold)], fig.title.trim(), title_size, Font::Bold, look.ink, Anchor::Start);
-        p.hits.push(Hit { item: Item::Title, bx: b.expand(4.0 * k), seg: None });
-        y = b.y1 + 4.0 * k;
+    let title = fig.title.trim();
+    if !title.is_empty() {
+        let (size, lines) = fit_text(title, 30.0 * k, Font::Bold, content_w);
+        let mut hit: Option<Bx> = None;
+        for (i, l) in lines.into_iter().enumerate() {
+            let base = y + fonts::ascent(size, Font::Bold) + i as f32 * size * 1.18;
+            let b = p.text([pad, base], l, size, Font::Bold, look.ink, Anchor::Start);
+            hit = Some(hit.map_or(b, |a| a.union(b)));
+        }
+        if let Some(b) = hit {
+            p.hits.push(Hit { item: Item::Title, bx: b.expand(4.0 * k), seg: None });
+            y = b.y1 + 4.0 * k;
+        }
     }
-    if !fig.subtitle.trim().is_empty() {
-        let s = 17.0 * k;
-        let b = p.text([pad, y + fonts::ascent(s, Font::Regular)], fig.subtitle.trim(), s, Font::Regular, look.muted, Anchor::Start);
-        y = b.y1;
+    let subtitle = fig.subtitle.trim();
+    if !subtitle.is_empty() {
+        let (size, lines) = fit_text(subtitle, 17.0 * k, Font::Regular, content_w);
+        let top_y = y;
+        for (i, l) in lines.into_iter().enumerate() {
+            let base = top_y + fonts::ascent(size, Font::Regular) + i as f32 * size * 1.3;
+            y = p.text([pad, base], l, size, Font::Regular, look.muted, Anchor::Start).y1;
+        }
     }
-    let plot_top = if fig.title.trim().is_empty() && fig.subtitle.trim().is_empty() { top + pad } else { y + 18.0 * k };
+    let plot_top = if title.is_empty() && subtitle.is_empty() { top + pad } else { y + 18.0 * k };
 
-    // what goes under the plot, from the bottom up
-    let mut yb = bottom - pad * 0.7;
-    let info_h = 28.0 * k;
-    let info_y = if fig.show_info && !fig.info.is_empty() {
-        yb -= info_h;
-        let at = yb;
-        yb -= 14.0 * k;
-        Some(at)
-    } else {
-        None
-    };
-    let row_h = 27.0 * k;
-    let table_rows = fig.table.len();
-    let show_table = table_rows > 0 && fig.table_place != Place::Off;
-    let table_below_h = if show_table && fig.table_place == Place::Below { row_h * (table_rows + 1) as f32 + 12.0 * k } else { 0.0 };
-    if table_below_h > 0.0 {
-        yb -= table_below_h + 10.0 * k;
-    }
-    let legend_below = fig.legend == Place::Below && fig.visible().next().is_some();
-    if legend_below {
-        yb -= 30.0 * k;
-    }
     let tick_size = 15.0 * k;
     let axis_size = 16.0 * k;
-    yb -= tick_size * 1.9;
-    if fig.style == Style::Plot && !fig.x_label.is_empty() {
-        yb -= axis_size * 1.5;
-    }
-    let plot_bottom = yb.max(plot_top + 60.0 * k);
-
-    // the side: tick labels on the left, the table on the right
+    let info_h = 28.0 * k;
+    let content_bottom = bottom - pad * 0.7;
+    let avail_h = (content_bottom - plot_top).max(1.0);
+    let has_traces = fig.visible().next().is_some();
+    let show_table = !fig.table.is_empty() && fig.table_place != Place::Off;
+    let has_stats = fig.table_stats && fig.table.iter().any(|r| !r.stats.is_empty());
+    let show_info = fig.show_info && !fig.info.is_empty();
+    let x_title = fig.style == Style::Plot && !fig.x_label.is_empty();
     let view = fig.drawn_view();
     let (log_x, log_y, log_r) = (fig.log_x(), fig.log_y(), fig.log_right());
     let has_right = fig.has_right();
-    let y_target = ((plot_bottom - plot_top) / (60.0 * k)).clamp(3.0, 12.0) as f64;
     let axis_colours = axis_colours(fig, look);
-    let y_ticks: Vec<(f64, String, Rgba)> = match fig.style {
-        Style::Plot => axis_ticks(view.y0, view.y1, &fig.y_unit, y_target, log_y).major.into_iter().map(|(v, s)| (v, s, axis_colours[0])).collect(),
-        Style::Scope => scope_y_labels(fig, look),
-    };
-    let r_ticks: Vec<(f64, String, Rgba)> = if has_right {
-        axis_ticks(view.r0, view.r1, &fig.right_unit, y_target, log_r).major.into_iter().map(|(v, s)| (v, s, axis_colours[1])).collect()
-    } else {
-        Vec::new()
-    };
-    let label_w = y_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
-    let mut xl = pad + label_w + 12.0 * k;
-    if fig.style == Style::Plot && !fig.y_label.is_empty() {
-        xl += axis_size * 1.6;
-    }
-    // the right axis's labels and title
-    let r_label_w = r_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
-    let right_room = if has_right { r_label_w + 12.0 * k + if fig.right_label.is_empty() { 0.0 } else { axis_size * 1.6 } } else { 0.0 };
-    if fig.style == Style::Scope {
-        // room for the channel flags
-        xl += 26.0 * k;
-    }
-    // beside the plot, one under the other: the table, the cursor read-out, the legend
+
+    // the cursor read-out: in a box wider than two fifths of the page, each value on a line of
+    // its own
     let mut lines = fig.readout_lines();
-    // a box wider than two fifths of the page: each value on a line of its own
-    if readout_size(&lines, k, look.hantek, false)[0] > 0.4 * (w - 2.0 * pad) {
+    if readout_size(&lines, k, look.hantek, false)[0] > 0.4 * content_w {
         lines = lines
             .iter()
             .flat_map(|l| {
@@ -1496,20 +1505,273 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
             })
             .collect();
     }
-    let has_traces = fig.visible().next().is_some();
-    let table_side = show_table && matches!(fig.table_place, Place::Right | Place::Auto);
-    let readout_side = !lines.is_empty() && (fig.readout == Place::Right || fig.readout == Place::Auto && table_side);
-    let legend_side = has_traces && fig.legend == Place::Right;
-    let table_w = if show_table { table_width(fig, k) } else { 0.0 };
-    let readout_wh = readout_size(&lines, k, look.hantek, readout_side);
     let legend_wh = legend_size(fig, look, k);
-    let side_w =
-        [(table_side, table_w), (readout_side, readout_wh[0]), (legend_side, legend_wh[0])].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).fold(0.0, f32::max);
-    let mut xr = w - pad - right_room;
-    if side_w > 0.0 {
-        xr -= side_w + 22.0 * k;
+    let legend_side = has_traces && fig.legend == Place::Right;
+    // the table at k = 1, with its statistics and without
+    let lean_table = TableFit::new(fig, false);
+    let full_table = if has_stats { TableFit::new(fig, true) } else { lean_table };
+    let pick = |stats: bool, k: f32, groups: usize| (if stats { full_table } else { lean_table }).at(k, groups);
+
+    // the scope style's labels hold for any height; a plot's are counted for its height
+    let scope_labels: Vec<(f64, String, Rgba)> = if fig.style == Style::Scope { scope_y_labels(fig, look) } else { Vec::new() };
+    let y_labels = |plot_h: f32| -> Vec<(f64, String, Rgba)> {
+        let target = (plot_h / (60.0 * k)).clamp(3.0, 12.0) as f64;
+        match fig.style {
+            Style::Plot => axis_ticks(view.y0, view.y1, &fig.y_unit, target, log_y).major.into_iter().map(|(v, s)| (v, s, axis_colours[0])).collect(),
+            Style::Scope => scope_labels.clone(),
+        }
+    };
+    let r_labels = |plot_h: f32| -> Vec<(f64, String, Rgba)> {
+        if !has_right {
+            return Vec::new();
+        }
+        let target = (plot_h / (60.0 * k)).clamp(3.0, 12.0) as f64;
+        axis_ticks(view.r0, view.r1, &fig.right_unit, target, log_r).major.into_iter().map(|(v, s)| (v, s, axis_colours[1])).collect()
+    };
+    let widest = |labels: &[(f64, String, Rgba)]| labels.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+    // while weighing the ways to fit the boxes: the labels of a plot about as high as it gets
+    let rough_w = [widest(&y_labels(avail_h * 0.6)), widest(&r_labels(avail_h * 0.6))];
+
+    // where everything goes for one way of fitting the boxes; `exact`, with the labels for the
+    // plot's height
+    let geometry = |fit: &Fit, exact: bool| -> Geo {
+        let table = pick(has_stats && !fit.lean, k * fit.shrink, fit.groups);
+        let table_wh = if fit.table == Place::Off { [0.0; 2] } else { [table.total_width(), table.height()] };
+        // what goes under the plot, from the bottom up
+        let mut yb = content_bottom;
+        let info_y = show_info.then(|| {
+            let rows = fit.info_rows.max(1) as f32;
+            yb -= (info_h * rows + INFO_ROW_GAP * k * (rows - 1.0)) * fit.info_scale;
+            let at = yb;
+            yb -= 14.0 * k;
+            at
+        });
+        if fit.table == Place::Below {
+            yb -= table_wh[1] + 10.0 * k;
+        }
+        if fit.legend_below {
+            yb -= 30.0 * k;
+        }
+        yb -= tick_size * 1.9;
+        if x_title {
+            yb -= axis_size * 1.5;
+        }
+        let plot_bottom = yb.max(plot_top + 60.0 * k);
+        // the labels on the left, and the right axis's labels and title
+        let (y_ticks, r_ticks) = if exact { (y_labels(plot_bottom - plot_top), r_labels(plot_bottom - plot_top)) } else { (Vec::new(), Vec::new()) };
+        let (label_w, r_label_w) = if exact { (widest(&y_ticks), widest(&r_ticks)) } else { (rough_w[0], rough_w[1]) };
+        let mut xl = pad + label_w + 12.0 * k;
+        if fig.style == Style::Plot && !fig.y_label.is_empty() {
+            xl += axis_size * 1.6;
+        }
+        if fig.style == Style::Scope {
+            // room for the channel flags
+            xl += 26.0 * k;
+        }
+        let right_room = if has_right { r_label_w + 12.0 * k + if fig.right_label.is_empty() { 0.0 } else { axis_size * 1.6 } } else { 0.0 };
+        // beside the plot, one under the other: the table, the cursor read-out, the legend
+        let readout_side = !lines.is_empty() && fit.readout_beside;
+        let side_k = k * fit.side;
+        let readout_wh = readout_size(&lines, side_k, look.hantek, readout_side);
+        let legend_wh = legend_size(fig, look, side_k);
+        let side: Vec<[f32; 2]> =
+            [(fit.table == Place::Right, table_wh), (readout_side, readout_wh), (legend_side, legend_wh)].into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect();
+        let side_w = side.iter().map(|s| s[0]).fold(0.0, f32::max);
+        let mut xr = w - pad - right_room;
+        if side_w > 0.0 {
+            xr -= side_w + 22.0 * k;
+        }
+        let plot = Bx::new(xl, plot_top, xr.max(xl + 100.0 * k), plot_bottom);
+        let below_x_labels = plot.y1 + tick_size * 1.9 + if x_title { axis_size * 1.5 } else { 0.0 };
+        Geo { plot, y_ticks, r_ticks, right_room, side_w, table, table_wh, readout_side, readout_wh, legend_wh, info_y, below_x_labels }
+    };
+
+    // The ways to fit the boxes, each weighed by what is left of the plot and how large the
+    // boxes stay; the first of two that weigh about the same wins. The table goes beside the
+    // plot or under it (in groups side by side), with its statistics or without; a read-out or
+    // legend placed "Auto" goes in a corner of the plot, or beside or under it. A box gets
+    // smaller than at 80 % text only where nothing else fits.
+    let floor = (0.8 / text).clamp(0.3, 1.0);
+    let mut start = Fit {
+        table: Place::Off,
+        lean: !has_stats,
+        groups: 1,
+        shrink: 1.0,
+        side: 1.0,
+        legend_below: has_traces && fig.legend == Place::Below,
+        readout_beside: !lines.is_empty() && fig.readout == Place::Right,
+        info_rows: 1,
+        info_scale: 1.0,
+    };
+    // the line of settings spans the page: one row, a little smaller where that does it, or more
+    if show_info {
+        (start.info_rows, start.info_scale) = info_fit(fig, look, k, geometry(&start, false).plot.x0, w - pad);
     }
-    let plot = Bx::new(xl, plot_top, xr.max(xl + 100.0 * k), plot_bottom);
+    let rows = start.info_rows as f32;
+    let column_h = avail_h - if show_info { (info_h * rows + INFO_ROW_GAP * k * (rows - 1.0)) * start.info_scale + 14.0 * k } else { 0.0 };
+    let want = if fig.table_place == Place::Auto { Place::Right } else { fig.table_place };
+    let mut tables: Vec<(Place, bool, usize)> = Vec::new();
+    if show_table {
+        let stats_first: &[bool] = if has_stats { &[true, false] } else { &[false] };
+        for &stats in stats_first {
+            if want != Place::Below {
+                tables.push((want, stats, 1));
+            }
+        }
+        // a table put in a corner it would crowd goes beside the plot or under it
+        if want.inside() {
+            for &stats in stats_first {
+                tables.push((Place::Right, stats, 1));
+            }
+        }
+        if want != Place::Off {
+            for groups in 1..=3 {
+                for &stats in stats_first {
+                    tables.push((Place::Below, stats, groups));
+                }
+            }
+        }
+    } else {
+        tables.push((Place::Off, !has_stats, 1));
+    }
+    let readout_auto = !lines.is_empty() && fig.readout == Place::Auto;
+    let legend_auto = has_traces && fig.legend == Place::Auto;
+    let readout_titled = readout_size(&lines, k, look.hantek, true);
+    let readout_plain = readout_size(&lines, k, look.hantek, false);
+    let occupancy = Occupancy::new(fig, view, [log_x, log_y, log_r]);
+    // a box in its corner, or in the one of the free corners where it hides the least
+    let corner_hides = |wh: [f32; 2], plot: Bx, place: Place, used: &mut Vec<Place>| -> f32 {
+        let order = if place.inside() {
+            vec![place]
+        } else {
+            [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft].into_iter().filter(|q| !used.contains(q)).collect()
+        };
+        let (hides, at) = order
+            .into_iter()
+            .map(|q| (occupancy.hidden(corner_rect(plot, k, q, wh[0], wh[1]), plot), q))
+            .fold((f32::MAX, Place::TopRight), |a, b| if b.0 < a.0 { b } else { a });
+        used.push(at);
+        if hides == f32::MAX { 0.0 } else { hides }
+    };
+    let weigh = |mut fit: Fit| -> (f32, Fit, bool) {
+        // the column beside the plot: two fifths of the page's width, down to the line of settings
+        let mut column: Vec<[f32; 2]> = Vec::new();
+        if fit.table == Place::Right {
+            let t = pick(!fit.lean, k, 1);
+            column.push([t.width(), t.height()]);
+        }
+        if fit.readout_beside {
+            column.push(readout_titled);
+        }
+        if legend_side {
+            column.push(legend_wh);
+        }
+        let column_s = if column.is_empty() {
+            1.0
+        } else {
+            let cw = column.iter().map(|b| b[0]).fold(0.0, f32::max);
+            let ch = column.iter().map(|b| b[1]).sum::<f32>() + 16.0 * k * (column.len() - 1) as f32;
+            (0.42 * content_w / cw).min(column_h / ch).min(1.0)
+        };
+        // (smaller than the floor rather than over the line of settings)
+        fit.side = column_s.max(0.2);
+        let mut table_s = 1.0;
+        if fit.table == Place::Right {
+            (table_s, fit.shrink) = (column_s, fit.side);
+        }
+        // under the plot: as wide as the plot, and the plot keeps two fifths of the room
+        if fit.table == Place::Below {
+            let g0 = geometry(&Fit { table: Place::Off, ..fit }, false);
+            let room = if g0.side_w > 0.0 { g0.plot.w() + g0.right_room } else { w - pad - g0.plot.x0 };
+            let t = pick(!fit.lean, k, fit.groups);
+            table_s = (room / t.total_width()).min((g0.plot.h() - 10.0 * k - 0.42 * avail_h) / t.height()).min(1.0);
+            fit.shrink = table_s.max(0.2);
+        }
+        let g = geometry(&fit, false);
+        let plot = g.plot;
+        // what the boxes over the plot hide of it, and how small they get there
+        let mut hidden = 0.0;
+        let mut hides = 0.0;
+        let mut used: Vec<Place> = Vec::new();
+        let mut boxes_s = column_s.min(fit.info_scale);
+        // a box too large for a corner covers what is in the plot, whatever corner it takes
+        let mut crowded = 1.0;
+        if fit.table.inside() {
+            let t = pick(!fit.lean, k, 1);
+            table_s = corner_scale([t.width(), t.height()], plot, 0.6, 0.8, 0.0);
+            fit.shrink = table_s.max(floor);
+            hidden += t.width() * t.height() * fit.shrink * fit.shrink;
+            hides += corner_hides([t.width() * fit.shrink, t.height() * fit.shrink], plot, fit.table, &mut used);
+        }
+        if has_traces && !legend_side && fig.legend != Place::Off {
+            if fit.legend_below {
+                if legend_row_width(fig, look, k) > plot.w() {
+                    return (0.0, fit, false);
+                }
+            } else {
+                let s = corner_scale(legend_wh, plot, 0.45, 0.5, 0.0);
+                boxes_s = boxes_s.min(s);
+                crowded *= s;
+                hidden += legend_wh[0] * legend_wh[1] * s.max(floor).powi(2);
+                hides += corner_hides([legend_wh[0] * s.max(floor), legend_wh[1] * s.max(floor)], plot, fig.legend, &mut used);
+            }
+        }
+        if !lines.is_empty() && fig.readout != Place::Off && !fit.readout_beside {
+            let s = corner_scale(readout_plain, plot, 0.5, 0.55, 0.0);
+            boxes_s = boxes_s.min(s);
+            crowded *= s;
+            hidden += readout_plain[0] * readout_plain[1] * s.max(floor).powi(2);
+            hides += corner_hides([readout_plain[0] * s.max(floor), readout_plain[1] * s.max(floor)], plot, fig.readout, &mut used);
+        }
+        let small = |s: f32| if s < floor { (s / floor).powi(3) } else { 1.0 };
+        let (area, high, wide) = (plot.w() * plot.h() / (content_w * avail_h), plot.h() / avail_h, plot.w() / content_w);
+        // a plot lower than two fifths of the room, or narrower than half the page, loses fast
+        let low = if high < 0.4 { (high / 0.4).powi(2) } else { 1.0 } * if wide < 0.5 { (wide / 0.5).powi(2) } else { 1.0 };
+        let lean = if fit.lean && has_stats { 0.9 } else { 1.0 };
+        let groups = 1.0 - 0.06 * (fit.groups - 1) as f32;
+        let seen = (1.0 - hidden / (plot.w() * plot.h()).max(1.0)).max(0.05);
+        // covering the traces costs more than covering empty plot
+        let clear = (1.0 - 2.0 * hides).max(0.05);
+        let score = area.max(0.0).powf(0.6) * low * table_s.max(0.01) * small(table_s) * boxes_s.sqrt() * small(boxes_s) * lean * groups * seen * crowded * clear;
+        // everything at its size, room for the plot, and little of it hidden
+        let whole = table_s >= 0.999 && boxes_s >= 0.999 && high >= 0.35 && seen >= 0.85 && hides <= 0.06;
+        (score, fit, whole)
+    };
+    // the first way, in this order, with everything at its size wins; else the best weighed
+    let mut best: Option<(f32, Fit)> = None;
+    'ways: for &(table, stats, groups) in &tables {
+        // the read-out beside the table first, as before; in a corner first without one
+        let readouts: Vec<bool> = match (readout_auto, table == Place::Right) {
+            (false, _) => vec![start.readout_beside],
+            (true, true) => vec![true, false],
+            (true, false) => vec![false, true],
+        };
+        let legends: Vec<bool> = if legend_auto { vec![false, true] } else { vec![start.legend_below] };
+        for &readout_beside in &readouts {
+            for &legend_below in &legends {
+                let (score, fit, whole) = weigh(Fit { table, lean: !stats, groups, readout_beside, legend_below, ..start });
+                if whole {
+                    best = Some((score, fit));
+                    break 'ways;
+                }
+                if best.as_ref().is_none_or(|b| score > b.0 * 1.01) {
+                    best = Some((score, fit));
+                }
+            }
+        }
+    }
+    let fit = best.map_or(start, |b| b.1);
+    let mut g = geometry(&fit, true);
+    // the labels for the plot's own height can move its left edge: the line of settings again
+    let mut fit = fit;
+    if show_info {
+        let (rows, scale) = info_fit(fig, look, k, g.plot.x0, w - pad);
+        if rows > fit.info_rows || rows == fit.info_rows && scale < fit.info_scale {
+            (fit.info_rows, fit.info_scale) = (rows, scale);
+            g = geometry(&fit, true);
+        }
+    }
+    let plot = g.plot;
     let frame = Frame { canvas, plot, view, k, x_log: log_x, y_log: log_y, r_log: log_r };
 
     // the plot
@@ -1566,7 +1828,7 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     for (i, n) in fig.notes.iter().enumerate() {
         note(&mut p, fig, &frame, i, n);
     }
-    // the dots first, so no label covers another dot
+    // the dots first, so no label covers another dot, nor the notes' text
     let mut taken: Vec<Bx> = fig
         .dots
         .iter()
@@ -1576,89 +1838,192 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
             Bx::new(c[0] - 8.0 * k, c[1] - 8.0 * k, c[0] + 8.0 * k, c[1] + 8.0 * k)
         })
         .collect();
+    taken.extend(fig.notes.iter().filter(|n| !n.text.trim().is_empty()).map(|n| note_text_box(n, &frame)));
     for (i, d) in fig.dots.iter().enumerate() {
         dot(&mut p, fig, &frame, i, d, &mut taken);
     }
     p.out.push(Prim::Clip(None));
 
     // the frame, labels and flags
-    frame_and_labels(&mut p, fig, &frame, &y_ticks, tick_size, axis_size, axis_colours[0]);
+    frame_and_labels(&mut p, fig, &frame, &g.y_ticks, tick_size, axis_size, axis_colours[0]);
     if has_right {
-        right_axis(&mut p, fig, &frame, &r_ticks, tick_size, axis_size, axis_colours[1]);
+        right_axis(&mut p, fig, &frame, &g.r_ticks, tick_size, axis_size, axis_colours[1]);
     }
 
-    // boxes beside the plot
-    let side_x = w - pad - side_w;
+    // boxes beside the plot, at the scale the column fits at
+    let side_x = w - pad - g.side_w;
     let mut side_y = plot.y0;
-    if table_side {
-        let h = table_height(fig, k);
-        table(&mut p, fig, Bx::new(side_x, side_y, side_x + side_w, side_y + h));
-        side_y += h + 16.0 * k;
+    p.k = k * fit.side;
+    if fit.table == Place::Right {
+        table(&mut p, fig, Bx::new(side_x, side_y, side_x + g.side_w, side_y + g.table_wh[1]), &g.table);
+        side_y += g.table_wh[1] + 16.0 * p.k;
     }
-    if readout_side {
-        readout(&mut p, Bx::new(side_x, side_y, side_x + side_w, side_y + readout_wh[1]), &lines, true);
-        side_y += readout_wh[1] + 16.0 * k;
+    if g.readout_side {
+        readout(&mut p, Bx::new(side_x, side_y, side_x + g.side_w, side_y + g.readout_wh[1]), &lines, true);
+        side_y += g.readout_wh[1] + 16.0 * p.k;
     }
     if legend_side {
-        legend_box(&mut p, fig, Bx::new(side_x, side_y, side_x + side_w, side_y + legend_wh[1]));
+        legend_box(&mut p, fig, Bx::new(side_x, side_y, side_x + g.side_w, side_y + g.legend_wh[1]));
     }
+    p.k = k;
 
     // boxes over the plot: the table where it was put, then the legend and the read-out where
     // they were put or in the emptiest corners left
     let mut used: Vec<Place> = Vec::new();
-    let below_x_labels = plot.y1 + tick_size * 1.9 + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 };
-    let table_corner = (show_table && fig.table_place.inside()).then_some(fig.table_place);
-    if let Some(place) = table_corner {
-        let b = corner_box(&frame, place, table_w, table_height(fig, k));
-        table(&mut p, fig, b);
-        used.push(place);
+    if fit.table.inside() {
+        table(&mut p, fig, corner_box(&frame, fit.table, g.table_wh[0], g.table_wh[1]), &g.table);
+        used.push(fit.table);
     }
-    if legend_below {
-        legend_row(&mut p, fig, &frame, below_x_labels);
+    if fit.legend_below {
+        legend_row(&mut p, fig, &frame, g.below_x_labels);
     } else if has_traces && fig.legend != Place::Off && !legend_side {
+        let s = corner_scale(legend_wh, plot, 0.45, 0.5, floor);
+        let wh = [legend_wh[0] * s, legend_wh[1] * s];
         let corners = [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft];
-        let place = if fig.legend.inside() && !used.contains(&fig.legend) { fig.legend } else { best_corner(fig, &frame, legend_wh, corners, &used, &crowd, &p.hits) };
-        legend_box(&mut p, fig, corner_box(&frame, place, legend_wh[0], legend_wh[1]));
+        let place = if fig.legend.inside() && !used.contains(&fig.legend) { fig.legend } else { best_corner(fig, &frame, wh, corners, &used, &crowd, &p.hits) };
+        p.k = k * s;
+        legend_box(&mut p, fig, corner_box(&frame, place, wh[0], wh[1]));
+        p.k = k;
         used.push(place);
     }
-    if !lines.is_empty() && fig.readout != Place::Off && !readout_side {
-        let wh = readout_size(&lines, k, look.hantek, false);
+    if !lines.is_empty() && fig.readout != Place::Off && !g.readout_side {
+        let full = readout_size(&lines, k, look.hantek, false);
+        let s = corner_scale(full, plot, 0.5, 0.55, floor);
+        let wh = [full[0] * s, full[1] * s];
         let corners = [Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight];
         // never on top of the legend
         let place = if fig.readout.inside() && !used.contains(&fig.readout) { fig.readout } else { best_corner(fig, &frame, wh, corners, &used, &crowd, &p.hits) };
+        p.k = k * s;
         readout(&mut p, corner_box(&frame, place, wh[0], wh[1]), &lines, false);
+        p.k = k;
         used.push(place);
     }
-    if show_table && !table_side && table_corner.is_none() {
-        let h = table_height(fig, k);
-        let b = if fig.table_place == Place::Below {
-            let y = below_x_labels + if legend_below { 30.0 * k } else { 0.0 } + 10.0 * k;
-            Bx::new(plot.x0, y, plot.x0 + table_w, y + h)
+    if fit.table == Place::Below {
+        let y = g.below_x_labels + if fit.legend_below { 30.0 * k } else { 0.0 } + 10.0 * k;
+        table(&mut p, fig, Bx::new(plot.x0, y, plot.x0 + g.table_wh[0], y + g.table_wh[1]), &g.table);
+    }
+    if let Some(iy) = g.info_y {
+        let rows = info_layout(fig, look, k * fit.info_scale, plot.x0, w - pad);
+        p.k = k * fit.info_scale;
+        info_line(&mut p, fig, &rows, iy, info_h * fit.info_scale);
+        p.k = k;
+    }
+    let column = fit.table == Place::Right || g.readout_side || legend_side;
+    let scale = [(show_table, fit.shrink), (column, fit.side), (show_info, fit.info_scale)].into_iter().filter(|(on, _)| *on).map(|(_, s)| s).fold(1.0, f32::min);
+    let fitted = Fitted { lean: show_table && has_stats && fit.lean, moved: (show_table && fit.table != want).then_some(fit.table), scale };
+    Scene { frame, prims: p.out, hits: p.hits, fitted }
+}
+
+/// What gives way, on a small page set in large type, for the boxes around the plot to fit:
+/// first the table's statistics, then the table's place, then its size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    /// Where the table is drawn: beside the plot, under it, in a corner, or not at all.
+    table: Place,
+    /// The table without its mean, min and max.
+    lean: bool,
+    /// The table's rows in this many groups side by side.
+    groups: usize,
+    /// The table's text and rows at this share of the figure's.
+    shrink: f32,
+    /// The boxes beside the plot at this share of the figure's size.
+    side: f32,
+    /// The legend on a row under the plot.
+    legend_below: bool,
+    /// The cursor read-out beside the plot.
+    readout_beside: bool,
+    /// Rows of the line of settings under the plot.
+    info_rows: usize,
+    /// The line of settings at this share of the figure's size.
+    info_scale: f32,
+}
+
+/// Where the plot and the boxes around it go, for one way of fitting them.
+struct Geo {
+    plot: Bx,
+    y_ticks: Vec<(f64, String, Rgba)>,
+    r_ticks: Vec<(f64, String, Rgba)>,
+    /// Room for the right axis's labels and title.
+    right_room: f32,
+    /// Width of the column beside the plot (0: none).
+    side_w: f32,
+    table: TableFit,
+    /// The table's size, all its groups.
+    table_wh: [f32; 2],
+    readout_side: bool,
+    readout_wh: [f32; 2],
+    legend_wh: [f32; 2],
+    /// Top of the line of settings.
+    info_y: Option<f32>,
+    /// Under the plot's labels along the bottom.
+    below_x_labels: f32,
+}
+
+/// Between two rows of the line of settings, at k = 1.
+const INFO_ROW_GAP: f32 = 8.0;
+
+/// The scale at which a box of `wh` takes at most the shares `fw` and `fh` of the plot's width
+/// and height, down to `floor`.
+fn corner_scale(wh: [f32; 2], plot: Bx, fw: f32, fh: f32, floor: f32) -> f32 {
+    if wh[0] <= 0.0 || wh[1] <= 0.0 {
+        return 1.0;
+    }
+    (fw * plot.w() / wh[0]).min(fh * plot.h() / wh[1]).min(1.0).max(floor)
+}
+
+/// The rows and the scale of the line of settings from `x0` to `x1`: on one row, down to 85 %
+/// of its size where that keeps it on one, else on as many as it takes.
+fn info_fit(fig: &Figure, look: &Look, k: f32, x0: f32, x1: f32) -> (usize, f32) {
+    let rows = info_layout(fig, look, k, x0, x1).len();
+    if rows <= 1 {
+        return (1, 1.0);
+    }
+    let gap = if look.hantek { 8.0 } else { 22.0 };
+    let one = fig.info.iter().map(|it| info_width(it, look, k)).sum::<f32>() + gap * k * fig.info.len().saturating_sub(1) as f32;
+    let scale = (x1 - x0) / one;
+    if scale >= 0.85 { (1, scale * 0.999) } else { (rows, 1.0) }
+}
+
+/// How the bands grow with the text size: at half its pace above 100 %.
+fn band_text(text: f32) -> f32 {
+    if text > 1.0 { 1.0 + (text - 1.0) * 0.5 } else { text }
+}
+
+/// `text` as lines no wider than `max`: at `size`, a little smaller (down to 85 %) where that
+/// keeps it on one line, else broken between words.
+fn fit_text(text: &str, size: f32, font: Font, max: f32) -> (f32, Vec<String>) {
+    let w = fonts::width(text, size, font);
+    if w <= max {
+        return (size, vec![text.to_string()]);
+    }
+    if w * 0.85 <= max {
+        return (size * max / w, vec![text.to_string()]);
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && fonts::width(&longer, size, font) > max {
+            lines.push(std::mem::replace(&mut line, word.to_string()));
         } else {
-            let place = if used.contains(&fig.table_place) {
-                [Place::BottomRight, Place::BottomLeft, Place::TopRight, Place::TopLeft].into_iter().find(|q| !used.contains(q)).unwrap_or(Place::BottomRight)
-            } else {
-                fig.table_place
-            };
-            corner_box(&frame, place, table_w, h)
-        };
-        table(&mut p, fig, b);
+            line = longer;
+        }
     }
-    if let Some(iy) = info_y {
-        info_line(&mut p, fig, iy, info_h, plot.x0, w - pad);
+    if !line.is_empty() {
+        lines.push(line);
     }
-    Scene { frame, prims: p.out, hits: p.hits }
+    (size, lines)
 }
 
 /// Heights of the title band and the signature at k = 1.
 const HEADER_H: f32 = 62.0;
 const FOOTER_H: f32 = 40.0;
 
-fn header(p: &mut Painter, source: &str, w: f32) -> f32 {
+/// The title band, `pad` from the sides (the page's margin, so the mark lines up with the title).
+fn header(p: &mut Painter, source: &str, w: f32, pad: f32) -> f32 {
     let (k, look) = (p.k, p.look);
     let h = (HEADER_H * k).round();
     let band = Bx::new(0.0, 0.0, w, h);
-    let pad = 28.0 * k;
     let cy = h / 2.0;
     match look.band_style {
         BandStyle::Solid | BandStyle::Hantek => p.rect(band, Some(look.band), None, 0.0),
@@ -1680,11 +2045,11 @@ fn header(p: &mut Painter, source: &str, w: f32) -> f32 {
     h
 }
 
-fn footer(p: &mut Painter, w: f32, h: f32) -> f32 {
+/// The signature along the bottom, `pad` from the sides.
+fn footer(p: &mut Painter, w: f32, h: f32, pad: f32) -> f32 {
     let (k, look) = (p.k, p.look);
     let fh = (FOOTER_H * k).round();
     let top = h - fh;
-    let pad = 28.0 * k;
     let cy = top + fh / 2.0;
     let size = 15.0 * k;
     match look.band_style {
@@ -1935,7 +2300,7 @@ fn axis_colours(fig: &Figure, look: &Look) -> [Rgba; 2] {
 fn right_axis(p: &mut Painter, fig: &Figure, f: &Frame, ticks: &[(f64, String, Rgba)], tick_size: f32, axis_size: f32, colour: Rgba) {
     let (k, look) = (p.k, p.look);
     let r = f.plot;
-    let every = if ticks.len() > 1 && (f.py_r(ticks[0].0) - f.py_r(ticks[1].0)).abs() < tick_size * 1.3 { 2 } else { 1 };
+    let every = if ticks.len() > 1 { label_step((f.py_r(ticks[0].0) - f.py_r(ticks[1].0)).abs(), tick_size * 1.3) } else { 1 };
     let mark = Pen::new((1.2 * k).max(0.8), look.axis);
     for (i, (v, s, c)) in ticks.iter().enumerate() {
         let py = f.py_r(*v);
@@ -1955,6 +2320,12 @@ fn right_axis(p: &mut Painter, fig: &Figure, f: &Frame, ticks: &[(f64, String, R
             t.vertical = true;
         }
     }
+}
+
+/// Every how many labels one is drawn for `need` pixels between two drawn ones `gap` apart:
+/// every one, every other one, every fifth...
+fn label_step(gap: f32, need: f32) -> usize {
+    [1, 2, 5, 10, 20, 50].into_iter().find(|&e| gap * e as f32 >= need).unwrap_or(100)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1982,12 +2353,11 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
             }
         }
     };
-    // every other label when they would touch
+    // fewer labels where they would touch: every other one, every fifth...
     let widest = xt.iter().map(|(_, s)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     let gap = xt.windows(2).map(|w| (f.px(w[1].0) - f.px(w[0].0)).abs()).fold(f32::MAX, f32::min);
-    let every = if gap < widest + 10.0 * k { 2 } else { 1 };
-    // when every other: the one at the trigger point (or zero) keeps its label; on a log axis
-    // the first one
+    let every = label_step(gap, widest + 10.0 * k) as i64;
+    // the one at the trigger point (or zero) keeps its label; on a log axis the first one
     let (step, anchor) = match fig.style {
         Style::Scope => scope_x_grid(fig),
         Style::Plot if f.x_log => (0.0, 0.0),
@@ -1995,8 +2365,8 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
     };
     let base = r.y1 + 8.0 * k + fonts::ascent(tick_size, Font::Mono);
     for (i, (x, s)) in xt.iter().enumerate() {
-        let odd = if step > 0.0 { (((x - anchor) / step).round() as i64).rem_euclid(2) != 0 } else { i % 2 != 0 };
-        if every == 2 && odd {
+        let n = if step > 0.0 { ((x - anchor) / step).round() as i64 } else { i as i64 };
+        if n.rem_euclid(every) != 0 {
             continue;
         }
         let px = f.px(*x);
@@ -2010,7 +2380,7 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
         p.text([px, base], s.clone(), tick_size, Font::Mono, look.muted, anchor);
     }
     // vertical labels
-    let every = if y_ticks.len() > 1 && (f.py(y_ticks[0].0) - f.py(y_ticks[1].0)).abs() < tick_size * 1.3 { 2 } else { 1 };
+    let every = if y_ticks.len() > 1 { label_step((f.py(y_ticks[0].0) - f.py(y_ticks[1].0)).abs(), tick_size * 1.3) } else { 1 };
     let flag_room = if fig.style == Style::Scope { 26.0 * k } else { 0.0 };
     for (i, (y, s, c)) in y_ticks.iter().enumerate() {
         if i % every != 0 {
@@ -2170,7 +2540,7 @@ pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
     let h = lh * lines.len().max(1) as f32;
     let pad = if n.boxed { 8.0 * k } else { 0.0 };
     let a = f.at(n.a);
-    match n.kind {
+    let b = match n.kind {
         NoteKind::Arrow => {
             // the text sits at the tail, on the side away from the head
             let b = f.at(n.b);
@@ -2189,7 +2559,101 @@ pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
             Bx::new(cx - w / 2.0 - pad, top, cx + w / 2.0 + pad, top + h + 2.0 * pad)
         }
         _ => Bx::new(a[0], a[1], a[0] + w + 2.0 * pad, a[1] + h + 2.0 * pad),
+    };
+    // all of it on the plot: moved in from an edge it would cross
+    keep_inside(b, f.plot.expand(-3.0 * k))
+}
+
+/// Where the plot's content is, on a grid of fractions of the plot (the same whatever size it
+/// gets): the traces, and more so the dots and the notes. What a box in a corner would hide.
+struct Occupancy {
+    cells: Vec<f32>,
+    total: f32,
+}
+
+const OCC_X: usize = 48;
+const OCC_Y: usize = 24;
+
+impl Occupancy {
+    fn new(fig: &Figure, view: View, logs: [bool; 3]) -> Occupancy {
+        let unit = Bx::new(0.0, 0.0, 1.0, 1.0);
+        let f = Frame { canvas: unit, plot: unit, view, k: 1.0, x_log: logs[0], y_log: logs[1], r_log: logs[2] };
+        let mut o = Occupancy { cells: vec![0.0; OCC_X * OCC_Y], total: 0.0 };
+        for (_, t) in fig.visible() {
+            let right = fig.on_right(t);
+            let mut last: Option<[f32; 2]> = None;
+            for (x, v) in trace_points(t, view.x0, view.x1, 2 * OCC_X, logs[0]) {
+                let y = t.y_of(fig.style, v);
+                if !y.is_finite() {
+                    last = None;
+                    continue;
+                }
+                let q = [f.px(x), if right { f.py_r(y) } else { f.py(y) }];
+                if let Some(a) = last {
+                    let n = ((q[0] - a[0]).hypot(q[1] - a[1]) * 2.0 * OCC_X as f32).ceil().clamp(1.0, 400.0) as usize;
+                    for i in 1..=n {
+                        let s = i as f32 / n as f32;
+                        o.mark([a[0] + (q[0] - a[0]) * s, a[1] + (q[1] - a[1]) * s], 1.0);
+                    }
+                } else {
+                    o.mark(q, 1.0);
+                }
+                last = Some(q);
+            }
+        }
+        for d in &fig.dots {
+            if let Some((x, y, _)) = fig.dot_point(d) {
+                o.mark(f.at([x, y]), 25.0);
+            }
+        }
+        for n in &fig.notes {
+            o.mark(f.at(n.a), 25.0);
+            if n.kind != NoteKind::Text {
+                o.mark(f.at(n.b), 25.0);
+            }
+        }
+        o
     }
+
+    fn mark(&mut self, q: [f32; 2], weight: f32) {
+        if (0.0..1.0).contains(&q[0]) && (0.0..1.0).contains(&q[1]) {
+            self.cells[(q[1] * OCC_Y as f32) as usize * OCC_X + (q[0] * OCC_X as f32) as usize] += weight;
+            self.total += weight;
+        }
+    }
+
+    /// The share of the content under `b`, a box on `plot`.
+    fn hidden(&self, b: Bx, plot: Bx) -> f32 {
+        if self.total <= 0.0 || plot.w() <= 0.0 || plot.h() <= 0.0 {
+            return 0.0;
+        }
+        let (gx, gy) = (OCC_X as f32, OCC_Y as f32);
+        let cx = |x: f32| (((x - plot.x0) / plot.w()) * gx).clamp(0.0, gx);
+        let cy = |y: f32| (((y - plot.y0) / plot.h()) * gy).clamp(0.0, gy);
+        let (x0, x1, y0, y1) = (cx(b.x0).round() as usize, cx(b.x1).round() as usize, cy(b.y0).round() as usize, cy(b.y1).round() as usize);
+        let mut sum = 0.0;
+        for row in y0..y1 {
+            sum += self.cells[row * OCC_X + x0..row * OCC_X + x1].iter().sum::<f32>();
+        }
+        sum / self.total
+    }
+}
+
+/// `b` moved as little as it takes to lie in `area`, along each axis where it fits.
+fn keep_inside(b: Bx, area: Bx) -> Bx {
+    let shift = |lo: f32, hi: f32, a0: f32, a1: f32| {
+        if hi - lo > a1 - a0 {
+            0.0
+        } else if lo < a0 {
+            a0 - lo
+        } else if hi > a1 {
+            a1 - hi
+        } else {
+            0.0
+        }
+    };
+    let (dx, dy) = (shift(b.x0, b.x1, area.x0, area.x1), shift(b.y0, b.y1, area.y0, area.y1));
+    Bx { x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + dx, y1: b.y1 + dy }
 }
 
 fn note_text(p: &mut Painter, n: &Note, f: &Frame, col: Rgba) -> Option<Bx> {
@@ -2301,8 +2765,12 @@ fn note_text_under(p: &mut Painter, n: &Note, f: &Frame, col: Rgba, r: Bx) -> Op
 
 /// The box of a group of lines in a corner of the plot.
 fn corner_box(f: &Frame, place: Place, w: f32, h: f32) -> Bx {
-    let m = 12.0 * f.k;
-    let r = f.plot;
+    corner_rect(f.plot, f.k, place, w, h)
+}
+
+/// A box of `w` by `h` in a corner of `r`, 12 k in from its edges.
+fn corner_rect(r: Bx, k: f32, place: Place, w: f32, h: f32) -> Bx {
+    let m = 12.0 * k;
     let (x0, y0) = match place {
         Place::TopLeft => (r.x0 + m, r.y0 + m),
         Place::BottomLeft => (r.x0 + m, r.y1 - m - h),
@@ -2355,12 +2823,19 @@ fn legend_box(p: &mut Painter, fig: &Figure, b: Bx) {
     p.hits.push(Hit { item: Item::Legend, bx: b, seg: None });
 }
 
+/// The width of the legend on one line.
+fn legend_row_width(fig: &Figure, look: &Look, k: f32) -> f32 {
+    let entries = legend_entries(fig, look);
+    entries.iter().map(|(s, _, _)| (LEGEND_SAMPLE + LEGEND_GAP) * k + fonts::width(s, 15.0 * k, Font::Medium)).sum::<f32>()
+        + 28.0 * k * entries.len().saturating_sub(1) as f32
+}
+
 /// The legend on one line under the plot, centred.
 fn legend_row(p: &mut Painter, fig: &Figure, f: &Frame, y: f32) {
     let k = p.k;
     let entries = legend_entries(fig, p.look);
     let widths: Vec<f32> = entries.iter().map(|(s, _, _)| (LEGEND_SAMPLE + LEGEND_GAP) * k + fonts::width(s, 15.0 * k, Font::Medium)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 28.0 * k * entries.len().saturating_sub(1) as f32;
+    let total = legend_row_width(fig, p.look, k);
     let x0 = (f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0;
     let mut x = x0;
     let cy = y + 15.0 * k;
@@ -2408,6 +2883,8 @@ fn best_corner(fig: &Figure, f: &Frame, size: [f32; 2], order: [Place; 4], used:
                     if n.text.trim().is_empty() { 0.0 } else { overlap(b, note_text_box(n, f)) }
                 }
                 Item::Title => 0.0,
+                // never on another box
+                Item::Legend | Item::Readout | Item::Table if overlap(b, h.bx) > 0.0 => 1e9,
                 _ => match h.seg {
                     Some([s0, s1]) => {
                         let mut on = Vec::new();
@@ -2478,52 +2955,97 @@ fn readout(p: &mut Painter, b: Bx, lines: &[String], titled: bool) {
     p.hits.push(Hit { item: Item::Readout, bx: b, seg: None });
 }
 
-/// Column widths of the table: name, value, then the statistics.
-fn table_columns(fig: &Figure, k: f32) -> Vec<f32> {
-    let size = 14.5 * k;
-    let head = ["Measurement", "Value", "Mean", "Min", "Max"];
-    let n = if fig.table_stats && fig.table.iter().any(|r| !r.stats.is_empty()) { 5 } else { 2 };
-    (0..n)
-        .map(|c| {
+/// The heads of the table's columns.
+const TABLE_HEAD: [&str; 5] = ["Measurement", "Value", "Mean", "Min", "Max"];
+/// Between two groups of the table's rows, at k = 1.
+const TABLE_GAP: f32 = 16.0;
+
+/// The measurement table as drawn: its scale, its columns, and its rows in groups side by
+/// side. Every size in it grows with k, so the columns are measured once, at k = 1.
+#[derive(Clone, Copy, Debug)]
+struct TableFit {
+    k: f32,
+    /// Column widths at k = 1: the name, the value, then the statistics when they are shown.
+    cols: [f32; 5],
+    n: usize,
+    rows: usize,
+    groups: usize,
+}
+
+impl TableFit {
+    fn new(fig: &Figure, stats: bool) -> TableFit {
+        let size = 14.5;
+        let n = if stats { 5 } else { 2 };
+        let mut cols = [0.0; 5];
+        for (c, w) in cols.iter_mut().enumerate().take(n) {
             let font = if c == 0 { Font::Medium } else { Font::Mono };
             let cells = fig.table.iter().map(|r| match c {
-                0 => fonts::width(&r.name, size, font) + 16.0 * k,
+                0 => fonts::width(&r.name, size, font) + 16.0,
                 1 => fonts::width(&r.value, size, Font::MonoBold),
                 _ => r.stats.get(c - 2).map_or(0.0, |s| fonts::width(s, size, font)),
             });
-            cells.fold(fonts::width(head[c], 12.5 * k, Font::Medium), f32::max) + 18.0 * k
-        })
-        .collect()
+            *w = cells.fold(fonts::width(TABLE_HEAD[c], 12.5, Font::Medium), f32::max) + 18.0;
+        }
+        TableFit { k: 1.0, cols, n, rows: fig.table.len(), groups: 1 }
+    }
+
+    fn at(self, k: f32, groups: usize) -> TableFit {
+        TableFit { k, groups: groups.max(1), ..self }
+    }
+
+    fn columns(&self) -> Vec<f32> {
+        self.cols[..self.n].iter().map(|c| c * self.k).collect()
+    }
+
+    /// The width of a group of rows.
+    fn width(&self) -> f32 {
+        (self.cols[..self.n].iter().sum::<f32>() + 16.0) * self.k
+    }
+
+    fn total_width(&self) -> f32 {
+        let g = self.groups as f32;
+        self.width() * g + TABLE_GAP * self.k * (g - 1.0)
+    }
+
+    /// Rows in a group.
+    fn group_rows(&self) -> usize {
+        self.rows.div_ceil(self.groups).max(1)
+    }
+
+    fn height(&self) -> f32 {
+        (27.0 * (self.group_rows() + 1) as f32 + 12.0) * self.k
+    }
 }
 
-fn table_width(fig: &Figure, k: f32) -> f32 {
-    table_columns(fig, k).iter().sum::<f32>() + 16.0 * k
+/// The measurement table in box `b`, its rows in groups side by side; a wider box gives the
+/// room to the names.
+fn table(p: &mut Painter, fig: &Figure, b: Bx, t: &TableFit) {
+    let gw = if t.groups <= 1 { b.w() } else { t.width() };
+    for (g, rows) in fig.table.chunks(t.group_rows()).enumerate() {
+        let x0 = b.x0 + g as f32 * (gw + TABLE_GAP * t.k);
+        table_group(p, Bx::new(x0, b.y0, x0 + gw, b.y1), t, rows);
+    }
+    p.hits.push(Hit { item: Item::Table, bx: b, seg: None });
 }
 
-fn table_height(fig: &Figure, k: f32) -> f32 {
-    27.0 * k * (fig.table.len() + 1) as f32 + 12.0 * k
-}
-
-/// The measurement table in box `b`; a wider box gives the room to the names.
-fn table(p: &mut Painter, fig: &Figure, b: Bx) {
-    let (k, look) = (p.k, p.look);
-    let mut cols = table_columns(fig, k);
+fn table_group(p: &mut Painter, b: Bx, t: &TableFit, rows: &[Row]) {
+    let (k, look) = (t.k, p.look);
+    let mut cols = t.columns();
     if let Some(c) = cols.first_mut() {
-        *c += (b.w() - table_width(fig, k)).max(0.0);
+        *c += (b.w() - t.width()).max(0.0);
     }
     let row = 27.0 * k;
     let size = 14.5 * k;
     p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
-    let head = ["Measurement", "Value", "Mean", "Min", "Max"];
     let mut x = b.x0 + 8.0 * k;
     let hy = b.y0 + 6.0 * k + row / 2.0;
     for (c, cw) in cols.iter().enumerate() {
         let (tx, anchor) = if c == 0 { (x + 9.0 * k, Anchor::Start) } else { (x + cw - 9.0 * k, Anchor::End) };
-        p.text_mid(tx, hy, head[c], 12.5 * k, Font::Medium, look.muted, anchor);
+        p.text_mid(tx, hy, TABLE_HEAD[c], 12.5 * k, Font::Medium, look.muted, anchor);
         x += cw;
     }
     p.seg([b.x0 + 8.0 * k, b.y0 + 6.0 * k + row], [b.x1 - 8.0 * k, b.y0 + 6.0 * k + row], Pen::new(1.0 * k, look.panel_line));
-    for (i, r) in fig.table.iter().enumerate() {
+    for (i, r) in rows.iter().enumerate() {
         let cy = b.y0 + 6.0 * k + row * (i + 1) as f32 + row / 2.0;
         let mut x = b.x0 + 8.0 * k;
         let c = r.role.map_or(look.muted, |role| look.role(role));
@@ -2545,43 +3067,62 @@ fn table(p: &mut Painter, fig: &Figure, b: Bx) {
             x += cw;
         }
     }
-    p.hits.push(Hit { item: Item::Table, bx: b, seg: None });
 }
 
-fn info_line(p: &mut Painter, fig: &Figure, y: f32, h: f32, x0: f32, x1: f32) {
+/// The width of an item of the line of settings.
+fn info_width(it: &Info, look: &Look, k: f32) -> f32 {
+    let size = 14.0 * k;
+    let tag_w = fonts::width(&it.tag, size, Font::MonoBold) + 12.0 * k;
+    let text_w = fonts::width(&it.text, size, Font::Mono);
+    if look.hantek { (tag_w + text_w + 28.0 * k).max(150.0 * k) } else { tag_w + 8.0 * k + text_w }
+}
+
+/// The items of the line of settings on rows from `x0` to `x1`: each row's items, with where
+/// each starts and how wide it is.
+fn info_layout(fig: &Figure, look: &Look, k: f32, x0: f32, x1: f32) -> Vec<Vec<(usize, f32, f32)>> {
+    let gap = if look.hantek { 8.0 * k } else { 22.0 * k };
+    let mut rows: Vec<Vec<(usize, f32, f32)>> = Vec::new();
+    let mut x = x0;
+    for (i, it) in fig.info.iter().enumerate() {
+        let w = info_width(it, look, k);
+        if rows.is_empty() || (x > x0 && x + w > x1) {
+            rows.push(Vec::new());
+            x = x0;
+        }
+        if let Some(r) = rows.last_mut() {
+            r.push((i, x, w));
+        }
+        x += w + gap;
+    }
+    rows
+}
+
+/// The line of settings under the plot, on the rows `info_layout` gave, from `y` down.
+fn info_line(p: &mut Painter, fig: &Figure, rows: &[Vec<(usize, f32, f32)>], y: f32, h: f32) {
     let (k, look) = (p.k, p.look);
     let size = 14.0 * k;
-    let mut x = x0;
-    for it in &fig.info {
-        let c = it.role.map_or(look.ink, |r| look.role(r));
-        let tag_w = fonts::width(&it.tag, size, Font::MonoBold) + 12.0 * k;
-        let text_w = fonts::width(&it.text, size, Font::Mono);
-        if look.hantek {
-            // a solid box: the tag on the left, the text on the right
-            let w = (tag_w + text_w + 28.0 * k).max(150.0 * k);
-            if x + w > x1 {
-                break;
+    for (n, row) in rows.iter().enumerate() {
+        let y = y + n as f32 * (h + INFO_ROW_GAP * k);
+        for &(i, x, w) in row {
+            let it = &fig.info[i];
+            let c = it.role.map_or(look.ink, |r| look.role(r));
+            if look.hantek {
+                // a solid box: the tag on the left, the text on the right
+                let b = Bx::new(x, y, x + w, y + h);
+                let fill = if it.role.is_some() { c } else { Rgba::rgb(0xa8a6a1) };
+                p.rect(b, Some(fill), None, 2.0 * k);
+                let ink = look.ink_on(fill);
+                p.text_mid(b.x0 + 8.0 * k, b.center()[1], it.tag.clone(), 17.0 * k, Font::Bold, ink, Anchor::Start);
+                p.text_mid(b.x1 - 8.0 * k, b.center()[1], it.text.clone(), size, Font::Medium, ink, Anchor::End);
+            } else {
+                let tag_w = fonts::width(&it.tag, size, Font::MonoBold) + 12.0 * k;
+                let tb = Bx::new(x, y + h / 2.0 - 10.0 * k, x + tag_w, y + h / 2.0 + 10.0 * k);
+                p.rect(tb, Some(c), None, 4.0 * k);
+                p.text_mid(tb.center()[0], tb.center()[1], it.tag.clone(), size, Font::MonoBold, look.ink_on(c), Anchor::Middle);
+                p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() { c } else { look.ink }, Anchor::Start);
             }
-            let b = Bx::new(x, y, x + w, y + h);
-            let fill = if it.role.is_some() { c } else { Rgba::rgb(0xa8a6a1) };
-            p.rect(b, Some(fill), None, 2.0 * k);
-            let ink = look.ink_on(fill);
-            p.text_mid(b.x0 + 8.0 * k, b.center()[1], it.tag.clone(), 17.0 * k, Font::Bold, ink, Anchor::Start);
-            p.text_mid(b.x1 - 8.0 * k, b.center()[1], it.text.clone(), size, Font::Medium, ink, Anchor::End);
-            x = b.x1 + 8.0 * k;
-        } else {
-            let w = tag_w + 8.0 * k + text_w;
-            if x + w > x1 {
-                break;
-            }
-            let tb = Bx::new(x, y + h / 2.0 - 10.0 * k, x + tag_w, y + h / 2.0 + 10.0 * k);
-            p.rect(tb, Some(c), None, 4.0 * k);
-            p.text_mid(tb.center()[0], tb.center()[1], it.tag.clone(), size, Font::MonoBold, look.ink_on(c), Anchor::Middle);
-            p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() { c } else { look.ink }, Anchor::Start);
-            x += w + 22.0 * k;
         }
     }
-    let _ = fig;
 }
 
 // --- files -------------------------------------------------------------------------------------
@@ -2679,7 +3220,7 @@ pub fn svg(scene: &Scene) -> String {
                     };
                     let mut body = String::new();
                     for (f, run) in &runs {
-                        let _ = write!(body, r#"<tspan x="{x:.2}" font-family="{}" font-weight="{}">{}</tspan>"#, f.family(), f.weight(), esc(run));
+                        let _ = write!(body, r#"<tspan x="{x:.2}" font-family="{}" font-weight="{}">{}</tspan>"#, f.css_family(), f.weight(), esc(run));
                         x += fonts::width(run, t.size, *f);
                     }
                     ("start", body)
@@ -2688,7 +3229,7 @@ pub fn svg(scene: &Scene) -> String {
                     r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{transform} xml:space="preserve">{body}</text>"#,
                     t.at[0],
                     t.at[1],
-                    t.font.family(),
+                    t.font.css_family(),
                     t.size,
                     t.font.weight(),
                     fill_attr(t.color),
@@ -2780,18 +3321,23 @@ impl Bands {
             let canvas = Bx::new(0.0, 0.0, w, h);
             p.rect(canvas, Some(look.page), None, 0.0);
             draw(&mut p);
-            Scene { frame: Frame { canvas, plot: canvas, view: View::default(), k, x_log: false, y_log: false, r_log: false }, prims: p.out, hits: p.hits }
+            Scene {
+                frame: Frame { canvas, plot: canvas, view: View::default(), k, x_log: false, y_log: false, r_log: false },
+                prims: p.out,
+                hits: p.hits,
+                fitted: Fitted::default(),
+            }
         };
         let fh = (FOOTER_H * k).round();
         Bands {
             top: top.then(|| {
                 scene((HEADER_H * k).round(), &|p| {
-                    header(p, source, w);
+                    header(p, source, w, 28.0 * k);
                 })
             }),
             bottom: bottom.then(|| {
                 scene(fh, &|p| {
-                    footer(p, w, fh);
+                    footer(p, w, fh, 28.0 * k);
                 })
             }),
         }
@@ -3153,6 +3699,30 @@ mod tests {
     }
 
     #[test]
+    fn a_serif_figure_keeps_the_mark_in_the_app_face() {
+        let mut fig = sine_figure();
+        fig.title = "Step response".into();
+        fig.face = Face::Serif;
+        let scene = render(&fig, &Look::light());
+        let font_of = |text: &str| {
+            scene.prims.iter().find_map(|p| match p {
+                Prim::Text(t) if t.text == text => Some(t.font),
+                _ => None,
+            })
+        };
+        assert_eq!(font_of("Step response"), Some(Font::SerifBold));
+        assert_eq!(font_of(BRAND), Some(Font::Bold));
+        assert_eq!(font_of(LINK).map(|f| f.family()), Some("Geist"));
+        // tick labels too, and the SVG asks for Times New Roman where the font is missing
+        assert!(scene.prims.iter().any(|p| matches!(p, Prim::Text(t) if t.font == Font::Serif && t.text.ends_with('V'))));
+        let s = svg(&scene);
+        assert!(s.contains("'Liberation Serif', 'Times New Roman'") && s.contains("Geist, 'Segoe UI'"));
+        // the face is measured in after rendering, too
+        assert_eq!(Font::Bold.in_face(), Font::Bold);
+        assert!(png(&s, 0.25).is_ok());
+    }
+
+    #[test]
     fn style_switch_keeps_notes_on_the_waveform() {
         let mut fig = sine_figure();
         fig.notes.push(Note { kind: NoteKind::Text, a: [0.0, 3.0], ..Note::default() });
@@ -3487,6 +4057,72 @@ mod tests {
         fig.traces[1].offset = -1.0;
         let labels = scope_y_labels(&fig, &look);
         assert!(labels.iter().all(|l| l.2 == c1) && labels.len() >= 8, "{labels:?}");
+    }
+
+    #[test]
+    fn large_text_keeps_the_boxes_apart() {
+        // a busy figure: a table with statistics, two cursors, a dot, notes and the settings line
+        let mut fig = sine_figure();
+        fig.title = "RC low-pass: response to a 1 kHz square wave".into();
+        fig.subtitle = "R = 1.2 kΩ, C = 100 nF".into();
+        for (i, name) in ["Frequency CH1", "Peak-peak CH1", "RMS CH1", "Rise time CH1", "Frequency CH2", "Peak-peak CH2", "+Duty CH2", "Phase CH1→CH2"].iter().enumerate()
+        {
+            let stats = vec!["1.000kHz".to_string(), "0.999kHz".to_string(), "1.001kHz".to_string()];
+            fig.table.push(Row { name: (*name).into(), value: format!("{}.000kHz", i + 1), stats, role: Some(if i < 4 { Role::Ch1 } else { Role::Ch2 }) });
+        }
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: -0.5e-3, ..Cursor::default() });
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: 0.2e-3, ..Cursor::default() });
+        fig.dots.push(Dot { trace: 0, x: 0.25e-3, label: true, ..Dot::default() });
+        fig.notes.push(Note { kind: NoteKind::Arrow, a: [-0.5e-3, -3.0], b: [0.25e-3, 3.0], text: "63 % of the step".into(), ..Note::default() });
+        for (tag, text) in [("1", "1V/div DC 10x"), ("2", "2V/div DC 10x"), ("H", "200µs/div 1.25MSa/s 3.9Kpt"), ("T", "CH2 ↑ 1.6V Auto")] {
+            fig.info.push(Info { tag: tag.into(), text: text.into(), role: None });
+        }
+        let hantek = Look { hantek: true, band_style: BandStyle::Hantek, ..Look::light() };
+        let boxes =
+            |s: &Scene| -> Vec<(Item, Bx)> { s.hits.iter().filter(|h| matches!(h.item, Item::Table | Item::Readout | Item::Legend)).map(|h| (h.item, h.bx)).collect() };
+        for (w, h, text, look) in [
+            (1600, 900, 1.0, Look::light()),
+            (1600, 900, 1.6, Look::light()),
+            (1600, 900, 2.0, Look::light()),
+            (1000, 750, 1.7, Look::light()),
+            (1200, 900, 1.35, hantek.clone()),
+            (1600, 900, 2.0, hantek.clone()),
+        ] {
+            (fig.width, fig.height, fig.text) = (w, h, text);
+            let s = render(&fig, &look);
+            let found = boxes(&s);
+            assert!(found.iter().any(|b| b.0 == Item::Table) && found.iter().any(|b| b.0 == Item::Readout), "{w}x{h} at {text}: {found:?}");
+            // no two boxes on each other, all of them on the page and above the signature
+            let footer = (FOOTER_H * (w.min(h * 16 / 9) as f32 / 1600.0) * band_text(text)).round();
+            for (i, (a, ab)) in found.iter().enumerate() {
+                assert!(ab.x0 >= 0.0 && ab.x1 <= w as f32 && ab.y0 >= 0.0 && ab.y1 <= h as f32 - footer, "{w}x{h} at {text}: {a:?} {ab:?} off the page");
+                for (b, bb) in &found[i + 1..] {
+                    assert!(overlap(*ab, *bb) <= 0.0, "{w}x{h} at {text}: {a:?} {ab:?} on {b:?} {bb:?}");
+                }
+            }
+            // the line of settings under everything else
+            let info_top = s
+                .prims
+                .iter()
+                .filter_map(|p| {
+                    if let Prim::Text(t) = p
+                        && t.text == "200µs/div 1.25MSa/s 3.9Kpt"
+                    {
+                        Some(t.at[1] - t.size)
+                    } else {
+                        None
+                    }
+                })
+                .next()
+                .expect("settings line");
+            for (a, ab) in &found {
+                let inside = s.frame.plot.contains(ab.center());
+                assert!(inside || ab.y1 <= info_top, "{w}x{h} at {text}: {a:?} {ab:?} over the settings line at {info_top}");
+            }
+            // and a plot that is still the figure's largest part
+            let p = s.frame.plot;
+            assert!(p.h() > 0.25 * h as f32 && p.w() > 0.4 * w as f32, "{w}x{h} at {text}: plot {p:?}");
+        }
     }
 
     #[test]

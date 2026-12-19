@@ -345,6 +345,11 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
 - **Open** takes a CSV or TXT file - an export, a recording, a measurement log, another program's
   data - or a saved figure (`.husbbfig`). In a file with columns of several units (a measurement
   log) the first quantity is shown on its own axis; the others wait, hidden, in the list of traces.
+- **To figure** in the Bode view (or Send to figure while it shows) makes a frequency response:
+  the gain on the left axis and the phase on a right axis over decades of frequency, a cursor on
+  each -3 dB point, and the peak, the -3 dB points and the margins in the table. **Send to figure**
+  in the FFT view brings the spectrum with its peaks as labelled dots and its distortion figures
+  (THD, SNR, SINAD, ENOB, SFDR) in the table.
 
 **On the page** (the tools above it; keys in brackets)
 
@@ -360,10 +365,13 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
 
 **The inspector** (right): the title and subtitle; the style - **Scope** (eight divisions, each trace
 on its own scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the
-theme (like the app, or any of the seven); the size and text size; the grid; the title band and the
-signature; for each trace its name, colour, width, dashes, curve, volts per division and position;
-and where the legend, the cursor read-out and the measurement table go (the best place, a corner,
-beside or below the plot - or drag them).
+theme (like the app, or any of the seven); the size and text size; the font (**Sans**, or **Serif**
+with the widths of Times New Roman, for reports set in Times); the grid; in the Plot style the
+**axes** (a logarithmic frequency or vertical axis, and a right axis for the traces in other units:
+each trace's **Axis**, Left or Right); the title band and the signature; for each trace its name,
+colour, width, dashes, curve, volts per division and position; and where the legend, the cursor
+read-out and the measurement table go (the best place, a corner, beside or below the plot - or drag
+them).
 
 **Curves** between the samples: **As sampled** draws straight lines. **Sin(x)/x** draws the
 band-limited curve through the samples, as the scope does on a fast record, so a sine with few
@@ -371,9 +379,19 @@ samples per period looks round. **Smoothed** averages over a chosen number of sa
 steps and the noise go, and edges get rounder as it widens. Values, cursors and dots always read
 the samples themselves.
 
-**Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF; **Copy** (Ctrl+C) puts the image on
-the clipboard; **E** saves a PNG to the export folder in one key; **Save** (Ctrl+S) keeps the figure
-as a `.husbbfig` file to change later.
+**For print**: choose the size for where the figure goes - **Page width** for a figure across the
+page, **Half page** or **Paper column** for smaller ones, which come with larger text. On a page
+width figure printed 16 cm wide, the axis labels come out at about 4 pt at 100 % text, 6 pt at
+150 % and 8 pt at 200 %. When the text is large for the page, the figure gives way step by step so
+that nothing overlaps: the table drops its mean, min and max, then moves under the plot in groups
+or shrinks; the legend goes under the plot; the line of settings shrinks a little or takes a
+second row; axis labels thin out; a long title wraps. The inspector says what gave way - a larger
+page or smaller text gives it room.
+
+**Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF - the PDF in vectors, with real text
+and its fonts embedded, sharp in print and ready for LaTeX (`\includegraphics`) or Word; **Copy**
+(Ctrl+C) puts the image on the clipboard; **E** saves a PNG to the export folder in one key; **Save**
+(Ctrl+S) keeps the figure as a `.husbbfig` file to change later.
 
 **Title band and signature**: every exported image - figures, the screen, graphs, Bode plots and
 the scope's own screen - gets a band on top (*HUSBB HantekUSBBridge* and the source) and one at the

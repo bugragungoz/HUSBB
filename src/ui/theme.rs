@@ -706,6 +706,8 @@ pub fn fig_family(f: Font) -> FontFamily {
             Font::Bold => "fig-bold",
             Font::Mono => "fig-mono",
             Font::MonoBold => "fig-mono-bold",
+            Font::Serif => "fig-serif",
+            Font::SerifBold => "fig-serif-bold",
         }
         .into(),
     )
@@ -718,6 +720,8 @@ fn font_key(f: Font) -> &'static str {
         Font::Bold => "geist-semibold",
         Font::Mono => "mono",
         Font::MonoBold => "mono-semibold",
+        Font::Serif => "liberation-serif",
+        Font::SerifBold => "liberation-serif-bold",
     }
 }
 

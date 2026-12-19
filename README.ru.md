@@ -394,8 +394,9 @@ HUSBB создан с помощью **Claude Opus 5.5**. Протокол DSO2D
 [adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
 [hantek1008py](https://github.com/mfg92/hantek1008py) и
 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
-Шрифты: [Geist](https://github.com/vercel/geist-font) и
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), оба под SIL Open Font License 1.1
+Шрифты: [Geist](https://github.com/vercel/geist-font),
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) и
+[Liberation Serif](https://github.com/liberationfonts/liberation-fonts), все под SIL Open Font License 1.1
 (`assets/fonts/OFL-*.txt`). Проект не связан с Hantek; в репозитории нет ПО или прошивки Hantek.
 
 ## Лицензия

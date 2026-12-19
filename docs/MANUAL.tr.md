@@ -361,6 +361,11 @@ dağılım olabilir.
   programın verisi - veya kaydedilmiş bir figürü (`.husbbfig`) açar. Farklı birimlerde sütunları
   olan bir dosyada (ölçüm logu gibi) ilk büyüklük kendi ekseninde gösterilir; diğerleri izler
   listesinde gizli olarak bekler.
+- Bode görünümündeki **To figure** (ya da o görünüm açıkken Send to figure) bir frekans yanıtı
+  figürü yapar: kazanç sol eksende, faz kendi sağ ekseninde, frekans on katlık dilimlerle; her
+  -3 dB noktasında bir imleç; tepe, -3 dB noktaları ve paylar tabloda. FFT görünümündeki **Send to
+  figure** spektrumu getirir: tepeleri etiketli noktalar, bozulma değerleri (THD, SNR, SINAD, ENOB,
+  SFDR) tabloda.
 
 **Sayfada** (araçlar üstte; tuşlar parantez içinde)
 
@@ -376,9 +381,12 @@ dağılım olabilir.
 
 **Denetçi** (sağda): başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz
 kendi ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); tema (uygulamadaki
-gibi ya da yedisinden biri); boyut ve yazı boyutu; ızgara; başlık bandı ve imza; her iz için adı,
-rengi, kalınlığı, kesik çizgisi, eğrisi, volt/bölmesi ve konumu; lejantın, imleç okumasının ve ölçüm
-tablosunun yeri (en uygun yer, bir köşe, çizimin yanı ya da altı - ya da sürükleyin).
+gibi ya da yedisinden biri); boyut ve yazı boyutu; yazı tipi (**Sans**, ya da Times ile dizilmiş
+raporlar için Times New Roman genişliklerinde **Serif**); ızgara; Plot stilinde **eksenler**
+(logaritmik frekans ya da dikey eksen ve başka birimdeki izler için sağ eksen: her izin **Axis**
+ayarı, Left ya da Right); başlık bandı ve imza; her iz için adı, rengi, kalınlığı, kesik çizgisi,
+eğrisi, volt/bölmesi ve konumu; lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer,
+bir köşe, çizimin yanı ya da altı - ya da sürükleyin).
 
 **Örnekler arasındaki eğriler**: **As sampled** düz çizgiler çizer. **Sin(x)/x** örneklerden geçen
 bant sınırlı eğriyi çizer, osiloskobun hızlı bir kayıtta yaptığı gibi; periyot başına az örneği olan
@@ -386,9 +394,19 @@ bir sinüs yuvarlak görünür. **Smoothed** seçilen sayıda örnek üzerinden 
 basamakları ve gürültü kaybolur, genişledikçe kenarlar yuvarlaklaşır. Değerler, imleçler ve noktalar
 her zaman örneklerin kendisini okur.
 
-**Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar; **Copy** (Ctrl+C) görüntüyü
-panoya koyar; **E** tek tuşla dışa aktarma klasörüne bir PNG kaydeder; **Save** (Ctrl+S) figürü daha
-sonra değiştirmek üzere `.husbbfig` dosyası olarak saklar.
+**Baskı için**: boyutu figürün gideceği yere göre seçin - sayfa boyunca bir figür için **Page
+width**, daha küçükleri için **Half page** ya da **Paper column**; bunlar daha büyük yazıyla gelir.
+16 cm genişlikte basılan bir Page width figüründe eksen etiketleri %100 yazıda yaklaşık 4 pt, %150'de
+6 pt, %200'de 8 pt çıkar. Yazı sayfaya göre büyük olduğunda figür hiçbir şey üst üste binmesin diye
+adım adım yer açar: tablo önce ortalama, en küçük ve en büyük sütunlarını bırakır, sonra gruplar
+halinde çizimin altına geçer ya da küçülür; lejant çizimin altına iner; ayar satırı biraz küçülür ya
+da ikinci satıra geçer; eksen etiketleri seyrekleşir; uzun bir başlık alt satıra kayar. Denetçi neyin
+yer açtığını söyler - daha büyük bir sayfa ya da daha küçük yazı ona yer bırakır.
+
+**Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar - PDF vektöreldir: yazı tipleri
+gömülü gerçek metin; baskıda keskindir, LaTeX (`\includegraphics`) ve Word onu olduğu gibi alır;
+**Copy** (Ctrl+C) görüntüyü panoya koyar; **E** tek tuşla dışa aktarma klasörüne bir PNG kaydeder;
+**Save** (Ctrl+S) figürü daha sonra değiştirmek üzere `.husbbfig` dosyası olarak saklar.
 
 **Başlık bandı ve imza**: dışa aktarılan her görüntü - figürler, ekran, grafikler, Bode çizimleri ve
 osiloskobun kendi ekranı - üstte bir bant (*HUSBB HantekUSBBridge* ve kaynak) ve altta bir bant

@@ -277,7 +277,7 @@ HUSBB は **Claude Opus 5.5** で作られました。DSO2D15 のプロトコル
 
 ## クレジット
 
-先行するプロトコル調査：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) と [EEVblog の DSO2000 スレッド](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。機能のアイデアはほかのオープンな Hantek プロジェクトから得ました（コードは使用していません）：[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022)、[OpenHantek](https://github.com/OpenHantek/openhantek)、[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope)、[hantek1008py](https://github.com/mfg92/hantek1008py)、[hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch)。フォント：[Geist](https://github.com/vercel/geist-font) と [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)（いずれも SIL Open Font License 1.1、`assets/fonts/OFL-*.txt`）。Hantek とは無関係です。このリポジトリには Hantek のソフトウェアやファームウェアは含まれていません。
+先行するプロトコル調査：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) と [EEVblog の DSO2000 スレッド](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。機能のアイデアはほかのオープンな Hantek プロジェクトから得ました（コードは使用していません）：[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022)、[OpenHantek](https://github.com/OpenHantek/openhantek)、[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope)、[hantek1008py](https://github.com/mfg92/hantek1008py)、[hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch)。フォント：[Geist](https://github.com/vercel/geist-font)、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)、[Liberation Serif](https://github.com/liberationfonts/liberation-fonts)（いずれも SIL Open Font License 1.1、`assets/fonts/OFL-*.txt`）。Hantek とは無関係です。このリポジトリには Hantek のソフトウェアやファームウェアは含まれていません。
 
 ## ライセンス
 

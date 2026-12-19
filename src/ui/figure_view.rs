@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene, Style,
-    Trace, View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene,
+    Style, Trace, View,
 };
 use husbb::measure::{parse_si, si, step_125};
 use husbb::scope::Slope;
@@ -54,6 +54,8 @@ pub struct FigurePrefs {
     /// How traces are drawn between their samples, and the smoothing width in samples.
     pub curve: Curve,
     pub smooth: f32,
+    /// The typeface of new figures.
+    pub face: Face,
 }
 
 impl Default for FigurePrefs {
@@ -74,6 +76,7 @@ impl Default for FigurePrefs {
             theme: String::new(),
             curve: Curve::Lines,
             smooth: 6.0,
+            face: Face::Sans,
         }
     }
 }
@@ -109,6 +112,7 @@ impl FigurePrefs {
         fig.readout = self.readout;
         fig.grid = self.grid;
         fig.theme = self.theme.clone();
+        fig.face = self.face;
         if !self.table {
             fig.table_place = Place::Off;
         }
@@ -1185,7 +1189,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                     ("PNG (1x)...", Out::Png(1.0)),
                     ("PNG for print and posters (4x)...", Out::Png(4.0)),
                     ("SVG, vector...", Out::Svg),
-                    ("PDF...", Out::Pdf),
+                    ("PDF, vector (LaTeX, print)...", Out::Pdf),
                 ] {
                     if ui.button(label).clicked() {
                         act = Some(Act::Export(out));
@@ -1814,6 +1818,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
     let t = theme::p();
     ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
     ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, t.line));
+    let fitted = ed.cache.as_ref().map(|c| c.2.fitted).unwrap_or_default();
     let Some(fig) = ed.fig.as_mut() else { return };
     let look = look(theme_of(fig, app_theme));
     let before = fig.clone();
@@ -1832,7 +1837,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
             }
             page_section(ui, fig, app_theme, &mut ch, focus_title);
             traces_section(ui, fig, &look, &mut ch);
-            boxes_section(ui, fig, &mut ch);
+            boxes_section(ui, fig, fitted, &mut ch);
             if !fig.table.is_empty() {
                 table_section(ui, fig, &mut ch);
             }
@@ -2176,7 +2181,7 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
             if sel == usize::MAX {
                 items.push((usize::MAX, format!("{} x {}", fig.width, fig.height)));
             }
-            if widgets::combo(ui, "fig-size", &mut sel, 210.0, &items) && sel < SIZES.len() {
+            if widgets::combo(ui, "fig-size", &mut sel, ui.available_width(), &items) && sel < SIZES.len() {
                 (fig.width, fig.height, fig.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
                 ch.step();
             }
@@ -2187,6 +2192,13 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
             let b = ui.add(egui::DragValue::new(&mut fig.height).range(300..=8000).speed(4.0).suffix(" px"));
             ch.run(a.changed() || b.changed(), "size", 0);
         });
+        widgets::row(ui, "Font", |ui| {
+            let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
+            ch.step_if(widgets::segmented(ui, &mut fig.face, &items));
+        });
+        if fig.face == Face::Serif {
+            widgets::caption(ui, "Liberation Serif: the metrics of Times New Roman, for a report set in it");
+        }
         widgets::row(ui, "Text size", |ui| {
             fit_slider(ui);
             let r = ui.add(egui::Slider::new(&mut fig.text, 0.6..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
@@ -2288,13 +2300,29 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
     }
 }
 
-fn boxes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut Changes) {
     widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
         place_row(ui, "Legend", &mut fig.legend, &Place::LEGEND, ch);
         place_row(ui, "Read-out", &mut fig.readout, &Place::READOUT, ch);
         if !fig.table.is_empty() {
             place_row(ui, "Table", &mut fig.table_place, &Place::TABLE, ch);
             ch.step_if(widgets::check(ui, &mut fig.table_stats, "Mean, min and max in the table").changed());
+        }
+        // what the page's size and the text size left no room for
+        let mut gave: Vec<String> = Vec::new();
+        if fitted.lean {
+            gave.push("the table without mean, min and max".into());
+        }
+        match fitted.moved {
+            Some(Place::Below) => gave.push("the table under the plot".into()),
+            Some(Place::Right) => gave.push("the table beside the plot".into()),
+            _ => {}
+        }
+        if fitted.scale < 0.97 {
+            gave.push(format!("boxes at {:.0} % of their size", fitted.scale * 100.0));
+        }
+        if !gave.is_empty() {
+            widgets::caption(ui, format!("To fit the page: {}. A larger page or smaller text gives them room.", gave.join(", ")));
         }
         if !fig.info.is_empty() {
             ch.step_if(widgets::check(ui, &mut fig.show_info, "The scope's settings under the plot").changed());
@@ -2492,20 +2520,15 @@ pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
 }
 
 pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
-    let svg = figure::svg(&figure::render(fig, look));
+    let scene = figure::render(fig, look);
     match out {
-        Out::Svg => std::fs::write(path, svg).map_err(|e| e.to_string()),
+        Out::Svg => std::fs::write(path, figure::svg(&scene)).map_err(|e| e.to_string()),
         Out::Png(scale) => {
-            let (px, w, h) = figure::png(&svg, scale.clamp(0.25, 8.0))?;
+            let (px, w, h) = figure::png(&figure::svg(&scene), scale.clamp(0.25, 8.0))?;
             chart::save_png(path, &px, w, h).map_err(|e| e.to_string())
         }
-        Out::Pdf => {
-            // sharp in print: about 240 dpi on the page, within 40 megapixels
-            let scale = (2.5f32).min((40e6 / (fig.width as f32 * fig.height as f32)).sqrt()).max(0.5);
-            let (px, w, h) = figure::png(&svg, scale)?;
-            let rgb: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
-            husbb::formats::write_pdf_image(path, &rgb, w, h, fig.width as f64 * 0.75, fig.height as f64 * 0.75).map_err(|e| e.to_string())
-        }
+        // vector: sharp at any zoom, its text searchable, the fonts embedded
+        Out::Pdf => std::fs::write(path, husbb::pdf::write(&scene, &fig.title)).map_err(|e| e.to_string()),
     }
 }
 
@@ -2546,7 +2569,8 @@ pub fn open_path(app: &mut HusbbApp, path: &Path) {
         chart::read_columns(&text).and_then(|(names, cols)| {
             let mut fig = figure::from_columns(&names, &cols, "").ok_or_else(|| "no data columns".to_string())?;
             let fp = &app.prefs.figure;
-            (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme) = (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone());
+            (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme, fig.face) =
+                (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone(), fp.face);
             fp.shape(&mut fig);
             fig.source = name.clone();
             Ok((fig, None))

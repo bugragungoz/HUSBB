@@ -292,6 +292,8 @@ pub struct HusbbApp {
     view_divs: (f32, f32),
     settings_open: bool,
     settings_tab: settings::Section,
+    /// How much the toolbar drops to stay on one line, from the widths it measured.
+    toolbar_fit: ToolbarFit,
     /// Automation: a toolbar menu to open for a screenshot ("app" or "export").
     open_menu: Option<&'static str>,
     snack: Option<Snack>,
@@ -424,6 +426,7 @@ impl HusbbApp {
             view_divs: (0.0, 0.0),
             settings_open: false,
             settings_tab: settings::Section::default(),
+            toolbar_fit: ToolbarFit::default(),
             open_menu: None,
             snack: None,
             undo: undo::History::default(),
@@ -1447,6 +1450,40 @@ const FRESH: Duration = Duration::from_secs(10);
 
 // --- toolbar -------------------------------------------------------------------------------------
 
+/// The toolbar stays on one line by dropping words, then controls, step by step: 0 shows
+/// everything; 1 drops the model name and the link's word; 2 shows Single, Auto and Hold as
+/// icons; 3 puts the views in a drop-down. Each step's width is measured as it is drawn, so the
+/// widest step that fits is chosen whatever the theme, the interface size or the window.
+#[derive(Default)]
+struct ToolbarFit {
+    /// The width the bar needed at each step; 0 until that step has been drawn.
+    need: [f32; 4],
+    /// What the widths depend on: the theme, the interface size, a session and hold.
+    key: Option<(theme::ThemeId, u32, bool, bool)>,
+}
+
+impl ToolbarFit {
+    /// Room kept between the two halves of the bar.
+    const GAP: f32 = 12.0;
+
+    fn step(&mut self, width: f32, key: (theme::ThemeId, u32, bool, bool)) -> usize {
+        if self.key != Some(key) {
+            *self = ToolbarFit { key: Some(key), ..Default::default() };
+        }
+        // the first step not known to be too wide; one never drawn is tried
+        (0..3).find(|&i| self.need[i] == 0.0 || self.need[i] + Self::GAP <= width).unwrap_or(3)
+    }
+
+    /// After drawing: where the left half ended and the right one began. True when the step
+    /// turned out too wide and the bar should be drawn again at the next step.
+    fn measured(&mut self, step: usize, width: f32, left_end: f32, right_start: f32) -> bool {
+        let need = width - (right_start - left_end);
+        let first = self.need[step] == 0.0;
+        self.need[step] = need;
+        first && step < 3 && need + Self::GAP > width
+    }
+}
+
 impl HusbbApp {
     /// Left: the app and the instrument, then acquisition (run / stop, single, auto) and what to
     /// look at (view, hold). Right: the link, export, panels, help and settings.
@@ -1454,9 +1491,11 @@ impl HusbbApp {
         let t = theme::p();
         // narrower windows (laptops, a docked side panel) drop words before anything overlaps
         let w = ui.available_width();
-        let compact = w < 1320.0; // no model name, no "Live link" text
-        let tight = w < 1180.0; // Single, Auto and Hold as icons
-        let narrow = w < 1040.0; // the views in a drop-down
+        let key = (self.prefs.theme, (ctx.zoom_factor() * 100.0).round() as u32, self.session.is_some(), self.hold.is_some());
+        let step = self.toolbar_fit.step(w, key);
+        let compact = step >= 1; // no model name, no "Live link" text
+        let tight = step >= 2; // Single, Auto and Hold as icons
+        let narrow = step >= 3; // the views in a drop-down
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             // files, layout, help and settings
@@ -1527,6 +1566,7 @@ impl HusbbApp {
             {
                 self.toggle_hold();
             }
+            let left_end = ui.min_rect().right();
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::icon_button(ui, Icon::Github, "github.com/bugragungoz: HUSBB and the author's other projects", t.control_h).clicked() {
@@ -1590,6 +1630,10 @@ impl HusbbApp {
                 let (lr, resp) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
                 widgets::led(ui.painter(), lr.center(), dot, 3.5);
                 resp.on_hover_text(text);
+                if self.toolbar_fit.measured(step, w, left_end, ui.min_rect().left()) {
+                    ctx.request_discard("the toolbar is too wide for this step");
+                    ctx.request_repaint();
+                }
             });
         });
     }
@@ -2788,6 +2832,8 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
+        ("figtext", v) => p.figure.text = v.parse::<f32>().unwrap_or(1.0).clamp(0.5, 3.0),
+        ("figface", v) => p.figure.face = if v == "serif" { husbb::figure::Face::Serif } else { husbb::figure::Face::Sans },
         // "1000x750": a page size, with the text size of its preset
         ("figsize", v) => {
             if let Some((w, h)) = v.split_once('x')

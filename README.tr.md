@@ -151,7 +151,13 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   **sin(x)/x** ya da **yumuşatılmış** (8-bit basamakları olmadan). Lejant ve okuma kutusu veriyi en
   az kapatan yere ya da sürüklendikleri yere gider.
 - Tekerlek ya da kutuyla zoom, kaydırma, her değişikliği geri alma ve yineleme; **PNG (1x, 2x,
-  4x), SVG ya da PDF** olarak dışa aktarma veya görüntüyü kopyalama; E bir PNG kaydeder.
+  4x), SVG ya da PDF** olarak dışa aktarma veya görüntüyü kopyalama; E bir PNG kaydeder. PDF
+  **vektöreldir**: çizgiler ve yazı tipleri gömülü gerçek metin; baskıda keskindir, LaTeX ve Word
+  onu olduğu gibi alır.
+- **Baskı için**: tam genişlik, yarım sayfa ve makale sütunu için sayfa boyutları, Times New
+  Roman genişliklerinde **serif yazı tipi**, Bode çizimleri için logaritmik eksenler ve sağ eksen,
+  ve %200 yazıda da bozulmayan bir yerleşim (tablo sadeleşir, grafiğin altına geçer ya da küçülür;
+  denetçi paneli bunu söyler).
 - **Dışa aktarılan her görüntü imzalıdır**: üstte bir başlık bandı (*HUSBB HantekUSBBridge*),
   altta bir imza bandı (solda *bugra*, sağda *github.com/bugragungoz*), temanın stilinde -
   figürler, ekran, grafikler, Bode çizimleri ve osiloskobun kendi ekranı. İkisi de Ayarlar'dan
@@ -370,7 +376,7 @@ cargo test
 | `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
 | `src/remote.rs` | uzaktan kontrol: SCPI komutları, yerel TCP sunucusu |
 | `src/formats.rs` | CSV biçimleri, TXT, JSON, NumPy ve PDF çıktısı |
-| `src/figure.rs`, `fonts.rs` | figürler: model, SVG / PNG / PDF çizici, eğriler, başlık ve imza bantları |
+| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figürler: model, yerleşim, SVG / PNG çizici, yazı tipleri gömülü vektör PDF, eğriler, başlık ve imza bantları |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math kanalı, alçak geçiren filtre, sin(x)/x, istatistik |
@@ -404,9 +410,10 @@ panelin de yapabildiği komutları gönderir.
 [adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
 [hantek1008py](https://github.com/mfg92/hantek1008py) ve
 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
-Yazı tipleri: [Geist](https://github.com/vercel/geist-font) ve
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), ikisi de SIL Open Font License 1.1
-altında (`assets/fonts/OFL-*.txt`). Hantek ile bir bağı yoktur; bu depoda Hantek'e ait hiçbir yazılım
+Yazı tipleri: [Geist](https://github.com/vercel/geist-font),
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) ve
+[Liberation Serif](https://github.com/liberationfonts/liberation-fonts), üçü de SIL Open Font License
+1.1 altında (`assets/fonts/OFL-*.txt`). Hantek ile bir bağı yoktur; bu depoda Hantek'e ait hiçbir yazılım
 veya firmware bulunmaz.
 
 ## Lisans

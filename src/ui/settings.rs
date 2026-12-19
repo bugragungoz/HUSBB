@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use husbb::figure::{Curve, Grid, Place};
+use husbb::figure::{Curve, Face, Grid, Place};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
@@ -266,7 +266,7 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         if widgets::combo(ui, "set-fig-size", &mut sel, 230.0, &items) {
             (fp.width, fp.height, fp.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
         }
-        widgets::caption(ui, "Half page and paper column come with larger text, as they print small");
+        widgets::caption(ui, "Smaller pages come with larger text");
     });
     setting(ui, "PNG resolution", |ui| {
         let mut k = (fp.scale.round() as u32).clamp(1, 4);
@@ -274,6 +274,11 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             fp.scale = k as f32;
         }
         widgets::caption(ui, format!("{} x {} px", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale));
+    });
+    setting(ui, "Font", |ui| {
+        let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
+        widgets::segmented(ui, &mut fp.face, &items);
+        widgets::caption(ui, if fp.face == Face::Serif { "Liberation Serif, with the metrics of Times New Roman" } else { "Geist, with JetBrains Mono for numbers" });
     });
     setting(ui, "Text size", |ui| {
         ui.spacing_mut().slider_width = 180.0;

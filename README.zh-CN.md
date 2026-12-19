@@ -271,7 +271,7 @@ HUSBB 由 **Claude Opus 5.5** 构建。DSO2D15 的通信协议是通过对示波
 
 ## 致谢
 
-此前的协议研究：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) 以及 [EEVblog DSO2000 讨论帖](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。功能灵感来自其他开源 Hantek 项目（未使用其代码）：[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022)、[OpenHantek](https://github.com/OpenHantek/openhantek)、[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope)、[hantek1008py](https://github.com/mfg92/hantek1008py) 和 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch)。字体：[Geist](https://github.com/vercel/geist-font) 和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)，均采用 SIL Open Font License 1.1（`assets/fonts/OFL-*.txt`）。本项目与 Hantek 无关；本仓库不包含任何 Hantek 的软件或固件。
+此前的协议研究：[phmarek/hantek-dso2000](https://github.com/phmarek/hantek-dso2000) 以及 [EEVblog DSO2000 讨论帖](https://www.eevblog.com/forum/testgear/hantek-dso2x1x-models-master-thread/)。功能灵感来自其他开源 Hantek 项目（未使用其代码）：[OpenHantek6022](https://github.com/OpenHantek/OpenHantek6022)、[OpenHantek](https://github.com/OpenHantek/openhantek)、[adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope)、[hantek1008py](https://github.com/mfg92/hantek1008py) 和 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch)。字体：[Geist](https://github.com/vercel/geist-font)、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 和 [Liberation Serif](https://github.com/liberationfonts/liberation-fonts)，均采用 SIL Open Font License 1.1（`assets/fonts/OFL-*.txt`）。本项目与 Hantek 无关；本仓库不包含任何 Hantek 的软件或固件。
 
 ## 许可证
 

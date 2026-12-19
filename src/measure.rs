@@ -475,6 +475,10 @@ pub fn si_sig(value: f64, unit: &str, sig: usize, trim: bool) -> String {
         1
     };
     let digits = sig.saturating_sub(int_digits);
+    // below the smallest prefix's last digit (an interpolated zero, 1e-16): plain zero, not "-0.000n"
+    if x.abs() < 0.5 * 10f64.powi(-(digits as i32)) {
+        return format!("0{unit}");
+    }
     let s = format!("{x:.digits$}");
     let s = if trim && s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     format!("{s}{prefix}{unit}")
@@ -726,6 +730,8 @@ mod tests {
         assert_eq!(si_opt(None, "Hz"), "--");
         assert_eq!(si_sig(999.62, "Hz", 4, false), "999.6Hz");
         assert_eq!(si_sig(1000.4, "Hz", 4, false), "1.000kHz");
+        assert_eq!(si_sig(-2.4e-16, "V", 4, false), "0V");
+        assert_eq!(si_sig(-2.4e-12, "V", 4, false), "-0.002nV");
         assert_eq!(si_step(999.5, 0.5, 1000.0, "Hz"), "0.9995kHz");
         assert_eq!(si_step(999.5, 0.5, 999.9, "Hz"), "999.5Hz");
         assert_eq!(si_step(1200.0, 200.0, 1200.0, "Hz"), "1.2kHz");

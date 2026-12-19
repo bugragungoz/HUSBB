@@ -144,7 +144,12 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   **sin(x)/x** or **smoothed** (no 8-bit steps). The legend and the read-out go where they hide
   the least data, or wherever they are dragged.
 - Zoom with the wheel or a box, pan, undo and redo every change; export **PNG (1x, 2x, 4x), SVG
-  or PDF**, or copy the image; E saves a PNG.
+  or PDF**, or copy the image; E saves a PNG. The PDF is **vector** - lines and real text with the
+  fonts embedded - sharp in print and ready for LaTeX or Word.
+- **Made for print**: page sizes for a full width, half a page or a paper's column, a **serif
+  face** with the widths of Times New Roman, log axes and a right axis for Bode plots, and a
+  layout that holds at 200 % text (the table gets leaner, moves under the plot or shrinks, and the
+  inspector says so).
 - **Every exported image is signed**: a title band on top (*HUSBB HantekUSBBridge*) and a
   signature band at the bottom (*bugra* on the left, *github.com/bugragungoz* on the right), in
   the style of the theme - figures, the screen, graphs, Bode plots and the scope's own screen.
@@ -359,7 +364,7 @@ cargo test
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
-| `src/figure.rs`, `fonts.rs` | figures: model, renderer to SVG / PNG / PDF, curves, title and signature bands |
+| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figures: model, layout, renderer to SVG / PNG, vector PDF with embedded fonts, curves, title and signature bands |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math channel, low-pass filter, sin(x)/x, statistics |
@@ -393,9 +398,10 @@ Feature ideas came from other open Hantek projects (no code was taken from them)
 [adapt-to-it/hantek-oscilloscope](https://github.com/adapt-to-it/hantek-oscilloscope),
 [hantek1008py](https://github.com/mfg92/hantek1008py) and
 [hantek-dso2000-quick-fetch](https://github.com/phmarek/hantek-dso2000-quick-fetch).
-Fonts: [Geist](https://github.com/vercel/geist-font) and
-[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License
-1.1 (`assets/fonts/OFL-*.txt`). Not affiliated with Hantek; no Hantek software or firmware is
+Fonts: [Geist](https://github.com/vercel/geist-font),
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) and
+[Liberation Serif](https://github.com/liberationfonts/liberation-fonts), all under the SIL Open Font
+License 1.1 (`assets/fonts/OFL-*.txt`). Not affiliated with Hantek; no Hantek software or firmware is
 included in this repository.
 
 ## License
