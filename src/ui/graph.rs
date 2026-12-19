@@ -1299,7 +1299,7 @@ fn save_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path
         }
         Format::Pdf => {
             let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
-            let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+            let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL} - {}", charts.iter().map(|c| c.title.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
             write_pdf(path, &title, &[subtitle(d)], &rgb, w, h).map_err(|e| e.to_string())
         }

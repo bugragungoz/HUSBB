@@ -1115,7 +1115,7 @@ fn write_spectrum_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::fo
 
 fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
     let (rgb, w, h) = crop_rgb(img, crop, ppp, false);
-    let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+    let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
     let (rgba, w, h) = match brand {
         Some(b) => b.pixels(rgba, w, h, ppp),
         None => (rgba, w, h),
@@ -2508,9 +2508,9 @@ impl HusbbApp {
         let brand = brand::Branding::new(self, self.prefs.theme);
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, false);
-            let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+            let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
             let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
-            let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+            let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL}");
             match write_pdf(&path, &title, &lines, &rgb, w, h) {
                 Ok(()) => log::info!("saved {}", path.display()),
@@ -2526,7 +2526,7 @@ impl HusbbApp {
         let brand = if inverted { brand::Branding::for_image(self, true) } else { brand::Branding::new(self, self.prefs.theme) };
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, inverted);
-            let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+            let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
             let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
             if let Err(e) = clipboard_image(w as usize, h as usize, rgba) {
                 log::error!("clipboard: {e}");

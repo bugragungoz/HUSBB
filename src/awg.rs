@@ -249,7 +249,7 @@ pub fn load_arb(path: &Path) -> io::Result<Vec<f64>> {
     if data.len() < 2 * 16 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "not an ARB file"));
     }
-    let v: Vec<f64> = data.chunks_exact(2).take(POINTS).map(|c| from_code(u16::from_le_bytes([c[0], c[1]]))).collect();
+    let v: Vec<f64> = data.as_chunks::<2>().0.iter().take(POINTS).map(|c| from_code(u16::from_le_bytes(*c))).collect();
     Ok(resample(&v))
 }
 

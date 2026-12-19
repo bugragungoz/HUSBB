@@ -349,10 +349,11 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
         }
         let (i0, v0) = ed.last_draw.unwrap_or((i, v));
         let (a, b) = if i0 <= i { (i0, i) } else { (i, i0) };
-        for k in a..=b {
+        let (va, vb) = if i0 <= i { (v0, v) } else { (v, v0) };
+        // a straight line from the last point drawn, so a fast stroke leaves no gaps
+        for (k, pt) in ed.points.iter_mut().enumerate().take(b + 1).skip(a) {
             let f = if b > a { (k - a) as f64 / (b - a) as f64 } else { 1.0 };
-            let (va, vb) = if i0 <= i { (v0, v) } else { (v, v0) };
-            ed.points[k] = va + (vb - va) * f;
+            *pt = va + (vb - va) * f;
         }
         ed.last_draw = Some((i, v));
     } else {

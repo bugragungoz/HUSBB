@@ -2503,7 +2503,7 @@ pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<
             // sharp in print: about 240 dpi on the page, within 40 megapixels
             let scale = (2.5f32).min((40e6 / (fig.width as f32 * fig.height as f32)).sqrt()).max(0.5);
             let (px, w, h) = figure::png(&svg, scale)?;
-            let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+            let rgb: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
             husbb::formats::write_pdf_image(path, &rgb, w, h, fig.width as f64 * 0.75, fig.height as f64 * 0.75).map_err(|e| e.to_string())
         }
     }
