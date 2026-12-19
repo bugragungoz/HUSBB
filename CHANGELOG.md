@@ -84,6 +84,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   a log axis.
 - **Page sizes for reports.** Page width (16:9, 3:2, 4:3), half a page and a paper's column (4:3,
   with larger text as they print small), a slide, wide and square.
+- **Measured and simulated on one figure.** *Add traces* (in the figure's Traces section, under
+  Open, or *Add the screen's traces* under From screen) lays the traces of a file or of the
+  record on the screen over the figure: a simulation over its measurement, before against after.
+  HUSBB reads LTspice's *Export data as text*: transients (V(out) in volts, I(R1) in amperes), AC
+  sweeps in its Bode or cartesian form (gain in dB and phase, which go on a Bode figure's two
+  axes) and `.step` runs, one trace per step in a colour of its own. An added trace takes a
+  colour of its own and, on the scope style, the scale and position of the measured trace it
+  looks most like; a simulation goes on dashed. When none of it is in sight (a simulation saved
+  from 10 ms on), it moves in time to where it matches the measurement best; *Shift* moves a
+  trace by hand and *Line up* finds that place again.
 - **A serif face for figures** (*Font*: Sans or Serif, in the figure's inspector and in Settings,
   Images and figures). Serif is Liberation Serif, with the widths of Times New Roman, so a figure
   sits in a report set in Times without a second typeface. Everything on the figure takes it,
@@ -129,6 +139,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
   stack beside the dots, on a thin leader line when they have to move away.
 - A line in a figure now breaks where the data has a gap instead of joining across it.
+- A CSV saved by Turkish Excel in its ANSI code page (with ı, ş or ğ in a column's name), or a
+  UTF-16 file, failed to open ("stream did not contain valid UTF-8"). Figures, graphs and
+  references now read UTF-8, UTF-16 and the Windows Turkish code page.
 - A cursor value that is zero but for rounding (a sine read at its zero crossing) showed as
   `-0.000nV`; it now reads `0V`.
 - In narrow windows, long captions in Settings and the figure's inspector ran past the panel and

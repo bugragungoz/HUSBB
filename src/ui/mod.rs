@@ -481,6 +481,8 @@ impl HusbbApp {
                         "figdemo=",
                         "figexport=",
                         "figsel=",
+                        "figadd=",
+                        "figaddscreen=",
                         "screenpng=",
                         "record=",
                         "measlog=",
@@ -2350,6 +2352,10 @@ impl HusbbApp {
                 "measlog" if records >= 2 => dock::start_log(self, Some(d)),
                 "figdemo" if self.figure.fig.is_some() => figure_view::demo(&mut self.figure),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
+                "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
+                "figaddscreen" if self.figure.fig.is_some() && records >= v.parse().unwrap_or(8) => {
+                    figure_view::run(self, figure_view::Act::AddScreen, Some(d));
+                }
                 "note" if records >= 4 => {
                     if let Some((text, at)) = v.split_once('@')
                         && let Some((fx, fy)) = at.split_once(',')
@@ -2867,7 +2873,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figsel" | "screenpng" | "record" | "measlog",
+            | "figsel" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
             _,
         ) => {
             return false;

@@ -1088,6 +1088,10 @@ pub enum Act {
     FromSpectrum,
     FromBode,
     Open,
+    /// Traces from a file (a simulation, another record) into the open figure.
+    AddFile,
+    /// The screen's traces into the open figure: a new record beside the one it has.
+    AddScreen,
     Save,
     SaveAs,
     Export(Out),
@@ -1129,7 +1133,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
     let page = if has {
         let (page, a) = canvas(&mut app.figure, ui, canvas_r, app_theme);
         act = act.or(a);
-        inspector(&mut app.figure, ui, side, app_theme);
+        act = act.or(inspector(&mut app.figure, ui, side, app_theme, d.is_some()));
         page
     } else {
         act = act.or(empty(ui, canvas_r, d.is_some()));
@@ -1217,11 +1221,24 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 act = Some(Act::Save);
             }
         }
-        if widgets::button(ui, Some(Icon::Folder), "Open").on_hover_text("Open a saved figure (.husbbfig) or data (CSV, TXT) (Ctrl+O)").clicked() {
+        let has_fig = ed.fig.is_some();
+        let (open, caret) = widgets::split_button(ui, Icon::Folder, "Open");
+        egui::Popup::menu(&caret).width(270.0).show(|ui| {
+            if ui.button("Open...").on_hover_text("A saved figure (.husbbfig), data (CSV, TXT) or an LTspice export, as a new figure").clicked() {
+                act = Some(Act::Open);
+                ui.close();
+            }
+            if ui.add_enabled(has_fig, egui::Button::new("Add traces from a file...")).on_hover_text(ADD_FILE_TIP).clicked() {
+                act = Some(Act::AddFile);
+                ui.close();
+            }
+        });
+        if open.on_hover_text("Open a saved figure (.husbbfig), data (CSV, TXT) or an LTspice export (Ctrl+O)").clicked() {
             act = Some(Act::Open);
         }
+        caret.on_hover_text("Or add a file's traces to this figure");
         let (main, caret) = widgets::split_button(ui, Icon::Camera, "From screen");
-        egui::Popup::menu(&caret).width(230.0).show(|ui| {
+        egui::Popup::menu(&caret).width(250.0).show(|ui| {
             for (a, label, tip, on) in [
                 (Act::FromScreen, "Scope screen", "The record with its cursors, markers and measurements", have_record),
                 (Act::FromSpectrum, "Spectrum (FFT)", "dBV against frequency, the peaks and the distortion", have_record),
@@ -1231,6 +1248,11 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                     act = Some(a);
                     ui.close();
                 }
+            }
+            ui.separator();
+            if ui.add_enabled(has_fig && have_record, egui::Button::new("Add the screen's traces to this figure")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+                act = Some(Act::AddScreen);
+                ui.close();
             }
         });
         if main.on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements").clicked() && have_record {
@@ -1262,7 +1284,7 @@ fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     ui.add_space(6.0);
     ui.label(
         RichText::new(
-            "Bring the record on the screen here (or the spectrum, or a Bode sweep), or open a CSV or a saved figure. Add a title, cursors, tracking dots, notes and arrows, pick the colours, then export PNG, SVG or PDF.",
+            "Bring the record on the screen here (or the spectrum, or a Bode sweep), or open a CSV, an LTspice export or a saved figure. Add a title, cursors, tracking dots, notes and arrows, lay a simulation over the measurement, pick the colours, then export PNG, SVG or PDF.",
         )
         .size(13.0)
         .color(t.muted),
@@ -1814,12 +1836,13 @@ impl Changes {
     }
 }
 
-fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
+fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, have_record: bool) -> Option<Act> {
     let t = theme::p();
     ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
     ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, t.line));
     let fitted = ed.cache.as_ref().map(|c| c.2.fitted).unwrap_or_default();
-    let Some(fig) = ed.fig.as_mut() else { return };
+    let fig = ed.fig.as_mut()?;
+    let mut ask = None;
     let look = look(theme_of(fig, app_theme));
     let before = fig.clone();
     let mut ch = Changes::default();
@@ -1836,7 +1859,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
                 sel = None;
             }
             page_section(ui, fig, app_theme, &mut ch, focus_title);
-            traces_section(ui, fig, &look, &mut ch);
+            traces_section(ui, fig, &look, &mut ch, have_record, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             if !fig.table.is_empty() {
                 table_section(ui, fig, &mut ch);
@@ -1856,6 +1879,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) {
     if let Some(f) = todo {
         f(ed);
     }
+    ask
 }
 
 /// A slider and its value in the width left on the row.
@@ -2224,10 +2248,16 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
 
 const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nValues, cursors and dots always read the samples themselves.";
 
-fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
+fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, have_record: bool, ask: &mut Option<Act>) {
     let n = fig.traces.len();
     let style = fig.style;
     let mut to_right: Vec<(usize, bool)> = Vec::new();
+    let mut line_up: Option<usize> = None;
+    // a trace from elsewhere (a simulation, another record) can be moved along a linear axis
+    let span = fig.view.x1 - fig.view.x0;
+    let (x_unit, log_x) = (fig.x_unit.clone(), fig.log_x());
+    let home = |t: &Trace| (t.data.x.first().map(|x| x - t.shift), t.data.x.last().map(|x| x - t.shift));
+    let first = fig.traces.first().map(home);
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         for (i, tr) in fig.traces.iter_mut().enumerate() {
             if i > 0 {
@@ -2280,6 +2310,32 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
                 .response
                 .on_hover_text("A trace in other units (the phase beside the gain) reads best on an axis of its own at the right");
             }
+            if !log_x && (tr.shift != 0.0 || Some(home(tr)) != first) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Shift").size(12.5).color(theme::p().muted));
+                    let mut s = tr.shift;
+                    let unit = x_unit.clone();
+                    let r = ui
+                        .add(
+                            egui::DragValue::new(&mut s)
+                                .speed((span.abs() / 400.0).max(1e-15))
+                                .custom_formatter(move |v, _| husbb::measure::si_sig(v, &unit, 4, true))
+                                .custom_parser(|text| husbb::measure::parse_si(text, "")),
+                        )
+                        .on_hover_text(SHIFT_TIP);
+                    if r.changed() {
+                        tr.shift_to(s);
+                        ch.run(true, "trace-shift", i);
+                    }
+                    if tr.shift != 0.0 && widgets::icon_button(ui, Icon::Reset, "Back to where it came from", 22.0).clicked() {
+                        tr.shift_to(0.0);
+                        ch.step();
+                    }
+                    if ui.small_button("Line up").on_hover_text("Moves the trace to where it matches the measured trace it is most like").clicked() {
+                        line_up = Some(i);
+                    }
+                });
+            }
             if style == Style::Scope {
                 ui.horizontal(|ui| {
                     let text = format!("{}/div", si(tr.per_div, &tr.unit));
@@ -2298,7 +2354,30 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
         fig.set_right(i, right);
         ch.step();
     }
+    if let Some(i) = line_up
+        && let Some((d, _)) = figure::align_shift(fig, i, i..i + 1)
+    {
+        fig.traces[i].shift_to(d);
+        figure::match_scales(fig, i..i + 1);
+        ch.step();
+    }
+    ui.add_space(2.0);
+    let add = widgets::button(ui, Some(Icon::Plus), "Add traces").on_hover_text("Measured against simulated, before against after: traces from a file or the screen");
+    egui::Popup::menu(&add).width(270.0).show(|ui| {
+        if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
+            *ask = Some(Act::AddFile);
+            ui.close();
+        }
+        if ui.add_enabled(have_record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+            *ask = Some(Act::AddScreen);
+            ui.close();
+        }
+    });
 }
+
+const ADD_FILE_TIP: &str = "Adds the traces of a CSV or TXT file - an LTspice export (File > Export data as text), another program's data or another HUSBB record - to this figure, to compare: a simulation goes on dashed, each trace in a colour of its own";
+const ADD_SCREEN_TIP: &str = "Adds the record on the screen to this figure, beside the one it has: before and after a change, with and without a load";
+const SHIFT_TIP: &str = "Moves the trace along the time axis, to line it up with the others (a simulation that starts at 0, a record triggered elsewhere). Drag, or type a value such as 1.5m";
 
 fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut Changes) {
     widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
@@ -2464,10 +2543,25 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             None => app.snack("Error: no sweep yet: start one in the Bode view"),
         },
         Act::Open => {
-            if let Some(p) = rfd::FileDialog::new().add_filter("Figure or data", &[figure::EXT, "csv", "txt", "tsv"]).pick_file() {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Figure, data or simulation", &[figure::EXT, "csv", "txt", "tsv"]).pick_file() {
                 open_path(app, &p);
             }
         }
+        Act::AddFile if app.figure.fig.is_none() => run(app, Act::Open, d),
+        Act::AddFile => {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Data or simulation", &["csv", "txt", "tsv", figure::EXT]).pick_file() {
+                add_path(app, &p);
+            }
+        }
+        Act::AddScreen => match d {
+            Some(d) if app.figure.fig.is_some() => {
+                let other = from_record(app, d);
+                let tag = chrono::Local::now().format("%H:%M:%S").to_string();
+                add_figure(app, other, &tag, false, "the screen");
+            }
+            Some(d) => open(app, from_record(app, d), "The screen"),
+            None => app.snack("Error: no record on the screen yet"),
+        },
         Act::Save | Act::SaveAs => save(app, act == Act::SaveAs),
         Act::Export(out) => {
             let ext = out.ext();
@@ -2552,37 +2646,89 @@ fn save(app: &mut HusbbApp, as_new: bool) {
     report(app, r, &path);
 }
 
-/// Opens a saved figure, or data columns (CSV, TXT) as a new figure, in the figure view.
-pub fn open_path(app: &mut HusbbApp, path: &Path) {
+/// A figure of a file: a saved figure, an LTspice export or a table of columns (CSV, TXT), the
+/// page as Settings has it; and whether it is a simulation.
+fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => {
-            app.snack(format!("Error: {name}: {e}"));
-            return;
+    let text = husbb::formats::read_text(path).map_err(|e| e.to_string())?;
+    if ext == figure::EXT {
+        return figure::read(&text).map(|f| (f, false));
+    }
+    let (mut fig, sim) = match husbb::spice::read(&text) {
+        Some(runs) => (figure::from_spice(&runs, "").ok_or("no data in the simulation")?, true),
+        None => {
+            let (names, cols) = chart::read_columns(&text)?;
+            (figure::from_columns(&names, &cols, "").ok_or("no data columns")?, false)
         }
     };
-    let opened = if ext == figure::EXT {
-        figure::read(&text).map(|f| (f, Some(path.to_path_buf())))
-    } else {
-        chart::read_columns(&text).and_then(|(names, cols)| {
-            let mut fig = figure::from_columns(&names, &cols, "").ok_or_else(|| "no data columns".to_string())?;
-            let fp = &app.prefs.figure;
-            (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme, fig.face) =
-                (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone(), fp.face);
-            fp.shape(&mut fig);
-            fig.source = name.clone();
-            Ok((fig, None))
-        })
-    };
-    match opened {
-        Ok((fig, p)) => {
-            app.figure.set(fig, p);
+    let fp = &app.prefs.figure;
+    (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme, fig.face) = (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone(), fp.face);
+    // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
+    if !sim {
+        fp.shape(&mut fig);
+    }
+    fig.source = name;
+    Ok((fig, sim))
+}
+
+/// Opens a saved figure, an LTspice export or data columns (CSV, TXT) as a new figure, in the
+/// figure view.
+pub fn open_path(app: &mut HusbbApp, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let saved = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(figure::EXT));
+    match read_figure(app, path) {
+        Ok((fig, _)) => {
+            app.figure.set(fig, saved.then(|| path.to_path_buf()));
             app.prefs.view = ViewMode::Figure;
             app.snack(format!("Opened {name}"));
         }
         Err(e) => app.snack(format!("Error: {name}: {e}")),
+    }
+}
+
+/// Adds a file's traces to the open figure (see [`figure::add_traces`]).
+pub fn add_path(app: &mut HusbbApp, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    match read_figure(app, path) {
+        Ok((other, sim)) => {
+            let tag = if sim { "sim".to_string() } else { path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() };
+            add_figure(app, other, &tag, sim, &name);
+        }
+        Err(e) => app.snack(format!("Error: {name}: {e}")),
+    }
+}
+
+/// Adds `other`'s traces to the open figure as one undo step.
+fn add_figure(app: &mut HusbbApp, other: Figure, tag: &str, dashed: bool, what: &str) {
+    let Some(mut fig) = app.figure.fig.clone() else { return };
+    let from = fig.traces.len();
+    match figure::add_traces(&mut fig, other, tag, dashed) {
+        Ok(0) => app.snack(format!("Error: {what} has no traces to add")),
+        Ok(n) => {
+            // nothing of them in sight (a simulation saved from 10 ms on): lined up with the
+            // measured trace the first one is most like, all by the same shift
+            let added = from..fig.traces.len();
+            let (x0, x1) = (fig.view.x0.min(fig.view.x1), fig.view.x0.max(fig.view.x1));
+            let seen = fig.traces[added.clone()].iter().any(|t| t.visible && t.data.x.first().is_some_and(|&a| a <= x1) && t.data.x.last().is_some_and(|&b| b >= x0));
+            let mut moved = String::new();
+            if !seen
+                && !fig.log_x()
+                && let Some(i) = added.clone().find(|&i| fig.traces[i].visible)
+                && let Some((d, j)) = figure::align_shift(&fig, i, added.clone())
+            {
+                for t in &mut fig.traces[added.clone()] {
+                    t.shift_to(d);
+                }
+                figure::match_scales(&mut fig, added);
+                moved = format!(", moved by {} to line up with {}", si(d, &fig.x_unit), fig.traces[j].name);
+            }
+            app.figure.edit(None, |f| *f = fig);
+            app.prefs.view = ViewMode::Figure;
+            let s = if n == 1 { "" } else { "s" };
+            app.snack(format!("Added {n} trace{s} from {what}{moved}; Shift in the trace's settings moves it in time"));
+        }
+        Err(e) => app.snack(format!("Error: {what}: {e}")),
     }
 }
 

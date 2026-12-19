@@ -289,9 +289,60 @@ pub(crate) fn pdf_file(objs: &[Vec<u8>], info: Option<usize>) -> Vec<u8> {
     out
 }
 
+/// The text of a data file in whatever encoding it came in: UTF-8 (with or without a BOM),
+/// UTF-16 with a BOM (LTspice, some Windows tools), else the Windows ANSI code page of Turkish
+/// Excel (1254: Latin-1 with ğ, ı, ş, Ğ, İ, Ş), so no CSV fails over its header's letters.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |be: bool, b: &[u8]| -> String {
+        let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| if be { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => utf16(false, rest),
+        [0xFE, 0xFF, rest @ ..] => utf16(true, rest),
+        // UTF-16 without a BOM: ASCII text with every other byte zero (NUL is valid UTF-8)
+        _ if bytes.len() >= 4 && bytes.iter().skip(1).step_by(2).take(64).all(|&b| b == 0) && bytes[0] != 0 => utf16(false, bytes),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(s) => s.to_string(),
+            Err(_) => bytes
+                .iter()
+                .map(|&b| match b {
+                    0xD0 => '\u{11e}',
+                    0xDD => '\u{130}',
+                    0xDE => '\u{15e}',
+                    0xF0 => '\u{11f}',
+                    0xFD => '\u{131}',
+                    0xFE => '\u{15f}',
+                    0x80 => '\u{20ac}',
+                    0x96 => '\u{2013}',
+                    0x97 => '\u{2014}',
+                    _ => char::from(b),
+                })
+                .collect(),
+        },
+    }
+}
+
+/// Reads a data file as text, whatever its encoding (see [`decode_text`]).
+pub fn read_text(path: &Path) -> io::Result<String> {
+    std::fs::read(path).map(|b| decode_text(&b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_files_read_in_any_encoding() {
+        assert_eq!(decode_text("time;ölçüm\n".as_bytes()), "time;ölçüm\n");
+        assert_eq!(decode_text(b"\xEF\xBB\xBFa,b"), "a,b");
+        // Turkish Excel's ANSI: "Gerilim (°C) ış"
+        assert_eq!(decode_text(b"Gerilim (\xB0C) \xFD\xFE"), "Gerilim (°C) ış");
+        let wide: Vec<u8> = "time\tV(out)".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode_text(&[&[0xFF, 0xFE][..], &wide].concat()), "time\tV(out)");
+        assert_eq!(decode_text(&wide), "time\tV(out)");
+    }
 
     #[test]
     fn csv_formats_for_any_spreadsheet() {

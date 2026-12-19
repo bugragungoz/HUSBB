@@ -375,7 +375,7 @@ impl Workspace {
 
     /// Adds the columns of a CSV or text file as snapshots (first column: time in seconds).
     pub fn import(&mut self, path: &Path, window: Window) -> Result<usize, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let text = husbb::formats::read_text(path).map_err(|e| e.to_string())?;
         let (names, cols) = chart::read_columns(&text)?;
         let t = &cols[0];
         let n = t.len();

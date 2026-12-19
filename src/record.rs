@@ -176,7 +176,7 @@ impl Waveform {
     /// writes (comma, semicolon or tab, decimal commas, `#` lines); a column named in ms, µs or mV
     /// is read in seconds or volts.
     pub fn load_csv(path: &Path) -> io::Result<Self> {
-        let text = std::fs::read_to_string(path)?;
+        let text = crate::formats::read_text(path)?;
         let (names, cols) = crate::chart::read_columns(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let (kt, kv) = (crate::figure::column_scale(&names[0]), crate::figure::column_scale(&names[1]));
         let (time, values): (Vec<f64>, Vec<f64>) = cols[0].iter().zip(&cols[1]).filter(|(t, v)| t.is_finite() && v.is_finite()).map(|(t, v)| (t * kt, v * kv)).unzip();

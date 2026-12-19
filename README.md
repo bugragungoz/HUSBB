@@ -146,6 +146,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - Zoom with the wheel or a box, pan, undo and redo every change; export **PNG (1x, 2x, 4x), SVG
   or PDF**, or copy the image; E saves a PNG. The PDF is **vector** - lines and real text with the
   fonts embedded - sharp in print and ready for LaTeX or Word.
+- **Measured against simulated**: add an LTspice export (a transient, an AC sweep in dB and
+  phase, `.step` runs) or another record to a figure. It lines itself up with the measurement,
+  takes its scale, and goes on dashed in a colour of its own; *Shift* and *Line up* move it.
 - **Made for print**: page sizes for a full width, half a page or a paper's column, a **serif
   face** with the widths of Times New Roman, log axes and a right axis for Bode plots, and a
   layout that holds at 200 % text (the table gets leaner, moves under the plot or shrinks, and the
@@ -365,6 +368,7 @@ cargo test
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
 | `src/figure.rs`, `fonts.rs`, `pdf.rs` | figures: model, layout, renderer to SVG / PNG, vector PDF with embedded fonts, curves, title and signature bands |
+| `src/spice.rs` | LTspice text exports: transients, AC sweeps (gain and phase), `.step` runs |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math channel, low-pass filter, sin(x)/x, statistics |

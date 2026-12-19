@@ -367,6 +367,18 @@ dağılım olabilir.
   figure** spektrumu getirir: tepeleri etiketli noktalar, bozulma değerleri (THD, SNR, SINAD, ENOB,
   SFDR) tabloda.
 
+**Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **Open**
+menüsünde) başka bir dosyanın izlerini figürün üstüne ekler; **Add the screen's traces** (**From
+screen** menüsünde) o an ekranda olan kaydı ekler, önce-sonra karşılaştırması için. Bir LTspice
+simülasyonu için dalga penceresinde *File > Export data as text* seçin ve o dosyayı ekleyin:
+transient analizi gerilim ve akımlarını, AC analizi dB cinsinden kazancını ve fazını (Bode
+figürünün iki ekseninde), `.step` simülasyonu her adım için bir iz verir. Eklenen her iz kendi
+rengini alır; Scope stilinde en çok benzediği ölçülen izin ölçeğini ve konumunu kullanır;
+simülasyon kesik çizgiyle çizilir. Hiçbir kısmı görünmüyorsa - örneğin 10 ms'den sonrası
+kaydedilmiş bir simülasyon - ölçümle en iyi örtüştüğü zamana kendiliğinden kayar. İzin
+ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), ok simgesi geri alır,
+**Line up** en iyi yeri yeniden bulur.
+
 **Sayfada** (araçlar üstte; tuşlar parantez içinde)
 
 - **Select** (V) seçer ve taşır; **Zoom** (Z) bir kutu çizer. Tekerlek imlecin olduğu yerde

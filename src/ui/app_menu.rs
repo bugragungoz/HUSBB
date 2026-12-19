@@ -147,7 +147,7 @@ pub fn open_dialog(app: &mut HusbbApp) {
         .add_filter("Session", &[husbb::session::EXTENSION])
         .add_filter("Figure", &[husbb::figure::EXT])
         .add_filter("Setup", &["ron"])
-        .add_filter("Data (CSV, TXT)", &["csv", "txt", "tsv"]);
+        .add_filter("Data or simulation (CSV, TXT, LTspice export)", &["csv", "txt", "tsv"]);
     if let Some(dir) = &app.prefs.export_dir {
         dialog = dialog.set_directory(dir);
     }

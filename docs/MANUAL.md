@@ -351,6 +351,18 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
   in the FFT view brings the spectrum with its peaks as labelled dots and its distortion figures
   (THD, SNR, SINAD, ENOB, SFDR) in the table.
 
+**Measured against simulated**: **Add traces** (at the end of the Traces section in the
+inspector, or under **Open**) lays the traces of another file over the figure; **Add the screen's
+traces** (under **From screen**) adds the record now on the screen, for a before and after. For an
+LTspice simulation, choose *File > Export data as text* in its waveform window and add that file:
+a transient gives its voltages and currents, an AC analysis its gain in dB and its phase (on a Bode
+figure's two axes), and a `.step` simulation one trace per step. Each added trace takes a colour
+of its own and, in the Scope style, the scale and position of the measured trace it looks most
+like; a simulation is drawn dashed. If none of it is in sight - a simulation saved from 10 ms on,
+say - it moves in time to where it matches the measurement best. **Shift** in the trace's settings
+moves it by hand (drag, or type 1.5m), the arrow puts it back and **Line up** finds the best place
+again.
+
 **On the page** (the tools above it; keys in brackets)
 
 - **Select** (V) picks and moves things; **Zoom** (Z) draws a box. The wheel zooms at the pointer,

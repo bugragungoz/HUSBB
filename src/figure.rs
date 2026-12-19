@@ -298,6 +298,9 @@ pub struct Trace {
     pub smooth: f32,
     /// Plot style: on the right axis, in its own units (the phase of a Bode plot).
     pub right: bool,
+    /// How far the trace was moved along the horizontal axis (already in `data`), to line a
+    /// simulation or another record up with the rest.
+    pub shift: f64,
     pub data: Arc<Samples>,
 }
 
@@ -316,12 +319,22 @@ impl Default for Trace {
             curve: Curve::Lines,
             smooth: 6.0,
             right: false,
+            shift: 0.0,
             data: Arc::default(),
         }
     }
 }
 
 impl Trace {
+    /// Moves the trace along the horizontal axis so that it sits `shift` from where it came from.
+    pub fn shift_to(&mut self, shift: f64) {
+        let d = shift - self.shift;
+        if d != 0.0 && shift.is_finite() {
+            self.data = Arc::new(Samples { x: self.data.x.iter().map(|x| x + d).collect(), y: self.data.y.clone() });
+            self.shift = shift;
+        }
+    }
+
     /// The vertical position of value `v`: divisions (scope style) or the value itself.
     pub fn y_of(&self, style: Style, v: f64) -> f64 {
         match style {
@@ -1244,7 +1257,14 @@ fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64, log: bool) -> AxisTicks
 /// centre while the whole record shows, round steps from zero once zoomed.
 fn scope_x_grid(fig: &Figure) -> (f64, f64) {
     let span = fig.view.x1 - fig.view.x0;
-    if let Some((d0, d1)) = fig.data_x() {
+    // the record's own channels decide, not a simulation or another record laid over them
+    let record = fig
+        .traces
+        .iter()
+        .filter(|t| t.visible && !matches!(t.role, Role::Other(_)))
+        .filter_map(|t| Some((*t.data.x.first()?, *t.data.x.last()?)))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    if let Some((d0, d1)) = record.or_else(|| fig.data_x()) {
         let whole = (fig.view.x0 - d0).abs() < span * 1e-6 && (fig.view.x1 - d1).abs() < span * 1e-6;
         if whole && fig.x_per_div > 0.0 && (4.0..=40.0).contains(&(span / fig.x_per_div)) {
             // from the trigger point when it shows, so the labels are round; else the centre
@@ -2120,7 +2140,8 @@ impl ScaleTrace {
 /// The labels of a scope screen's vertical scale from `y0` to `y1` divisions, as (position in
 /// divisions, value, index of the trace): at round values of the traces (0 V, 1 V...). When 2 to
 /// 4 traces lie in bands of their own, each band has its trace's scale, from a little outside the
-/// trace up to halfway to its neighbours; else the whole height has the first trace's.
+/// trace up to halfway to its neighbours; else the whole height has the first trace's. Traces on
+/// the same scale and position (a simulation over its measurement) share one band.
 pub fn scope_scale(traces: &[ScaleTrace], y0: f64, y1: f64) -> Vec<(f64, f64, usize)> {
     if traces.is_empty() {
         return Vec::new();
@@ -2140,16 +2161,31 @@ pub fn scope_scale(traces: &[ScaleTrace], y0: f64, y1: f64) -> Vec<(f64, f64, us
             }));
         }
     };
-    let bands: Vec<(f64, f64)> = traces.iter().filter_map(|t| t.span.map(|(a, b)| (a.min(b), a.max(b)))).collect();
+    // the traces by scale and position: the first of each, and where they all lie
+    let mut groups: Vec<(usize, Option<(f64, f64)>)> = Vec::new();
+    for (i, t) in traces.iter().enumerate() {
+        let span = t.span.map(|(a, b)| (a.min(b), a.max(b)));
+        let same = |j: usize| (traces[j].per_div - t.per_div).abs() <= 1e-9 * t.per_div.abs().max(1e-30) && (traces[j].offset - t.offset).abs() < 1e-6;
+        match groups.iter_mut().find(|(j, _)| same(*j)) {
+            Some((_, band)) => {
+                *band = match (*band, span) {
+                    (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+                    (a, b) => a.or(b),
+                }
+            }
+            None => groups.push((i, span)),
+        }
+    }
+    let bands: Vec<(usize, (f64, f64))> = groups.iter().filter_map(|&(i, b)| b.map(|b| (i, b))).collect();
     let mut order: Vec<usize> = (0..bands.len()).collect();
-    order.sort_by(|&a, &b| bands[a].0.total_cmp(&bands[b].0));
-    let separate = (2..=4).contains(&traces.len()) && bands.len() == traces.len() && order.windows(2).all(|w| bands[w[1]].0 - bands[w[0]].1 >= 0.25 * step);
+    order.sort_by(|&a, &b| bands[a].1.0.total_cmp(&bands[b].1.0));
+    let separate = (2..=4).contains(&groups.len()) && bands.len() == groups.len() && order.windows(2).all(|w| bands[w[1]].1.0 - bands[w[0]].1.1 >= 0.25 * step);
     let mut out = Vec::new();
     if separate {
-        for (n, &i) in order.iter().enumerate() {
-            let (lo, hi) = bands[i];
-            let below = if n == 0 { y0 } else { (bands[order[n - 1]].1 + lo) / 2.0 };
-            let above = if n + 1 == order.len() { y1 } else { (hi + bands[order[n + 1]].0) / 2.0 };
+        for (n, &g) in order.iter().enumerate() {
+            let (i, (lo, hi)) = bands[g];
+            let below = if n == 0 { y0 } else { (bands[order[n - 1]].1.1 + lo) / 2.0 };
+            let above = if n + 1 == order.len() { y1 } else { (hi + bands[order[n + 1]].1.0) / 2.0 };
             labels(i, (lo - 0.5 * step).max(below).max(y0), (hi + 0.5 * step).min(above).min(y1), &mut out);
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -3521,6 +3557,231 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
 
 /// Scales and places the traces of a scope-style figure one above the other, each on a round
 /// number of volts per division.
+/// Adds the traces of `other` (a simulation, another record) to `fig`, to compare them: measured
+/// against simulated, before against after. Each gets a colour of its own and, on a clash, its
+/// name followed by `tag`; on the scope style it takes the scale and position of the trace it is
+/// most like, on the plot style the axis of its unit (a second unit gets the right axis). The
+/// view stays. The horizontal axes must be in the same unit. Returns how many were added.
+pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> Result<usize, String> {
+    if !other.x_unit.is_empty() && !fig.x_unit.is_empty() && other.x_unit != fig.x_unit {
+        return Err(format!("its horizontal axis is in {}, the figure's in {}", other.x_unit, fig.x_unit));
+    }
+    let extent = |t: &Trace| -> Option<(f64, f64)> {
+        let (lo, hi) = t.data.y.iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+        lo.is_finite().then_some((lo, hi))
+    };
+    let mut next = fig.traces.iter().filter_map(|t| if let Role::Other(k) = t.role { Some(k + 1) } else { None }).max().unwrap_or(0);
+    let mut added = 0;
+    for mut t in other.traces {
+        t.role = Role::Other(next);
+        next = next.wrapping_add(1);
+        t.color = None;
+        t.dashed = t.dashed || dashed;
+        // a name of its own
+        let taken = |n: &str, fig: &Figure| fig.traces.iter().any(|o| o.name == n);
+        if taken(&t.name, fig) {
+            let base = if tag.is_empty() { t.name.clone() } else { format!("{} ({tag})", t.name) };
+            t.name = base.clone();
+            let mut k = 2;
+            while taken(&t.name, fig) {
+                t.name = format!("{base} {k}");
+                k += 1;
+            }
+        }
+        match fig.style {
+            Style::Scope => {
+                // the scale of the trace it is most like, so it lies over it
+                let mine = extent(&t).unwrap_or((-1.0, 1.0));
+                let like = fig
+                    .traces
+                    .iter()
+                    .filter(|o| o.visible && o.unit == t.unit)
+                    .filter_map(|o| extent(o).map(|e| (o, (e.0 - mine.0).abs() + (e.1 - mine.1).abs())))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(o, _)| (o.per_div, o.offset));
+                (t.per_div, t.offset) = like.unwrap_or_else(|| {
+                    let per_div = ceil_125(((mine.1 - mine.0).abs()).max(1e-12) / 6.4);
+                    (per_div, (-(mine.0 + mine.1) / 2.0 / per_div * 5.0).round() / 5.0)
+                });
+                t.visible = true;
+                t.right = false;
+            }
+            Style::Plot => {
+                let right_unit = fig.has_right().then(|| fig.right_unit.clone());
+                t.right = false;
+                if t.unit == fig.y_unit {
+                    t.visible = true;
+                } else if right_unit.as_deref() == Some(t.unit.as_str()) || (right_unit.is_none() && t.visible) {
+                    if right_unit.is_none() {
+                        (fig.right_label, fig.right_unit) = (if t.unit == "\u{b0}" { "Phase".into() } else { t.name.clone() }, t.unit.clone());
+                    }
+                    t.right = true;
+                    t.visible = true;
+                } else {
+                    // a third unit waits in the list of traces
+                    t.visible = false;
+                }
+            }
+        }
+        fig.traces.push(t);
+        added += 1;
+    }
+    // where they overlap the others in time, by shape rather than by swing
+    let n = fig.traces.len();
+    match_scales(fig, n - added..n);
+    if fig.style == Style::Plot && added > 0 {
+        fig.fit_y();
+    }
+    Ok(added)
+}
+
+/// How unlike trace `t`, moved to `shift`, is to `r` where they overlap: their mean squared
+/// difference over `r`'s variance, plus a penalty for covering less of `r` than `t` could
+/// (infinite below half of that).
+fn unlike(r: &Trace, t: &Trace, shift: f64) -> f64 {
+    let (Some(&r0), Some(&r1), Some(&t0), Some(&t1)) = (r.data.x.first(), r.data.x.last(), t.data.x.first(), t.data.x.last()) else { return f64::INFINITY };
+    let (h0, h1) = (t0 - t.shift, t1 - t.shift);
+    let (sr, st) = (r1 - r0, h1 - h0);
+    if !(sr > 0.0 && st > 0.0) {
+        return f64::INFINITY;
+    }
+    let full = (st / sr).min(1.0);
+    let (a, b) = (r0.max(h0 + shift), r1.min(h1 + shift));
+    let f = (b - a) / sr;
+    if f.is_nan() || f < 0.5 * full {
+        return f64::INFINITY;
+    }
+    const K: usize = 160;
+    let (mut se, mut n) = (0.0, 0usize);
+    let (mut sum, mut sq) = (0.0, 0.0);
+    for k in 0..K {
+        let x = a + (b - a) * (k as f64 + 0.5) / K as f64;
+        if let (Some(u), Some(v)) = (r.value_at(x), t.value_at(x - shift + t.shift)) {
+            se += (u - v).powi(2);
+            (sum, sq) = (sum + u, sq + u * u);
+            n += 1;
+        }
+    }
+    if n < K / 2 {
+        return f64::INFINITY;
+    }
+    let var = (sq / n as f64 - (sum / n as f64).powi(2)).max(1e-30);
+    se / n as f64 / var + 0.5 * (1.0 - f / full)
+}
+
+/// The traces `t` may be matched with: visible, of its unit, not one of `skip`; measured ones
+/// (the channels, math) when there are any.
+fn matches_for(fig: &Figure, i: usize, skip: &std::ops::Range<usize>) -> Vec<usize> {
+    let Some(t) = fig.traces.get(i) else { return Vec::new() };
+    let all: Vec<usize> = (0..fig.traces.len())
+        .filter(|&j| j != i && !skip.contains(&j) && fig.traces[j].visible && fig.traces[j].unit == t.unit && fig.traces[j].data.x.len() >= 2)
+        .collect();
+    let measured: Vec<usize> = all.iter().copied().filter(|&j| !matches!(fig.traces[j].role, Role::Other(_))).collect();
+    if measured.is_empty() { all } else { measured }
+}
+
+/// The trace that trace `i`, where it is now, looks most like (see [`unlike`]).
+pub fn most_like(fig: &Figure, i: usize, skip: std::ops::Range<usize>) -> Option<usize> {
+    let t = fig.traces.get(i)?;
+    matches_for(fig, i, &skip)
+        .into_iter()
+        .map(|j| (j, unlike(&fig.traces[j], t, t.shift)))
+        .filter(|(_, c)| c.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(j, _)| j)
+}
+
+/// The shift that lines trace `i` up with the measured trace it looks most like (not one of
+/// `skip`, the traces added with it): where the two differ least over their overlap, preferring
+/// the widest overlap, so a simulation saved from 10 ms on lands on a record around its
+/// trigger. Returns the shift and the trace it matches.
+pub fn align_shift(fig: &Figure, i: usize, skip: std::ops::Range<usize>) -> Option<(f64, usize)> {
+    let t = fig.traces.get(i)?;
+    let (h0, h1) = (t.data.x.first()? - t.shift, t.data.x.last()? - t.shift);
+    let mut best = (f64::INFINITY, t.shift, usize::MAX);
+    for j in matches_for(fig, i, &skip) {
+        let r = &fig.traces[j];
+        let (r0, r1) = (r.data.x[0], r.data.x[r.data.x.len() - 1]);
+        let sr = r1 - r0;
+        let full = ((h1 - h0) / sr).min(1.0);
+        if !(sr > 0.0 && full > 0.0) {
+            continue;
+        }
+        // every shift with enough overlap, coarse, then finer around the best
+        let (lo, hi) = (r0 - h1 + 0.5 * full * sr, r1 - h0 - 0.5 * full * sr);
+        let n = ((hi - lo) / (sr / 250.0)).ceil().clamp(1.0, 20_000.0) as usize;
+        let mut here = (f64::INFINITY, t.shift);
+        for k in 0..=n {
+            let d = lo + (hi - lo) * k as f64 / n as f64;
+            let c = unlike(r, t, d);
+            if c < here.0 {
+                here = (c, d);
+            }
+        }
+        let mut span = (hi - lo) / n as f64;
+        for _ in 0..3 {
+            let base = here.1;
+            for k in -10..=10 {
+                let d = base + span * k as f64 / 10.0;
+                let c = unlike(r, t, d);
+                if c < here.0 {
+                    here = (c, d);
+                }
+            }
+            span /= 10.0;
+        }
+        if here.0 < best.0 {
+            best = (here.0, here.1, j);
+        }
+    }
+    best.0.is_finite().then_some((best.1, best.2))
+}
+
+/// Scope style: each of the traces `added` takes the scale and position of the trace it looks
+/// most like where it is now, so it lies over it.
+pub fn match_scales(fig: &mut Figure, added: std::ops::Range<usize>) {
+    if fig.style != Style::Scope {
+        return;
+    }
+    for i in added.clone() {
+        if let Some(j) = most_like(fig, i, added.clone()) {
+            let (per_div, offset) = (fig.traces[j].per_div, fig.traces[j].offset);
+            (fig.traces[i].per_div, fig.traces[i].offset) = (per_div, offset);
+        }
+    }
+}
+
+/// A figure of a SPICE simulation's runs (see [`crate::spice::read`]): the first run as a table of
+/// columns would be, and the steps of a `.step` simulation added after it, each trace named with
+/// its step ("V(out) R=2k").
+pub fn from_spice(runs: &[crate::spice::Run], title: &str) -> Option<Figure> {
+    let (first, rest) = runs.split_first()?;
+    let mut fig = from_columns(&first.names, &first.cols, title)?;
+    let m = fig.traces.len();
+    if !first.step.is_empty() {
+        for t in &mut fig.traces {
+            t.name = format!("{} {}", t.name, first.step);
+        }
+    }
+    for run in rest {
+        let Some(mut more) = from_columns(&run.names, &run.cols, "") else { continue };
+        for t in &mut more.traces {
+            t.name = format!("{} {}", t.name, run.step);
+        }
+        // each column of a step lies over the same column of the first run, on its axis
+        let n = fig.traces.len();
+        let _ = add_traces(&mut fig, more, &run.step, false);
+        for j in n..fig.traces.len() {
+            let Some(model) = fig.traces.get(j - n).filter(|_| j - n < m) else { continue };
+            let (per_div, offset, visible, right) = (model.per_div, model.offset, model.visible, model.right);
+            let t = &mut fig.traces[j];
+            (t.per_div, t.offset, t.visible, t.right) = (per_div, offset, visible, right);
+        }
+    }
+    fig.fit();
+    Some(fig)
+}
+
 pub fn stack(fig: &mut Figure) {
     let n = fig.traces.len().max(1) as f64;
     let band = 8.0 / n;
@@ -3931,6 +4192,11 @@ mod tests {
         assert_eq!(of(1), [0.0, 1.0, 2.0, 3.0]);
         assert!(got.windows(2).all(|w| w[0].0 < w[1].0), "bottom to top");
         assert!((got[0].0 + 3.4).abs() < 1e-9, "0 V of CH1 at its zero");
+        // a simulation over each: still a band each
+        let (a2, b2) = (ScaleTrace { span: Some((-3.3, -0.2)), ..a }, ScaleTrace { span: Some((0.4, 3.6)), ..b });
+        let got = scope_scale(&[a, b, a2, b2], -4.0, 4.0);
+        assert!(got.iter().all(|l| l.2 < 2));
+        assert_eq!(got.iter().filter(|l| l.2 == 1).map(|l| l.1).collect::<Vec<_>>(), [0.0, 1.0, 2.0, 3.0]);
         // overlapping traces: the first one's scale over the whole height
         let c = ScaleTrace { per_div: 0.5, offset: 0.0, span: Some((-2.0, 2.0)) };
         let got = scope_scale(&[c, b], -4.0, 4.0);
@@ -4057,6 +4323,96 @@ mod tests {
         fig.traces[1].offset = -1.0;
         let labels = scope_y_labels(&fig, &look);
         assert!(labels.iter().all(|l| l.2 == c1) && labels.len() >= 8, "{labels:?}");
+    }
+
+    #[test]
+    fn a_simulation_lies_over_the_trace_it_is_like() {
+        let mut fig = sine_figure();
+        let view = fig.view;
+        let x: Vec<f64> = (0..500).map(|i| -1e-3 + i as f64 * 4e-6).collect();
+        let y: Vec<f64> = x.iter().map(|t| 1.9 * (t * 2.0 * std::f64::consts::PI * 1e3).sin()).collect();
+        let sim = from_columns(&["Time (s)".to_string(), "V(out) (V)".to_string()], &[x, y], "").unwrap();
+        assert_eq!(add_traces(&mut fig, sim, "sim", true), Ok(1));
+        let t = &fig.traces[2];
+        assert_eq!((t.name.as_str(), t.role, t.dashed), ("V(out)", Role::Other(0), true));
+        // CH1 swings -2..2 V like it (CH2 is a 0..3.3 V square): its scale and position
+        assert_eq!((t.per_div, t.offset), (fig.traces[0].per_div, fig.traces[0].offset));
+        assert_eq!(fig.view, view);
+        // another record of the same channels: names and colours of their own
+        let again = sine_figure();
+        assert_eq!(add_traces(&mut fig, again, "new", false), Ok(2));
+        let names: Vec<&str> = fig.traces.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["CH1", "CH2", "V(out)", "CH1 (new)", "CH2 (new)"]);
+        assert_eq!((fig.traces[3].role, fig.traces[4].role), (Role::Other(1), Role::Other(2)));
+        // a spectrum does not go on a time axis
+        let mut hz = sine_figure();
+        hz.x_unit = "Hz".into();
+        assert!(add_traces(&mut fig, hz, "", false).is_err());
+    }
+
+    #[test]
+    fn a_simulated_bode_plot_takes_the_gain_and_phase_axes() {
+        let f: Vec<f64> = (0..30).map(|i| 10f64.powf(1.0 + i as f64 * 0.15)).collect();
+        let gain: Vec<f64> = f.iter().map(|f| -10.0 * (1.0 + (f / 1e3).powi(2)).log10()).collect();
+        let phase: Vec<f64> = f.iter().map(|f| -(f / 1e3).atan().to_degrees()).collect();
+        let names = ["Frequency (Hz)", "Gain (dB)", "Phase (\u{b0})"].map(String::from);
+        let mut fig = from_columns(&names, &[f.clone(), gain.clone(), phase.clone()], "").unwrap();
+        assert!(fig.x_log && fig.has_right());
+        let runs = crate::spice::read("Freq.\tV(out)\n100\t(-0.04dB,-5.7\u{b0})\n1000\t(-3.01dB,-45\u{b0})\n10000\t(-20.04dB,-84.3\u{b0})\n").unwrap();
+        let sim = from_spice(&runs, "").unwrap();
+        assert_eq!(add_traces(&mut fig, sim, "sim", true), Ok(2));
+        let (g, p) = (&fig.traces[2], &fig.traces[3]);
+        assert_eq!((g.name.as_str(), g.unit.as_str(), g.right, g.visible), ("V(out)", "dB", false, true));
+        assert_eq!((p.name.as_str(), p.right, p.visible), ("V(out) phase", true, true));
+    }
+
+    #[test]
+    fn stepped_runs_overlay_in_colours_of_their_own() {
+        let runs =
+            crate::spice::read("time\tV(out)\nStep Information: R=1k  (Run: 1/2)\n0\t0\n1e-3\t1\nStep Information: R=2k  (Run: 2/2)\n0\t0\n5e-4\t0.3\n1e-3\t0.6\n")
+                .unwrap();
+        let fig = from_spice(&runs, "").unwrap();
+        let names: Vec<&str> = fig.traces.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["V(out) R=1k", "V(out) R=2k"]);
+        let (a, b) = (&fig.traces[0], &fig.traces[1]);
+        assert_ne!(a.role, b.role);
+        assert_eq!((a.per_div, a.offset, a.visible), (b.per_div, b.offset, b.visible));
+        assert_eq!(fig.style, Style::Scope);
+    }
+
+    #[test]
+    fn a_simulation_saved_later_lines_up_with_the_record() {
+        // the record: a 1 kHz sine around its trigger; the simulation: the same from 10 ms to 13 ms
+        let mut fig = sine_figure();
+        let x: Vec<f64> = (0..1500).map(|i| 10e-3 + i as f64 * 2e-6).collect();
+        let y: Vec<f64> = x.iter().map(|t| 2.0 * (t * 2.0 * std::f64::consts::PI * 1e3).sin()).collect();
+        let sim = from_columns(&["Time (s)".to_string(), "V(out) (V)".to_string()], &[x, y], "").unwrap();
+        add_traces(&mut fig, sim, "sim", true).unwrap();
+        let (d, j) = align_shift(&fig, 2, 2..3).unwrap();
+        assert_eq!(j, 0, "lines up with CH1, the sine");
+        // a whole number of periods back, so the sim covers the record
+        let periods = d / 1e-3;
+        assert!((periods - periods.round()).abs() < 0.01 && (-12.5..=-9.5).contains(&periods), "{d}");
+        fig.traces[2].shift_to(d);
+        for x in [-0.4e-3, 0.1e-3, 0.3e-3] {
+            let (a, b) = (fig.traces[0].value_at(x).unwrap(), fig.traces[2].value_at(x).unwrap());
+            assert!((a - b).abs() < 0.02, "{x}: {a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_trace_moves_along_the_time_axis() {
+        let mut fig = sine_figure();
+        let t = &mut fig.traces[0];
+        let x0 = t.data.x[0];
+        t.shift_to(1e-4);
+        assert!((t.data.x[0] - (x0 + 1e-4)).abs() < 1e-15 && t.shift == 1e-4);
+        t.shift_to(-2e-4);
+        assert!((t.data.x[0] - (x0 - 2e-4)).abs() < 1e-15);
+        t.shift_to(0.0);
+        assert!((t.data.x[0] - x0).abs() < 1e-15 && t.shift == 0.0);
+        // the other trace stays where it was
+        assert_eq!(fig.traces[1].data.x[0], x0);
     }
 
     #[test]

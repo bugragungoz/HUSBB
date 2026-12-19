@@ -154,6 +154,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   4x), SVG ya da PDF** olarak dışa aktarma veya görüntüyü kopyalama; E bir PNG kaydeder. PDF
   **vektöreldir**: çizgiler ve yazı tipleri gömülü gerçek metin; baskıda keskindir, LaTeX ve Word
   onu olduğu gibi alır.
+- **Ölçüm ve simülasyon bir arada**: bir figüre LTspice çıktısı (transient, dB ve fazıyla AC
+  taraması, `.step` koşuları) ya da başka bir kayıt ekleyin. Ölçümle kendiliğinden hizalanır,
+  onun ölçeğini alır, kendi renginde kesik çizgiyle çizilir; *Shift* ve *Line up* onu kaydırır.
 - **Baskı için**: tam genişlik, yarım sayfa ve makale sütunu için sayfa boyutları, Times New
   Roman genişliklerinde **serif yazı tipi**, Bode çizimleri için logaritmik eksenler ve sağ eksen,
   ve %200 yazıda da bozulmayan bir yerleşim (tablo sadeleşir, grafiğin altına geçer ya da küçülür;
@@ -377,6 +380,7 @@ cargo test
 | `src/remote.rs` | uzaktan kontrol: SCPI komutları, yerel TCP sunucusu |
 | `src/formats.rs` | CSV biçimleri, TXT, JSON, NumPy ve PDF çıktısı |
 | `src/figure.rs`, `fonts.rs`, `pdf.rs` | figürler: model, yerleşim, SVG / PNG çizici, yazı tipleri gömülü vektör PDF, eğriler, başlık ve imza bantları |
+| `src/spice.rs` | LTspice metin çıktıları: transient, AC taraması (kazanç ve faz), `.step` koşuları |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
 | `src/dsp.rs` | math kanalı, alçak geçiren filtre, sin(x)/x, istatistik |
