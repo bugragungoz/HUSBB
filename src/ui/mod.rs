@@ -1600,7 +1600,9 @@ impl HusbbApp {
         ui.label(widgets::small_label("Image"));
         if ui
             .add_enabled(have, egui::Button::new("Send to figure"))
-            .on_hover_text("A figure for a report: title, notes, arrows, cursors and dots; PNG, SVG or PDF")
+            .on_hover_text(
+                "A figure for a report of what the view shows (the record, the spectrum or the Bode sweep): title, notes, arrows, cursors and dots; PNG, SVG or PDF",
+            )
             .clicked()
         {
             if let Some(d) = d {
@@ -2175,6 +2177,7 @@ impl HusbbApp {
             ScreenAction::Export => self.export_now(ctx, Some(d)),
             ScreenAction::Autoset => undo::autoset(self),
             ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
+            ScreenAction::SpectrumToFigure => figure_view::run(self, figure_view::Act::FromSpectrum, Some(d)),
         }
     }
 
@@ -2294,7 +2297,9 @@ impl HusbbApp {
                         view.markers[k] = Some(frac(view.shown.0, *f));
                     }
                 }
-                "figure" if records >= v.parse().unwrap_or(4) => {
+                // a finished Bode sweep, or after a few records what the view shows
+                "figure" if v == "bode" && self.bode.done() => figure_view::run(self, figure_view::Act::FromBode, Some(d)),
+                "figure" if v != "bode" && records >= v.parse().unwrap_or(4) => {
                     figure_view::run(self, figure_view::Act::FromScreen, Some(d));
                 }
                 "record" if records >= 2 => dock::start_recording(self),
@@ -2783,6 +2788,17 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
+        // "1000x750": a page size, with the text size of its preset
+        ("figsize", v) => {
+            if let Some((w, h)) = v.split_once('x')
+                && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+            {
+                (p.figure.width, p.figure.height) = (w.clamp(400, 8000), h.clamp(300, 8000));
+                if let Some(i) = figure_view::size_preset(w, h) {
+                    p.figure.text = figure_view::SIZES[i].2;
+                }
+            }
+        }
         ("pace", v) => p.pace = if v == "fast" { Pace::Fast } else { Pace::Balanced },
         ("reclimit", v) => p.rec_limit = v.parse().unwrap_or(0),
         ("logmin", v) => p.log_minutes = v.parse().unwrap_or(0),

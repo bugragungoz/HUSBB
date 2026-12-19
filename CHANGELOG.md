@@ -65,8 +65,25 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **The Figure view's keys in the F1 list**, and the README and both manuals describe figures,
   the new settings, the CSV format and the record rate (a new section, *Figures for reports*).
 - **A measurement log opens as a figure** (Open, Ctrl+O): elapsed time across, the time of day
-  left out, and one quantity at a time on its own axis (both frequencies, say), the others a
-  click away in the list of traces. Any CSV with columns of several units opens the same way.
+  left out, the first quantity on the left axis and the second on a right axis of its own (both
+  frequencies against the peak-peak voltage, say), the others a click away in the list of traces.
+  Any CSV with columns of several units opens the same way.
+- **Bode plots and spectra as figures.** *To figure* in the Bode view (or *Send to figure* while
+  it shows) makes a datasheet-style frequency response: the gain on the left axis and the phase on
+  a right axis of its own over decades of frequency, each axis in its trace's colour, a cursor on
+  each -3 dB point reading the gain and the phase there, and the peak, the -3 dB points and the
+  margins in a table. *Send to figure* in the FFT view (or its right-click menu) brings the
+  spectrum as on the screen - its frequencies, its 100 dB of scale, the main source's peaks as
+  labelled dots and its distortion figures (THD, THD+N, SNR, SINAD, ENOB, SFDR) in the table. The
+  Figure view's *From screen* button offers all three.
+- **Log axes and a right axis in figures** (Plot style, *Axes*): a logarithmic frequency axis
+  with a line for every decade and fainter ones for its 2 to 9, a logarithmic vertical axis, and a
+  right axis for the traces in other units (each trace: *Axis* Left or Right). Zoom and pan go by
+  decades on a log axis, values between the samples are read in decades too, and the limits of
+  every axis can be typed. A CSV with a frequency over two decades or more (a Bode sweep) opens on
+  a log axis.
+- **Page sizes for reports.** Page width (16:9, 3:2, 4:3), half a page and a paper's column (4:3,
+  with larger text as they print small), a slide, wide and square.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
@@ -86,6 +103,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - A reference waveform loaded from a CSV with decimal commas (`1,5;2,5`) was read in pieces, and
   one with time in ms or µs on a time axis a thousand times too long. References now read every
   form HUSBB writes.
+- Fitting a figure left out the last sample, so a peak at the very end of the data could fall
+  off the top of the plot.
+- Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
+  stack beside the dots, on a thin leader line when they have to move away.
+- A line in a figure now breaks where the data has a gap instead of joining across it.
 
 ## [0.4.0] - 2026-12-10
 

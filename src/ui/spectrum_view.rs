@@ -123,6 +123,10 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecV
         }
     });
     ui.separator();
+    if ui.button("Send to figure").on_hover_text("The spectrum in a figure for a report, with its peaks and distortion").clicked() {
+        action = Some(ScreenAction::SpectrumToFigure);
+        ui.close();
+    }
     if ui.button("Copy screen").clicked() {
         action = Some(ScreenAction::Copy);
         ui.close();

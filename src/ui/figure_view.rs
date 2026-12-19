@@ -78,15 +78,23 @@ impl Default for FigurePrefs {
     }
 }
 
-/// Page sizes offered (pixels at 1x).
-pub const SIZES: [(u32, u32, &str); 6] = [
-    (1600, 900, "16:9  1600 x 900"),
-    (1920, 1080, "16:9  1920 x 1080"),
-    (1500, 1000, "3:2  1500 x 1000"),
-    (1600, 1200, "4:3  1600 x 1200"),
-    (1800, 900, "2:1  1800 x 900"),
-    (1200, 1200, "1:1  1200 x 1200"),
+/// Page sizes offered: pixels at 1x, and the text size that reads well where the page is
+/// printed (a figure for half a page or a paper's column prints small, so its text is larger).
+pub const SIZES: [(u32, u32, f32, &str); 8] = [
+    (1600, 900, 1.0, "Page width 16:9  1600 x 900"),
+    (1500, 1000, 1.0, "Page width 3:2  1500 x 1000"),
+    (1600, 1200, 1.0, "Page width 4:3  1600 x 1200"),
+    (1200, 900, 1.35, "Half page 4:3  1200 x 900"),
+    (1000, 750, 1.7, "Paper column 4:3  1000 x 750"),
+    (1920, 1080, 1.0, "Slide 16:9  1920 x 1080"),
+    (1800, 900, 1.0, "Wide 2:1  1800 x 900"),
+    (1200, 1200, 1.0, "Square 1:1  1200 x 1200"),
 ];
+
+/// The preset of a page size, if it is one.
+pub fn size_preset(w: u32, h: u32) -> Option<usize> {
+    SIZES.iter().position(|(pw, ph, _, _)| *pw == w && *ph == h)
+}
 
 impl FigurePrefs {
     pub fn apply(&self, fig: &mut Figure) {
@@ -288,6 +296,60 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
     fig.source = format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
     app.prefs.figure.shape(&mut fig);
     fig
+}
+
+/// The spectrum as on the FFT view: dBV against frequency (in decades when the view's axis is
+/// logarithmic), the main source's peaks as labelled dots and its distortion in the table.
+pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
+    let cfg = &app.prefs.fft;
+    let shown: Vec<&(Source, husbb::spectrum::Spectrum)> = d.spectra.iter().filter(|(s, sp)| cfg.show[s.index()] && sp.vrms.len() > 2).collect();
+    let first = &shown.first()?.1;
+    let mut fig = Figure::default();
+    app.prefs.figure.apply(&mut fig);
+    fig.style = Style::Plot;
+    fig.title = "Spectrum".into();
+    let mut sub = vec![format!("{} window", first.window.label()), format!("RBW {}", si(first.rbw, "Hz"))];
+    if d.spectra_averaged > 1 {
+        sub.push(format!("{} records combined", d.spectra_averaged));
+    }
+    fig.subtitle = sub.join("  \u{b7}  ");
+    (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, cfg.log_freq);
+    (fig.y_label, fig.y_unit) = ("Level".into(), "dBV".into());
+    let mut main = None;
+    for (src, sp) in &shown {
+        let x: Vec<f64> = (0..sp.vrms.len()).map(|i| i as f64 * sp.df).collect();
+        let y: Vec<f64> = sp.vrms.iter().map(|&v| husbb::spectrum::db(v)).collect();
+        if *src == cfg.main {
+            main = Some((fig.traces.len(), sp));
+        }
+        fig.traces.push(Trace { name: src.display(), unit: "dBV".into(), role: role_of(*src), width: 1.6, data: Arc::new(Samples { x, y }), ..Trace::default() });
+    }
+    // the main source's peaks, strongest first, as on the screen's list
+    if let Some((k, sp)) = main {
+        for p in sp.peaks(cfg.peaks.min(5), -100.0) {
+            fig.dots.push(Dot { trace: k, x: p.freq, label: true, ..Dot::default() });
+        }
+    }
+    if let Some(x) = &d.distortion {
+        let row = |name: &str, value: String| Row { name: name.into(), value, role: Some(role_of(cfg.main)), ..Row::default() };
+        fig.table.push(row("Fundamental", format!("{}  {}", si(x.f0, "Hz"), si(x.fundamental, "Vrms"))));
+        fig.table.push(row("THD", format!("{:.3} %", x.thd * 100.0)));
+        fig.table.push(row("THD+N", format!("{:.3} %", x.thd_n * 100.0)));
+        fig.table.push(row("SNR", format!("{:.1} dB", x.snr_db)));
+        fig.table.push(row("SINAD", format!("{:.1} dB  ENOB {:.2}", x.sinad_db, x.enob)));
+        fig.table.push(row("SFDR", format!("{:.1} dB", x.sfdr_db)));
+    }
+    fig.source = format!("{MODEL}  \u{b7}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    fig.fit();
+    // the frequencies of the view, and its 100 dB of scale
+    if let Some((a, b)) = app.spec.window
+        && b > a
+        && (!fig.x_log || a > 0.0)
+    {
+        (fig.view.x0, fig.view.x1) = (a, b);
+    }
+    (fig.view.y0, fig.view.y1) = (cfg.ref_db - 100.0, cfg.ref_db);
+    Some(fig)
 }
 
 /// The scope's settings as the line under the plot: the channels, the time base and the trigger.
@@ -623,14 +685,13 @@ impl FigureEditor {
     /// A copy of the selected note a little down and to the right.
     fn duplicate(&mut self) {
         let (Some(Item::Note(i)), Some(f)) = (self.sel, self.frame()) else { return };
-        let (dx, dy) = (24.0 * f.k / f.plot.w() * (f.view.x1 - f.view.x0) as f32, -24.0 * f.k / f.plot.h() * (f.view.y1 - f.view.y0) as f32);
+        let d = [24.0 * f.k, 24.0 * f.k];
         let mut new = None;
         self.edit(None, |fig| {
             if let Some(n) = fig.notes.get(i).cloned() {
                 let mut n = n;
                 for p in [&mut n.a, &mut n.b] {
-                    p[0] += dx as f64;
-                    p[1] += dy as f64;
+                    *p = f.shift(*p, d);
                 }
                 fig.notes.push(n);
                 new = Some(fig.notes.len() - 1);
@@ -657,25 +718,22 @@ impl FigureEditor {
     /// Moves the selection by canvas pixels (arrow keys).
     fn nudge(&mut self, dx: f32, dy: f32) {
         let (Some(item), Some(f)) = (self.sel, self.frame()) else { return };
-        let ux = dx as f64 / f.plot.w() as f64 * (f.view.x1 - f.view.x0);
-        let uy = -dy as f64 / f.plot.h() as f64 * (f.view.y1 - f.view.y0);
         self.edit(Some(("nudge", 0)), |fig| match item {
             Item::Note(i) => {
                 if let Some(n) = fig.notes.get_mut(i) {
                     for p in [&mut n.a, &mut n.b] {
-                        p[0] += ux;
-                        p[1] += uy;
+                        *p = f.shift(*p, [dx, dy]);
                     }
                 }
             }
             Item::Cursor(i) => {
                 if let Some(c) = fig.cursors.get_mut(i) {
-                    c.at += if c.axis == CursorAxis::X { ux } else { uy };
+                    c.at = if c.axis == CursorAxis::X { f.x_at(f.px(c.at) + dx) } else { f.y_at(f.py(c.at) + dy) };
                 }
             }
             Item::Dot(i) => {
                 if let Some(d) = fig.dots.get_mut(i) {
-                    d.x += ux;
+                    d.x = f.x_at(f.px(d.x) + dx);
                 }
             }
             _ => {}
@@ -975,8 +1033,9 @@ fn nearest_trace(fig: &Figure, f: &figure::Frame, c: [f32; 2]) -> Option<usize> 
     let x = f.x_at(c[0]);
     fig.visible()
         .filter_map(|(i, t)| {
-            let v = t.value_at(x)?;
-            Some((i, (f.py(t.y_of(fig.style, v)) - c[1]).abs()))
+            let v = t.value_on(x, fig.log_x())?;
+            let py = if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) };
+            Some((i, (py - c[1]).abs()))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
@@ -1019,7 +1078,11 @@ fn default_note(kind: NoteKind, c: [f32; 2], f: &figure::Frame) -> Note {
 /// What the user asked the app for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
+    /// What the view shows: the spectrum in the FFT view, the sweep in the Bode view, else the
+    /// record.
     FromScreen,
+    FromSpectrum,
+    FromBode,
     Open,
     Save,
     SaveAs,
@@ -1153,12 +1216,23 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if widgets::button(ui, Some(Icon::Folder), "Open").on_hover_text("Open a saved figure (.husbbfig) or data (CSV, TXT) (Ctrl+O)").clicked() {
             act = Some(Act::Open);
         }
-        if widgets::button_ex(ui, Some(Icon::Camera), "From screen", have_record, false)
-            .on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements")
-            .clicked()
-        {
+        let (main, caret) = widgets::split_button(ui, Icon::Camera, "From screen");
+        egui::Popup::menu(&caret).width(230.0).show(|ui| {
+            for (a, label, tip, on) in [
+                (Act::FromScreen, "Scope screen", "The record with its cursors, markers and measurements", have_record),
+                (Act::FromSpectrum, "Spectrum (FFT)", "dBV against frequency, the peaks and the distortion", have_record),
+                (Act::FromBode, "Bode sweep", "Gain and phase against frequency, the -3 dB points and the margins", true),
+            ] {
+                if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(tip).clicked() {
+                    act = Some(a);
+                    ui.close();
+                }
+            }
+        });
+        if main.on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements").clicked() && have_record {
             act = Some(Act::FromScreen);
         }
+        caret.on_hover_text("From the spectrum or the Bode sweep");
         if ed.fig.is_some() {
             let name = ed.path.as_ref().and_then(|p| p.file_stem()).map_or("Untitled figure".to_string(), |s| s.to_string_lossy().to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
@@ -1184,7 +1258,7 @@ fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     ui.add_space(6.0);
     ui.label(
         RichText::new(
-            "Bring the record on the screen here, or open a CSV or a saved figure. Add a title, cursors, tracking dots, notes and arrows, pick the colours, then export PNG, SVG or PDF.",
+            "Bring the record on the screen here (or the spectrum, or a Bode sweep), or open a CSV or a saved figure. Add a title, cursors, tracking dots, notes and arrows, pick the colours, then export PNG, SVG or PDF.",
         )
         .size(13.0)
         .color(t.muted),
@@ -1250,14 +1324,16 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         if wheel != 0.0 {
             let z = (-wheel as f64 / 50.0 * 0.16).exp();
             let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-            let (px, py) = (f.x_at(c[0]), f.y_at(c[1]));
+            let (px, py, pr) = (f.x_at(c[0]), f.y_at(c[1]), f.r_at(c[1]));
             ed.edit(Some(("view", 0)), |fig| {
+                fig.view = f.view;
                 let v = &mut fig.view;
                 if !shift || ctrl {
-                    (v.x0, v.x1) = (px - (px - v.x0) * z, px + (v.x1 - px) * z);
+                    (v.x0, v.x1) = figure::axis_zoom(v.x0, v.x1, px, z, f.x_log);
                 }
                 if shift || ctrl {
-                    (v.y0, v.y1) = (py - (py - v.y0) * z, py + (v.y1 - py) * z);
+                    (v.y0, v.y1) = figure::axis_zoom(v.y0, v.y1, py, z, f.y_log);
+                    (v.r0, v.r1) = figure::axis_zoom(v.r0, v.r1, pr, z, f.r_log);
                 }
             });
         }
@@ -1271,7 +1347,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         && ed.drag.is_none()
         && let Some(o) = ui.input(|i| i.pointer.press_origin()).map(|p| xf.inv(p))
     {
-        let view = ed.fig.as_ref().map(|f| f.view).unwrap_or_default();
+        let view = f.view;
         ed.drag = if pan {
             in_plot(o).then(|| {
                 ed.snapshot();
@@ -1288,19 +1364,21 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         let data = |q: [f32; 2]| [f.x_at(q[0]), f.y_at(q[1])];
         match drag {
             Drag::Pan { view, from } => {
-                let dx = (c[0] - from[0]) as f64 / f.plot.w() as f64 * (view.x1 - view.x0);
-                let dy = (c[1] - from[1]) as f64 / f.plot.h() as f64 * (view.y1 - view.y0);
-                fig.view = View { x0: view.x0 - dx, x1: view.x1 - dx, y0: view.y0 + dy, y1: view.y1 + dy };
+                let dx = (c[0] - from[0]) as f64 / f.plot.w() as f64;
+                let dy = (c[1] - from[1]) as f64 / f.plot.h() as f64;
+                let (x0, x1) = figure::axis_shift(view.x0, view.x1, -dx, f.x_log);
+                let (y0, y1) = figure::axis_shift(view.y0, view.y1, dy, f.y_log);
+                let (r0, r1) = figure::axis_shift(view.r0, view.r1, dy, f.r_log);
+                fig.view = View { x0, x1, y0, y1, r0, r1 };
             }
             Drag::Zoom { to, .. } => *to = c,
             Drag::Move { item, last } => {
-                let (dx, dy) = (f.x_at(c[0]) - f.x_at(last[0]), f.y_at(c[1]) - f.y_at(last[1]));
+                let d = [c[0] - last[0], c[1] - last[1]];
                 match *item {
                     Item::Note(i) => {
                         if let Some(n) = fig.notes.get_mut(i) {
                             for p in [&mut n.a, &mut n.b] {
-                                p[0] += dx;
-                                p[1] += dy;
+                                *p = f.shift(*p, d);
                             }
                         }
                     }
@@ -1402,7 +1480,7 @@ fn begin_drag(ed: &mut FigureEditor, scene: &Scene, o: [f32; 2], tol: f32) -> Op
     match ed.tool {
         Tool::Select => {
             let fig = ed.fig.as_ref()?;
-            let view = fig.view;
+            let view = f.view;
             if let Some(sel) = ed.sel
                 && let Item::Note(i) = sel
                 && let Some((end, _)) = handles(fig, &f, sel).into_iter().find(|(_, p)| dist(*p, o) <= tol * 1.4)
@@ -1469,12 +1547,14 @@ fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool
             }
             let (x0, x1) = (f.x_at(from[0].min(to[0])), f.x_at(from[0].max(to[0])));
             let (y0, y1) = (f.y_at(from[1].max(to[1])), f.y_at(from[1].min(to[1])));
+            let (r0, r1) = (f.r_at(from[1].max(to[1])), f.r_at(from[1].min(to[1])));
             ed.edit(None, |fig| {
+                fig.view = f.view;
                 if w >= 6.0 {
                     (fig.view.x0, fig.view.x1) = (x0, x1);
                 }
                 if h >= 6.0 {
-                    (fig.view.y0, fig.view.y1) = (y0, y1);
+                    (fig.view.y0, fig.view.y1, fig.view.r0, fig.view.r1) = (y0, y1, r0, r1);
                 }
             });
         }
@@ -1541,8 +1621,10 @@ fn click(ed: &mut FigureEditor, scene: &Scene, c: [f32; 2], tol: f32, shift: boo
 fn zoom_at(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2], factor: f64) {
     let px = f.x_at(c[0]);
     ed.edit(None, |fig| {
+        fig.view.x0 = f.view.x0;
+        fig.view.x1 = f.view.x1;
         let v = &mut fig.view;
-        (v.x0, v.x1) = (px - (px - v.x0) * factor, px + (v.x1 - px) * factor);
+        (v.x0, v.x1) = figure::axis_zoom(v.x0, v.x1, px, factor, f.x_log);
     });
 }
 
@@ -1695,7 +1777,7 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
             let x = f.x_at(c[0]);
             let mut s = format!("{} {}", fig.x_label, chart::fmt_value(x, &fig.x_unit, 4));
             for (_, tr) in fig.visible() {
-                if let Some(v) = tr.value_at(x) {
+                if let Some(v) = tr.value_on(x, fig.log_x()) {
                     s += &format!("     {} {}", tr.name, chart::fmt_value(v, &tr.unit, 4));
                 }
             }
@@ -1979,16 +2061,18 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
             new_at = Some(v);
         }
     });
-    let c = &mut fig.cursors[i];
     if let Some(v) = new_at {
-        c.at = match (c.axis, style) {
-            (CursorAxis::X, _) | (CursorAxis::Y, Style::Plot) => v,
-            (CursorAxis::Y, Style::Scope) => fig.traces.get(c.trace).map_or(v, |t| t.y_of(Style::Scope, v)),
+        // a level in the units of the trace it reads (the right axis's for a trace on it)
+        let at = match c.axis {
+            CursorAxis::X => v,
+            CursorAxis::Y => fig.traces.get(c.trace).map_or(v, |t| fig.height_of(t, v)),
         };
+        fig.cursors[i].at = at;
         ch.step();
     }
+    let reads = style == Style::Scope || fig.has_right();
     let c = &mut fig.cursors[i];
-    if c.axis == CursorAxis::Y && style == Style::Scope && names.len() > 1 {
+    if c.axis == CursorAxis::Y && reads && names.len() > 1 {
         widgets::row(ui, "Reads", |ui| {
             let mut k = c.trace;
             if widgets::combo(ui, "fig-cursor-trace", &mut k, 150.0, &names) {
@@ -2010,7 +2094,6 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
     let names: Vec<(usize, String)> = fig.traces.iter().enumerate().map(|(k, t)| (k, t.name.clone())).collect();
     let id = ui.make_persistent_id(("fig-dot-x", i));
     let x_unit = fig.x_unit.clone();
-    let span = fig.view.x1 - fig.view.x0;
     let mut new_x = None;
     widgets::row(ui, "Time", |ui| {
         if let Some(v) = si_field(ui, id, d.x, &x_unit) {
@@ -2032,7 +2115,8 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
             snap = Some(false);
         }
     });
-    let found = snap.and_then(|max| fig.traces.get(trace).and_then(|t| t.extreme(d.x - span * 0.08, d.x + span * 0.08, max)));
+    let (lo, hi) = fig.x_around(d.x, 0.08);
+    let found = snap.and_then(|max| fig.traces.get(trace).and_then(|t| t.extreme(lo, hi, max)));
     let dd = &mut fig.dots[i];
     dd.trace = trace;
     if let Some(x) = new_x {
@@ -2087,13 +2171,13 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
             }
         });
         widgets::row(ui, "Size", |ui| {
-            let mut sel = SIZES.iter().position(|(w, h, _)| *w == fig.width && *h == fig.height).unwrap_or(usize::MAX);
-            let mut items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, l))| (i, l.to_string())).collect();
+            let mut sel = size_preset(fig.width, fig.height).unwrap_or(usize::MAX);
+            let mut items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, _, l))| (i, l.to_string())).collect();
             if sel == usize::MAX {
                 items.push((usize::MAX, format!("{} x {}", fig.width, fig.height)));
             }
-            if widgets::combo(ui, "fig-size", &mut sel, 170.0, &items) && sel < SIZES.len() {
-                (fig.width, fig.height) = (SIZES[sel].0, SIZES[sel].1);
+            if widgets::combo(ui, "fig-size", &mut sel, 210.0, &items) && sel < SIZES.len() {
+                (fig.width, fig.height, fig.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
                 ch.step();
             }
         });
@@ -2131,6 +2215,7 @@ const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)
 fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
     let n = fig.traces.len();
     let style = fig.style;
+    let mut to_right: Vec<(usize, bool)> = Vec::new();
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         for (i, tr) in fig.traces.iter_mut().enumerate() {
             if i > 0 {
@@ -2172,6 +2257,17 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
             })
             .response
             .on_hover_text(CURVE_TIP);
+            if style == Style::Plot {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Axis").size(12.5).color(theme::p().muted));
+                    let mut right = tr.right;
+                    if widgets::segmented(ui, &mut right, &[(false, "Left"), (true, "Right")]) {
+                        to_right.push((i, right));
+                    }
+                })
+                .response
+                .on_hover_text("A trace in other units (the phase beside the gain) reads best on an axis of its own at the right");
+            }
             if style == Style::Scope {
                 ui.horizontal(|ui| {
                     let text = format!("{}/div", si(tr.per_div, &tr.unit));
@@ -2186,6 +2282,10 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) 
             }
         }
     });
+    for (i, right) in to_right {
+        fig.set_right(i, right);
+        ch.step();
+    }
 }
 
 fn boxes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
@@ -2225,7 +2325,15 @@ fn table_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
 }
 
 fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
-    widgets::group(ui, "fig-axes", "Axes", None, None, false, |ui| {
+    let plot = fig.style == Style::Plot;
+    let has_right = fig.has_right();
+    let summary = match (plot && fig.x_log, plot && fig.y_log) {
+        (true, true) => Some("log-log"),
+        (true, false) => Some("log x"),
+        (false, true) => Some("log y"),
+        _ => None,
+    };
+    widgets::group(ui, "fig-axes", "Axes", summary, None, false, |ui| {
         for (label, text, key) in [
             ("X name", &mut fig.x_label, "x-label"),
             ("X unit", &mut fig.x_unit, "x-unit"),
@@ -2237,21 +2345,95 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
                 ch.run(r.changed(), key, 0);
             });
         }
+        if !plot {
+            widgets::caption(ui, "Log scales and exact limits come with the Plot style.");
+            return;
+        }
+        if has_right {
+            for (label, text, key) in [("Right name", &mut fig.right_label, "r-label"), ("Right unit", &mut fig.right_unit, "r-unit")] {
+                widgets::row(ui, label, |ui| {
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                    ch.run(r.changed(), key, 0);
+                });
+            }
+        }
+        ui.add_space(4.0);
+        let (mut lx, mut ly, mut lr) = (fig.x_log, fig.y_log, fig.right_log);
+        let scales = [("X scale", &mut lx, true), ("Y scale", &mut ly, true), ("Right scale", &mut lr, has_right)];
+        for (label, value, show) in scales {
+            if show {
+                widgets::row(ui, label, |ui| {
+                    widgets::segmented(ui, value, &[(false, "Linear"), (true, "Log")]);
+                });
+            }
+        }
+        if (lx, ly, lr) != (fig.x_log, fig.y_log, fig.right_log) {
+            fig.set_log(lx, ly, lr);
+            ch.step();
+        }
+        // the limits as drawn; typed ones that a log axis cannot show are left out
+        let v = fig.drawn_view();
+        let mut set: Option<View> = None;
+        let limits = [
+            ("X from", "fig-xlim", v.x0, v.x1, fig.x_unit.clone(), fig.x_log, 0),
+            ("Y from", "fig-ylim", v.y0, v.y1, fig.y_unit.clone(), fig.y_log, 1),
+            ("Right from", "fig-rlim", v.r0, v.r1, fig.right_unit.clone(), fig.right_log, 2),
+        ];
+        for (label, key, lo, hi, unit, log, axis) in limits {
+            if axis == 2 && !has_right {
+                continue;
+            }
+            widgets::row(ui, label, |ui| {
+                let ids = (ui.make_persistent_id((key, 0)), ui.make_persistent_id((key, 1)));
+                ui.columns(2, |c| {
+                    let a = si_field(&mut c[0], ids.0, lo, &unit);
+                    let b = si_field(&mut c[1], ids.1, hi, &unit);
+                    let (na, nb) = (a.unwrap_or(lo), b.unwrap_or(hi));
+                    if (a.is_some() || b.is_some()) && nb > na && (!log || na > 0.0) {
+                        let mut nv = set.unwrap_or(v);
+                        match axis {
+                            0 => (nv.x0, nv.x1) = (na, nb),
+                            1 => (nv.y0, nv.y1) = (na, nb),
+                            _ => (nv.r0, nv.r1) = (na, nb),
+                        }
+                        set = Some(nv);
+                    }
+                });
+            });
+        }
+        if let Some(nv) = set {
+            fig.view = nv;
+            ch.step();
+        }
+        widgets::caption(ui, "Type a limit and press Enter; Fit (F) shows all the data again.");
     });
 }
 
 // --- files -------------------------------------------------------------------------------------
 
 pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
+    let act = match (act, app.prefs.view) {
+        (Act::FromScreen, ViewMode::Fft) => Act::FromSpectrum,
+        (Act::FromScreen, ViewMode::Bode) => Act::FromBode,
+        (a, _) => a,
+    };
+    let open = |app: &mut HusbbApp, fig: Figure, what: &str| {
+        app.figure.set(fig, None);
+        app.prefs.view = ViewMode::Figure;
+        app.snack(format!("{what} is in the figure: add a title, notes, cursors and dots"));
+    };
     match act {
         Act::FromScreen => match d {
-            Some(d) => {
-                let fig = from_record(app, d);
-                app.figure.set(fig, None);
-                app.prefs.view = ViewMode::Figure;
-                app.snack("The screen is in the figure: add a title, notes, cursors and dots");
-            }
+            Some(d) => open(app, from_record(app, d), "The screen"),
             None => app.snack("Error: no record on the screen yet"),
+        },
+        Act::FromSpectrum => match d.and_then(|d| from_spectrum(app, d)) {
+            Some(fig) => open(app, fig, "The spectrum"),
+            None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
+        },
+        Act::FromBode => match super::bode::figure(app) {
+            Some(fig) => open(app, fig, "The frequency response"),
+            None => app.snack("Error: no sweep yet: start one in the Bode view"),
         },
         Act::Open => {
             if let Some(p) = rfd::FileDialog::new().add_filter("Figure or data", &[figure::EXT, "csv", "txt", "tsv"]).pick_file() {

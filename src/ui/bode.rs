@@ -10,7 +10,9 @@ use husbb::acquire::Shared;
 use husbb::bode::{self, Config, Point, Summary, Sweep};
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
 use husbb::demo::RECORD_DIVS;
+use husbb::figure::{Cursor, CursorAxis, Figure, Place, Role, Row, Samples, Style as FigStyle, Trace};
 use husbb::measure::si;
+use std::sync::Arc;
 
 use super::icons::Icon;
 use super::plot::{self, PlotView, Tool};
@@ -30,12 +32,17 @@ impl BodeState {
         Self { auto_start, ..Default::default() }
     }
 
-    fn points(&self) -> &[Point] {
+    pub(super) fn points(&self) -> &[Point] {
         self.sweep.as_ref().map_or(&[], |s| &s.points)
     }
 
     pub fn running(&self) -> bool {
         self.sweep.as_ref().is_some_and(Sweep::running)
+    }
+
+    /// A sweep has run to its end (or was stopped) and left points.
+    pub fn done(&self) -> bool {
+        self.sweep.as_ref().is_some_and(|s| !s.running() && !s.points.is_empty())
     }
 }
 
@@ -162,6 +169,12 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
         }
         if widgets::button_ex(ui, Some(Icon::Export), "Save PNG", has, false).on_hover_text("Gain and phase graphs as one picture").clicked() {
             save_png(app);
+        }
+        if widgets::button_ex(ui, Some(Icon::Figure), "To figure", has, false)
+            .on_hover_text("Gain and phase in one figure for a report: title, notes, cursors; PNG, SVG or PDF")
+            .clicked()
+        {
+            super::figure_view::run(app, super::figure_view::Act::FromBode, None);
         }
         if widgets::button_ex(ui, Some(Icon::SaveAs), "Save CSV", has, false).on_hover_text("Frequency, gain (dB), phase (°) and both amplitudes (V rms)").clicked() {
             save_csv(app);
@@ -464,6 +477,65 @@ fn ranged(view: &PlotView, c: &Chart) -> Chart {
         }
     }
     c
+}
+
+/// The sweep as a figure for a report: the gain on the left axis and the phase on the right,
+/// over decades of frequency, a cursor on each -3 dB point and the sweep's figures in the table.
+pub fn figure(app: &HusbbApp) -> Option<Figure> {
+    let points = app.bode.points();
+    let phase = bode::unwrapped_phase(points);
+    let mut rows: Vec<(f64, f64, f64)> = points.iter().zip(&phase).filter(|(p, _)| p.valid()).map(|(p, ph)| (p.freq, p.gain_db, *ph)).collect();
+    if rows.len() < 2 {
+        return None;
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let x: Vec<f64> = rows.iter().map(|r| r.0).collect();
+    let s = bode::summary(points);
+    let cfg = &app.prefs.bode;
+    let mut fig = Figure::default();
+    app.prefs.figure.apply(&mut fig);
+    fig.style = FigStyle::Plot;
+    fig.title = "Frequency response".into();
+    fig.subtitle = format!("CH{} / CH{}  \u{b7}  {} to {}  \u{b7}  {} points", cfg.output(), cfg.input, si(x[0], "Hz"), si(x[x.len() - 1], "Hz"), x.len());
+    (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, true);
+    (fig.y_label, fig.y_unit) = ("Gain".into(), "dB".into());
+    (fig.right_label, fig.right_unit) = ("Phase".into(), "\u{b0}".into());
+    let trace = |name: &str, unit: &str, k: u8, y: Vec<f64>, right: bool| Trace {
+        name: name.into(),
+        unit: unit.into(),
+        role: Role::Other(k),
+        right,
+        data: Arc::new(Samples { x: x.clone(), y }),
+        ..Trace::default()
+    };
+    fig.traces.push(trace("Gain", "dB", 0, rows.iter().map(|r| r.1).collect(), false));
+    fig.traces.push(trace("Phase", "\u{b0}", 1, rows.iter().map(|r| r.2).collect(), true));
+    // the corner frequencies: a cursor reads the gain and the phase there
+    for f in [s.low_3db, s.high_3db].into_iter().flatten() {
+        fig.cursors.push(Cursor { axis: CursorAxis::X, at: f, ..Cursor::default() });
+    }
+    let row = |name: &str, value: String| Row { name: name.into(), value, ..Row::default() };
+    if let Some((f, g)) = s.peak {
+        fig.table.push(row("Peak gain", format!("{} at {}", db(g), si(f, "Hz"))));
+    }
+    for (name, f) in [("-3 dB (low)", s.low_3db), ("-3 dB (high)", s.high_3db)] {
+        if let Some(f) = f {
+            fig.table.push(row(if s.low_3db.is_some() && s.high_3db.is_some() { name } else { "-3 dB" }, si(f, "Hz")));
+        }
+    }
+    if let Some((f, m)) = s.phase_margin {
+        fig.table.push(row("Phase margin", format!("{m:.1}\u{b0} at {}", si(f, "Hz"))));
+    }
+    if let Some((f, m)) = s.gain_margin {
+        fig.table.push(row("Gain margin", format!("{m:.1} dB at {}", si(f, "Hz"))));
+    }
+    // inside the plot, in a corner the curves leave free
+    if fig.table_place != Place::Off {
+        fig.table_place = if s.shape == Some(bode::Shape::HighPass) { Place::BottomRight } else { Place::BottomLeft };
+    }
+    fig.source = format!("{MODEL}  \u{b7}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    fig.fit();
+    Some(fig)
 }
 
 /// Both graphs as on screen, one above the other, with the summary under them.

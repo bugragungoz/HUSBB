@@ -261,11 +261,12 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::caption(ui, "Paper prints well");
     });
     setting(ui, "Size", |ui| {
-        let mut sel = SIZES.iter().position(|(w, h, _)| *w == fp.width && *h == fp.height).unwrap_or(0);
-        let items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, l))| (i, l.to_string())).collect();
-        if widgets::combo(ui, "set-fig-size", &mut sel, 200.0, &items) {
-            (fp.width, fp.height) = (SIZES[sel].0, SIZES[sel].1);
+        let mut sel = figure_view::size_preset(fp.width, fp.height).unwrap_or(0);
+        let items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, _, l))| (i, l.to_string())).collect();
+        if widgets::combo(ui, "set-fig-size", &mut sel, 230.0, &items) {
+            (fp.width, fp.height, fp.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
         }
+        widgets::caption(ui, "Half page and paper column come with larger text, as they print small");
     });
     setting(ui, "PNG resolution", |ui| {
         let mut k = (fp.scale.round() as u32).clamp(1, 4);

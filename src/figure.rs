@@ -295,6 +295,8 @@ pub struct Trace {
     pub curve: Curve,
     /// Width of the smoothing, in samples (the Gaussian's sigma).
     pub smooth: f32,
+    /// Plot style: on the right axis, in its own units (the phase of a Bode plot).
+    pub right: bool,
     pub data: Arc<Samples>,
 }
 
@@ -312,6 +314,7 @@ impl Default for Trace {
             offset: 0.0,
             curve: Curve::Lines,
             smooth: 6.0,
+            right: false,
             data: Arc::default(),
         }
     }
@@ -345,6 +348,11 @@ impl Trace {
 
     /// The value at `x`, interpolated between the samples around it.
     pub fn value_at(&self, x: f64) -> Option<f64> {
+        self.value_on(x, false)
+    }
+
+    /// [`Trace::value_at`], interpolated as the line is drawn: in decades on a log axis.
+    pub fn value_on(&self, x: f64, log: bool) -> Option<f64> {
         let d = &self.data;
         let (x0, x1) = self.x_range()?;
         if !(x >= x0 && x <= x1) {
@@ -355,41 +363,67 @@ impl Trace {
             return d.y.get(i).copied().filter(|v| v.is_finite());
         }
         let (xa, xb, ya, yb) = (d.x[i - 1], d.x[i], d.y[i - 1], d.y[i]);
-        let f = if xb > xa { (x - xa) / (xb - xa) } else { 0.0 };
+        let f = match log && xa > 0.0 && x > 0.0 {
+            true if xb > xa => (x / xa).ln() / (xb / xa).ln(),
+            false if xb > xa => (x - xa) / (xb - xa),
+            _ => 0.0,
+        };
         let v = ya + (yb - ya) * f;
         v.is_finite().then_some(v)
+    }
+
+    /// Indices of the samples from `x0` to `x1`, both included.
+    fn between(&self, x0: f64, x1: f64) -> std::ops::Range<usize> {
+        let d = &self.data;
+        let n = d.x.len().min(d.y.len());
+        let (a, b) = (self.lower(x0.min(x1)).min(n), d.x[..n].partition_point(|&v| v <= x0.max(x1)));
+        a.min(b)..b
     }
 
     /// The sample with the highest (or lowest) value between `x0` and `x1`.
     pub fn extreme(&self, x0: f64, x1: f64, max: bool) -> Option<(f64, f64)> {
         let d = &self.data;
-        let (a, b) = (self.lower(x0.min(x1)), self.lower(x0.max(x1)).min(d.x.len()));
-        (a..b).filter(|&i| d.y[i].is_finite()).map(|i| (d.x[i], d.y[i])).reduce(|best, p| if (p.1 > best.1) == max && p.1 != best.1 { p } else { best })
+        self.between(x0, x1).filter(|&i| d.y[i].is_finite()).map(|i| (d.x[i], d.y[i])).reduce(|best, p| if (p.1 > best.1) == max && p.1 != best.1 { p } else { best })
     }
 
     /// Lowest and highest value between `x0` and `x1`.
     pub fn extent(&self, x0: f64, x1: f64) -> Option<(f64, f64)> {
-        let d = &self.data;
-        let (a, b) = (self.lower(x0.min(x1)), self.lower(x0.max(x1)).min(d.x.len()));
-        d.y[a..b].iter().filter(|v| v.is_finite()).fold(None, |acc, &v| match acc {
+        self.extent_where(x0, x1, f64::is_finite)
+    }
+
+    /// Lowest and highest of the values between `x0` and `x1` that `keep` accepts.
+    fn extent_where(&self, x0: f64, x1: f64, keep: impl Fn(f64) -> bool) -> Option<(f64, f64)> {
+        self.data.y[self.between(x0, x1)].iter().copied().filter(|&v| keep(v)).fold(None, |acc, v| match acc {
             None => Some((v, v)),
             Some((lo, hi)) => Some((lo.min(v), hi.max(v))),
         })
     }
+
+    /// First and last sample time; with `positive`, from the first time above zero.
+    fn x_span(&self, positive: bool) -> Option<(f64, f64)> {
+        let x = &self.data.x;
+        let a = if positive { x.partition_point(|&v| v <= 0.0) } else { 0 };
+        let (lo, hi) = (*x.get(a)?, *x.last()?);
+        (lo <= hi).then_some((lo, hi))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct View {
     pub x0: f64,
     pub x1: f64,
     /// Vertical, in divisions (scope style) or units (plot style).
     pub y0: f64,
     pub y1: f64,
+    /// The right axis (plot style, when a trace is on it), in its units.
+    pub r0: f64,
+    pub r1: f64,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { x0: 0.0, x1: 1.0, y0: -4.0, y1: 4.0 }
+        View { x0: 0.0, x1: 1.0, y0: -4.0, y1: 4.0, r0: -1.0, r1: 1.0 }
     }
 }
 
@@ -538,6 +572,13 @@ pub struct Figure {
     pub footer: bool,
     /// Where the data came from, on the right of the header: "DSO2D15 · 2026-12-18 14:03".
     pub source: String,
+    /// Plot style: a logarithmic horizontal axis (frequency in decades), and vertical one.
+    pub x_log: bool,
+    pub y_log: bool,
+    /// Plot style: the right axis, for the traces on it.
+    pub right_label: String,
+    pub right_unit: String,
+    pub right_log: bool,
 }
 
 impl Default for Figure {
@@ -571,23 +612,73 @@ impl Default for Figure {
             header: true,
             footer: true,
             source: String::new(),
+            x_log: false,
+            y_log: false,
+            right_label: String::new(),
+            right_unit: String::new(),
+            right_log: false,
         }
     }
 }
 
 impl Figure {
-    /// Time span of all the traces.
-    pub fn data_x(&self) -> Option<(f64, f64)> {
-        self.traces.iter().filter_map(Trace::x_range).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    /// The horizontal axis is logarithmic (plot style only).
+    pub fn log_x(&self) -> bool {
+        self.style == Style::Plot && self.x_log
     }
 
-    /// Vertical extent of the visible traces over the view's time span, in view units.
-    fn data_y(&self) -> Option<(f64, f64)> {
+    /// The vertical axis is logarithmic (plot style only).
+    pub fn log_y(&self) -> bool {
+        self.style == Style::Plot && self.y_log
+    }
+
+    /// The right axis is logarithmic.
+    pub fn log_right(&self) -> bool {
+        self.style == Style::Plot && self.right_log
+    }
+
+    /// `t` is drawn on the right axis (plot style only).
+    pub fn on_right(&self, t: &Trace) -> bool {
+        self.style == Style::Plot && t.right
+    }
+
+    /// The right axis shows: a visible trace is on it.
+    pub fn has_right(&self) -> bool {
+        self.visible().any(|(_, t)| self.on_right(t))
+    }
+
+    /// Where value `v` of trace `t` is drawn, in the view's vertical units (those of the left
+    /// axis: a trace on the right axis is converted).
+    pub fn height_of(&self, t: &Trace, v: f64) -> f64 {
+        if self.on_right(t) {
+            let w = self.drawn_view();
+            axis_value(axis_frac(v, w.r0, w.r1, self.log_right()), w.y0, w.y1, self.log_y())
+        } else {
+            t.y_of(self.style, v)
+        }
+    }
+
+    /// The right axis's value at the height of `y` on the left one.
+    pub fn right_at(&self, y: f64) -> f64 {
+        let w = self.drawn_view();
+        axis_value(axis_frac(y, w.y0, w.y1, self.log_y()), w.r0, w.r1, self.log_right())
+    }
+
+    /// Time span of all the traces (on a log axis, from the first time above zero).
+    pub fn data_x(&self) -> Option<(f64, f64)> {
+        let log = self.log_x();
+        self.traces.iter().filter_map(|t| t.x_span(log)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// Vertical extent of the visible traces of the left (or right) axis over the view's time
+    /// span, in view units (on a log axis, of the values above zero).
+    fn data_y(&self, right: bool) -> Option<(f64, f64)> {
+        let log = if right { self.log_right() } else { self.log_y() };
         self.traces
             .iter()
-            .filter(|t| t.visible)
+            .filter(|t| t.visible && self.on_right(t) == right)
             .filter_map(|t| {
-                let (lo, hi) = t.extent(self.view.x0, self.view.x1)?;
+                let (lo, hi) = t.extent_where(self.view.x0, self.view.x1, |v| v.is_finite() && (!log || v > 0.0))?;
                 let (a, b) = (t.y_of(self.style, lo), t.y_of(self.style, hi));
                 Some((a.min(b), a.max(b)))
             })
@@ -597,23 +688,118 @@ impl Figure {
     /// The whole record: all of its time and eight divisions (scope style) or the traces' extent
     /// with a margin (plot style).
     pub fn fit(&mut self) {
+        self.fit_x();
+        self.fit_y();
+    }
+
+    pub fn fit_x(&mut self) {
+        let log = self.log_x();
         if let Some((x0, x1)) = self.data_x() {
             self.view.x0 = x0;
-            self.view.x1 = if x1 > x0 { x1 } else { x0 + 1.0 };
+            self.view.x1 = if x1 > x0 {
+                x1
+            } else if log {
+                x0 * 10.0
+            } else {
+                x0 + 1.0
+            };
+        } else if log {
+            (self.view.x0, self.view.x1) = (1.0, 1e6);
         }
-        self.fit_y();
     }
 
     pub fn fit_y(&mut self) {
         match self.style {
             Style::Scope => (self.view.y0, self.view.y1) = (-4.0, 4.0),
             Style::Plot => {
-                let (lo, hi) = self.data_y().unwrap_or((-1.0, 1.0));
-                let (lo, hi) = if hi - lo > 0.0 { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
-                let m = (hi - lo) * 0.08;
-                (self.view.y0, self.view.y1) = (lo - m, hi + m);
+                (self.view.y0, self.view.y1) = self.fitted_y(false);
+                (self.view.r0, self.view.r1) = self.fitted_y(true);
             }
         }
+    }
+
+    /// The left (or right) axis's range that shows its traces, with a margin.
+    fn fitted_y(&self, right: bool) -> (f64, f64) {
+        if if right { self.right_log } else { self.y_log } {
+            return chart::pad(self.data_y(right).unwrap_or((0.1, 10.0)), 0.05, true);
+        }
+        let (lo, hi) = self.data_y(right).unwrap_or((-1.0, 1.0));
+        let (lo, hi) = if hi - lo > 0.0 { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
+        let m = (hi - lo) * 0.08;
+        (lo - m, hi + m)
+    }
+
+    /// Turns the logarithmic axes on or off (time, left, right); an axis that changes shows all of
+    /// its data again.
+    pub fn set_log(&mut self, x: bool, y: bool, right: bool) {
+        let cx = x != self.x_log;
+        let cy = y != self.y_log || right != self.right_log;
+        (self.x_log, self.y_log, self.right_log) = (x, y, right);
+        if cx {
+            self.fit_x();
+        }
+        if cy {
+            self.fit_y();
+        }
+    }
+
+    /// Puts trace `i` on the right axis or back on the left; the axis it joins fits its traces.
+    pub fn set_right(&mut self, i: usize, right: bool) {
+        let Some(t) = self.traces.get_mut(i) else { return };
+        if t.right == right {
+            return;
+        }
+        t.right = right;
+        if right && self.right_unit.is_empty() && self.right_label.is_empty() {
+            (self.right_label, self.right_unit) = (t.name.clone(), t.unit.clone());
+        }
+        if self.style == Style::Plot {
+            if right {
+                (self.view.r0, self.view.r1) = self.fitted_y(true);
+            } else {
+                (self.view.y0, self.view.y1) = self.fitted_y(false);
+            }
+        }
+    }
+
+    /// From `frac` of the view's width before `x` to as far after it (in decades on a log axis).
+    pub fn x_around(&self, x: f64, frac: f64) -> (f64, f64) {
+        let (lo, hi) = (self.view.x0, self.view.x1);
+        if self.log_x() && lo > 0.0 && hi > lo && x > 0.0 {
+            let r = (hi / lo).powf(frac);
+            (x / r, x * r)
+        } else {
+            let s = (hi - lo) * frac;
+            (x - s, x + s)
+        }
+    }
+
+    /// The view as drawn: limits in order, and above zero on a log axis.
+    pub fn drawn_view(&self) -> View {
+        let mut v = self.view;
+        if self.log_x() && !(v.x0 > 0.0 && v.x0.is_finite()) {
+            let (a, b) = self.data_x().unwrap_or((1.0, 1e6));
+            v.x0 = if v.x1 > 0.0 { a.min(v.x1 / 10.0) } else { a.min(b / 10.0) };
+        }
+        if self.log_y() && !(v.y0 > 0.0 && v.y0.is_finite()) {
+            v.y0 = if v.y1 > 0.0 { v.y1 / 1000.0 } else { 1e-3 };
+        }
+        if self.log_right() && !(v.r0 > 0.0 && v.r0.is_finite()) {
+            v.r0 = if v.r1 > 0.0 { v.r1 / 1000.0 } else { 1e-3 };
+        }
+        let up = |a: f64, b: f64, log: bool| {
+            if b.partial_cmp(&a) == Some(std::cmp::Ordering::Greater) {
+                b
+            } else if log {
+                a * 10.0
+            } else {
+                a + 1.0
+            }
+        };
+        v.x1 = up(v.x0, v.x1, self.log_x());
+        v.y1 = up(v.y0, v.y1, self.log_y());
+        v.r1 = up(v.r0, v.r1, self.log_right());
+        v
     }
 
     /// Switches between scope and plot style, keeping the cursors and notes where they were on
@@ -666,7 +852,7 @@ impl Figure {
                     CursorAxis::X => {
                         let mut line = format!("{name}{a} = {}", fmt(c.at, &self.x_unit));
                         for (_, t) in self.visible() {
-                            if let Some(v) = t.value_at(c.at) {
+                            if let Some(v) = t.value_on(c.at, self.log_x()) {
                                 let _ = write!(line, "   {} {}", t.name, fmt(v, &t.unit));
                             }
                         }
@@ -704,6 +890,7 @@ impl Figure {
         match (self.style, self.traces.get(c.trace)) {
             (Style::Scope, Some(t)) => (t.value_of(Style::Scope, c.at), t.unit.clone()),
             (Style::Scope, None) => (c.at, "div".into()),
+            (Style::Plot, Some(t)) if t.right && self.has_right() => (self.right_at(c.at), self.right_unit.clone()),
             (Style::Plot, _) => (c.at, self.y_unit.clone()),
         }
     }
@@ -711,8 +898,8 @@ impl Figure {
     /// The point a dot marks, in view coordinates, and the value there.
     pub fn dot_point(&self, d: &Dot) -> Option<(f64, f64, f64)> {
         let t = self.traces.get(d.trace)?;
-        let v = t.value_at(d.x)?;
-        Some((d.x, t.y_of(self.style, v), v))
+        let v = t.value_on(d.x, self.log_x())?;
+        Some((d.x, self.height_of(t, v), v))
     }
 }
 
@@ -863,6 +1050,44 @@ pub fn seg_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
+/// Where `v` lies from `lo` to `hi`: 0 at `lo`, 1 at `hi`. On a log axis in decades, and a value
+/// at or below zero lies far below `lo` (off the plot, never NaN).
+pub fn axis_frac(v: f64, lo: f64, hi: f64, log: bool) -> f64 {
+    if log && lo > 0.0 && hi > 0.0 {
+        let (a, b) = (lo.log10(), hi.log10());
+        let lv = if v > 0.0 { v.log10() } else { a - 1e3 * (b - a).abs().max(1.0) };
+        (lv - a) / (b - a)
+    } else {
+        (v - lo) / (hi - lo)
+    }
+}
+
+/// The value at `f` from `lo` to `hi` (inverse of [`axis_frac`]).
+pub fn axis_value(f: f64, lo: f64, hi: f64, log: bool) -> f64 {
+    if log && lo > 0.0 && hi > 0.0 { 10f64.powf(lo.log10() + f * (hi.log10() - lo.log10())) } else { lo + f * (hi - lo) }
+}
+
+/// `lo..hi` zoomed about `at` by `factor` (below 1 zooms in); in decades on a log axis.
+pub fn axis_zoom(lo: f64, hi: f64, at: f64, factor: f64, log: bool) -> (f64, f64) {
+    if log && lo > 0.0 && hi > 0.0 && at > 0.0 {
+        let (a, b, c) = (lo.ln(), hi.ln(), at.ln());
+        ((c - (c - a) * factor).exp(), (c + (b - c) * factor).exp())
+    } else {
+        (at - (at - lo) * factor, at + (hi - at) * factor)
+    }
+}
+
+/// `lo..hi` moved by `df` of its span (in decades on a log axis).
+pub fn axis_shift(lo: f64, hi: f64, df: f64, log: bool) -> (f64, f64) {
+    if log && lo > 0.0 && hi > 0.0 {
+        let r = (hi / lo).powf(df);
+        (lo * r, hi * r)
+    } else {
+        let d = (hi - lo) * df;
+        (lo + d, hi + d)
+    }
+}
+
 /// The plot's place on the canvas and the mapping between data and canvas.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Frame {
@@ -871,23 +1096,38 @@ pub struct Frame {
     pub view: View,
     /// Size factor: 1 on a 1600 x 900 canvas at normal text size.
     pub k: f32,
+    /// Logarithmic axes (the view's limits are then above zero).
+    pub x_log: bool,
+    pub y_log: bool,
+    pub r_log: bool,
 }
 
 impl Frame {
     pub fn px(&self, x: f64) -> f32 {
-        self.plot.x0 + ((x - self.view.x0) / (self.view.x1 - self.view.x0)) as f32 * self.plot.w()
+        self.plot.x0 + axis_frac(x, self.view.x0, self.view.x1, self.x_log) as f32 * self.plot.w()
     }
     pub fn py(&self, y: f64) -> f32 {
-        self.plot.y1 - ((y - self.view.y0) / (self.view.y1 - self.view.y0)) as f32 * self.plot.h()
+        self.plot.y1 - axis_frac(y, self.view.y0, self.view.y1, self.y_log) as f32 * self.plot.h()
     }
     pub fn x_at(&self, px: f32) -> f64 {
-        self.view.x0 + ((px - self.plot.x0) / self.plot.w()) as f64 * (self.view.x1 - self.view.x0)
+        axis_value(((px - self.plot.x0) / self.plot.w()) as f64, self.view.x0, self.view.x1, self.x_log)
     }
     pub fn y_at(&self, py: f32) -> f64 {
-        self.view.y0 + ((self.plot.y1 - py) / self.plot.h()) as f64 * (self.view.y1 - self.view.y0)
+        axis_value(((self.plot.y1 - py) / self.plot.h()) as f64, self.view.y0, self.view.y1, self.y_log)
+    }
+    /// The right axis: where value `v` is drawn, and the value at a height.
+    pub fn py_r(&self, v: f64) -> f32 {
+        self.plot.y1 - axis_frac(v, self.view.r0, self.view.r1, self.r_log) as f32 * self.plot.h()
+    }
+    pub fn r_at(&self, py: f32) -> f64 {
+        axis_value(((self.plot.y1 - py) / self.plot.h()) as f64, self.view.r0, self.view.r1, self.r_log)
     }
     pub fn at(&self, p: [f64; 2]) -> [f32; 2] {
         [self.px(p[0]), self.py(p[1])]
+    }
+    /// `p` moved by `d` canvas pixels, along the axes as they are (linear or log).
+    pub fn shift(&self, p: [f64; 2], d: [f32; 2]) -> [f64; 2] {
+        [self.x_at(self.px(p[0]) + d[0]), self.y_at(self.py(p[1]) + d[1])]
     }
 }
 
@@ -951,11 +1191,24 @@ impl Painter<'_> {
     }
 }
 
-/// Lines in the format of `chart::fmt_value` for ticks of a linear axis.
-fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64) -> Vec<(f64, String)> {
-    let axis = Axis { label: String::new(), unit: unit.to_string(), log: false, min: lo, max: hi };
-    let t = chart::ticks(&axis, target);
-    t.major.iter().map(|&v| (v, chart::tick_label(v, &t, &axis))).collect()
+/// The ticks of a plot axis: the labelled ones and the minor ones between them (the 2 to 9 of
+/// each decade on a log axis). A log axis narrower than a 1-2-5 step has linear ticks.
+struct AxisTicks {
+    major: Vec<(f64, String)>,
+    minor: Vec<f64>,
+}
+
+fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64, log: bool) -> AxisTicks {
+    let mut axis = Axis { label: String::new(), unit: unit.to_string(), log, min: lo, max: hi };
+    let mut t = chart::ticks(&axis, target);
+    if log && t.major.len() < 2 {
+        axis.log = false;
+        t = chart::ticks(&axis, target.min(5.0));
+        t.minor.clear();
+    }
+    // a plain 0, not "0kHz"
+    let major = t.major.iter().map(|&v| (v, if v == 0.0 { "0".to_string() } else { chart::tick_label(v, &t, &axis) })).collect();
+    AxisTicks { major, minor: if log { t.minor } else { Vec::new() } }
 }
 
 /// The time grid of the scope style as (step, anchor): one line per division from the record's
@@ -974,14 +1227,15 @@ fn scope_x_grid(fig: &Figure) -> (f64, f64) {
 }
 
 /// The points to draw for the visible part of a trace: all of them when few, otherwise the
-/// first, lowest, highest and last of every column, so narrow peaks survive.
-pub fn decimate(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+/// first, lowest, highest and last of every column, so narrow peaks survive. With `log`, the
+/// columns are as wide as on a log axis.
+pub fn decimate(t: &Trace, x0: f64, x1: f64, columns: usize, log: bool) -> Vec<(f64, f64)> {
     let n = t.data.x.len().min(t.data.y.len());
-    decimate_xy(&t.data.x[..n], &t.data.y[..n], x0, x1, columns)
+    decimate_xy(&t.data.x[..n], &t.data.y[..n], x0, x1, columns, log)
 }
 
 /// [`decimate`] on samples `x`, `y` (x ascending).
-fn decimate_xy(x: &[f64], y: &[f64], x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+fn decimate_xy(x: &[f64], y: &[f64], x0: f64, x1: f64, columns: usize, log: bool) -> Vec<(f64, f64)> {
     let n = x.len().min(y.len());
     if n == 0 {
         return Vec::new();
@@ -995,8 +1249,17 @@ fn decimate_xy(x: &[f64], y: &[f64], x0: f64, x1: f64, columns: usize) -> Vec<(f
         return (a..b).map(|i| (x[i], y[i])).collect();
     }
     let mut out = Vec::with_capacity(columns * 4);
+    let log = log && x0 > 0.0 && x1 > x0;
+    let (l0, lspan) = if log { (x0.ln(), (x1.ln() - x0.ln()).max(f64::MIN_POSITIVE)) } else { (0.0, 1.0) };
     let span = (x1 - x0).max(f64::MIN_POSITIVE);
-    let col = |v: f64| (((v - x0) / span) * columns as f64).floor() as i64;
+    let col = |v: f64| {
+        let f = match log {
+            true if v > 0.0 => (v.ln() - l0) / lspan,
+            true => -1.0,
+            false => (v - x0) / span,
+        };
+        (f * columns as f64).floor() as i64
+    };
     let mut i = a;
     while i < b {
         let c = col(x[i]);
@@ -1030,12 +1293,12 @@ const SINC_REACH: usize = 6;
 
 /// The points that draw a trace from `x0` to `x1` on `columns` pixels, as its [`Curve`] asks:
 /// the samples, filled in with sin(x)/x where they are sparse, or smoothed; where they are
-/// dense, the lowest and highest of each column.
-pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+/// dense, the lowest and highest of each column (as wide as on a log axis with `log`).
+pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize, log: bool) -> Vec<(f64, f64)> {
     let d = &t.data;
     let n = d.x.len().min(d.y.len());
     if t.curve == Curve::Lines || n < 4 {
-        return decimate(t, x0, x1, columns);
+        return decimate(t, x0, x1, columns, log);
     }
     let sigma = t.smooth.clamp(0.5, 60.0) as f64;
     let reach = if t.curve == Curve::Smooth { (3.0 * sigma).ceil() as usize } else { SINC_REACH };
@@ -1043,17 +1306,17 @@ pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f6
     let a = first.saturating_sub(1 + reach);
     let b = (last + 1 + reach).min(n);
     if b < a + 4 {
-        return decimate(t, x0, x1, columns);
+        return decimate(t, x0, x1, columns, log);
     }
     let (x, y) = (&d.x[a..b], &d.y[a..b]);
     match t.curve {
-        Curve::Smooth => decimate_xy(x, &gaussian(y, sigma), x0, x1, columns),
+        Curve::Smooth => decimate_xy(x, &gaussian(y, sigma), x0, x1, columns, log),
         _ => {
             // only where there are fewer samples than pixels to fill in
             let shown = (last - first).max(1);
             match (shown * 2 < columns).then(|| sinc_fill(x, y, (columns / shown).clamp(2, 32))).flatten() {
-                Some((x, y)) => decimate_xy(&x, &y, x0, x1, columns),
-                None => decimate(t, x0, x1, columns),
+                Some((x, y)) => decimate_xy(&x, &y, x0, x1, columns, log),
+                None => decimate(t, x0, x1, columns, log),
             }
         }
     }
@@ -1194,24 +1457,45 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     let plot_bottom = yb.max(plot_top + 60.0 * k);
 
     // the side: tick labels on the left, the table on the right
+    let view = fig.drawn_view();
+    let (log_x, log_y, log_r) = (fig.log_x(), fig.log_y(), fig.log_right());
+    let has_right = fig.has_right();
+    let y_target = ((plot_bottom - plot_top) / (60.0 * k)).clamp(3.0, 12.0) as f64;
+    let axis_colours = axis_colours(fig, look);
     let y_ticks: Vec<(f64, String, Rgba)> = match fig.style {
-        Style::Plot => axis_ticks(fig.view.y0, fig.view.y1, &fig.y_unit, ((plot_bottom - plot_top) / (60.0 * k)).clamp(3.0, 12.0) as f64)
-            .into_iter()
-            .map(|(v, s)| (v, s, look.muted))
-            .collect(),
+        Style::Plot => axis_ticks(view.y0, view.y1, &fig.y_unit, y_target, log_y).major.into_iter().map(|(v, s)| (v, s, axis_colours[0])).collect(),
         Style::Scope => scope_y_labels(fig, look),
+    };
+    let r_ticks: Vec<(f64, String, Rgba)> = if has_right {
+        axis_ticks(view.r0, view.r1, &fig.right_unit, y_target, log_r).major.into_iter().map(|(v, s)| (v, s, axis_colours[1])).collect()
+    } else {
+        Vec::new()
     };
     let label_w = y_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     let mut xl = pad + label_w + 12.0 * k;
     if fig.style == Style::Plot && !fig.y_label.is_empty() {
         xl += axis_size * 1.6;
     }
+    // the right axis's labels and title
+    let r_label_w = r_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+    let right_room = if has_right { r_label_w + 12.0 * k + if fig.right_label.is_empty() { 0.0 } else { axis_size * 1.6 } } else { 0.0 };
     if fig.style == Style::Scope {
         // room for the channel flags
         xl += 26.0 * k;
     }
     // beside the plot, one under the other: the table, the cursor read-out, the legend
-    let lines = fig.readout_lines();
+    let mut lines = fig.readout_lines();
+    // a box wider than two fifths of the page: each value on a line of its own
+    if readout_size(&lines, k, look.hantek, false)[0] > 0.4 * (w - 2.0 * pad) {
+        lines = lines
+            .iter()
+            .flat_map(|l| {
+                let mut parts = l.split("   ").filter(|s| !s.trim().is_empty());
+                let first = parts.next().unwrap_or_default().to_string();
+                std::iter::once(first).chain(parts.map(|s| format!("  {}", s.trim())).collect::<Vec<_>>())
+            })
+            .collect();
+    }
     let has_traces = fig.visible().next().is_some();
     let table_side = show_table && matches!(fig.table_place, Place::Right | Place::Auto);
     let readout_side = !lines.is_empty() && (fig.readout == Place::Right || fig.readout == Place::Auto && table_side);
@@ -1221,19 +1505,12 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     let legend_wh = legend_size(fig, look, k);
     let side_w =
         [(table_side, table_w), (readout_side, readout_wh[0]), (legend_side, legend_wh[0])].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).fold(0.0, f32::max);
-    let mut xr = w - pad;
+    let mut xr = w - pad - right_room;
     if side_w > 0.0 {
         xr -= side_w + 22.0 * k;
     }
     let plot = Bx::new(xl, plot_top, xr.max(xl + 100.0 * k), plot_bottom);
-    let mut view = fig.view;
-    if view.x1.partial_cmp(&view.x0) != Some(std::cmp::Ordering::Greater) {
-        view.x1 = view.x0 + 1.0;
-    }
-    if view.y1.partial_cmp(&view.y0) != Some(std::cmp::Ordering::Greater) {
-        view.y1 = view.y0 + 1.0;
-    }
-    let frame = Frame { canvas, plot, view, k };
+    let frame = Frame { canvas, plot, view, k, x_log: log_x, y_log: log_y, r_log: log_r };
 
     // the plot
     p.rect(plot, Some(look.plot), None, 0.0);
@@ -1249,21 +1526,39 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     let mut crowd: Vec<[f32; 2]> = Vec::new();
     for (_, t) in fig.visible() {
         let c = look.trace(t);
-        let pts: Vec<[f32; 2]> =
-            trace_points(t, view.x0, view.x1, columns).into_iter().filter(|(_, v)| v.is_finite()).map(|(x, v)| [frame.px(x), frame.py(t.y_of(fig.style, v))]).collect();
+        let right = fig.on_right(t);
+        let log_v = if right { log_r } else { log_y };
+        // the line breaks where there is no value (a gap, or at or below zero on a log axis)
+        let mut runs: Vec<Vec<[f32; 2]>> = vec![Vec::new()];
+        for (x, v) in trace_points(t, view.x0, view.x1, columns, log_x) {
+            let y = t.y_of(fig.style, v);
+            if !y.is_finite() || log_x && x <= 0.0 || log_v && y <= 0.0 {
+                if runs.last().is_some_and(|r| !r.is_empty()) {
+                    runs.push(Vec::new());
+                }
+                continue;
+            }
+            if let Some(r) = runs.last_mut() {
+                r.push([frame.px(x), if right { frame.py_r(y) } else { frame.py(y) }]);
+            }
+        }
         let mut pen = Pen::new(t.width.max(0.3) * k, c);
         if t.dashed {
             pen = pen.dashed(8.0 * k, 5.0 * k);
         }
         // a sample every few pixels or more: mark the samples
-        let sparse = pts.len() >= 2 && (pts[pts.len() - 1][0] - pts[0][0]) / (pts.len() as f32) > 9.0 * k;
-        if sparse {
-            for q in &pts {
-                p.out.push(Prim::Ellipse { c: *q, r: [2.4 * k; 2], fill: Some(c), stroke: None });
+        let n: usize = runs.iter().map(Vec::len).sum();
+        let (first, last) = (runs.iter().find_map(|r| r.first()), runs.iter().rev().find_map(|r| r.last()));
+        let sparse = n >= 2 && first.zip(last).is_some_and(|(a, b)| (b[0] - a[0]) / n as f32 > 9.0 * k);
+        for run in runs {
+            if sparse || run.len() == 1 {
+                for q in &run {
+                    p.out.push(Prim::Ellipse { c: *q, r: [2.4 * k; 2], fill: Some(c), stroke: None });
+                }
             }
+            along(&run, 4.0 * k, &mut crowd);
+            p.line(run, pen);
         }
-        along(&pts, 4.0 * k, &mut crowd);
-        p.line(pts, pen);
     }
     for (i, c) in fig.cursors.iter().enumerate() {
         cursor(&mut p, fig, &frame, i, c);
@@ -1271,13 +1566,26 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
     for (i, n) in fig.notes.iter().enumerate() {
         note(&mut p, fig, &frame, i, n);
     }
+    // the dots first, so no label covers another dot
+    let mut taken: Vec<Bx> = fig
+        .dots
+        .iter()
+        .filter_map(|d| fig.dot_point(d))
+        .map(|(x, y, _)| {
+            let c = frame.at([x, y]);
+            Bx::new(c[0] - 8.0 * k, c[1] - 8.0 * k, c[0] + 8.0 * k, c[1] + 8.0 * k)
+        })
+        .collect();
     for (i, d) in fig.dots.iter().enumerate() {
-        dot(&mut p, fig, &frame, i, d);
+        dot(&mut p, fig, &frame, i, d, &mut taken);
     }
     p.out.push(Prim::Clip(None));
 
     // the frame, labels and flags
-    frame_and_labels(&mut p, fig, &frame, &y_ticks, tick_size, axis_size);
+    frame_and_labels(&mut p, fig, &frame, &y_ticks, tick_size, axis_size, axis_colours[0]);
+    if has_right {
+        right_axis(&mut p, fig, &frame, &r_ticks, tick_size, axis_size, axis_colours[1]);
+    }
 
     // boxes beside the plot
     let side_x = w - pad - side_w;
@@ -1295,14 +1603,21 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
         legend_box(&mut p, fig, Bx::new(side_x, side_y, side_x + side_w, side_y + legend_wh[1]));
     }
 
-    // boxes over the plot
+    // boxes over the plot: the table where it was put, then the legend and the read-out where
+    // they were put or in the emptiest corners left
     let mut used: Vec<Place> = Vec::new();
     let below_x_labels = plot.y1 + tick_size * 1.9 + if fig.style == Style::Plot && !fig.x_label.is_empty() { axis_size * 1.5 } else { 0.0 };
+    let table_corner = (show_table && fig.table_place.inside()).then_some(fig.table_place);
+    if let Some(place) = table_corner {
+        let b = corner_box(&frame, place, table_w, table_height(fig, k));
+        table(&mut p, fig, b);
+        used.push(place);
+    }
     if legend_below {
         legend_row(&mut p, fig, &frame, below_x_labels);
     } else if has_traces && fig.legend != Place::Off && !legend_side {
         let corners = [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft];
-        let place = if fig.legend.inside() { fig.legend } else { best_corner(fig, &frame, legend_wh, corners, &used, &crowd, &p.hits) };
+        let place = if fig.legend.inside() && !used.contains(&fig.legend) { fig.legend } else { best_corner(fig, &frame, legend_wh, corners, &used, &crowd, &p.hits) };
         legend_box(&mut p, fig, corner_box(&frame, place, legend_wh[0], legend_wh[1]));
         used.push(place);
     }
@@ -1314,7 +1629,7 @@ pub fn render(fig: &Figure, look: &Look) -> Scene {
         readout(&mut p, corner_box(&frame, place, wh[0], wh[1]), &lines, false);
         used.push(place);
     }
-    if show_table && !table_side {
+    if show_table && !table_side && table_corner.is_none() {
         let h = table_height(fig, k);
         let b = if fig.table_place == Place::Below {
             let y = below_x_labels + if legend_below { 30.0 * k } else { 0.0 } + 10.0 * k;
@@ -1489,19 +1804,30 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
             if fig.grid == Grid::Off {
                 return;
             }
-            let xt = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64);
-            let yt = axis_ticks(f.view.y0, f.view.y1, &fig.y_unit, (r.h() / (60.0 * k)).clamp(3.0, 12.0) as f64);
+            let xt = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, f.x_log);
+            let yt = axis_ticks(f.view.y0, f.view.y1, &fig.y_unit, (r.h() / (60.0 * k)).clamp(3.0, 12.0) as f64, f.y_log);
             let pen = if fig.grid == Grid::Dotted { line.dashed(1.5 * k, 3.5 * k) } else { line };
-            for (x, _) in xt {
+            // a log axis: the 2 to 9 of each decade, fainter
+            let minor = Pen::new((0.8 * k).max(0.5), look.grid.mix(look.plot, 0.45));
+            let minor = if fig.grid == Grid::Dotted { minor.dashed(1.2 * k, 3.0 * k) } else { minor };
+            for &x in &xt.minor {
+                let px = f.px(x);
+                p.seg([px, r.y0], [px, r.y1], minor);
+            }
+            for &y in &yt.minor {
+                let py = f.py(y);
+                p.seg([r.x0, py], [r.x1, py], minor);
+            }
+            for (x, _) in xt.major {
                 let px = f.px(x);
                 p.seg([px, r.y0], [px, r.y1], pen);
             }
-            for (y, _) in yt {
+            for (y, _) in yt.major {
                 let py = f.py(y);
                 p.seg([r.x0, py], [r.x1, py], pen);
             }
             // zero lines
-            if f.view.y0 < 0.0 && f.view.y1 > 0.0 {
+            if !f.y_log && f.view.y0 < 0.0 && f.view.y1 > 0.0 {
                 p.seg([r.x0, f.py(0.0)], [r.x1, f.py(0.0)], axis);
             }
         }
@@ -1591,13 +1917,54 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
     }
 }
 
-fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, String, Rgba)], tick_size: f32, axis_size: f32) {
+/// The colours of the left and right axes' labels: with a right axis, each axis that has a
+/// single trace takes its colour, as the axes of a Bode plot do.
+fn axis_colours(fig: &Figure, look: &Look) -> [Rgba; 2] {
+    let one = |right: bool| -> Option<Rgba> {
+        if !fig.has_right() {
+            return None;
+        }
+        let mut on = fig.visible().filter(|(_, t)| fig.on_right(t) == right);
+        let (_, first) = on.next()?;
+        on.next().is_none().then(|| look.trace(first).mix(look.ink, 0.2))
+    };
+    [one(false).unwrap_or(look.muted), one(true).unwrap_or(look.muted)]
+}
+
+/// The right axis: tick marks inside the frame, the values beside it and its title.
+fn right_axis(p: &mut Painter, fig: &Figure, f: &Frame, ticks: &[(f64, String, Rgba)], tick_size: f32, axis_size: f32, colour: Rgba) {
+    let (k, look) = (p.k, p.look);
+    let r = f.plot;
+    let every = if ticks.len() > 1 && (f.py_r(ticks[0].0) - f.py_r(ticks[1].0)).abs() < tick_size * 1.3 { 2 } else { 1 };
+    let mark = Pen::new((1.2 * k).max(0.8), look.axis);
+    for (i, (v, s, c)) in ticks.iter().enumerate() {
+        let py = f.py_r(*v);
+        if py < r.y0 - 0.5 || py > r.y1 + 0.5 {
+            continue;
+        }
+        p.seg([r.x1 - 7.0 * k, py], [r.x1, py], mark);
+        if i % every == 0 {
+            p.text_mid(r.x1 + 10.0 * k, py, s.clone(), tick_size, Font::Mono, *c, Anchor::Start);
+        }
+    }
+    if !fig.right_label.is_empty() {
+        let lw = ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
+        let x = r.x1 + 10.0 * k + lw + axis_size * 1.3;
+        p.text([x, (r.y0 + r.y1) / 2.0], axis_title(&fig.right_label, &fig.right_unit), axis_size, Font::Medium, colour, Anchor::Middle);
+        if let Some(t) = p.last_text() {
+            t.vertical = true;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, String, Rgba)], tick_size: f32, axis_size: f32, y_colour: Rgba) {
     let (k, look) = (p.k, p.look);
     let r = f.plot;
     p.rect(r, None, Some(Pen::new((1.2 * k).max(0.8), look.axis)), 0.0);
     // time labels
     let xt: Vec<(f64, String)> = match fig.style {
-        Style::Plot => axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64),
+        Style::Plot => axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, f.x_log).major,
         Style::Scope => {
             let (step, anchor) = scope_x_grid(fig);
             let a = ((f.view.x0 - anchor) / step).ceil() as i64;
@@ -1617,16 +1984,19 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
     };
     // every other label when they would touch
     let widest = xt.iter().map(|(_, s)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
-    let gap = if xt.len() >= 2 { (f.px(xt[1].0) - f.px(xt[0].0)).abs() } else { f32::MAX };
+    let gap = xt.windows(2).map(|w| (f.px(w[1].0) - f.px(w[0].0)).abs()).fold(f32::MAX, f32::min);
     let every = if gap < widest + 10.0 * k { 2 } else { 1 };
-    // when every other: the one at the trigger point (or zero) keeps its label
+    // when every other: the one at the trigger point (or zero) keeps its label; on a log axis
+    // the first one
     let (step, anchor) = match fig.style {
         Style::Scope => scope_x_grid(fig),
+        Style::Plot if f.x_log => (0.0, 0.0),
         Style::Plot => (if xt.len() >= 2 { xt[1].0 - xt[0].0 } else { 1.0 }, 0.0),
     };
     let base = r.y1 + 8.0 * k + fonts::ascent(tick_size, Font::Mono);
-    for (x, s) in &xt {
-        if every == 2 && step > 0.0 && (((x - anchor) / step).round() as i64).rem_euclid(2) != 0 {
+    for (i, (x, s)) in xt.iter().enumerate() {
+        let odd = if step > 0.0 { (((x - anchor) / step).round() as i64).rem_euclid(2) != 0 } else { i % 2 != 0 };
+        if every == 2 && odd {
             continue;
         }
         let px = f.px(*x);
@@ -1662,7 +2032,7 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y_ticks: &[(f64, S
             let t = axis_title(&fig.y_label, &fig.y_unit);
             let lw = y_ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
             let x = r.x0 - 10.0 * k - lw - axis_size * 0.6;
-            p.text([x, (r.y0 + r.y1) / 2.0], t, axis_size, Font::Medium, look.muted, Anchor::Middle);
+            p.text([x, (r.y0 + r.y1) / 2.0], t, axis_size, Font::Medium, y_colour, Anchor::Middle);
             if let Some(t) = p.last_text() {
                 t.vertical = true;
             }
@@ -1719,8 +2089,8 @@ fn cursor(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, c: &Cursor) {
             let b = tag(p, x, r.y0 + 2.0 * k, Anchor::Middle);
             // where it crosses the traces
             for (_, t) in fig.visible() {
-                if let Some(v) = t.value_at(c.at) {
-                    let at = [x, f.py(t.y_of(fig.style, v))];
+                if let Some(v) = t.value_on(c.at, fig.log_x()) {
+                    let at = [x, if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) }];
                     let s = 4.5 * k;
                     if look.hantek {
                         p.rect(Bx::new(at[0] - s, at[1] - s, at[0] + s, at[1] + s), None, Some(Pen::new(1.2 * k, look.ink)), 0.0);
@@ -1742,30 +2112,51 @@ fn cursor(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, c: &Cursor) {
     }
 }
 
-fn dot(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, d: &Dot) {
+/// Draws dot `i` and its label; the label goes beside the dot where it covers no box in `taken`
+/// (further up or down, on a leader line, when the dots are close together) and joins them.
+fn dot(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, d: &Dot, taken: &mut Vec<Bx>) {
     let (k, look) = (p.k, p.look);
     let Some((x, y, v)) = fig.dot_point(d) else { return };
     let Some(t) = fig.traces.get(d.trace) else { return };
     let c = d.color.unwrap_or_else(|| look.trace(t));
     let at = f.at([x, y]);
     let r = 6.0 * k;
-    p.out.push(Prim::Ellipse { c: at, r: [r + 2.5 * k; 2], fill: Some(look.plot.alpha(0.85)), stroke: None });
-    p.out.push(Prim::Ellipse { c: at, r: [r; 2], fill: Some(c), stroke: Some(Pen::new(1.5 * k, look.ink_on(look.plot).mix(look.plot, 0.1))) });
     let mut bx = Bx::new(at[0] - r, at[1] - r, at[0] + r, at[1] + r);
     if d.label {
         let text = format!("{}  @ {}", chart::fmt_value(v, &t.unit, 4), chart::fmt_value(x, &fig.x_unit, 4));
         let s = 14.0 * k;
         let w = fonts::width(&text, s, Font::Mono) + 14.0 * k;
         let h = 24.0 * k;
-        let right = at[0] + 12.0 * k + w < f.plot.x1;
-        let up = at[1] - 12.0 * k - h > f.plot.y0;
-        let x0 = if right { at[0] + 10.0 * k } else { at[0] - 10.0 * k - w };
-        let y0 = if up { at[1] - 10.0 * k - h } else { at[1] + 10.0 * k };
-        let b = Bx::new(x0, y0, x0 + w, y0 + h);
+        let gap = 10.0 * k;
+        let inside = |b: &Bx| b.x0 >= f.plot.x0 && b.x1 <= f.plot.x1 && b.y0 >= f.plot.y0 && b.y1 <= f.plot.y1;
+        let free = |b: &Bx| taken.iter().all(|o| overlap(*o, b.expand(3.0 * k)) <= 0.0);
+        let at_step = |step: usize, right: bool, up: bool| {
+            let lift = step as f32 * (h + 4.0 * k);
+            let x0 = if right { at[0] + gap } else { at[0] - gap - w };
+            let y0 = if up { at[1] - gap - h - lift } else { at[1] + gap + lift };
+            Bx::new(x0, y0, x0 + w, y0 + h)
+        };
+        let sides = [(true, true), (true, false), (false, true), (false, false)];
+        let found = (0..12).find_map(|step| sides.iter().map(|&(rt, up)| (step, at_step(step, rt, up))).find(|(_, b)| inside(b) && free(b)));
+        let (step, b) = found.unwrap_or_else(|| {
+            let right = at[0] + gap + 2.0 * k + w < f.plot.x1;
+            let up = at[1] - gap - 2.0 * k - h > f.plot.y0;
+            (0, at_step(0, right, up))
+        });
+        if step > 0 {
+            // a leader from the dot to the label's nearest corner
+            let cx = if b.x0 > at[0] { b.x0 } else { b.x1 };
+            let cy = if b.y0 > at[1] { b.y0 } else { b.y1 };
+            p.seg(at, [cx, cy], Pen::new((1.0 * k).max(0.6), c.alpha(0.8)));
+        }
+        taken.push(b);
         p.rect(b, Some(look.panel), Some(Pen::new(1.2 * k, c)), look.radius * k);
         p.text_mid(b.x0 + 7.0 * k, b.center()[1], text, s, Font::Mono, look.ink, Anchor::Start);
         bx = Bx::new(bx.x0.min(b.x0), bx.y0.min(b.y0), bx.x1.max(b.x1), bx.y1.max(b.y1));
     }
+    // over its leader
+    p.out.push(Prim::Ellipse { c: at, r: [r + 2.5 * k; 2], fill: Some(look.plot.alpha(0.85)), stroke: None });
+    p.out.push(Prim::Ellipse { c: at, r: [r; 2], fill: Some(c), stroke: Some(Pen::new(1.5 * k, look.ink_on(look.plot).mix(look.plot, 0.1))) });
     p.hits.push(Hit { item: Item::Dot(i), bx: bx.expand(3.0 * k), seg: None });
 }
 
@@ -2389,7 +2780,7 @@ impl Bands {
             let canvas = Bx::new(0.0, 0.0, w, h);
             p.rect(canvas, Some(look.page), None, 0.0);
             draw(&mut p);
-            Scene { frame: Frame { canvas, plot: canvas, view: View::default(), k }, prims: p.out, hits: p.hits }
+            Scene { frame: Frame { canvas, plot: canvas, view: View::default(), k, x_log: false, y_log: false, r_log: false }, prims: p.out, hits: p.hits }
         };
         let fh = (FOOTER_H * k).round();
         Bands {
@@ -2506,7 +2897,8 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         "time" => "Time".to_string(),
         // a measurement log's seconds since it started
         "elapsed" => "Elapsed time".to_string(),
-        _ => x_label,
+        "freq" => "Frequency".to_string(),
+        _ => label_case(&x_label),
     };
     // ms, µs, mV...: in the base unit, so the labels get their prefixes as anywhere else
     let (kx, x_unit) = base_unit(&x_unit);
@@ -2529,29 +2921,37 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
                 Role::Other(others - 1)
             }
         };
-        let label = if matches!(role, Role::Other(_)) { label } else { label.to_ascii_uppercase() };
+        let label = if matches!(role, Role::Other(_)) { label_case(&label) } else { label.to_ascii_uppercase() };
         let y: Vec<f64> = order.iter().map(|&i| col.get(i).map_or(f64::NAN, |v| v * ky)).collect();
         units.push(unit.clone());
         fig.traces.push(Trace { name: label, unit, role, data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() });
     }
     let unit = units.first().cloned().unwrap_or_default();
     let same = units.iter().all(|u| *u == unit);
-    if !same {
-        // several quantities (a measurement log): those of the first one's unit on its axis, the
-        // others a click away in the list of traces
-        for t in &mut fig.traces {
-            t.visible = t.unit == unit;
-        }
+    // several quantities (a Bode plot, a measurement log): the first one's unit on the left axis,
+    // the second's on the right, the others a click away in the list of traces
+    let second = units.iter().find(|u| **u != unit).cloned();
+    for t in &mut fig.traces {
+        t.right = Some(&t.unit) == second.as_ref();
+        t.visible = t.unit == unit || t.right;
     }
-    let shown: Vec<&str> = fig.traces.iter().filter(|t| t.visible).map(|t| t.name.as_str()).collect();
     // "Frequency CH1" and "Frequency CH2" are frequencies
     let first_word = |n: &str| n.split_whitespace().next().unwrap_or("").to_string();
-    fig.y_label = match shown.as_slice() {
-        _ if unit == "V" => "Voltage".into(),
-        [one] if !same => one.to_string(),
-        [a, rest @ ..] if !same && rest.iter().all(|n| first_word(n) == first_word(a)) && !first_word(a).is_empty() => first_word(a),
-        _ => "Value".into(),
+    let axis_name = |right: bool, unit: &str| -> String {
+        let shown: Vec<&str> = fig.traces.iter().filter(|t| t.visible && t.right == right).map(|t| t.name.as_str()).collect();
+        match shown.as_slice() {
+            _ if unit == "V" => "Voltage".into(),
+            _ if unit == "\u{b0}" => "Phase".into(),
+            [one] if !same => one.to_string(),
+            [a, rest @ ..] if !same && rest.iter().all(|n| first_word(n) == first_word(a)) && !first_word(a).is_empty() => first_word(a),
+            _ => "Value".into(),
+        }
     };
+    fig.y_label = axis_name(false, &unit);
+    if let Some(u) = &second {
+        fig.right_label = axis_name(true, u);
+        fig.right_unit = u.clone();
+    }
     fig.y_unit = unit;
     // a waveform in volts against time reads best as on the scope: one band per trace
     if same && x_unit == "s" && fig.y_unit == "V" {
@@ -2560,6 +2960,14 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         let span = x.last().copied().unwrap_or(0.0) - x.first().copied().unwrap_or(0.0);
         fig.x_per_div = if span > 0.0 { ceil_125(span / 12.0) } else { 0.0 };
         stack(&mut fig);
+    }
+    // a frequency over two decades or more (a Bode plot, a spectrum) reads best on a log axis
+    if fig.style == Style::Plot
+        && fig.x_unit == "Hz"
+        && let (Some(a), Some(b)) = (x.iter().copied().find(|v| *v > 0.0), x.last().copied())
+        && b >= a * 100.0
+    {
+        fig.x_log = true;
     }
     fig.fit();
     Some(fig)
@@ -2611,14 +3019,40 @@ fn split_unit(name: &str) -> (String, String) {
             return (stripped[..i].trim().to_string(), stripped[i + 1..].trim().to_string());
         }
     }
-    // HUSBB's own CSV: time_s, ch1_V
+    // HUSBB's own CSV: time_s, ch1_V, frequency_hz, phase_deg
     if let Some((base, unit)) = name.rsplit_once('_')
         && !base.is_empty()
-        && matches!(unit, "s" | "ms" | "us" | "ns" | "V" | "mV" | "A" | "mA" | "Hz" | "kHz" | "MHz" | "dB" | "dBV" | "W" | "%" | "deg" | "V2")
     {
-        return (base.to_string(), unit.to_string());
+        let unit = match unit {
+            "s" | "ms" | "us" | "ns" | "V" | "mV" | "A" | "mA" | "Hz" | "kHz" | "MHz" | "dB" | "dBV" | "W" | "%" | "V2" => Some(unit),
+            _ => match unit.to_ascii_lowercase().as_str() {
+                "hz" => Some("Hz"),
+                "khz" => Some("kHz"),
+                "mhz" => Some("MHz"),
+                "db" => Some("dB"),
+                "dbv" => Some("dBV"),
+                "deg" => Some("\u{b0}"),
+                "v" | "vrms" => Some("V"),
+                "mv" => Some("mV"),
+                _ => None,
+            },
+        };
+        if let Some(unit) = unit {
+            return (base.to_string(), unit.to_string());
+        }
     }
     (name.to_string(), String::new())
+}
+
+/// A name from a CSV header as a label: "gain" -> "Gain", "input_level" -> "Input level";
+/// names with capitals are kept as they are.
+fn label_case(name: &str) -> String {
+    if name.chars().any(char::is_uppercase) {
+        return name.to_string();
+    }
+    let spaced = name.replace('_', " ");
+    let mut c = spaced.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2656,7 +3090,7 @@ mod tests {
     fn decimation_keeps_the_peaks() {
         let fig = sine_figure();
         let t = &fig.traces[0];
-        let pts = decimate(t, fig.view.x0, fig.view.x1, 100);
+        let pts = decimate(t, fig.view.x0, fig.view.x1, 100, false);
         assert!(pts.len() <= 400 && pts.len() > 100, "{}", pts.len());
         let hi = pts.iter().map(|p| p.1).fold(f64::MIN, f64::max);
         let lo = pts.iter().map(|p| p.1).fold(f64::MAX, f64::min);
@@ -2759,10 +3193,127 @@ mod tests {
         assert_eq!(fig.traces[0].data.x, vec![10.0, 100.0, 1000.0]);
         assert_eq!(fig.traces[0].data.y, vec![0.0, -0.1, -3.0]);
         assert_eq!(fig.traces[0].unit, "dB");
-        // two quantities: the first on its own axis, the phase a click away
+        // two quantities: the gain on the left axis, the phase on the right
         assert_eq!((fig.y_label.as_str(), fig.y_unit.as_str()), ("Gain", "dB"));
-        assert!(fig.traces[0].visible && !fig.traces[1].visible);
+        assert_eq!((fig.right_label.as_str(), fig.right_unit.as_str()), ("Phase", "\u{b0}"));
+        assert!(fig.traces[0].visible && fig.traces[1].visible);
+        assert!(!fig.traces[0].right && fig.traces[1].right && fig.has_right());
+        // each axis fits its own trace
+        assert!(fig.view.y0 < -3.0 && fig.view.y1 > 0.0 && fig.view.y1 < 1.0, "{:?}", fig.view);
+        assert!(fig.view.r0 < -45.0 && fig.view.r1 > -0.6 && fig.view.r1 < 10.0, "{:?}", fig.view);
         assert_eq!(split_unit("Time [s]"), ("Time".to_string(), "s".to_string()));
+        // two decades of frequency: a log axis from the lowest to the highest
+        assert!(fig.x_log && fig.log_x());
+        assert_eq!((fig.view.x0, fig.view.x1), (10.0, 1000.0));
+    }
+
+    #[test]
+    fn a_bode_csv_opens_on_a_log_axis() {
+        let names: Vec<String> = ["frequency_hz", "gain_db", "phase_deg", "input_vrms"].iter().map(|s| s.to_string()).collect();
+        let f: Vec<f64> = (0..31).map(|i| 10f64.powf(1.0 + i as f64 / 10.0)).collect();
+        let gain: Vec<f64> = f.iter().map(|&f| -10.0 * (1.0 + (f / 1000.0).powi(2)).log10()).collect();
+        let phase: Vec<f64> = f.iter().map(|&f| -(f / 1000.0).atan().to_degrees()).collect();
+        let vin = vec![1.0; f.len()];
+        let fig = from_columns(&names, &[f, gain, phase, vin], "RC").unwrap();
+        assert_eq!((fig.x_label.as_str(), fig.x_unit.as_str()), ("Frequency", "Hz"));
+        assert_eq!((fig.y_label.as_str(), fig.y_unit.as_str()), ("Gain", "dB"));
+        assert_eq!(fig.traces[1].unit, "\u{b0}");
+        assert!(fig.log_x() && !fig.log_y());
+        // the input level (a third unit) is hidden
+        assert!(fig.traces[1].right && !fig.traces[2].visible);
+        // a level cursor on the phase reads degrees on the right axis
+        let mut fig = fig;
+        let mid = (fig.view.y0 + fig.view.y1) / 2.0;
+        fig.cursors.push(Cursor { axis: CursorAxis::Y, at: mid, trace: 1, ..Cursor::default() });
+        let (v, unit) = fig.cursor_value(&fig.cursors[0]);
+        assert_eq!(unit, "\u{b0}");
+        assert!((v - (fig.view.r0 + fig.view.r1) / 2.0).abs() < 1e-9);
+        // a dot on the phase sits where the phase is drawn
+        fig.dots.push(Dot { trace: 1, x: 1000.0, ..Dot::default() });
+        let (_, y, v) = fig.dot_point(&fig.dots[0]).unwrap();
+        assert!((v + 45.0).abs() < 1.0);
+        assert!((fig.right_at(y) - v).abs() < 1e-6);
+        let svg = svg(&render(&fig, &Look::light()));
+        assert!(!svg.contains("NaN") && !svg.contains("inf"));
+        // decade labels
+        for l in ["100Hz", "1kHz", "10kHz"] {
+            assert!(svg.contains(&format!(">{l}<")), "{l}");
+        }
+    }
+
+    #[test]
+    fn a_trace_moves_to_the_right_axis() {
+        let x: Vec<f64> = (0..100).map(|i| i as f64 * 1e-3).collect();
+        let volts = x.iter().map(|t| (t * 60.0).sin()).collect();
+        let amps = x.iter().map(|t| 0.02 + 0.01 * (t * 60.0).cos()).collect();
+        let mut fig = Figure {
+            style: Style::Plot,
+            traces: vec![
+                Trace { name: "Vin".into(), unit: "V".into(), data: Arc::new(Samples { x: x.clone(), y: volts }), ..Trace::default() },
+                Trace { name: "Iin".into(), unit: "A".into(), data: Arc::new(Samples { x, y: amps }), ..Trace::default() },
+            ],
+            ..Figure::default()
+        };
+        fig.fit();
+        assert!(!fig.has_right());
+        fig.set_right(1, true);
+        assert!(fig.has_right());
+        // the right axis takes the trace's name and unit, and fits it alone
+        assert_eq!((fig.right_label.as_str(), fig.right_unit.as_str()), ("Iin", "A"));
+        assert!(fig.view.r0 > 0.0 && fig.view.r0 < 0.01 && fig.view.r1 > 0.03 && fig.view.r1 < 0.04, "{:?}", fig.view);
+        fig.fit();
+        assert!(fig.view.y0 < -0.99 && fig.view.y1 > 0.99 && fig.view.y1 < 1.2, "{:?}", fig.view);
+        // the amps are drawn where the right axis puts them
+        let (_, h, v) = fig.dot_point(&Dot { trace: 1, x: 0.0, ..Dot::default() }).unwrap();
+        assert!((fig.right_at(h) - v).abs() < 1e-9);
+        // a log right axis keeps its range above zero
+        fig.set_log(false, false, true);
+        assert!(fig.log_right() && fig.view.r0 > 0.0);
+        let svg = svg(&render(&fig, &Look::light()));
+        assert!(svg.contains("Iin (A)") && !svg.contains("NaN"));
+        // in the scope style there is no right axis
+        fig.set_style(Style::Scope);
+        assert!(!fig.has_right() && !fig.log_right());
+    }
+
+    #[test]
+    fn log_axes_map_decades_evenly() {
+        let view = View { x0: 10.0, x1: 1e5, y0: 1e-3, y1: 1.0, ..View::default() };
+        let f = Frame { canvas: Bx::new(0.0, 0.0, 1000.0, 500.0), plot: Bx::new(0.0, 0.0, 1000.0, 500.0), view, k: 1.0, x_log: true, y_log: true, r_log: false };
+        assert!((f.px(100.0) - 250.0).abs() < 1e-3 && (f.px(1e4) - 750.0).abs() < 1e-3);
+        assert!((f.py(0.01) - 333.333).abs() < 1e-2);
+        for x in [12.0, 345.0, 9.9e4] {
+            assert!((f.x_at(f.px(x)) / x - 1.0).abs() < 1e-5);
+        }
+        // at or below zero: far off the plot, never NaN
+        assert!(f.px(0.0) < -1e5 && f.px(-1.0).is_finite());
+        // moving by pixels keeps the ratio
+        let p = f.shift([100.0, 0.1], [250.0, 0.0]);
+        assert!((p[0] / 1000.0 - 1.0).abs() < 1e-5 && (p[1] / 0.1 - 1.0).abs() < 1e-5);
+        // zooming and panning in decades
+        let (a, b) = axis_zoom(10.0, 1e5, 1000.0, 0.5, true);
+        assert!((a - 100.0).abs() < 1e-6 && (b - 1e4).abs() < 1e-6);
+        let (a, b) = axis_shift(10.0, 1e5, 0.25, true);
+        assert!((a - 100.0).abs() < 1e-6 && (b - 1e6).abs() < 1e-3);
+        assert_eq!(axis_shift(0.0, 10.0, 0.5, false), (5.0, 15.0));
+    }
+
+    #[test]
+    fn a_log_axis_keeps_the_low_frequencies() {
+        // a spectrum: 20000 bins of 50 Hz from DC; on a log axis from 10 Hz the bins below 1 kHz
+        // spread over a third of the width and must all be drawn
+        let x: Vec<f64> = (0..20000).map(|i| i as f64 * 50.0).collect();
+        let y: Vec<f64> = x.iter().map(|&f| if (f - 450.0).abs() < 1.0 { 0.0 } else { -80.0 }).collect();
+        let t = Trace { data: Arc::new(Samples { x, y }), ..Trace::default() };
+        let pts = decimate(&t, 10.0, 1e6, 600, true);
+        assert!(pts.iter().any(|p| p.0 == 450.0 && p.1 == 0.0));
+        assert!(pts.iter().filter(|p| p.0 > 0.0 && p.0 < 1000.0).count() >= 19);
+        let mut fig = Figure { style: Style::Plot, x_log: true, y_log: false, x_unit: "Hz".into(), traces: vec![t], ..Figure::default() };
+        fig.fit();
+        // the view starts at the first bin above zero
+        assert_eq!(fig.view.x0, 50.0);
+        let svg = svg(&render(&fig, &Look::light()));
+        assert!(!svg.contains("NaN"));
     }
 
     #[test]
@@ -2774,21 +3325,21 @@ mod tests {
         let y: Vec<f64> = x.iter().map(|&t| f(t)).collect();
         let mut t = Trace { data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() };
         // as sampled: the samples themselves
-        assert_eq!(trace_points(&t, x[100], x[140], 1200), decimate(&t, x[100], x[140], 1200));
+        assert_eq!(trace_points(&t, x[100], x[140], 1200, false), decimate(&t, x[100], x[140], 1200, false));
         // sin(x)/x: points between the samples, on the sine
         t.curve = Curve::Sinc;
-        let pts = trace_points(&t, x[100], x[140], 1200);
+        let pts = trace_points(&t, x[100], x[140], 1200, false);
         assert!(pts.len() > 40 * 8, "{}", pts.len());
         let worst = pts.iter().filter(|(px, _)| *px > x[110] && *px < x[130]).map(|(px, py)| (py - f(*px)).abs()).fold(0.0, f64::max);
         assert!(worst < 0.01, "{worst}");
         // dense samples are left as they are
-        assert_eq!(trace_points(&t, x[0], x[399], 300), decimate(&t, x[0], x[399], 300));
+        assert_eq!(trace_points(&t, x[0], x[399], 300, false), decimate(&t, x[0], x[399], 300, false));
         // smoothed: 8-bit steps of 0.04 become a ramp, a constant stays put
         let steps: Vec<f64> = (0..400).map(|i| (i / 40) as f64 * 0.04).collect();
         t.data = Arc::new(Samples { x: x.clone(), y: steps });
         t.curve = Curve::Smooth;
         t.smooth = 12.0;
-        let pts = trace_points(&t, x[0], x[399], 4000);
+        let pts = trace_points(&t, x[0], x[399], 4000, false);
         let at = |i: usize| pts.iter().find(|p| (p.0 - x[i]).abs() < dt / 2.0).map(|p| p.1).unwrap();
         // mid-step on the level, at the step half-way between the levels, rising in between
         assert!((at(220) - 0.2).abs() < 0.002 && (at(200) - 0.18).abs() < 0.002, "{} {}", at(220), at(200));
@@ -2866,8 +3417,10 @@ mod tests {
         let fig = from_columns(&names, &cols, "").unwrap();
         assert_eq!((fig.style, fig.x_label.as_str(), fig.x_unit.as_str()), (Style::Plot, "Elapsed time", "s"));
         assert_eq!((fig.y_label.as_str(), fig.y_unit.as_str()), ("Frequency", "Hz"));
-        let shown: Vec<bool> = fig.traces.iter().map(|t| t.visible).collect();
-        assert_eq!(shown, [true, false, true]);
+        // the frequencies on the left axis, the peak-peak voltage on the right
+        let shown: Vec<(bool, bool)> = fig.traces.iter().map(|t| (t.visible, t.right)).collect();
+        assert_eq!(shown, [(true, false), (true, true), (true, false)]);
+        assert_eq!((fig.right_label.as_str(), fig.right_unit.as_str()), ("Voltage", "V"));
         // kHz read in Hz, on the same axis as the other frequency
         assert!((fig.traces[2].data.y[1] - 1001.0).abs() < 1e-9);
     }

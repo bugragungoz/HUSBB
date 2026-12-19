@@ -124,6 +124,8 @@ pub enum ScreenAction {
     Autoset,
     /// The record into the figure view.
     ToFigure,
+    /// The spectrum into the figure view.
+    SpectrumToFigure,
 }
 
 /// Measurements offered in the right-click menu.
