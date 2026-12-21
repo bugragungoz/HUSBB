@@ -148,6 +148,16 @@ impl Default for MathCfg {
     }
 }
 
+/// The frequencies the spectrum shows while it is not zoomed by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FftSpan {
+    /// The main source's fundamental and its harmonics up to the tenth.
+    #[default]
+    Harmonics,
+    /// Up to half the sample rate.
+    Whole,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FftCfg {
@@ -156,6 +166,7 @@ pub struct FftCfg {
     /// Spectra shown, by source (CH1, CH2, MATH).
     pub show: [bool; 3],
     pub log_freq: bool,
+    pub span: FftSpan,
     pub peaks: usize,
     /// Source of the peak table and distortion figures.
     pub main: Source,
@@ -167,7 +178,17 @@ pub struct FftCfg {
 
 impl Default for FftCfg {
     fn default() -> Self {
-        Self { window: Window::Hann, combine: Combine::Off, show: [true, true, false], log_freq: false, peaks: 5, main: Source::Ch1, ref_db: 20.0, waterfall: false }
+        Self {
+            window: Window::Hann,
+            combine: Combine::Off,
+            show: [true, true, false],
+            log_freq: false,
+            span: FftSpan::Harmonics,
+            peaks: 5,
+            main: Source::Ch1,
+            ref_db: 20.0,
+            waterfall: false,
+        }
     }
 }
 
@@ -731,6 +752,8 @@ pub struct Derived {
     pub pair: PairMeasurements,
     pub spectra: Vec<(Source, Spectrum)>,
     pub distortion: Option<Distortion>,
+    /// The fundamental of the spectrum's main source, when it has a line clear of its noise.
+    pub tone: Option<f64>,
     /// Records combined into the traces (averaging) or the spectra.
     pub averaged: usize,
     pub spectra_averaged: usize,
@@ -741,6 +764,17 @@ pub struct Derived {
     pub decode_info: String,
     /// The samples measured: the whole record or the gate (none when the gate holds too few).
     pub measured: Option<(usize, usize)>,
+}
+
+/// The fundamental behind the lines of `s`: the measured frequency when the strongest line is
+/// one of its harmonics, else that line's own; none without a line clear of the noise.
+fn fundamental(s: &Spectrum, measured: Option<f64>) -> Option<f64> {
+    let top = s.tone()?.freq;
+    let fits = |f: &f64| {
+        let k = (top / f).round();
+        (1.0..=30.0).contains(&k) && (top - k * f).abs() < (0.01 * top).max(0.7 * s.resolution())
+    };
+    Some(measured.filter(|f| *f > 0.0).filter(fits).unwrap_or(top))
 }
 
 impl Derived {
@@ -1205,8 +1239,9 @@ impl Pipeline {
                 count = count.max(self.spec_avg[i].count());
             }
             d.spectra_averaged = count;
-            if let Some((_, s)) = d.spectra.iter().find(|(s, _)| *s == cfg.fft.main) {
+            if let Some((src, s)) = d.spectra.iter().find(|(s, _)| *s == cfg.fft.main) {
                 d.distortion = s.distortion();
+                d.tone = fundamental(s, d.meas.get(src).and_then(|m| m.freq));
             }
         }
         if advance
@@ -1306,7 +1341,9 @@ impl Pipeline {
                 }
             }
         }
-        let distortion = spectra.iter().find(|(s, _)| *s == cfg.fft.main).and_then(|(_, s)| s.distortion());
+        let main = spectra.iter().find(|(s, _)| *s == cfg.fft.main);
+        let distortion = main.and_then(|(_, s)| s.distortion());
+        let tone = main.and_then(|(src, s)| fundamental(s, meas.get(src).and_then(|m: &Measurements| m.freq)));
         let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
         Derived {
             frame: f.clone(),
@@ -1318,6 +1355,7 @@ impl Pipeline {
             pair,
             spectra,
             distortion,
+            tone,
             averaged: 0,
             spectra_averaged: 0,
             raw: false,

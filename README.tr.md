@@ -75,7 +75,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - CH1, CH2 ve math için **spektrum (FFT)**: dikdörtgen, Hann, Hamming, Blackman-Harris ve flat-top
   pencereler, dBV ölçeği, doğrusal veya logaritmik frekans, ortalama veya tepe tutma, tepe listesi,
   **THD, THD+N, SFDR, SNR, SINAD ve ENOB**, dBc cinsinden harmonik seviyeleri ve **spektrogram**.
-  Sağ tıklayarak **harmoniklere yakınlaştırın** ya da pencereyi ve ortalamayı değiştirin.
+  Görünüm **sinyalin ilk on harmoniğiyle** açılır, onları tepe listesinde adlandırır ve frekans
+  değişince izler; tüm aralık için çift tıklayın.
 - Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
   **-3 dB bant genişliği, faz ve kazanç payı**, CSV ve PNG dışa aktarma.

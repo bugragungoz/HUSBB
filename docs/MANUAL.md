@@ -253,8 +253,16 @@ All in the **Analysis** tab; none of it changes the scope.
   dB. Drag the **M** marker to move the math trace; **Auto** fits its scale again.
 - **Spectrum (FFT)**: window (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces,
   peaks of a chosen trace, averaging or peak hold, linear or log frequency, a **spectrogram** and a
-  **peak list** with THD and THD+N, and for sine waves SNR, SINAD and ENOB. On the spectrum the wheel zooms frequency, Shift+wheel moves the dB scale, a
-  double-click resets; right-click for its menu (zoom to the harmonics, window, averaging...).
+  **peak list** with THD and THD+N, and for sine waves SNR, SINAD and ENOB. **Span** is what the view
+  shows by itself: *Harmonics* follows the signal of that trace and shows it up to its tenth
+  harmonic; *Whole* shows everything up to half the sample rate. The list names the harmonics (H1,
+  H3...), and a peak outside the span is grey there, with an arrow at the edge of the view. On the
+  spectrum the wheel zooms frequency, dragging moves along it and Shift+wheel moves the dB scale. A
+  double-click ends the zoom; the next one switches between the harmonics and the whole span.
+  Right-click for its menu (span, window, averaging...). A level is read at the top of its peak and
+  is right to a few hundredths of a dB. *Δf* above the spectrum is how close two frequencies may
+  lie and still be told apart, one over the length of the record: a slower time/div tells closer
+  ones apart.
 - **Serial decode**: **UART** (with baud rate detection), **I2C**, **SPI**, **CAN**, **LIN** and
   **1-Wire** on the two channels. The bytes appear in a lane under the traces and in the
   **Decode** tab of the table, with the text as ASCII and **Save CSV**. Point at an item of the list
@@ -349,8 +357,9 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
 - **To figure** in the Bode view (or Send to figure while it shows) makes a frequency response:
   the gain on the left axis and the phase on a right axis over decades of frequency, a cursor on
   each -3 dB point, and the peak, the -3 dB points and the margins in the table. **Send to figure**
-  in the FFT view brings the spectrum with its peaks as labelled dots and its distortion figures
-  (THD, SNR, SINAD, ENOB, SFDR) in the table.
+  in the FFT view brings the spectrum over the frequencies it shows, with its peaks as labelled dots
+  (the harmonics by their names, H1, H3...) and its distortion figures (THD, SNR, SINAD, ENOB, SFDR)
+  in the table.
 
 **Measured against simulated**: **Add traces** (at the end of the Traces section in the
 inspector, or under **Open**) lays the traces of another file over the figure; **Add the screen's
@@ -372,7 +381,9 @@ again.
   (H) are placed on the waveform, so they stay with it when zooming.
 - **Time cursor** (X) and **level cursor** (Y), with their differences in the read-out; a
   **tracking dot** (D) follows a trace and shows its value - **Peak** and **Trough** move it to the
-  highest or lowest point nearby.
+  highest or lowest point nearby. Give it a **name** (Vmax, H3, -3 dB) and its label carries it. The
+  label looks for the place where it hides none of the traces; drag it to put it elsewhere, and
+  **Place the label automatically** lets it choose again.
 - Ctrl+Z and Ctrl+Y undo and redo every change; Delete removes the selection, Ctrl+D duplicates it,
   the arrow keys move it (Shift: further).
 

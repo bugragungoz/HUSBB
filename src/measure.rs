@@ -484,13 +484,25 @@ pub fn si_sig(value: f64, unit: &str, sig: usize, trim: bool) -> String {
     format!("{s}{prefix}{unit}")
 }
 
+/// Digits after the point that write the multiples of `step` out in full: 0 for 1 and 20, 1 for
+/// 0.1 and 0.5, 2 for 0.25.
+pub fn step_digits(step: f64) -> usize {
+    if !(step > 0.0 && step.is_finite()) {
+        return 0;
+    }
+    // the margin takes a logarithm of -0.9999999 or -1.0000001 for the -1 that it is
+    let d = (-step.log10() - 1e-9).ceil().clamp(0.0, 12.0);
+    let first = step * 10f64.powf(d);
+    (if (first - first.round()).abs() > 0.02 * first { d + 1.0 } else { d }) as usize
+}
+
 /// Axis label: the prefix follows `magnitude`, and the digits resolve `step`.
 pub fn si_step(value: f64, step: f64, magnitude: f64, unit: &str) -> String {
     if !value.is_finite() {
         return format!("--{unit}");
     }
     let (scale, prefix) = prefix_for(magnitude.abs().max(step.abs()), 1.0);
-    let digits = if step > 0.0 { (-(step / scale).log10() + 1e-9).ceil().max(0.0) as usize } else { 0 };
+    let digits = step_digits(step / scale);
     let x = value / scale;
     let x = if x.abs() < 0.5 * 10f64.powi(-(digits as i32)) { 0.0 } else { x };
     format!("{x:.digits$}{prefix}{unit}")
@@ -735,6 +747,22 @@ mod tests {
         assert_eq!(si_step(999.5, 0.5, 1000.0, "Hz"), "0.9995kHz");
         assert_eq!(si_step(999.5, 0.5, 999.9, "Hz"), "999.5Hz");
         assert_eq!(si_step(1200.0, 200.0, 1200.0, "Hz"), "1.2kHz");
+    }
+
+    #[test]
+    fn axis_labels_carry_no_needless_digit() {
+        for (step, digits) in [(1.0, 0), (2.0, 0), (5.0, 0), (10.0, 0), (125.0, 0), (0.5, 1), (0.2, 1), (0.1, 1), (0.25, 2), (0.05, 2), (0.01, 2), (2.5, 1), (12.5, 1)] {
+            assert_eq!(step_digits(step), digits, "{step}");
+            // the same however the step was worked out
+            assert_eq!(step_digits(step * (1.0 + 1e-13)), digits, "{step} and a little");
+            assert_eq!(step_digits(step * (1.0 - 1e-13)), digits, "{step} less a little");
+        }
+        assert_eq!(step_digits(0.0), 0);
+        assert_eq!(step_digits(f64::NAN), 0);
+        assert_eq!(si_step(12e3, 1e3, 12e3, "Hz"), "12kHz");
+        assert_eq!(si_step(-1e-3, 100e-6, 1e-3, "s"), "-1.0ms");
+        assert_eq!(si_step(300e-6, 100e-6, 500e-6, "s"), "300µs");
+        assert_eq!(si_step(0.75, 0.25, 1.5, "V"), "0.75V");
     }
 
     #[test]

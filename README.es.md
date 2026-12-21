@@ -74,7 +74,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - **Espectro (FFT)** de CH1, CH2 y el canal matemático: ventanas rectangular, Hann, Hamming,
   Blackman-Harris y flat-top, escala en dBV, eje de frecuencia lineal o logarítmico, promedio o
   retención de picos, lista de picos, **THD, THD+N, SFDR, SNR, SINAD y ENOB**, niveles de armónicos
-  en dBc y un **espectrograma**. Con clic derecho: **zoom a los armónicos**, ventana y promediado.
+  en dBc y un **espectrograma**. Se abre con **los diez primeros armónicos de la señal**, los nombra
+  en la lista de picos y los sigue; con doble clic se ve todo el rango.
 - **Respuesta en frecuencia (diagrama de Bode)** con el generador integrado: barrido senoidal
   logarítmico con base de tiempo y V/div ajustados en cada frecuencia, ganancia y fase de los dos
   canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia**, exportación CSV y PNG.

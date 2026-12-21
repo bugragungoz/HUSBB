@@ -71,8 +71,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 **Analysis on the PC**
 - **Spectrum (FFT)** of CH1, CH2 and math: rectangular, Hann, Hamming, Blackman-Harris and flat-top
   windows, dBV scale, linear or log frequency, averaging or peak hold, peak list, **THD, THD+N,
-  SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**. Right-click it to
-  **zoom to the harmonics** or change the window and averaging.
+  SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**. It opens on **the
+  signal's first ten harmonics**, names them in the peak list and follows them; double-click for the
+  whole span.
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
   **-3 dB bandwidth, phase and gain margins**, CSV and PNG export.

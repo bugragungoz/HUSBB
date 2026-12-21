@@ -473,8 +473,13 @@ pub struct Dot {
     pub trace: usize,
     pub x: f64,
     pub color: Option<Rgba>,
-    /// Shows the time and the value beside the dot.
+    /// Shows the value and where it is beside the dot.
     pub label: bool,
+    /// What the label calls the point: "Vmax", "H3".
+    pub name: String,
+    /// Where the label's centre was put, in canvas pixels from the dot at text size 1; without
+    /// it the label looks for the best place itself.
+    pub offset: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -1040,10 +1045,19 @@ pub enum Item {
     Note(usize),
     Cursor(usize),
     Dot(usize),
+    /// The label of a dot, which moves apart from it.
+    DotLabel(usize),
     Legend,
     Readout,
     Table,
     Title,
+}
+
+impl Item {
+    /// What a click on this selects: the dot, for its label.
+    pub fn owner(self) -> Item {
+        if let Item::DotLabel(i) = self { Item::Dot(i) } else { self }
+    }
 }
 
 /// Where an item is on the canvas: a box, or for lines and arrows their segment.
@@ -2020,8 +2034,18 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         let x = frame.px(c.at);
         Bx::new(x - 11.0 * k, *y, x + 11.0 * k, y + FLAG_H * k)
     }));
-    for (i, d) in fig.dots.iter().enumerate() {
-        dot(&mut p, fig, &frame, i, d, &mut taken);
+    if !fig.dots.is_empty() {
+        // the labels keep off the traces, and off the arrows and the cursors' lines
+        let mut lines: Vec<[f32; 2]> = Vec::new();
+        for ends in marks.iter().filter_map(|h| h.seg) {
+            along(&ends, 4.0 * k, &mut lines);
+        }
+        for c in &fig.cursors {
+            let b = cursor_line(&frame, c);
+            let [x, y] = b.center();
+            along(&if c.axis == CursorAxis::X { [[x, b.y0], [x, b.y1]] } else { [[b.x0, y], [b.x1, y]] }, 4.0 * k, &mut lines);
+        }
+        dots(&mut p, fig, &frame, &Ink::new(plot, 4.0 * k, &crowd, &lines), taken);
     }
     p.out.push(Prim::Clip(None));
 
@@ -2754,52 +2778,229 @@ fn cursor(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, c: &Cursor, flag_y
     }
 }
 
-/// Draws dot `i` and its label; the label goes beside the dot where it covers no box in `taken`
-/// (further up or down, on a leader line, when the dots are close together) and joins them.
-fn dot(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, d: &Dot, taken: &mut Vec<Bx>) {
-    let (k, look) = (p.k, p.look);
-    let Some((x, y, v)) = fig.dot_point(d) else { return };
-    let Some(t) = fig.traces.get(d.trace) else { return };
-    let c = d.color.unwrap_or_else(|| look.trace(t));
-    let at = f.at([x, y]);
-    let r = 6.0 * k;
-    let mut bx = Bx::new(at[0] - r, at[1] - r, at[0] + r, at[1] + r);
-    if d.label {
-        let text = format!("{}  @ {}", chart::fmt_value(v, &t.unit, 4), chart::fmt_value(x, &fig.x_unit, 4));
-        let s = 14.0 * k;
-        let w = fonts::width(&text, s, Font::Mono) + 14.0 * k;
-        let h = 24.0 * k;
-        let gap = 10.0 * k;
-        let inside = |b: &Bx| b.x0 >= f.plot.x0 && b.x1 <= f.plot.x1 && b.y0 >= f.plot.y0 && b.y1 <= f.plot.y1;
-        let free = |b: &Bx| taken.iter().all(|o| overlap(*o, b.expand(3.0 * k)) <= 0.0);
-        let at_step = |step: usize, right: bool, up: bool| {
-            let lift = step as f32 * (h + 4.0 * k);
-            let x0 = if right { at[0] + gap } else { at[0] - gap - w };
-            let y0 = if up { at[1] - gap - h - lift } else { at[1] + gap + lift };
-            Bx::new(x0, y0, x0 + w, y0 + h)
-        };
-        let sides = [(true, true), (true, false), (false, true), (false, false)];
-        let found = (0..12).find_map(|step| sides.iter().map(|&(rt, up)| (step, at_step(step, rt, up))).find(|(_, b)| inside(b) && free(b)));
-        let (step, b) = found.unwrap_or_else(|| {
-            let right = at[0] + gap + 2.0 * k + w < f.plot.x1;
-            let up = at[1] - gap - 2.0 * k - h > f.plot.y0;
-            (0, at_step(0, right, up))
-        });
-        if step > 0 {
-            // a leader from the dot to the label's nearest corner
-            let cx = if b.x0 > at[0] { b.x0 } else { b.x1 };
-            let cy = if b.y0 > at[1] { b.y0 } else { b.y1 };
-            p.seg(at, [cx, cy], Pen::new((1.0 * k).max(0.6), c.alpha(0.8)));
+/// The ink on the plot, on a fine grid summed from its corner: how much of the traces and the
+/// lines over them a box would hide, in four look-ups.
+struct Ink {
+    plot: Bx,
+    cell: f32,
+    nx: usize,
+    ny: usize,
+    sums: Vec<u32>,
+}
+
+impl Ink {
+    /// From points at most a `cell` apart along the traces, and along the `lines` of cursors and
+    /// arrows, which mind being covered half as much.
+    fn new(plot: Bx, cell: f32, traces: &[[f32; 2]], lines: &[[f32; 2]]) -> Ink {
+        let count = |len: f32| (len / cell).ceil().clamp(1.0, 2000.0) as usize;
+        let (nx, ny) = (count(plot.w()), count(plot.h()));
+        let mut sums = vec![0u32; (nx + 1) * (ny + 1)];
+        for (points, weight) in [(lines, 1), (traces, 2)] {
+            for p in points.iter().filter(|p| plot.contains(**p)) {
+                let (cx, cy) = (((p[0] - plot.x0) / cell) as usize, ((p[1] - plot.y0) / cell) as usize);
+                if cx < nx && cy < ny {
+                    // marked, not counted: a line drawn with more points is no thicker
+                    sums[(cy + 1) * (nx + 1) + cx + 1] = weight;
+                }
+            }
         }
-        taken.push(b);
-        p.rect(b, Some(look.panel), Some(Pen::new(1.2 * k, c)), look.radius * k);
-        p.text_mid(b.x0 + 7.0 * k, b.center()[1], text, s, Font::Mono, look.ink, Anchor::Start);
-        bx = Bx::new(bx.x0.min(b.x0), bx.y0.min(b.y0), bx.x1.max(b.x1), bx.y1.max(b.y1));
+        for row in 1..=ny {
+            let mut run = 0;
+            for col in 1..=nx {
+                run += sums[row * (nx + 1) + col];
+                sums[row * (nx + 1) + col] = run + sums[(row - 1) * (nx + 1) + col];
+            }
+        }
+        Ink { plot, cell, nx, ny, sums }
     }
-    // over its leader
-    p.out.push(Prim::Ellipse { c: at, r: [r + 2.5 * k; 2], fill: Some(look.plot.alpha(0.85)), stroke: None });
-    p.out.push(Prim::Ellipse { c: at, r: [r; 2], fill: Some(c), stroke: Some(Pen::new(1.5 * k, look.ink_on(look.plot).mix(look.plot, 0.1))) });
-    p.hits.push(Hit { item: Item::Dot(i), bx: bx.expand(3.0 * k), seg: None });
+
+    /// The ink under `b`, as a share of what one trace straight across it would leave there.
+    fn under(&self, b: Bx) -> f32 {
+        let col = |x: f32| ((x - self.plot.x0) / self.cell).round().clamp(0.0, self.nx as f32) as usize;
+        let row = |y: f32| ((y - self.plot.y0) / self.cell).round().clamp(0.0, self.ny as f32) as usize;
+        let at = |cx: usize, cy: usize| self.sums[cy * (self.nx + 1) + cx];
+        let (x0, x1, y0, y1) = (col(b.x0), col(b.x1), row(b.y0), row(b.y1));
+        let ink = at(x1, y1) + at(x0, y0) - at(x0, y1) - at(x1, y0);
+        ink as f32 / 2.0 / (b.w() / self.cell).max(1.0)
+    }
+}
+
+/// A dot's label: the name and the value over the time or frequency.
+struct DotLabel {
+    name: String,
+    value: String,
+    at: String,
+    size: [f32; 2],
+}
+
+const DOT_TEXT: f32 = 14.0;
+/// From the dot's centre to its label.
+const DOT_GAP: f32 = 10.0;
+
+impl DotLabel {
+    fn new(fig: &Figure, d: &Dot, t: &Trace, v: f64, k: f32) -> DotLabel {
+        let (name, value, at) = (d.name.trim().to_string(), chart::fmt_value(v, &t.unit, 4), chart::fmt_value(d.x, &fig.x_unit, 4));
+        let s = DOT_TEXT * k;
+        let first = DotLabel::name_width(&name, k) + fonts::width(&value, s, Font::Mono);
+        let w = first.max(fonts::width(&at, s, Font::Mono)) + 14.0 * k;
+        DotLabel { name, value, at, size: [w, 41.0 * k] }
+    }
+
+    /// The name's width with the space after it.
+    fn name_width(name: &str, k: f32) -> f32 {
+        if name.is_empty() { 0.0 } else { fonts::width(name, DOT_TEXT * k, Font::Medium) + 7.0 * k }
+    }
+
+    fn draw(&self, p: &mut Painter, b: Bx, c: Rgba) {
+        let (k, look) = (p.k, p.look);
+        let s = DOT_TEXT * k;
+        p.rect(b, Some(look.panel), Some(Pen::new(1.2 * k, c)), look.radius * k);
+        let mid = b.center();
+        let named = DotLabel::name_width(&self.name, k);
+        let x = mid[0] - (named + fonts::width(&self.value, s, Font::Mono)) / 2.0;
+        if !self.name.is_empty() {
+            p.text_mid(x, mid[1] - 8.5 * k, self.name.as_str(), s, Font::Medium, look.ink, Anchor::Start);
+        }
+        p.text_mid(x + named, mid[1] - 8.5 * k, self.value.as_str(), s, Font::Mono, look.ink, Anchor::Start);
+        p.text_mid(mid[0], mid[1] + 8.5 * k, self.at.as_str(), s, Font::Mono, look.muted, Anchor::Middle);
+    }
+}
+
+/// The end of the leader from a dot at `at` to its label `b`: the middle of the side it meets,
+/// or a corner; none when the label is right beside the dot.
+fn leader_end(at: [f32; 2], b: Bx, k: f32) -> Option<[f32; 2]> {
+    let near = [at[0].clamp(b.x0, b.x1), at[1].clamp(b.y0, b.y1)];
+    ((near[0] - at[0]).hypot(near[1] - at[1]) > 1.6 * DOT_GAP * k).then_some(near)
+}
+
+/// Draws the dots with their labels. A label goes where it was put, or over the dot, beside it
+/// or under it, whichever hides the least of the traces (`ink`), and further away on a leader
+/// where that is not enough; it covers no box in `taken` and no other label.
+fn dots(p: &mut Painter, fig: &Figure, f: &Frame, ink: &Ink, mut taken: Vec<Bx>) {
+    let (k, look) = (p.k, p.look);
+    let shown: Vec<(usize, &Dot, &Trace, [f32; 2], f64)> = fig
+        .dots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let (x, y, v) = fig.dot_point(d)?;
+            let at = f.at([x, y]);
+            // not the label of a dot that zooming has left outside
+            f.plot.expand(0.5).contains(at).then_some((i, d, fig.traces.get(d.trace)?, at, v))
+        })
+        .collect();
+    let mut labels: Vec<(usize, [f32; 2], DotLabel, Bx)> = Vec::new();
+    let area = f.plot.expand(-2.0 * k);
+    // those put by hand first: the others keep clear of them
+    for (n, (_, d, t, at, v)) in shown.iter().enumerate() {
+        if let Some(o) = d.offset.filter(|_| d.label) {
+            let l = DotLabel::new(fig, d, t, *v, k);
+            let c = [at[0] + o[0] * k, at[1] + o[1] * k];
+            let b = keep_inside(Bx::new(c[0] - l.size[0] / 2.0, c[1] - l.size[1] / 2.0, c[0] + l.size[0] / 2.0, c[1] + l.size[1] / 2.0), area);
+            taken.push(b);
+            labels.push((n, *at, l, b));
+        }
+    }
+    for (n, (_, d, t, at, v)) in shown.iter().enumerate() {
+        if d.label && d.offset.is_none() {
+            let l = DotLabel::new(fig, d, t, *v, k);
+            let leaders: Vec<[[f32; 2]; 2]> = labels.iter().filter_map(|(_, at, _, b)| Some([*at, leader_end(*at, *b, k)?])).collect();
+            let b = dot_label_place(*at, l.size, k, area, ink, &taken, &leaders);
+            taken.push(b);
+            labels.push((n, *at, l, b));
+        }
+    }
+    let colour = |d: &Dot, t: &Trace| d.color.unwrap_or_else(|| look.trace(t));
+    // the leaders under all the labels, the dots over all of them
+    for (n, at, _, b) in &labels {
+        if let Some(end) = leader_end(*at, *b, k) {
+            let c = colour(shown[*n].1, shown[*n].2);
+            p.seg(*at, end, Pen::new((1.0 * k).max(0.6), c.alpha(0.8)));
+        }
+    }
+    for (n, _, l, b) in &labels {
+        l.draw(p, *b, colour(shown[*n].1, shown[*n].2));
+    }
+    let r = 6.0 * k;
+    for (n, (i, d, t, at, _)) in shown.iter().enumerate() {
+        p.out.push(Prim::Ellipse { c: *at, r: [r + 2.5 * k; 2], fill: Some(look.plot.alpha(0.85)), stroke: None });
+        p.out.push(Prim::Ellipse { c: *at, r: [r; 2], fill: Some(colour(d, t)), stroke: Some(Pen::new(1.5 * k, look.ink_on(look.plot).mix(look.plot, 0.1))) });
+        // the label's hit, then the dot's over it
+        if let Some((.., b)) = labels.iter().find(|l| l.0 == n) {
+            p.hits.push(Hit { item: Item::DotLabel(*i), bx: *b, seg: None });
+        }
+        p.hits.push(Hit { item: Item::Dot(*i), bx: Bx::new(at[0] - r, at[1] - r, at[0] + r, at[1] + r).expand(3.0 * k), seg: None });
+    }
+}
+
+/// Where the label of a dot at `at` goes: see [`dots`].
+fn dot_label_place(at: [f32; 2], size: [f32; 2], k: f32, area: Bx, ink: &Ink, taken: &[Bx], leaders: &[[[f32; 2]; 2]]) -> Bx {
+    let [w, h] = size;
+    // what a step further away costs, a label that touches a trace, and one with a trace all
+    // across it
+    const FAR: f32 = 0.15;
+    const TOUCHES: f32 = 0.5;
+    const HIDES: f32 = 1.6;
+    let step = 14.0 * k;
+    // `b` at `gap` from the dot: over, beside or under it (-1, 0, 1), and to its left or right
+    let beside = |dx: f32, dy: f32, gap: [f32; 2]| {
+        let along = |at: f32, d: f32, len: f32, gap: f32| if d == 0.0 { at - len / 2.0 } else { at + d * gap + if d < 0.0 { -len } else { 0.0 } };
+        let (x, y) = (along(at[0], dx, w, gap[0]), along(at[1], dy, h, gap[1]));
+        Bx::new(x, y, x + w, y + h)
+    };
+    let crosses = |b: &Bx, l: &[[f32; 2]; 2]| {
+        let mut on = Vec::new();
+        along(l, 4.0 * k, &mut on);
+        on.iter().any(|q| b.contains(*q))
+    };
+    let near = DOT_GAP * k;
+    let mut best = (f32::INFINITY, keep_inside(beside(0.0, -1.0, [near; 2]), area));
+    for j in 0..30 {
+        let far = FAR * j as f32;
+        if best.0 <= far {
+            break;
+        }
+        let gap = near + step * j as f32;
+        let slant = near + step * j as f32 * 0.7;
+        // the neatest first: over the dot, then to its right and left, then under it
+        let spots = [
+            (0.0, -1.0, [near, gap]),
+            (1.0, -1.0, [near, gap]),
+            (-1.0, -1.0, [near, gap]),
+            (1.0, -1.0, [slant; 2]),
+            (-1.0, -1.0, [slant; 2]),
+            (1.0, 1.0, [near, gap]),
+            (-1.0, 1.0, [near, gap]),
+            (1.0, 1.0, [slant; 2]),
+            (-1.0, 1.0, [slant; 2]),
+            (0.0, 1.0, [near, gap]),
+            (1.0, 0.0, [gap, near]),
+            (-1.0, 0.0, [gap, near]),
+        ];
+        for (n, (dx, dy, gap)) in spots.into_iter().enumerate() {
+            let b = beside(dx, dy, gap);
+            if b.x0 < area.x0 || b.x1 > area.x1 || b.y0 < area.y0 || b.y1 > area.y1 {
+                continue;
+            }
+            let hidden = ink.under(b);
+            let mut cost = far + 0.01 * n as f32 + TOUCHES * (hidden * 8.0).min(1.0) + HIDES * hidden.min(2.5);
+            let covered: f32 = taken.iter().map(|o| overlap(*o, b.expand(3.0 * k))).sum();
+            if covered > 0.0 {
+                // only where nothing else is left
+                cost += 20.0 + covered / (k * k);
+            }
+            if cost < best.0 {
+                cost += leaders.iter().filter(|l| crosses(&b, l)).count() as f32;
+                if let Some(end) = leader_end(at, b, k) {
+                    cost += taken.iter().filter(|o| !o.contains(at) && crosses(o, &[at, end])).count() as f32;
+                }
+            }
+            if cost < best.0 {
+                best = (cost, b);
+            }
+        }
+    }
+    best.1
 }
 
 /// Where a note's text box goes and how large it is.
@@ -4810,17 +5011,68 @@ mod tests {
                 let s = render(&Figure { legend, readout, text, ..fig.clone() }, &Look::light());
                 let boxes: Vec<Bx> =
                     s.hits.iter().filter(|h| matches!(h.item, Item::Legend | Item::Readout) && overlap(h.bx, s.frame.plot) > 0.0).map(|h| h.bx).collect();
-                let labels: Vec<&Text> = s.prims.iter().filter_map(|p| if let Prim::Text(t) = p { t.text.contains(" @ ").then_some(t) } else { None }).collect();
-                assert_eq!(labels.len(), 6);
-                for t in labels {
-                    let b = Bx::new(t.at[0], t.at[1] - 0.7 * t.size, t.at[0] + fonts::width(&t.text, t.size, t.font), t.at[1]);
-                    assert!(boxes.iter().all(|o| overlap(*o, b) <= 0.0), "{legend:?} {readout:?} at {text}: {} under a box", t.text);
+                let labels: Vec<Bx> = s.hits.iter().filter(|h| matches!(h.item, Item::DotLabel(_))).map(|h| h.bx).collect();
+                let dots: Vec<Bx> = s.hits.iter().filter(|h| matches!(h.item, Item::Dot(_))).map(|h| h.bx.expand(-3.0 * s.frame.k)).collect();
+                assert_eq!((labels.len(), dots.len()), (6, 6));
+                for (i, b) in labels.iter().enumerate() {
+                    let what = format!("{legend:?} {readout:?} at {text}: label {i}");
+                    assert!(boxes.iter().all(|o| overlap(*o, *b) <= 0.0), "{what} under a box");
+                    assert!(dots.iter().all(|o| overlap(*o, *b) <= 0.0), "{what} over a dot");
+                    assert!(labels[..i].iter().all(|o| overlap(*o, *b) <= 0.0), "{what} over another");
+                    let p = s.frame.plot;
+                    assert!(b.x0 >= p.x0 && b.x1 <= p.x1 && b.y0 >= p.y0 && b.y1 <= p.y1, "{what} off the plot");
                 }
                 for h in s.hits.iter().filter(|h| matches!(h.item, Item::Cursor(_)) && h.bx.h() < 40.0) {
                     assert!(boxes.iter().all(|o| overlap(*o, h.bx) <= 0.0), "{legend:?} {readout:?} at {text}: {:?} under a box", h.item);
                 }
             }
         }
+    }
+
+    #[test]
+    fn dot_labels_keep_off_the_traces() {
+        let look = Look::light();
+        let mut fig = sine_figure();
+        fig.traces.truncate(1);
+        let (x0, x1) = (fig.view.x0, fig.view.x1);
+        let label = |fig: &Figure| {
+            let s = render(fig, &look);
+            let at = |item: Item| s.hits.iter().find(|h| h.item == item).map(|h| h.bx);
+            (at(Item::Dot(0)), at(Item::DotLabel(0)), s)
+        };
+        // along the whole trace: on a slope, a crest and a trough the label hides none of it
+        for i in 1..40 {
+            fig.dots = vec![Dot { trace: 0, x: x0 + (x1 - x0) * i as f64 / 40.0, label: true, ..Dot::default() }];
+            let (Some(_), Some(b), s) = label(&fig) else { panic!("dot {i} has no label") };
+            let t = &fig.traces[0];
+            let hidden = trace_points(t, x0, x1, 2000, false).iter().filter(|(x, v)| b.contains(s.frame.at([*x, t.y_of(fig.style, *v)]))).count();
+            assert_eq!(hidden, 0, "dot {i}");
+        }
+        // the name, the value and the time, inside the label
+        fig.dots[0].name = "Vmax".into();
+        let (_, b, s) = label(&fig);
+        let b = b.unwrap();
+        let texts: Vec<&str> = s.prims.iter().filter_map(|p| if let Prim::Text(t) = p { b.contains(t.at).then_some(t.text.as_str()) } else { None }).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert_eq!(texts[0], "Vmax");
+        // put by hand it stays where it was put, from the dot and in proportion to the text
+        fig.dots[0] = Dot { trace: 0, x: 0.0, label: true, offset: Some([90.0, 70.0]), ..Dot::default() };
+        for text in [1.0, 1.5] {
+            fig.text = text;
+            let (dot, b, s) = label(&fig);
+            let (c, d) = (b.unwrap().center(), dot.unwrap().center());
+            let k = s.frame.k;
+            assert!((c[0] - d[0] - 90.0 * k).abs() < 0.01 && (c[1] - d[1] - 70.0 * k).abs() < 0.01, "{c:?} from {d:?} at {k}");
+        }
+        // but never off the plot
+        fig.dots[0].offset = Some([9e3, -9e3]);
+        let (_, b, s) = label(&fig);
+        let (b, p) = (b.unwrap(), s.frame.plot);
+        assert!(b.x1 <= p.x1 && b.y0 >= p.y0, "{b:?} on {p:?}");
+        // and no label is left of a dot that zooming has left outside
+        fig.view.x0 = 0.1e-3;
+        let (dot, b, _) = label(&fig);
+        assert!(dot.is_none() && b.is_none());
     }
 
     #[test]

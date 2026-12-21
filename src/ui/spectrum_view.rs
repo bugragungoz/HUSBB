@@ -1,22 +1,76 @@
-//! The spectrum screen: dBV against frequency (linear or log), peaks of the main source, harmonic
-//! distortion and noise figures, hover readout, wheel zoom on the frequency axis and a right-click
-//! menu (zoom to the harmonics, window, combining, copy, export).
+//! The spectrum screen: dBV against frequency (linear or log), over the harmonics of the main
+//! source or up to half the sample rate, its peaks, harmonic distortion and noise figures, hover
+//! readout, wheel zoom on the frequency axis and a right-click menu (span, window, combining,
+//! copy, export).
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 
 use husbb::measure::{ceil_125, si};
 use husbb::spectrum::{Combine, Spectrum, Window, db};
 
-use super::analysis::{Derived, FftCfg};
+use super::analysis::{Derived, FftCfg, FftSpan};
 use super::screen::{ScreenAction, text_panel};
 use super::theme;
 
 #[derive(Default)]
 pub struct SpecView {
-    /// Visible frequency window; `None` is 0 .. Nyquist.
+    /// The frequencies zoomed to by hand; `None` shows the span chosen in the settings.
     pub window: Option<(f64, f64)>,
-    /// Spectrogram image (built by the app from the pipeline's rows).
-    pub waterfall_tex: Option<egui::TextureHandle>,
+    /// Where the span that follows the harmonics ends, kept while it suits the signal.
+    follow: Option<f64>,
+    /// How many records in a row had no tone to follow, and the last one counted.
+    lost: (u32, u64),
+    /// Spectrogram image (built by the app from the pipeline's rows) and the frequencies it
+    /// covers.
+    pub waterfall: Option<(egui::TextureHandle, (f64, f64))>,
+}
+
+impl SpecView {
+    /// The frequencies shown for `d`; `None` is the whole spectrum.
+    pub fn shown(&self, d: &Derived, cfg: &FftCfg) -> Option<(f64, f64)> {
+        if self.window.is_some() || cfg.span == FftSpan::Whole {
+            return self.window;
+        }
+        let s = &d.spectra.first()?.1;
+        let end = d.tone.map_or(self.follow, |f0| Some(follow_end(f0, self.follow)))?;
+        let start = if cfg.log_freq { round_down(end / 24.0).max(s.resolution()) } else { 0.0 };
+        (end < 0.9 * s.nyquist() && end > start).then_some((start, end))
+    }
+
+    /// Keeps the span that follows the harmonics from record to record: a frequency that wavers
+    /// does not move the scale, and a few records without a signal do not either.
+    fn keep(&mut self, d: &Derived) {
+        if let Some(f0) = d.tone {
+            self.follow = Some(follow_end(f0, self.follow));
+            self.lost = (0, d.frame.seq);
+        } else if self.lost.1 != d.frame.seq {
+            self.lost = (self.lost.0 + 1, d.frame.seq);
+            if self.lost.0 > 5 {
+                self.follow = None;
+            }
+        }
+    }
+}
+
+/// Round ends for a frequency scale, times a power of ten.
+const ROUND: [f64; 11] = [1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
+
+/// The round number at or above `f`.
+fn round_up(f: f64) -> f64 {
+    let decade = 10f64.powf(f.log10().floor());
+    ROUND.iter().map(|r| r * decade).find(|r| *r >= f * (1.0 - 1e-9)).unwrap_or(10.0 * decade)
+}
+
+/// The round number at or below `f`.
+fn round_down(f: f64) -> f64 {
+    let decade = 10f64.powf(f.log10().floor());
+    ROUND.iter().rev().map(|r| r * decade).find(|r| *r <= f * (1.0 + 1e-9)).unwrap_or(decade)
+}
+
+/// Where the span that shows `f0` and its harmonics up to the tenth ends: the end it had, `was`,
+/// while that still suits, else a round number.
+fn follow_end(f0: f64, was: Option<f64>) -> f64 {
+    was.filter(|w| (10.2 * f0..=16.0 * f0).contains(w)).unwrap_or_else(|| round_up(10.5 * f0))
 }
 
 const LEFT: f32 = 58.0;
@@ -59,31 +113,31 @@ impl Axis {
     }
 }
 
-/// The fundamental of the main source: from the distortion figures, or its measured frequency.
-fn fundamental(d: &Derived, cfg: &FftCfg) -> Option<f64> {
-    d.distortion.as_ref().map(|x| x.f0).or_else(|| d.meas.get(&cfg.main).and_then(|m| m.freq)).filter(|f| f.is_finite() && *f > 0.0)
-}
-
-/// The frequency window that shows `f0` and its first ten harmonics.
-fn harmonic_window(f0: f64, nyq: f64, log: bool, fmin: f64) -> Option<(f64, f64)> {
-    let w = if log { ((f0 / 2.0).max(fmin), (f0 * 20.0).min(nyq)) } else { (0.0, (f0 * 10.5).min(nyq)) };
-    (w.1 > w.0 && w.1 < nyq * 0.999).then_some(w)
+/// Which harmonic of `f0` the line at `f` is, within what the record can tell apart.
+pub(super) fn harmonic(f: f64, f0: f64, resolution: f64) -> Option<u32> {
+    let k = (f / f0).round();
+    (k >= 1.0 && (f - k * f0).abs() < (0.004 * f).max(0.5 * resolution).min(0.3 * f0)).then_some(k as u32)
 }
 
 /// The right-click menu of the spectrum; returns what the app has to do (copy, export).
-fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, nyq: f64, fmin: f64) -> Option<ScreenAction> {
+fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView) -> Option<ScreenAction> {
     let mut action = None;
     ui.set_min_width(230.0);
-    let f0 = fundamental(d, cfg);
-    let window = f0.and_then(|f| harmonic_window(f, nyq, cfg.log_freq, fmin));
-    let tip = f0.map_or_else(|| "No fundamental found".to_string(), |f| format!("{} and its harmonics up to the 10th", si(f, "Hz")));
-    if ui.add_enabled(window.is_some(), egui::Button::new("Zoom to the harmonics")).on_hover_text(tip).clicked() {
-        st.window = window;
-        ui.close();
-    }
-    if ui.add_enabled(st.window.is_some(), egui::Button::new("Whole span").shortcut_text("Double-click")).clicked() {
-        st.window = None;
-        ui.close();
+    let tip = d.tone.map_or_else(
+        || format!("{} has no line clear of its noise: the whole span shows", cfg.main.display()),
+        |f| format!("{} and its harmonics up to the 10th", si(f, "Hz")),
+    );
+    let by_hand = st.window.is_some();
+    for (span, label, tip) in
+        [(FftSpan::Harmonics, format!("Harmonics of {}", cfg.main.display()), tip), (FftSpan::Whole, "Whole span".to_string(), "Up to half the sample rate".to_string())]
+    {
+        // the one a double-click brings
+        let next = if by_hand { cfg.span == span } else { cfg.span != span };
+        let button = egui::Button::new(label).selected(!by_hand && cfg.span == span).shortcut_text(if next { "Double-click" } else { "" });
+        if ui.add(button).on_hover_text(tip).clicked() {
+            (cfg.span, st.window) = (span, None);
+            ui.close();
+        }
     }
     ui.separator();
     if ui.add(egui::Button::new("Log frequency axis").selected(cfg.log_freq)).clicked() {
@@ -143,7 +197,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
-    let waterfall = cfg.waterfall && !cfg.log_freq && st.waterfall_tex.is_some();
+    let waterfall = cfg.waterfall && !cfg.log_freq && st.waterfall.is_some();
     let wf_h = if waterfall { (outer.height() * 0.38).max(60.0) } else { 0.0 };
     let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
     let spectra: Vec<&(super::analysis::Source, Spectrum)> = d.spectra.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
@@ -151,14 +205,15 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         p.text(plot.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
         return (outer, None);
     };
-    let df = d.spectra[0].1.df;
-    let fmin_log = df.max(1e-9);
-    let (mut f0, mut f1) = st.window.unwrap_or((if cfg.log_freq { fmin_log } else { 0.0 }, nyq));
-    if cfg.log_freq {
-        f0 = f0.max(fmin_log);
-    }
+    // the lines of a record lie no closer than this
+    let bin = d.spectra[0].1.resolution();
+    let fmin_log = bin.max(1e-9);
+    let whole = (if cfg.log_freq { fmin_log } else { 0.0 }, nyq);
+    st.keep(d);
+    let (mut f0, mut f1) = st.shown(d, cfg).unwrap_or(whole);
+    (f0, f1) = (f0.max(whole.0), f1.min(nyq));
     if f1.is_nan() || f1 <= f0 {
-        (f0, f1) = (0.0, nyq);
+        (f0, f1) = whole;
         st.window = None;
     }
     let mut ax = Axis { plot, f0, f1, log: cfg.log_freq, top_db: cfg.ref_db };
@@ -180,36 +235,46 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                     let a = (lat - (lat - la) * span / (lb - la)).clamp(lo_lim.log10(), nyq.log10() - span);
                     (10f64.powf(a), 10f64.powf(a + span))
                 } else {
-                    let span = ((f1 - f0) * k).clamp(df * 20.0, nyq);
+                    let span = ((f1 - f0) * k).clamp((bin * 5.0).min(nyq), nyq);
                     let a = (at - (at - f0) * span / (f1 - f0)).clamp(0.0, nyq - span);
                     (a, a + span)
                 };
-                st.window = if (b - a) >= (nyq - lo_lim) * 0.999 { None } else { Some((a, b)) };
+                // all the way out is the whole span, whichever the settings choose
+                st.window = if (b - a) >= (nyq - lo_lim) * 0.999 { (cfg.span != FftSpan::Whole).then_some(whole) } else { Some((a, b)) };
             }
         }
     }
-    if resp.dragged_by(egui::PointerButton::Primary)
-        && let Some((a, b)) = st.window
-        && !cfg.log_freq
-    {
-        let shift = -(resp.drag_delta().x / plot.width()) as f64 * (b - a);
-        let span = b - a;
-        let a2 = (a + shift).clamp(0.0, nyq - span);
-        st.window = Some((a2, a2 + span));
+    if resp.dragged_by(egui::PointerButton::Primary) && f1 - f0 < 0.999 * (nyq - whole.0) {
+        let by = (resp.drag_delta().x / plot.width()) as f64;
+        let to = if cfg.log_freq {
+            let (la, lb, lo, hi) = (f0.log10(), f1.log10(), whole.0.log10(), nyq.log10());
+            let a = (la - by * (lb - la)).clamp(lo, hi - (lb - la));
+            (10f64.powf(a), 10f64.powf(a + lb - la))
+        } else {
+            let a = (f0 - by * (f1 - f0)).clamp(0.0, nyq - (f1 - f0));
+            (a, a + f1 - f0)
+        };
+        // against the end of the span it stays as it was, following the harmonics
+        if (to.0 - f0).abs() > 1e-6 * (f1 - f0) {
+            st.window = Some(to);
+        }
     }
-    if resp.double_clicked() {
-        st.window = None;
+    if resp.double_clicked() && st.window.take().is_none() {
+        cfg.span = if cfg.span == FftSpan::Whole { FftSpan::Harmonics } else { FftSpan::Whole };
     }
     let mut action = None;
-    resp.context_menu(|ui| action = context_menu(ui, d, cfg, st, nyq, fmin_log));
-    if let Some((a, b)) = st.window {
-        (ax.f0, ax.f1) = (a, b);
+    resp.context_menu(|ui| action = context_menu(ui, d, cfg, st));
+    (ax.f0, ax.f1) = st.shown(d, cfg).map_or(whole, |(a, b)| (a.max(whole.0), b.min(nyq)));
+    ax.log = cfg.log_freq;
+    if ax.f1 <= ax.f0 {
+        (ax.f0, ax.f1) = whole;
     }
 
     grid(&p, &ax);
-    if waterfall && let Some(tex) = &st.waterfall_tex {
+    if waterfall && let Some((tex, (t0, t1))) = &st.waterfall {
         let r = Rect::from_min_max(pos2(plot.left(), plot.bottom() + BOTTOM), pos2(plot.right(), outer.bottom() - 6.0));
-        let (u0, u1) = ((ax.f0 / nyq) as f32, (ax.f1 / nyq) as f32);
+        let u = |f: f64| ((f - t0) / (t1 - t0)) as f32;
+        let (u0, u1) = (u(ax.f0), u(ax.f1));
         p.image(tex.id(), r, Rect::from_min_max(pos2(u0, 0.0), pos2(u1, 1.0)), Color32::WHITE);
         p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
         p.text(pos2(r.left() - 6.0, r.top()), Align2::RIGHT_TOP, "old", theme::mono(10.0), theme::p().faint);
@@ -237,17 +302,33 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         }
         let mut taken: Vec<Rect> = Vec::new();
         for (k, pk) in peaks.iter().enumerate() {
-            let x = ax.x(pk.freq);
-            if x >= plot.left() && x <= plot.right() {
-                let y = ax.y(db(pk.vrms));
-                clip.add(Shape::convex_polygon(vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)], ink, Stroke::NONE));
-                let label = Rect::from_center_size(pos2(x, y - 18.0), vec2(10.0, 12.0));
-                if !taken.iter().any(|r| r.intersects(label)) {
-                    clip.text(pos2(x, y - 12.0), Align2::CENTER_BOTTOM, format!("{}", k + 1), theme::mono(10.5), ink);
-                    taken.push(label);
-                }
+            let (x, y) = (ax.x(pk.freq), ax.y(db(pk.vrms)));
+            let number = format!("{}", k + 1);
+            // outside the span: an arrow on the edge it lies beyond
+            let beyond = if x < plot.left() - 0.5 {
+                Some((plot.left() + 2.0, 1.0))
+            } else if x > plot.right() + 0.5 {
+                Some((plot.right() - 2.0, -1.0))
+            } else {
+                None
+            };
+            let (mark, label, align) = match beyond {
+                Some((x, inward)) => (
+                    vec![pos2(x, y), pos2(x + 7.0 * inward, y - 4.0), pos2(x + 7.0 * inward, y + 4.0)],
+                    pos2(x + 10.0 * inward, y),
+                    if inward > 0.0 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
+                ),
+                None => (vec![pos2(x - 4.0, y - 10.0), pos2(x + 4.0, y - 10.0), pos2(x, y - 3.0)], pos2(x, y - 12.0), Align2::CENTER_BOTTOM),
+            };
+            let color = if beyond.is_some() { theme::p().muted } else { ink };
+            clip.add(Shape::convex_polygon(mark, color, Stroke::NONE));
+            let room = align.anchor_size(label, vec2(10.0, 12.0));
+            if !taken.iter().any(|r| r.intersects(room)) {
+                clip.text(label, align, number, theme::mono(10.5), color);
+                taken.push(room);
             }
-            lines.push((if k < 3 { 1 } else { 3 }, format!("{}  {:>9}  {:>7.1} dBV", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), ink));
+            let order = d.tone.and_then(|f| harmonic(pk.freq, f, s.resolution())).map_or(String::new(), |h| format!("H{h}"));
+            lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1} dBV  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
         }
         if d.distortion.is_none() && !peaks.is_empty() {
             lines.push((4, String::new(), ink));
@@ -292,10 +373,23 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         x = tag(&p, x, s, *c);
     }
     let s0 = &d.spectra[0].1;
-    let info = format!("{}  RBW {}  Δf {}", s0.window.label(), si(s0.rbw, "Hz"), si(s0.df, "Hz"));
-    let _ = tag(&p, x, &info, theme::p().muted);
-    if d.spectra_averaged > 0 {
-        p.text(pos2(plot.right(), y), Align2::RIGHT_CENTER, format!("{} spectra", d.spectra_averaged), theme::mono(11.0), theme::p().muted);
+    let info = format!("{}  RBW {}  Δf {}", s0.window.label(), si(s0.rbw, "Hz"), si(s0.resolution(), "Hz"));
+    let x = tag(&p, x, &info, theme::p().muted);
+    // on the right: how many spectra are combined, and the part of the spectrum shown
+    let mut right = plot.right();
+    let hz = |f: f64| if f == 0.0 { "0".to_string() } else { si(f, "Hz") };
+    let part = ax.f1 - ax.f0 < 0.999 * (nyq - whole.0);
+    let notes = [
+        part.then(|| (format!("{} to {} of {}", hz(ax.f0), hz(ax.f1), hz(nyq)), if st.window.is_some() { theme::p().ink } else { theme::p().muted })),
+        (d.spectra_averaged > 0).then(|| (format!("{} spectra", d.spectra_averaged), theme::p().muted)),
+    ];
+    for (text, color) in notes.into_iter().flatten() {
+        let g = p.layout_no_wrap(text, theme::mono(11.0), color);
+        let left = right - g.size().x;
+        if left > x {
+            p.galley(pos2(left, y - g.size().y / 2.0), g, color);
+            right = left - 18.0;
+        }
     }
     if with_hover {
         hover(&p, &ax, &spectra, resp.hover_pos());
@@ -305,20 +399,20 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
 
 /// Points of a spectrum, keeping the highest bin per pixel column (peaks stay visible).
 fn decimated(s: &Spectrum, ax: &Axis) -> Vec<Pos2> {
+    // the bins shown, and one more on each side
+    let first = ((ax.f0 / s.df) as usize).max(1);
+    let last = ((ax.f1 / s.df).ceil() as usize + 1).min(s.vrms.len() - 1);
     let mut cols: Vec<(f32, f64)> = Vec::new();
-    for (i, &v) in s.vrms.iter().enumerate().skip(1) {
-        let f = i as f64 * s.df;
-        if f < ax.f0 - s.df || f > ax.f1 + s.df {
-            continue;
-        }
-        let x = ax.x(f).round();
-        let level = db(v);
+    for i in first..=last {
+        let x = ax.x(i as f64 * s.df);
+        let v = s.vrms[i];
+        // apart by a pixel or more they keep their place, so lobes stay round
         match cols.last_mut() {
-            Some((lx, l)) if *lx == x => *l = l.max(level),
-            _ => cols.push((x, level)),
+            Some((lx, l)) if x - *lx < 1.0 => *l = l.max(v),
+            _ => cols.push((x, v)),
         }
     }
-    cols.into_iter().map(|(x, l)| pos2(x, ax.y(l))).collect()
+    cols.into_iter().map(|(x, v)| pos2(x, ax.y(db(v)))).collect()
 }
 
 fn grid(p: &egui::Painter, ax: &Axis) {
@@ -336,6 +430,14 @@ fn grid(p: &egui::Painter, ax: &Axis) {
         }
     }
     p.text(pos2(r.left() - 6.0, r.top() - 14.0), Align2::RIGHT_CENTER, "dBV", font.clone(), theme::p().faint);
+    // under its line, and all of it on the view at the ends of the axis
+    let frequency = |x: f32, f: f64| {
+        let text = if f == 0.0 { "0".to_string() } else { si(f, "Hz") };
+        let g = p.layout_no_wrap(text, font.clone(), theme::p().faint);
+        let w = g.size().x;
+        let at = (x - w / 2.0).min(r.right() + RIGHT - 3.0 - w).max(r.left() - LEFT + 3.0);
+        p.galley(pos2(at, r.bottom() + 4.0), g, theme::p().faint);
+    };
     if ax.log {
         let mut decade = 10f64.powf(ax.f0.log10().floor());
         while decade <= ax.f1 {
@@ -348,7 +450,7 @@ fn grid(p: &egui::Painter, ax: &Axis) {
                 let color = if m == 1 { theme::p().grid_axis } else { theme::p().grid };
                 p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, color));
                 if m == 1 || ((m == 2 || m == 5) && r.width() > 500.0) {
-                    p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, si(f, "Hz"), font.clone(), theme::p().faint);
+                    frequency(x, f);
                 }
             }
             decade *= 10.0;
@@ -360,7 +462,7 @@ fn grid(p: &egui::Painter, ax: &Axis) {
             let f = k as f64 * step;
             let x = ax.x(f);
             p.extend(Shape::dotted_line(&[pos2(x, r.top()), pos2(x, r.bottom())], theme::p().grid_axis, 4.0, 0.6));
-            p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, if f == 0.0 { "0".into() } else { si(f, "Hz") }, font.clone(), theme::p().faint);
+            frequency(x, f);
             k += 1;
         }
     }
@@ -408,15 +510,38 @@ fn fit_lines(lines: &[(u8, String, Color32)], room: usize) -> Vec<(String, Color
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn harmonic_window_shows_ten_harmonics_inside_nyquist() {
-        assert_eq!(super::harmonic_window(1e3, 625e3, false, 300.0), Some((0.0, 10.5e3)));
-        assert_eq!(super::harmonic_window(1e3, 625e3, true, 300.0), Some((500.0, 20e3)));
-        // the harmonics fill the whole span already: nothing to zoom to
-        assert_eq!(super::harmonic_window(100e3, 625e3, false, 300.0), None);
+    fn the_span_follows_the_harmonics_in_round_steps() {
+        assert_eq!(follow_end(1e3, None), 12e3);
+        // a frequency that wavers keeps the scale...
+        assert_eq!(follow_end(1.17e3, Some(12e3)), 12e3);
+        assert_eq!(follow_end(0.8e3, Some(12e3)), 12e3);
+        // ...and one that changes moves it: the tenth harmonic is in, and not lost at the left
+        assert_eq!(follow_end(1.2e3, Some(12e3)), 15e3);
+        assert_eq!(follow_end(0.7e3, Some(12e3)), 8e3);
+        for k in 0..200 {
+            let f0 = 10f64.powf(1.0 + k as f64 * 0.03);
+            let end = follow_end(f0, None);
+            assert!((10.5 - 1e-6..14.1).contains(&(end / f0)), "{f0} {end}");
+            assert_eq!(follow_end(f0, Some(end)), end);
+            // a log axis starts under the fundamental
+            assert!(round_down(end / 24.0) < f0 / 1.4 && round_down(end / 24.0) > f0 / 4.0, "{f0} {end}");
+        }
+        assert_eq!((round_up(1.0), round_up(12.0), round_down(12.0), round_down(9.9)), (1.0, 12.0, 12.0, 8.0));
     }
 
-    use super::*;
+    #[test]
+    fn lines_named_after_their_harmonic() {
+        assert_eq!(harmonic(1000.0, 1000.0, 325.0), Some(1));
+        assert_eq!(harmonic(2994.0, 1000.0, 325.0), Some(3));
+        assert_eq!(harmonic(2500.0, 1000.0, 325.0), None);
+        assert_eq!(harmonic(300.0, 1000.0, 325.0), None);
+        // far up the measured frequency is not known well enough... within 0.4 % it is
+        assert_eq!(harmonic(50_150.0, 1000.0, 10.0), Some(50));
+        assert_eq!(harmonic(50_400.0, 1000.0, 10.0), None);
+    }
 
     #[test]
     fn panel_keeps_the_important_lines_in_order() {

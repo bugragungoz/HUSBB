@@ -13,7 +13,7 @@ use husbb::record::{MeasureLog, WaveRecorder, Waveform};
 use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
 
-use super::analysis::{AcqMode, Derived, Gate, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
+use super::analysis::{AcqMode, Derived, FftSpan, Gate, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
 use super::controls::{self, current_word};
 use super::icons::Icon;
 use super::screen::{self, CursorMode, Interp, RefTrace};
@@ -461,6 +461,14 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::row(ui, "Frequency", |ui| {
             widgets::segmented(ui, &mut p.fft.log_freq, &[(false, "Linear"), (true, "Log")]);
         });
+        widgets::row(ui, "Span", |ui| {
+            // choosing one also leaves a zoom by hand
+            let before = p.fft.span;
+            widgets::segmented(ui, &mut p.fft.span, &[(FftSpan::Harmonics, "Harmonics"), (FftSpan::Whole, "Whole")]);
+            if p.fft.span != before {
+                app.spec.window = None;
+            }
+        });
         widgets::row(ui, "Spectrogram", |ui| {
             widgets::check(ui, &mut p.fft.waterfall, "under the spectrum (linear axis)");
         });
@@ -476,7 +484,10 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 p.fft.peaks = (p.fft.peaks as i32 + r.step).clamp(0, 12) as usize;
             }
         });
-        widgets::caption(ui, "Wheel on the spectrum zooms frequency, Shift+wheel moves the dB scale, double-click resets.");
+        widgets::caption(
+            ui,
+            "Harmonics follows the source the peaks are of, up to its 10th. The wheel zooms, a drag moves along, a double-click goes back or switches the span; Shift+wheel moves the dB scale.",
+        );
     });
 
     let proto = if p.decode.protocol == Protocol::Off { "off" } else { p.decode.protocol.label() };

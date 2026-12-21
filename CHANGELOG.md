@@ -117,7 +117,24 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   and out of the way of the traces and the notes. The inspector says what gave way and that a
   larger page or smaller text gives it room.
 
+- **The spectrum shows the signal's harmonics.** The FFT view opens on the first ten harmonics
+  and follows the signal in round steps, where it used to show everything up to half the sample
+  rate and a 1 kHz signal sat in the first hundredth of the axis. The peak list names the
+  harmonics (H1, H3...), and a peak outside the span has an arrow at the edge of the view.
+  Double-click, or *Span* in the Analysis tab, for the whole span. The spectrogram and the
+  spectrum sent to a figure show the same frequencies, and dragging moves along a log axis too.
+- **Named points in figures.** A tracking dot takes a name ("Vmax", "-3 dB") that its label
+  carries; the peaks of a spectrum come named after their harmonics.
+
 ### Changed
+- **The labels of tracking dots keep off the traces.** They are narrower - the value over the
+  time or frequency - and go where they hide none of the traces, cursors and arrows, on a thin
+  leader when that is further away. Drag one to put it elsewhere.
+- **Levels in the spectrum are right wherever a tone falls.** A tone between two of the record's
+  own frequencies read up to 1.4 dB low with the Hann window and 3.9 dB with the rectangular one;
+  each peak is now read at its top, within a few hundredths of a dB. The curve is drawn with 16
+  times as many points, so a close look shows round lobes, and THD needs 7 periods on the screen
+  instead of 9 (Hann window).
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
   the PDF report, Copy, an inverted copy for print, the scope's own screen) and Data (CSV, TXT,
   WAV, JSON, NumPy, spectrum CSV), then the export folder and the export settings. Sessions and
@@ -144,6 +161,7 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
   stack beside the dots, on a thin leader line when they have to move away.
 - A line in a figure now breaks where the data has a gap instead of joining across it.
+- Axis labels in steps of 1, 0.1 or 0.01 had a digit too many: `1.0kHz`, `2.0kHz` for 1 and 2 kHz.
 - A CSV saved by Turkish Excel in its ANSI code page (with ı, ş or ğ in a column's name), or a
   UTF-16 file, failed to open ("stream did not contain valid UTF-8"). Figures, graphs and
   references now read UTF-8, UTF-16 and the Windows Turkish code page.

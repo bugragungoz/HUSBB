@@ -2,9 +2,9 @@
 //! noise figures, and the phase of a single tone.
 //!
 //! Scaling is amplitude-correct: a sine of amplitude A reads A/sqrt(2) Vrms at its peak bin for
-//! every window (exact with the flat-top window, within the scalloping loss otherwise). Power sums
-//! over several bins are divided by the window's noise bandwidth, so tone and noise powers are
-//! both right.
+//! every window, wherever it falls between the record's own bins: the record is padded with zeros,
+//! which puts bins close enough together to hit the top of each peak. Power sums over several bins
+//! are divided by the window's noise bandwidth, so tone and noise powers are both right.
 
 use std::sync::Arc;
 
@@ -66,7 +66,7 @@ impl Window {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spectrum {
-    /// Bin spacing in Hz (of the zero-padded transform).
+    /// Bin spacing in Hz (of the zero-padded transform; `resolution` is the record's own).
     pub df: f64,
     /// RMS volts per bin, bins 0..=N/2.
     pub vrms: Vec<f64>,
@@ -118,6 +118,14 @@ fn fft(buf: &mut [Complex64]) {
     plan.process(buf);
 }
 
+/// Records are padded with zeros to this many times their length. Without, a tone half way
+/// between two bins reads 1.4 dB low with the Hann window and 3.9 dB with the rectangular one, and
+/// a close look at a few peaks shows corners instead of lobes. The narrowest lobes, between the
+/// peaks, get 16 points.
+const PADDED: usize = 16;
+/// Padding stops at this length: long records have bins enough.
+const PADDED_MAX: usize = 1 << 16;
+
 impl Spectrum {
     /// Spectrum of `volts` sampled at `sample_rate`, mean removed, zero-padded to a power of two.
     pub fn compute(volts: &[f64], sample_rate: f64, window: Window) -> Option<Spectrum> {
@@ -128,8 +136,11 @@ impl Spectrum {
         let w = window.coefficients(n);
         let wsum: f64 = w.iter().sum();
         let w2sum: f64 = w.iter().map(|x| x * x).sum();
-        let mean = volts.iter().sum::<f64>() / n as f64;
-        let nfft = n.next_power_of_two();
+        // the mean as the window weighs it: the plain mean of a sine that ends part-way through a
+        // period is not zero, and taking it off would put a line at DC that is not in the signal
+        let mean = volts.iter().zip(&w).map(|(v, w)| v * w).sum::<f64>() / wsum;
+        let base = n.next_power_of_two();
+        let nfft = base.max((base * PADDED).min(PADDED_MAX));
         let mut buf = vec![Complex64::new(0.0, 0.0); nfft];
         for (i, (&v, &wi)) in volts.iter().zip(&w).enumerate() {
             buf[i] = Complex64::new((v - mean) * wi, 0.0);
@@ -137,7 +148,7 @@ impl Spectrum {
         fft(&mut buf);
         let half = nfft / 2;
         let mut vrms: Vec<f64> = buf[..=half].iter().map(|c| std::f64::consts::SQRT_2 * c.norm() / wsum).collect();
-        vrms[0] = mean.abs(); // DC, without the window's effect
+        vrms[0] = mean.abs();
         let oversample = nfft as f64 / n as f64;
         let enbw = n as f64 * w2sum / (wsum * wsum);
         Some(Spectrum { df: sample_rate / nfft as f64, vrms, window, rbw: enbw * sample_rate / n as f64, oversample, enbw_bins: enbw * oversample })
@@ -155,14 +166,19 @@ impl Spectrum {
         self.df * (self.vrms.len() - 1) as f64
     }
 
+    /// How far apart two of the record's own bins are, in Hz: one over its length.
+    pub fn resolution(&self) -> f64 {
+        self.df * self.oversample
+    }
+
     fn lobe_bins(&self) -> usize {
         ((self.window.lobe() + 1.0) * self.oversample).ceil() as usize
     }
 
     /// Bins skipped at the bottom when looking for tones. The mean is removed before the
-    /// transform, so only the first couple of bins carry leftover DC.
+    /// transform, so only the record's first two bins carry leftover DC.
     fn dc_bins(&self) -> usize {
-        (1.0 + self.oversample).ceil() as usize
+        (2.0 * self.oversample).ceil() as usize
     }
 
     /// Power (V²) in bins `range`, corrected for the window's noise bandwidth.
@@ -171,8 +187,9 @@ impl Spectrum {
         self.vrms[r].iter().map(|v| v * v).sum::<f64>() / self.enbw_bins
     }
 
-    /// Frequency and level of the local maximum at bin `i`, refined with a parabola through the
-    /// neighbouring bins (in dB).
+    /// Frequency and level of the local maximum at bin `i`: the top of the parabola through it
+    /// and its neighbours (in dB). A flat-top lobe has no top to speak of: its frequency is
+    /// half way between the points 3 dB down on either side.
     fn refine(&self, i: usize) -> Peak {
         let level = self.vrms[i];
         if i == 0 || i + 1 >= self.vrms.len() {
@@ -181,14 +198,30 @@ impl Spectrum {
         let (a, b, c) = (db(self.vrms[i - 1]), db(level), db(self.vrms[i + 1]));
         let den = a - 2.0 * b + c;
         let p = if den.abs() > 1e-12 { (0.5 * (a - c) / den).clamp(-0.5, 0.5) } else { 0.0 };
-        Peak { freq: (i as f64 + p) * self.df, vrms: level }
+        let mut at = i as f64 + p;
+        if self.window == Window::FlatTop {
+            let half = level * std::f64::consts::FRAC_1_SQRT_2;
+            let reach = self.lobe_bins();
+            // where the level falls through `half`, between two bins
+            let cross = |inner: usize, outer: usize| {
+                let (hi, lo) = (self.vrms[inner], self.vrms[outer]);
+                inner as f64 + (outer as f64 - inner as f64) * (hi - half) / (hi - lo).max(1e-30)
+            };
+            let below = (i.saturating_sub(reach)..i).rev().find(|&j| self.vrms[j] < half).map(|j| cross(j + 1, j));
+            let above = (i + 1..(i + reach).min(self.vrms.len())).find(|&j| self.vrms[j] < half).map(|j| cross(j - 1, j));
+            if let (Some(l), Some(r)) = (below, above) {
+                at = (l + r) / 2.0;
+            }
+        }
+        Peak { freq: at * self.df, vrms: level * 10f64.powf(-0.25 * (a - c) * p / 20.0) }
     }
 
     /// Up to `max` peaks, strongest first, at least `min_db` dBV and one main lobe apart.
     pub fn peaks(&self, max: usize, min_db: f64) -> Vec<Peak> {
         let lobe = self.lobe_bins();
-        let mut cands: Vec<usize> = (self.dc_bins()..self.vrms.len().saturating_sub(1))
-            .filter(|&i| self.vrms[i] >= self.vrms[i - 1] && self.vrms[i] > self.vrms[i + 1] && db(self.vrms[i]) >= min_db)
+        let least = 10f64.powf(min_db / 20.0);
+        let mut cands: Vec<usize> = (self.dc_bins().max(1)..self.vrms.len().saturating_sub(1))
+            .filter(|&i| self.vrms[i] >= least && self.vrms[i] >= self.vrms[i - 1] && self.vrms[i] > self.vrms[i + 1])
             .collect();
         cands.sort_by(|&a, &b| self.vrms[b].total_cmp(&self.vrms[a]));
         let mut out: Vec<usize> = Vec::new();
@@ -201,6 +234,16 @@ impl Spectrum {
             }
         }
         out.into_iter().map(|i| self.refine(i)).collect()
+    }
+
+    /// The strongest peak, when it stands clear of the noise: 20 dB over the spectrum's median
+    /// level (the strongest bin of white noise reaches 10 to 13 dB).
+    pub fn tone(&self) -> Option<Peak> {
+        let top = self.peaks(1, -200.0).pop()?;
+        let mut levels = self.vrms.clone();
+        let middle = levels.len() / 2;
+        let (_, median, _) = levels.select_nth_unstable_by(middle, f64::total_cmp);
+        (top.vrms > 10.0 * *median).then_some(top)
     }
 
     /// Periods of the fundamental the record must hold for `distortion`: fewer, and the window's
@@ -356,6 +399,59 @@ mod tests {
         let p = s.peaks(1, -100.0)[0];
         assert!((p.vrms - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.005, "{p:?}");
         assert!((p.freq - 12_345.0).abs() < s.df, "{p:?}");
+    }
+
+    #[test]
+    fn a_peak_between_two_bins_reads_its_level() {
+        // tones all over the space between two bins of the record: 1 V amplitude is -3.01 dBV
+        let (rate, n) = (1.25e6, 3850);
+        let bin = rate / n as f64;
+        for w in Window::ALL {
+            let mut worst = (0.0f64, 0.0f64);
+            for k in 0..20 {
+                let f = (40.0 + k as f64 / 20.0) * bin;
+                let p = Spectrum::compute(&tone(f, 1.0, rate, n), rate, w).unwrap().peaks(1, -100.0)[0];
+                worst = (worst.0.max((db(p.vrms) + 3.0103).abs()), worst.1.max((p.freq - f).abs() / bin));
+            }
+            println!("{}: {:.3} dB, {:.3} bins", w.label(), worst.0, worst.1);
+            assert!(worst.0 < 0.05 && worst.1 < 0.03, "{}: {:.3} dB, {:.3} bins off", w.label(), worst.0, worst.1);
+        }
+    }
+
+    #[test]
+    fn a_mean_of_part_periods_leaves_no_line_at_dc() {
+        // 6.3 periods on 2 V of DC: the plain mean is off the DC by the odd part of a period
+        let (rate, n) = (1e6, 6300);
+        let v: Vec<f64> = tone(1000.0, 1.0, rate, n).iter().map(|v| v + 2.0).collect();
+        let plain = v.iter().sum::<f64>() / n as f64;
+        assert!((plain - 2.0).abs() > 0.01, "{plain}");
+        for w in [Window::Hann, Window::BlackmanHarris, Window::FlatTop] {
+            let s = Spectrum::compute(&v, rate, w).unwrap();
+            // the mean in the first bin, and next to it nothing above the window's own skirts
+            assert!((s.vrms[0] - 2.0).abs() < 2e-3, "{}: {} V", w.label(), s.vrms[0]);
+            assert!(db(s.vrms[1]) < -60.0, "{}: {:.1} dBV next to DC", w.label(), db(s.vrms[1]));
+        }
+    }
+
+    #[test]
+    fn a_tone_stands_clear_of_the_noise() {
+        // the same noise with and without a tone in it, at several levels of DC
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut noise = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        for round in 0..20 {
+            let dc = round as f64 * 0.2 - 2.0;
+            let quiet: Vec<f64> = (0..3850).map(|_| dc + noise()).collect();
+            let s = Spectrum::compute(&quiet, 1.25e6, Window::Hann).unwrap();
+            assert!(s.tone().is_none(), "round {round}: {:?}", s.tone());
+            let sine: Vec<f64> = quiet.iter().zip(tone(1000.0, 0.5, 1.25e6, 3850)).map(|(q, t)| q + t).collect();
+            let t = Spectrum::compute(&sine, 1.25e6, Window::Hann).unwrap().tone().expect("the tone");
+            assert!((t.freq - 1000.0).abs() < 40.0, "round {round}: {t:?}");
+        }
     }
 
     #[test]

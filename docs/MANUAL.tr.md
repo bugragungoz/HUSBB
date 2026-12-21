@@ -262,8 +262,16 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
 - **Spectrum (FFT)**: pencere (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen
   bir izin tepeleri, ortalama veya tepe tutma, doğrusal veya logaritmik frekans, bir
   **spektrogram** ve THD, THD+N ile sinüs dalgaları için SNR, SINAD ve ENOB içeren bir **tepe
-  listesi**. Spektrumda tekerlek frekansı yakınlaştırır, Shift+tekerlek dB ölçeğini kaydırır, çift
-  tık sıfırlar; menüsü için sağ tıklayın (harmoniklere yakınlaştırma, pencere, ortalama...).
+  listesi**. **Span**, görünümün kendiliğinden gösterdiği aralıktır: *Harmonics* o izin sinyalini
+  izler ve onuncu harmoniğine kadar gösterir; *Whole* örnekleme hızının yarısına kadar her şeyi
+  gösterir. Liste harmonikleri adlandırır (H1, H3...); aralığın dışında kalan bir tepe listede
+  gridir ve görünümün kenarında bir okla gösterilir. Spektrumda tekerlek frekansı yakınlaştırır,
+  sürüklemek frekans boyunca kaydırır, Shift+tekerlek dB ölçeğini kaydırır. Çift tık yakınlaştırmayı
+  bitirir; sonraki çift tık harmonikler ile tüm aralık arasında geçer. Menüsü için sağ tıklayın
+  (aralık, pencere, ortalama...). Seviyeler tepenin en üstünde okunur ve desibelin birkaç yüzde
+  biri kadar doğrudur. Spektrumun üstündeki *Δf*, iki frekansın ayırt edilebilmesi için aralarında
+  ne kadar fark olması gerektiğidir, yani bir bölü kaydın süresi: daha yavaş bir time/div birbirine
+  daha yakın frekansları ayırır.
 - **Serial decode**: iki kanal üzerinde **UART** (baud hızı algılamayla), **I2C**, **SPI**, **CAN**,
   **LIN** ve **1-Wire**. Baytlar izlerin altındaki bir şeritte ve tablonun **Decode** sekmesinde
   görünür; metin ASCII olarak gösterilir, **Save CSV** ile kaydedilir. Listedeki bir öğenin üzerine
@@ -364,8 +372,8 @@ dağılım olabilir.
 - Bode görünümündeki **To figure** (ya da o görünüm açıkken Send to figure) bir frekans yanıtı
   figürü yapar: kazanç sol eksende, faz kendi sağ ekseninde, frekans on katlık dilimlerle; her
   -3 dB noktasında bir imleç; tepe, -3 dB noktaları ve paylar tabloda. FFT görünümündeki **Send to
-  figure** spektrumu getirir: tepeleri etiketli noktalar, bozulma değerleri (THD, SNR, SINAD, ENOB,
-  SFDR) tabloda.
+  figure** spektrumu gösterdiği frekanslarla getirir: tepeleri etiketli noktalar (harmonikler
+  adlarıyla: H1, H3...), bozulma değerleri (THD, SNR, SINAD, ENOB, SFDR) tabloda.
 
 **Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **Open**
 menüsünde) başka bir dosyanın izlerini figürün üstüne ekler; **Add the screen's traces** (**From
@@ -387,7 +395,9 @@ ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), o
   dalga biçiminin üzerine yerleşir; zoom yapınca onunla birlikte kalırlar.
 - **Zaman imleci** (X) ve **seviye imleci** (Y), farkları okuma kutusunda; **takip noktası** (D) bir
   izi takip eder ve değerini gösterir - **Peak** ve **Trough** onu yakındaki en yüksek ya da en
-  alçak noktaya taşır.
+  alçak noktaya taşır. Ona bir **ad** verin (Vmax, H3, -3 dB), etiketinde yazar. Etiket, izleri
+  örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label automatically**
+  seçimi yine ona bırakır.
 - Ctrl+Z ve Ctrl+Y her değişikliği geri alır ve yineler; Delete seçileni siler, Ctrl+D çoğaltır, ok
   tuşları taşır (Shift: daha uzağa).
 

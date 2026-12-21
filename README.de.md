@@ -72,7 +72,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - **Spektrum (FFT)** von CH1, CH2 und Mathe-Kanal: Rechteck-, Hann-, Hamming-, Blackman-Harris- und
   Flattop-Fenster, dBV-Skala, lineare oder logarithmische Frequenzachse, Mittelung oder Peak-Hold,
   Peak-Liste, **THD, THD+N, SFDR, SNR, SINAD und ENOB**, Oberwellenpegel in dBc sowie ein
-  **Spektrogramm**. Rechtsklick: **auf die Oberwellen zoomen**, Fenster und Mittelung wechseln.
+  **Spektrogramm**. Die Ansicht zeigt von selbst **die ersten zehn Harmonischen des Signals**,
+  benennt sie in der Peak-Liste und folgt ihnen; ein Doppelklick zeigt den ganzen Bereich.
 - **Frequenzgang (Bode-Diagramm)** mit dem eingebauten Generator: logarithmischer Sinus-Sweep,
   Zeitbasis und V/div für jede Frequenz automatisch, Verstärkung und Phase aus beiden Kanälen,
   **-3-dB-Bandbreite, Phasen- und Amplitudenreserve**, Export als CSV und PNG.

@@ -447,8 +447,28 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
     fig
 }
 
+/// A spectrum as a figure's samples: every bin where a figure looks closely - the first ones, and
+/// those between `span.0` and `span.1` Hz - and elsewhere the strongest of every four, which
+/// keeps the peaks and the file small.
+fn spectrum_samples(sp: &husbb::spectrum::Spectrum, span: (f64, f64)) -> Samples {
+    let level = |i: usize| (husbb::spectrum::db(sp.vrms[i]) * 1000.0).round() / 1000.0;
+    let close = |i: usize| i < 1024 || (span.0..=span.1).contains(&(i as f64 * sp.df)) && span.1 - span.0 < 4096.0 * sp.df;
+    let mut out = Samples::default();
+    // from the first bin on: the one before it is the mean
+    let mut i = 1;
+    while i < sp.vrms.len() {
+        let n = if close(i) || close(i + 3) { 1 } else { 4 };
+        let Some(best) = (i..(i + n).min(sp.vrms.len())).max_by(|&a, &b| sp.vrms[a].total_cmp(&sp.vrms[b])) else { break };
+        out.x.push(best as f64 * sp.df);
+        out.y.push(level(best));
+        i += n;
+    }
+    out
+}
+
 /// The spectrum as on the FFT view: dBV against frequency (in decades when the view's axis is
-/// logarithmic), the main source's peaks as labelled dots and its distortion in the table.
+/// logarithmic) over the frequencies it shows, the main source's peaks there as labelled dots and
+/// its distortion in the table.
 pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let cfg = &app.prefs.fft;
     let shown: Vec<&(Source, husbb::spectrum::Spectrum)> = d.spectra.iter().filter(|(s, sp)| cfg.show[s.index()] && sp.vrms.len() > 2).collect();
@@ -464,19 +484,21 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     fig.subtitle = sub.join("  \u{b7}  ");
     (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, cfg.log_freq);
     (fig.y_label, fig.y_unit) = ("Level".into(), "dBV".into());
+    let start = if cfg.log_freq { first.resolution() } else { 0.0 };
+    let span = app.spec.shown(d, cfg).filter(|(a, b)| b > a && (!cfg.log_freq || *a > 0.0)).unwrap_or((start, first.nyquist()));
     let mut main = None;
     for (src, sp) in &shown {
-        let x: Vec<f64> = (0..sp.vrms.len()).map(|i| i as f64 * sp.df).collect();
-        let y: Vec<f64> = sp.vrms.iter().map(|&v| husbb::spectrum::db(v)).collect();
         if *src == cfg.main {
             main = Some((fig.traces.len(), sp));
         }
-        fig.traces.push(Trace { name: src.display(), unit: "dBV".into(), role: role_of(*src), width: 1.6, data: Arc::new(Samples { x, y }), ..Trace::default() });
+        let data = Arc::new(spectrum_samples(sp, span));
+        fig.traces.push(Trace { name: src.display(), unit: "dBV".into(), role: role_of(*src), width: 1.6, data, ..Trace::default() });
     }
-    // the main source's peaks, strongest first, as on the screen's list
+    // the main source's strongest peaks among the frequencies shown, as on the screen's list
     if let Some((k, sp)) = main {
-        for p in sp.peaks(cfg.peaks.min(5), -100.0) {
-            fig.dots.push(Dot { trace: k, x: p.freq, label: true, ..Dot::default() });
+        for p in sp.peaks(100, cfg.ref_db - 90.0).into_iter().filter(|p| (span.0..=span.1).contains(&p.freq)).take(cfg.peaks.min(5)) {
+            let name = d.tone.and_then(|f0| super::spectrum_view::harmonic(p.freq, f0, sp.resolution())).map_or_else(String::new, |n| format!("H{n}"));
+            fig.dots.push(Dot { trace: k, x: p.freq, label: true, name, ..Dot::default() });
         }
     }
     if let Some(x) = &d.distortion {
@@ -489,14 +511,8 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
         fig.table.push(row("SFDR", format!("{:.1} dB", x.sfdr_db)));
     }
     fig.source = format!("{MODEL}  \u{b7}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
-    fig.fit();
     // the frequencies of the view, and its 100 dB of scale
-    if let Some((a, b)) = app.spec.window
-        && b > a
-        && (!fig.x_log || a > 0.0)
-    {
-        (fig.view.x0, fig.view.x1) = (a, b);
-    }
+    (fig.view.x0, fig.view.x1) = span;
     (fig.view.y0, fig.view.y1) = (cfg.ref_db - 100.0, cfg.ref_db);
     Some(fig)
 }
@@ -654,6 +670,11 @@ enum Drag {
     Move {
         item: Item,
         last: [f32; 2],
+    },
+    /// Moving a dot's label, held `grab` from its centre.
+    Label {
+        dot: usize,
+        grab: [f32; 2],
     },
     /// One end of a note: 0 = `a`, 1 = `b`, 2 and 3 the other corners of a box.
     Handle {
@@ -953,7 +974,7 @@ fn exists(fig: &Figure, item: Item) -> bool {
     match item {
         Item::Note(i) => i < fig.notes.len(),
         Item::Cursor(i) => i < fig.cursors.len(),
-        Item::Dot(i) => i < fig.dots.len(),
+        Item::Dot(i) | Item::DotLabel(i) => i < fig.dots.len(),
         _ => true,
     }
 }
@@ -1128,12 +1149,16 @@ fn paint_text(p: &egui::Painter, t: &figure::Text, xf: Xf) {
 
 /// The item under canvas point `c`: the selected one first, then the topmost.
 fn pick(scene: &Scene, sel: Option<Item>, c: [f32; 2], tol: f32) -> Option<Item> {
-    if let Some(s) = sel
-        && scene.hits.iter().any(|h| h.item == s && h.distance(c) <= tol)
+    let under = |sel: Option<Item>| scene.hits.iter().rev().filter(|h| sel.is_none_or(|s| h.item.owner() == s)).find(|h| h.distance(c) <= tol);
+    let h = sel.and_then(|s| under(Some(s))).or_else(|| under(None))?;
+    // on a label right beside its dot: the label, though the dot is near
+    if let Item::Dot(i) = h.item
+        && h.distance(c) > 0.0
+        && scene.hits.iter().any(|h| h.item == Item::DotLabel(i) && h.distance(c) <= 0.0)
     {
-        return Some(s);
+        return Some(Item::DotLabel(i));
     }
-    scene.hits.iter().rev().find(|h| h.distance(c) <= tol).map(|h| h.item)
+    Some(h.item)
 }
 
 fn item_box(scene: &Scene, item: Item) -> Option<Bx> {
@@ -1595,6 +1620,12 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
                 }
                 *last = c;
             }
+            Drag::Label { dot, grab } => {
+                let at = fig.dots.get(*dot).and_then(|d| fig.dot_point(d)).map(|(x, y, _)| f.at([x, y]));
+                if let (Some(at), Some(d)) = (at, fig.dots.get_mut(*dot)) {
+                    d.offset = Some([(c[0] - grab[0] - at[0]) / f.k, (c[1] - grab[1] - at[1]) / f.k]);
+                }
+            }
             Drag::Handle { note, end } => {
                 if let Some(n) = fig.notes.get_mut(*note) {
                     move_handle(n, *end, data(c));
@@ -1627,7 +1658,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         && let Some(c) = cp
     {
         match pick(&scene, None, c, tol) {
-            Some(Item::Note(_)) => ed.focus_text = true,
+            Some(Item::Note(_) | Item::DotLabel(_)) => ed.focus_text = true,
             Some(Item::Title) => ed.focus_title = true,
             None if in_plot(c) => ed.fit(),
             _ => {}
@@ -1640,7 +1671,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
             zoom_at(ed, &f, c, 2.0);
         } else {
             ed.menu_at = Some(c);
-            ed.sel = pick(&scene, ed.sel, c, tol);
+            ed.sel = pick(&scene, ed.sel, c, tol).map(Item::owner);
         }
     }
     if ed.tool != Tool::Zoom {
@@ -1655,7 +1686,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
     if active {
         let icon = match (ed.drag, ed.tool) {
             (Some(Drag::Pan { .. }), _) => CursorIcon::Grabbing,
-            (Some(Drag::Place { .. } | Drag::Move { .. }), _) => CursorIcon::Grabbing,
+            (Some(Drag::Place { .. } | Drag::Move { .. } | Drag::Label { .. }), _) => CursorIcon::Grabbing,
             (Some(_), _) => CursorIcon::Crosshair,
             (None, Tool::Select) if grip.is_some() => CursorIcon::Crosshair,
             (None, Tool::Select) if hover.is_some() => CursorIcon::Grab,
@@ -1687,10 +1718,15 @@ fn begin_drag(ed: &mut FigureEditor, scene: &Scene, o: [f32; 2], tol: f32) -> Op
                 return Some(Drag::Handle { note: i, end });
             }
             if let Some(item) = pick(scene, ed.sel, o, tol) {
-                ed.sel = Some(item);
+                ed.sel = Some(item.owner());
                 return match item {
                     Item::Legend | Item::Readout | Item::Table => Some(Drag::Place { item, from: o, at: o }),
                     Item::Title => None,
+                    Item::DotLabel(dot) => {
+                        let c = item_box(scene, item)?.center();
+                        ed.snapshot();
+                        Some(Drag::Label { dot, grab: [o[0] - c[0], o[1] - c[1]] })
+                    }
                     _ => {
                         ed.snapshot();
                         Some(Drag::Move { item, last: o })
@@ -1793,7 +1829,7 @@ fn click(ed: &mut FigureEditor, scene: &Scene, c: [f32; 2], tol: f32, shift: boo
     let f = scene.frame;
     let inside = f.plot.contains(c);
     match ed.tool {
-        Tool::Select => ed.sel = pick(scene, ed.sel, c, tol),
+        Tool::Select => ed.sel = pick(scene, ed.sel, c, tol).map(Item::owner),
         Tool::Zoom => {
             if inside {
                 zoom_at(ed, &f, c, if shift { 2.0 } else { 0.5 });
@@ -1875,6 +1911,13 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
             ed.bring_to_front();
             ui.close();
         }
+        if let Item::Dot(i) = item
+            && ed.fig.as_ref().is_some_and(|fig| fig.dots.get(i).is_some_and(|d| d.label && d.offset.is_some()))
+            && ui.button("Place the label automatically").clicked()
+        {
+            ed.edit(None, |fig| fig.dots[i].offset = None);
+            ui.close();
+        }
         if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() {
             ed.delete_selected();
             ui.close();
@@ -1936,7 +1979,8 @@ fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item
         let grips = ed.fig.as_ref().map(|fig| handles(fig, &f, sel)).unwrap_or_default();
         let line =
             ed.fig.as_ref().is_some_and(|fig| matches!(sel, Item::Note(i) if fig.notes.get(i).is_some_and(|n| matches!(n.kind, NoteKind::Arrow | NoteKind::Line))));
-        if !line && let Some(b) = item_box(scene, sel) {
+        let label = if let Item::Dot(i) = sel { item_box(scene, Item::DotLabel(i)) } else { None };
+        for b in [item_box(scene, sel).filter(|_| !line), label].into_iter().flatten() {
             let r = xf.r(b).expand(3.0);
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
             pa.extend(Shape::dashed_line(&pts, Stroke::new(1.2, accent), 5.0, 3.0));
@@ -2162,7 +2206,7 @@ fn selection(
     let title = match item {
         Item::Note(i) => fig.notes.get(i).map_or("Note", |n| n.kind.label()).to_string(),
         Item::Cursor(i) => format!("Cursor {}{}", fig.cursor_name(i), if fig.cursors[i].axis == CursorAxis::X { " (time)" } else { " (level)" }),
-        Item::Dot(_) => "Tracking dot".into(),
+        Item::Dot(_) | Item::DotLabel(_) => "Tracking dot".into(),
         Item::Legend => "Legend".into(),
         Item::Readout => "Cursor read-out".into(),
         Item::Table => "Measurement table".into(),
@@ -2172,7 +2216,7 @@ fn selection(
         match item {
             Item::Note(i) => note_props(ui, fig, i, look, ch, focus_text),
             Item::Cursor(i) => cursor_props(ui, fig, i, look, ch),
-            Item::Dot(i) => dot_props(ui, fig, i, look, ch),
+            Item::Dot(i) | Item::DotLabel(i) => dot_props(ui, fig, i, look, ch, focus_text),
             Item::Legend => {
                 place_row(ui, "Place", &mut fig.legend, &Place::LEGEND, ch);
             }
@@ -2303,13 +2347,19 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
     widgets::caption(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
 }
 
-fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes) {
+fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus_text: &mut bool) {
     let Some(d) = fig.dots.get(i).cloned() else { return };
+    let r = field(ui, &mut fig.dots[i].name, "Name: Vmax, H3, -3 dB...");
+    if std::mem::take(focus_text) {
+        r.request_focus();
+    }
+    ch.run(r.changed(), "dot-name", i);
     let names: Vec<(usize, String)> = fig.traces.iter().enumerate().map(|(k, t)| (k, t.name.clone())).collect();
     let id = ui.make_persistent_id(("fig-dot-x", i));
     let x_unit = fig.x_unit.clone();
     let mut new_x = None;
-    widgets::row(ui, "Time", |ui| {
+    let along = if fig.x_label.trim().is_empty() { "At".to_string() } else { fig.x_label.clone() };
+    widgets::row(ui, &along, |ui| {
         if let Some(v) = si_field(ui, id, d.x, &x_unit) {
             new_x = Some(v);
         }
@@ -2341,7 +2391,15 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
         dd.x = x;
         ch.step();
     }
-    ch.step_if(widgets::check(ui, &mut dd.label, "Show the value and the time").changed());
+    ch.step_if(widgets::check(ui, &mut dd.label, "Label with the value").changed());
+    if dd.label && dd.offset.is_some() {
+        if widgets::button(ui, None, "Place the label automatically").clicked() {
+            dd.offset = None;
+            ch.step();
+        }
+    } else if dd.label {
+        widgets::caption(ui, "Drag the label on the figure to put it elsewhere.");
+    }
     let auto = fig.traces.get(trace).map_or(look.note, |t| look.trace(t));
     let dd = &mut fig.dots[i];
     ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));

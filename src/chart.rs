@@ -9,7 +9,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use crate::measure::{si_sig, si_step};
+use crate::measure::{si_sig, si_step, step_digits};
 
 // --- data model ------------------------------------------------------------------------------
 
@@ -423,18 +423,13 @@ pub fn uses_si(unit: &str) -> bool {
     !(unit.is_empty() || unit.starts_with("dB") || unit == "%" || unit == "°" || unit.contains('/'))
 }
 
-/// Digits after the point that resolve `step`.
-fn digits_for(step: f64) -> usize {
-    if step > 0.0 && step.is_finite() { (-(step.log10()) + 1e-9).ceil().clamp(0.0, 12.0) as usize } else { 0 }
-}
-
 pub fn tick_label(v: f64, t: &Ticks, axis: &Axis) -> String {
     let unit = axis.unit.as_str();
     if axis.logs() {
         return if uses_si(unit) { si_sig(v, unit, 3, true) } else { si_sig(v, "", 3, true) };
     }
     if !uses_si(unit) || (unit == "s" && t.magnitude >= 1000.0) {
-        let d = digits_for(t.step);
+        let d = step_digits(t.step);
         let v = if v.abs() < 0.5 * 10f64.powi(-(d as i32)) { 0.0 } else { v };
         return if unit == "s" { format!("{v:.d$}s") } else { format!("{v:.d$}") };
     }

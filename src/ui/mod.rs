@@ -1274,16 +1274,26 @@ impl HusbbApp {
                 Err(e) => self.snack(format!("Error: the scope's screen could not be read: {e}")),
             }
         }
-        if self.pipe.waterfall_dirty && self.prefs.fft.waterfall {
-            self.pipe.waterfall_dirty = false;
-            if let Some(img) = waterfall_image(&self.pipe.waterfall, self.prefs.fft.ref_db) {
-                match &mut self.spec.waterfall_tex {
-                    Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                    None => self.spec.waterfall_tex = Some(ctx.load_texture("waterfall", img, egui::TextureOptions::LINEAR)),
+        let d = self.displayed();
+        // the spectrogram, of the frequencies shown
+        if self.prefs.fft.waterfall
+            && matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft)
+            && let Some((d, nyq)) = d.as_ref().and_then(|d| Some((d, d.spectra.first()?.1.nyquist())))
+        {
+            let span = self.spec.shown(d, &self.prefs.fft).unwrap_or((0.0, nyq));
+            if (self.pipe.waterfall_dirty || self.spec.waterfall.as_ref().is_none_or(|(_, s)| *s != span))
+                && let Some(img) = waterfall_image(&self.pipe.waterfall, self.pipe.waterfall_df, span, self.prefs.fft.ref_db)
+            {
+                self.pipe.waterfall_dirty = false;
+                match &mut self.spec.waterfall {
+                    Some((t, s)) => {
+                        t.set(img, egui::TextureOptions::LINEAR);
+                        *s = span;
+                    }
+                    None => self.spec.waterfall = Some((ctx.load_texture("waterfall", img, egui::TextureOptions::LINEAR), span)),
                 }
             }
         }
-        let d = self.displayed();
         let linked = self.acq.link();
         let connected = matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let scope_ready = linked && connected;
@@ -2668,13 +2678,16 @@ fn crop_rgb(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, invert: bool) 
     (out, (x1 - x0) as u32, (y1 - y0) as u32)
 }
 
-/// The spectrogram: rows of dBV, oldest at the top, in a colour scale from `top - 100` to `top`.
-fn waterfall_image(rows: &std::collections::VecDeque<Vec<f32>>, top: f64) -> Option<egui::ColorImage> {
+/// The spectrogram from `span.0` to `span.1` Hz: rows of dBV in bins `df` apart, oldest at the
+/// top, in a colour scale from `top - 100` to `top`.
+fn waterfall_image(rows: &std::collections::VecDeque<Vec<f32>>, df: f64, span: (f64, f64), top: f64) -> Option<egui::ColorImage> {
     let bins = rows.back()?.len();
-    if bins < 2 {
+    let (first, last) = (span.0 / df, (span.1 / df).min(bins as f64));
+    if bins < 2 || !(first >= 0.0 && last - first >= 2.0) {
         return None;
     }
-    let w = bins.min(1024);
+    let w = ((last - first) as usize).min(1024);
+    let per_column = (last - first) / w as f64;
     let h = rows.len();
     let mut px = vec![Color32::BLACK; w * h];
     let lo = (top - 100.0) as f32;
@@ -2683,9 +2696,10 @@ fn waterfall_image(rows: &std::collections::VecDeque<Vec<f32>>, top: f64) -> Opt
             continue;
         }
         for x in 0..w {
-            // the strongest bin of the ones that fall in this column
-            let a = x * bins / w;
-            let b = ((x + 1) * bins / w).max(a + 1).min(bins);
+            // the strongest bin of the ones that fall in this column; not the first of all, the
+            // record's mean, which the curve leaves out too
+            let a = ((first + x as f64 * per_column) as usize).clamp(1, bins - 1);
+            let b = ((first + (x + 1) as f64 * per_column) as usize).clamp(a + 1, bins);
             let v = row[a..b].iter().copied().fold(f32::MIN, f32::max);
             let t = ((v - lo) / 100.0).clamp(0.0, 1.0);
             px[y * w + x] = heat(t);
@@ -2782,6 +2796,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("overlay", v) => p.overlay = v == "on",
         ("histogram", v) => p.histogram = v == "on",
         ("log", v) => p.fft.log_freq = v == "on",
+        ("span", v) => p.fft.span = if v == "whole" { analysis::FftSpan::Whole } else { analysis::FftSpan::Harmonics },
         ("hold", _) => return false, // handled at run time
         ("waterfall", v) => p.fft.waterfall = v == "on",
         ("gen" | "gentype" | "genfreq" | "timebase" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => return false, // handled elsewhere
