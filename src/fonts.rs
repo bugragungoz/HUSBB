@@ -1,6 +1,10 @@
 //! The bundled fonts: Geist for text and JetBrains Mono for numbers, and Liberation Serif (the
 //! metrics of Times New Roman) for figures set in a serif face. The window, the figures and the
 //! files exported from them all use these, so a figure looks the same everywhere.
+//!
+//! The Geist files here differ from the published ones in one entry of their character map: they
+//! gave the small omega the capital's glyph, so "ω = 2πf" read "Ω = 2πf". Without the entry
+//! it comes from the fallback, like most of the Greek letters.
 
 use std::cell::Cell;
 use std::sync::LazyLock;
@@ -191,25 +195,164 @@ fn advance_of(font: Font, c: char) -> f32 {
     own_advance(font, c).or_else(|| own_advance(font.fallback(), c)).unwrap_or(if matches!(font, Font::Mono | Font::MonoBold) { 0.6 } else { 0.55 })
 }
 
-/// Width of one line of `text` at `size` pixels (kerning aside; characters the font lacks as
-/// its fallback draws them).
-pub fn width(text: &str, size: f32, font: Font) -> f32 {
-    let font = font.in_face();
-    text.chars().map(|c| advance_of(font, c)).sum::<f32>() * size
+/// The gap between a number and its unit: a narrow no-break space. A whole space of a monospaced
+/// font is as wide as a digit and pulls them apart.
+pub const NARROW: char = '\u{202f}';
+
+/// Its width in ems.
+const NARROW_EM: f32 = 0.26;
+
+/// How a character stands on its line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Level {
+    Base,
+    Sub,
+    Sup,
 }
 
-/// `text` cut into runs of the font and of its fallback, for the characters the font lacks.
-pub fn runs(text: &str, font: Font) -> Vec<(Font, String)> {
-    let font = font.in_face();
-    let mut out: Vec<(Font, String)> = Vec::new();
-    for c in text.chars() {
-        let f = if c.is_whitespace() || covers(font, c) || !covers(font.fallback(), c) { font } else { font.fallback() };
-        match out.last_mut() {
-            Some((lf, s)) if *lf == f => s.push(c),
-            _ => out.push((f, c.to_string())),
+impl Level {
+    /// Its size as a part of the line's.
+    fn scale(self) -> f32 {
+        if self == Level::Base { 1.0 } else { 0.72 }
+    }
+
+    /// How far its baseline is above the line's, in ems of the line.
+    fn rise(self) -> f32 {
+        match self {
+            Level::Base => 0.0,
+            Level::Sub => -0.17,
+            Level::Sup => 0.36,
         }
     }
-    out
+}
+
+/// Pasted text can have the signs for ohm, kelvin and ångström, which are the letters Ω, K and Å
+/// again and which few fonts have.
+fn letter(c: char) -> char {
+    match c {
+        '\u{2126}' => '\u{3a9}',
+        '\u{212a}' => 'K',
+        '\u{212b}' => '\u{c5}',
+        c => c,
+    }
+}
+
+/// Hands each character of `text` to `f` with its level. Formula symbols get their subscripts and
+/// powers their superscripts: `V_out`, `f_c`, `R_1C_1` (one letter, and letters or digits after
+/// it), `10^-6`, `x^2`, `e^x`, and with braces anything at all, `V_{CE(sat)}`, `2^{n+1}`. Names
+/// with underscores (`ch1_V`, `my_file`, `x_per_div`) stay as they are, and so does what follows
+/// a backslash (`V\_out`).
+fn each(text: &str, mut f: impl FnMut(char, Level)) {
+    let mut f = |c: char, level: Level| f(letter(c), level);
+    if !text.contains(['_', '^', '\\']) {
+        text.chars().for_each(|c| f(c, Level::Base));
+        return;
+    }
+    let c: Vec<char> = text.chars().collect();
+    let word = |i: usize| c.get(i).is_some_and(|c| c.is_alphanumeric());
+    let run = |from: usize, is: fn(&char) -> bool| from + c[from.min(c.len())..].iter().take_while(|c| is(c)).count();
+    // where the symbol at hand can start: at the text's start, after a script, after a sign
+    let mut fresh = 0;
+    let mut i = 0;
+    while i < c.len() {
+        let level = match c[i] {
+            '\\' if matches!(c.get(i + 1), Some('_' | '^' | '\\')) => {
+                f(c[i + 1], Level::Base);
+                i += 2;
+                continue;
+            }
+            '_' if i > 0 => Level::Sub,
+            '^' if i > 0 && !c[i - 1].is_whitespace() => Level::Sup,
+            _ => Level::Base,
+        };
+        // what the script takes, and where the text goes on
+        let script: Option<(usize, usize, usize)> = if level == Level::Base {
+            None
+        } else if c.get(i + 1) == Some(&'{') {
+            c[i + 2..].iter().position(|c| *c == '}').filter(|n| *n > 0).map(|n| (i + 2, i + 2 + n, i + 3 + n))
+        } else if level == Level::Sup {
+            let signed = i + 1 + usize::from(matches!(c.get(i + 1), Some('-' | '+' | '\u{2212}')));
+            let end = run(signed, char::is_ascii_digit);
+            if end > signed { Some((i + 1, end, end)) } else { (word(i + 1) && !word(i + 2)).then_some((i + 1, i + 2, i + 2)) }
+        } else {
+            // one letter before it, that starts a symbol
+            let symbol = c[i - 1].is_alphabetic() && (i - 1 == fresh || c[i - 2] == '\u{394}' || !word(i - 2) && c[i - 2] != '_');
+            let end = if c.get(i + 1).is_some_and(char::is_ascii_digit) { run(i + 1, char::is_ascii_digit) } else { run(i + 1, |c| c.is_alphanumeric()) };
+            // not a name like x_per_div or a_b.csv
+            let name = c.get(end) == Some(&'_') || c.get(end) == Some(&'.') && word(end + 1);
+            (symbol && end > i + 1 && !name).then_some((i + 1, end, end))
+        };
+        match script {
+            Some((from, to, next)) => {
+                for &ch in &c[from..to] {
+                    // a hyphen in a power is a minus sign
+                    f(if ch == '-' && level == Level::Sup { '\u{2212}' } else { ch }, level);
+                }
+                i = next;
+                fresh = next;
+            }
+            None => {
+                f(c[i], Level::Base);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Width of one line of `text` at `size` pixels (kerning aside; characters the font lacks as
+/// its fallback draws them, scripts as [`runs`] sets them).
+pub fn width(text: &str, size: f32, font: Font) -> f32 {
+    let font = font.in_face();
+    let mut w = 0.0;
+    each(text, |c, level| w += if c == NARROW { NARROW_EM } else { advance_of(font, c) } * level.scale());
+    w * size
+}
+
+/// A piece of a line of text in one font, and where it stands on the line.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Run {
+    pub font: Font,
+    pub text: String,
+    /// Its size, as a part of the line's.
+    pub scale: f32,
+    /// Where it starts, how wide it is and how far it is raised above the line's baseline, in
+    /// ems of the line.
+    pub x: f32,
+    pub width: f32,
+    pub rise: f32,
+}
+
+/// `text` cut into runs: of the font and of its fallback, for the characters the font lacks, and
+/// of the line and its subscripts and superscripts.
+pub fn runs(text: &str, font: Font) -> Vec<Run> {
+    let font = font.in_face();
+    let mut out: Vec<(Run, Level)> = Vec::new();
+    let mut x = 0.0;
+    // the next character starts a run of its own
+    let mut cut = false;
+    each(text, |c, level| {
+        if c == NARROW {
+            // the text keeps a space there, for whoever copies it
+            if let Some((r, _)) = out.last_mut() {
+                r.text.push(' ');
+            }
+            x += NARROW_EM * level.scale();
+            cut = true;
+            return;
+        }
+        let f = if c.is_whitespace() || covers(font, c) || !covers(font.fallback(), c) { font } else { font.fallback() };
+        let w = advance_of(font, c) * level.scale();
+        match out.last_mut() {
+            Some((r, l)) if r.font == f && *l == level && !cut => {
+                r.text.push(c);
+                r.width += w;
+            }
+            _ => out.push((Run { font: f, text: c.to_string(), scale: level.scale(), x, width: w, rise: level.rise() }, level)),
+        }
+        x += w;
+        cut = false;
+    });
+    out.into_iter().map(|(r, _)| r).collect()
 }
 
 /// Height above the baseline of the tallest glyphs.
@@ -232,6 +375,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn small_and_capital_letters_differ() {
+        for f in Font::ALL {
+            let font = FontRef::new(f.data()).unwrap();
+            let glyph = |c: char| font.charmap().map(c);
+            for (small, capital) in "αβγδεζηθικλμνξοπρστυφχψω".chars().zip("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ".chars()) {
+                assert!(glyph(small).is_none() || glyph(small) != glyph(capital), "{small} looks like {capital} in {f:?}");
+            }
+        }
+        assert!(!covers(Font::Regular, 'ω') && covers(Font::Regular.fallback(), 'ω'));
+        // the ohm sign of pasted text is the letter
+        assert_eq!(runs("1 k\u{2126}", Font::Regular), runs("1 kΩ", Font::Regular));
+        // the words of a Turkish report are in the fonts themselves
+        for f in Font::ALL {
+            assert!("çğıöşüÇĞİÖŞÜâîû".chars().all(|c| covers(f, c)), "{f:?}");
+        }
+    }
+
+    #[test]
     fn metrics_come_from_the_fonts() {
         // the mono font has one advance for every character
         let w = width("0123456789", 10.0, Font::Mono);
@@ -246,8 +407,11 @@ mod tests {
         assert!(width("µΩ↑", 12.0, Font::Regular) > 0.0);
         // Greek comes from the mono font, in a run of its own
         let r = runs("τ = 160 µs", Font::Regular);
-        assert_eq!(r[0], (Font::Mono, "τ".to_string()));
-        assert_eq!(r.last().unwrap().0, Font::Regular);
+        assert_eq!((r[0].font, r[0].text.as_str()), (Font::Mono, "τ"));
+        assert_eq!(r.last().unwrap().font, Font::Regular);
+        // the runs lie end to end, over the width of the line
+        assert!((r[1].x - r[0].width).abs() < 1e-6);
+        assert!((r[r.len() - 1].x + r[r.len() - 1].width - width("τ = 160 µs", 1.0, Font::Regular)).abs() < 1e-5);
     }
 
     #[test]
@@ -264,5 +428,81 @@ mod tests {
         // Greek and the units are in the serif font itself
         assert!(covers(Font::Serif, 'τ') && covers(Font::Serif, 'Ω') && covers(Font::Serif, 'µ') && covers(Font::Serif, '°'));
         assert_eq!(with_face(Face::Serif, || runs("τ = 160 µs", Font::Regular)).len(), 1);
+    }
+
+    #[test]
+    fn numbers_stay_in_their_font() {
+        // a minus sign from another font would stand at another height and width than its digits
+        for font in Font::ALL {
+            assert!("\u{2212}1.5 kV·s²×%°µΩ".chars().all(|c| c == ' ' || covers(font, c)), "{font:?}");
+        }
+        assert_eq!(width("\u{2212}1", 10.0, Font::Mono), width("11", 10.0, Font::Mono));
+        // the gap before a unit is narrower than a digit, in a line that still reads with a space
+        let r = runs("1.5\u{202f}kHz", Font::Mono);
+        assert_eq!(r.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["1.5 ", "kHz"]);
+        let gap = r[1].x - r[0].width;
+        assert!(gap > 0.2 && gap < 0.3, "{gap}");
+        assert!((r[1].x + r[1].width - width("1.5\u{202f}kHz", 1.0, Font::Mono)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn symbols_get_their_scripts() {
+        // what stands on the line, then in brackets what is below and above it
+        let set = |text: &str| {
+            let (mut out, mut last) = (String::new(), Level::Base);
+            each(text, |c, level| {
+                if level != last {
+                    out.push_str(match (last, level) {
+                        (_, Level::Sub) => "[",
+                        (_, Level::Sup) => "<",
+                        (Level::Sub, _) => "]",
+                        (_, _) => ">",
+                    });
+                }
+                out.push(c);
+                last = level;
+            });
+            out + match last {
+                Level::Base => "",
+                Level::Sub => "]",
+                Level::Sup => ">",
+            }
+        };
+        for (text, want) in [
+            ("V_out", "V[out]"),
+            ("V_out / V_in", "V[out] / V[in]"),
+            ("f_c = 995 Hz", "f[c] = 995 Hz"),
+            ("τ = R_1C_1", "τ = R[1]C[1]"),
+            ("ΔV_out", "ΔV[out]"),
+            ("τ_r (ms)", "τ[r] (ms)"),
+            ("V_{CE(sat)}", "V[CE(sat)]"),
+            ("10^-6", "10<\u{2212}6>"),
+            ("5\u{d7}10^{-6} A", "5\u{d7}10<\u{2212}6> A"),
+            ("x^2 + y^2", "x<2> + y<2>"),
+            ("e^x", "e<x>"),
+            ("e^{-t/RC}", "e<\u{2212}t/RC>"),
+            ("m/s^2", "m/s<2>"),
+            // names stay as they are
+            ("ch1_V", "ch1_V"),
+            ("my_file", "my_file"),
+            ("x_per_div", "x_per_div"),
+            ("a_b.csv", "a_b.csv"),
+            ("V_a_b", "V_a_b"),
+            ("_x ^y 2^ a_", "_x ^y 2^ a_"),
+            ("a^bc", "a^bc"),
+            ("V_{", "V_{"),
+            ("V_{}", "V_{}"),
+            // and what follows a backslash
+            ("V\\_out 10\\^6", "V_out 10^6"),
+            ("C:\\data", "C:\\data"),
+        ] {
+            assert_eq!(set(text), want, "{text}");
+        }
+        // smaller, below and above the line, and measured so
+        let r = runs("V_out^2", Font::Regular);
+        assert_eq!(r.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["V", "out", "2"]);
+        assert!(r[1].scale < 0.8 && r[1].rise < 0.0 && r[2].rise > 0.0);
+        assert!(width("V_out", 10.0, Font::Regular) < width("Vout", 10.0, Font::Regular));
+        assert!((r[2].x + r[2].width - width("V_out^2", 1.0, Font::Regular)).abs() < 1e-6);
     }
 }

@@ -23,8 +23,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   - text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform so they
     stay with it when zooming; time and level cursors with a read-out; tracking dots that follow
     a trace and show its value (snapped to a peak or trough on request);
-  - every colour per theme by default and free to change, trace width, dashes, volts per
-    division and position; one scale per trace when the traces lie in bands of their own;
+  - every colour per theme by default and free to change, trace width, line style, points, volts
+    per division and position; one scale per trace when the traces lie in bands of their own;
   - the legend and the read-out in the corner that hides the least of the data, or beside the
     plot under the measurement table, or wherever they are dragged.
   Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
@@ -116,6 +116,27 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   never lie on one another; the cursors' flags and the tracking dots' labels move out of their way,
   and out of the way of the traces and the notes. The inspector says what gave way and that a
   larger page or smaller text gives it room.
+- **Units the way journals and the SI set them.** A figure's axes name the unit once, in the
+  title, over plain numbers: *Time (ms)* over 0.5, 1.0, 1.5, *Frequency (Hz)* over 100, 1k, 10k,
+  in the prefix that suits the axis. *Units*, in the inspector and in Settings, puts them on every
+  label instead, as on a scope. Numbers and units keep a narrow space between them (3.3 V, 50 %,
+  but 45°), negative numbers a true minus sign, and squared units a raised 2. The Hantek look
+  keeps the scope's own writing.
+- **Subscripts and superscripts in a figure's texts.** V_out, f_c, R_1C_1, V_{CE(sat)}, 10^-6,
+  x^2 and e^{-t/τ} are set as such in titles, notes, axis titles and the traces' names, on screen
+  and in every file. Names that only look the part (ch1_V, my_file) stay as they are, and `\_` or
+  `\^` is a plain sign.
+- **Symbols at hand.** The Ω at the end of every text field of a figure opens a palette of 48
+  symbols (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, → ...) and examples of sub- and superscripts; a click puts
+  one in at the text cursor.
+- **Points and line styles.** Each trace of a figure takes a line - solid, dashed, dotted, dash-dot
+  or none - and points: circles, squares, triangles, diamonds, crosses or plus signs, filled or
+  open, in any size. A short table has one on every sample, a long record has them spread evenly
+  along the line, so traces can be told apart in a black-and-white print. The legend shows the
+  trace as it is drawn.
+- **Measured points beside a calculated curve.** A CSV column with a value here and there between
+  blank cells (24 points measured by hand beside a computed curve, say) opens as open circles on
+  the curve, without a line through them.
 
 - **The spectrum shows the signal's harmonics.** The FFT view opens on the first ten harmonics
   and follows the signal in round steps, where it used to show everything up to half the sample
@@ -127,6 +148,17 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   carries; the peaks of a spectrum come named after their harmonics.
 
 ### Changed
+- **A file from another program opens on common axes.** Volts against time from a simulator or a
+  spreadsheet come up in the Plot style, all on one scale; the Scope style, each trace on a
+  scale and position of its own, is for the scope's CH1, CH2 and MATH, and a click away.
+- **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
+  Bode view, instead of every 20 or 50.
+- **A figure goes by its title**, or by the file its data came from, in the toolbar and in the
+  names of its files. A quick export (E) replaces the figure's own earlier picture, never another
+  figure's of the same name.
+- **A shorter list of traces.** In the figure's inspector each trace is one line - the eye, a
+  sample of its line, the name - that folds out to its colour, line, points, curve, axis or scale
+  and shift.
 - **The labels of tracking dots keep off the traces.** They are narrower - the value over the
   time or frequency - and go where they hide none of the traces, cursors and arrows, on a thin
   leader when that is further away. Drag one to put it elsewhere.
@@ -153,6 +185,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope's yellow and green) instead of one dark palette.
 
 ### Fixed
+- The small omega was drawn as the capital: "ω = 2πf" read "Ω = 2πf". The interface's font has
+  that shape for both; ω now comes from the next font that tells them apart.
+- Zoomed in, the scope screen's time labels ran out of digits (`1ms`, `1ms`, `1ms`); they now
+  share a unit and have as many digits as the step needs.
 - A reference waveform loaded from a CSV with decimal commas (`1,5;2,5`) was read in pieces, and
   one with time in ms or µs on a time axis a thousand times too long. References now read every
   form HUSBB writes.

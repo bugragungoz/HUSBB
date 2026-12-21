@@ -362,16 +362,38 @@ pub fn nice_step(span: f64, target: f64) -> (f64, u32) {
     (m * mag, sub)
 }
 
+/// The step of an angle in degrees: one that meets 90° and 180°, as a phase is read (15,
+/// 30, 45, 90), or the usual one below them.
+fn angle_step(span: f64, target: f64) -> (f64, u32) {
+    let raw = span / target.max(1.0);
+    if raw < 8.0 {
+        return nice_step(span, target);
+    }
+    // the nearest by ratio
+    let off = |step: f64| (step / raw).ln().abs();
+    [(10.0, 5), (15.0, 3), (30.0, 3), (45.0, 3), (90.0, 3), (180.0, 4), (360.0, 4)]
+        .into_iter()
+        .min_by(|a, b| off(a.0).total_cmp(&off(b.0)))
+        .filter(|_| raw < 500.0)
+        .unwrap_or_else(|| {
+            let (turns, sub) = nice_step(span / 360.0, target);
+            (360.0 * turns.max(1.0), sub)
+        })
+}
+
 pub fn ticks(axis: &Axis, target: f64) -> Ticks {
     let (lo, hi) = (axis.min.min(axis.max), axis.min.max(axis.max));
     if !lo.is_finite() || !hi.is_finite() || hi <= lo {
         return Ticks::default();
     }
-    if axis.logs() { log_ticks(lo, hi) } else { linear_ticks(lo, hi, target) }
+    if axis.logs() {
+        return log_ticks(lo, hi);
+    }
+    linear_ticks(lo, hi, if axis.unit == "°" { angle_step(hi - lo, target) } else { nice_step(hi - lo, target) })
 }
 
-fn linear_ticks(lo: f64, hi: f64, target: f64) -> Ticks {
-    let (step, sub) = nice_step(hi - lo, target);
+/// The ticks every `step`, with `sub` minor intervals between them.
+fn linear_ticks(lo: f64, hi: f64, (step, sub): (f64, u32)) -> Ticks {
     let magnitude = lo.abs().max(hi.abs());
     let first = (lo / step).ceil() as i64;
     let last = (hi / step).floor() as i64;
@@ -417,16 +439,36 @@ fn log_ticks(lo: f64, hi: f64) -> Ticks {
     Ticks { major, minor, step: 0.0, magnitude: hi }
 }
 
-/// Units the labels carry with an SI prefix (V, s, Hz). dB, %, °, ratios and counts are
-/// printed as plain numbers with the unit in the axis title.
+/// Units that take an SI prefix (V, s, Hz, V/s, V/√Hz). dB, %, °, their rates, ratios (V/V) and
+/// counts are plain numbers with the unit in the axis title.
 pub fn uses_si(unit: &str) -> bool {
-    !(unit.is_empty() || unit.starts_with("dB") || unit == "%" || unit == "°" || unit.contains('/'))
+    let (top, bottom) = unit.split_once('/').unwrap_or((unit, ""));
+    !(top.is_empty() || top.starts_with("dB") || matches!(top, "%" | "°" | "#") || top == bottom)
+}
+
+/// A label of a log axis whose unit takes no prefix (a ratio, per cent): plain numbers where all
+/// of them stay short (0.01, 1, 2000), else powers of ten (1e-9).
+fn decade_label(v: f64, t: &Ticks) -> String {
+    if t.major.iter().all(|&v| (-4..=4).contains(&decade(v))) {
+        return decimal(v);
+    }
+    let e = decade(v);
+    format!("{:.0}e{e}", v / 10f64.powi(e))
+}
+
+fn decade(v: f64) -> i32 {
+    (v.log10() + 1e-9).floor() as i32
+}
+
+/// A label of a log axis (one digit and its zeros) written out: 0.001, 20, 1000.
+pub fn decimal(v: f64) -> String {
+    format!("{v:.*}", (-decade(v)).max(0) as usize)
 }
 
 pub fn tick_label(v: f64, t: &Ticks, axis: &Axis) -> String {
     let unit = axis.unit.as_str();
     if axis.logs() {
-        return if uses_si(unit) { si_sig(v, unit, 3, true) } else { si_sig(v, "", 3, true) };
+        return if uses_si(unit) { si_sig(v, unit, 3, true) } else { decade_label(v, t) };
     }
     if !uses_si(unit) || (unit == "s" && t.magnitude >= 1000.0) {
         let d = step_digits(t.step);
@@ -452,9 +494,18 @@ pub fn fmt_value(v: f64, unit: &str, sig: usize) -> String {
                 si_sig(v, "", sig, false)
             }
         }
-        u if u.contains('/') => format!("{v:.4} {u}"),
+        u if !uses_si(u) => format!("{} {u}", plain(v, sig)),
         u => si_sig(v, u, sig, false),
     }
+}
+
+/// `v` to `sig` digits without a prefix: a ratio of 0.01234, a count of 128.
+fn plain(v: f64, sig: usize) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e9 {
+        return format!("{v:.0}");
+    }
+    let decade = v.abs().log10().floor() as i32;
+    format!("{v:.*}", (sig as i32 - 1 - decade).clamp(0, 12) as usize)
 }
 
 // --- drawing helpers -------------------------------------------------------------------------
@@ -1107,6 +1158,26 @@ mod tests {
         assert_eq!(tick_label(-40.0, &t, &d), "-40");
         assert_eq!(d.title(), "Level (dBV)");
         assert_eq!(a.title(), "Time");
+    }
+
+    #[test]
+    fn a_phase_axis_meets_the_right_angles() {
+        let of = |lo: f64, hi: f64, target: f64| {
+            let axis = Axis { label: String::new(), unit: "°".into(), log: false, min: lo, max: hi };
+            ticks(&axis, target)
+        };
+        assert_eq!(of(-194.0, 14.0, 5.2).major, [-180.0, -135.0, -90.0, -45.0, 0.0]);
+        assert_eq!(of(-95.0, 5.0, 6.0).major, [-90.0, -75.0, -60.0, -45.0, -30.0, -15.0, 0.0]);
+        assert_eq!(of(-190.0, 190.0, 4.0).major, [-180.0, -90.0, 0.0, 90.0, 180.0]);
+        assert_eq!(of(-800.0, 10.0, 5.0).major, [-720.0, -540.0, -360.0, -180.0, 0.0]);
+        // finer than ten degrees and coarser than a turn: round numbers of them
+        assert_eq!(of(-9.0, 1.0, 5.0).step, 2.0);
+        assert_eq!(of(0.0, 9000.0, 5.0).step, 1800.0);
+        // the minor ones divide the steps evenly
+        assert_eq!(of(0.0, 91.0, 2.0).minor, [15.0, 30.0, 60.0, 75.0]);
+        // other units as before
+        let axis = Axis { label: String::new(), unit: "dB".into(), log: false, min: -194.0, max: 14.0 };
+        assert_eq!(ticks(&axis, 5.2).step, 50.0);
     }
 
     #[test]

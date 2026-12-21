@@ -24,6 +24,7 @@ mod session_file;
 mod settings;
 mod setup_file;
 mod spectrum_view;
+mod symbols;
 pub mod theme;
 mod undo;
 mod widgets;
@@ -479,8 +480,10 @@ impl HusbbApp {
                         "savesession=",
                         "figure=",
                         "figdemo=",
+                        "figstyle=",
                         "figexport=",
                         "figsel=",
+                        "figtrace=",
                         "figadd=",
                         "figaddscreen=",
                         "screenpng=",
@@ -2364,7 +2367,9 @@ impl HusbbApp {
                 "record" if records >= 2 => dock::start_recording(self),
                 "measlog" if records >= 2 => dock::start_log(self, Some(d)),
                 "figdemo" if self.figure.fig.is_some() => figure_view::demo(&mut self.figure),
+                "figstyle" if let Some(fig) = &mut self.figure.fig => fig.set_style(if v == "plot" { husbb::figure::Style::Plot } else { husbb::figure::Style::Scope }),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
+                "figtrace" if self.figure.fig.is_some() => figure_view::style_auto(&mut self.figure, v),
                 "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
                 "figaddscreen" if self.figure.fig.is_some() && records >= v.parse().unwrap_or(8) => {
                     figure_view::run(self, figure_view::Act::AddScreen, Some(d));
@@ -2867,6 +2872,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
                 });
             }
         }
+        ("figunits", v) => p.figure.units = if v == "labels" { husbb::figure::Units::Labels } else { husbb::figure::Units::Title },
         ("figface", v) => p.figure.face = if v == "serif" { husbb::figure::Face::Serif } else { husbb::figure::Face::Sans },
         // "1000x750": a page offered with its print width, or any other size
         ("figsize", v) => {
@@ -2902,7 +2908,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figsel" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
+            | "figstyle" | "figsel" | "figtrace" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
             _,
         ) => {
             return false;

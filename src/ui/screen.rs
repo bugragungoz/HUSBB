@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use husbb::decode::{Annotation, Kind as DecodeKind};
 use husbb::dsp;
-use husbb::figure::{ScaleTrace, scope_scale};
+use husbb::figure::{ScaleTrace, scope_labels, scope_scale, step_label};
 use husbb::measure::{ceil_125, si};
 use husbb::record::Waveform;
 use husbb::scope::{Slope, Sweep};
@@ -275,14 +275,6 @@ fn tag(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, fg: Color32, bg:
 
 fn nice_step(span: f64, target: f64) -> f64 {
     ceil_125((span / target).max(1e-15))
-}
-
-/// Time labels with a sensible number of digits for the step.
-fn time_label(t: f64, step: f64) -> String {
-    if t.abs() < step * 1e-6 {
-        return "0".into();
-    }
-    si(t, "s")
 }
 
 /// Points of a trace for drawing between sample indices `i0..=i1`.
@@ -948,14 +940,22 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, traces: &[&T
     let font = theme::mono(10.5);
     let first = ((g.t0 - anchor) / step).ceil() as i64;
     let last = ((g.t1 - anchor) / step).floor() as i64;
-    let count = (last - first + 1).max(1) as f32;
-    let every = if r.width() / count < 54.0 { 2 } else { 1 };
-    for k in first..=last {
-        if k % every != 0 {
-            continue;
+    // one prefix along the axis, and digits to tell the labels apart when zoomed in; fewer of
+    // them where they would touch
+    let most = g.t0.abs().max(g.t1.abs());
+    let labels: Vec<(i64, f32, String)> = (first..=last)
+        .map(|k| {
+            let t = anchor + k as f64 * step;
+            (k, g.x(t), step_label(t, step, most, "s"))
+        })
+        .collect();
+    let widest = labels.iter().map(|l| l.2.chars().count()).max().unwrap_or(1) as f32 * font.size * 0.6;
+    let gap = labels.windows(2).map(|w| w[1].1 - w[0].1).fold(f32::INFINITY, f32::min);
+    let every = [1, 2, 5, 10, 20].into_iter().find(|n| gap * *n as f32 >= widest + 10.0).unwrap_or(50);
+    for (k, x, text) in labels {
+        if k % every == 0 {
+            p.text(pos2(x, r.bottom() + 4.0), Align2::CENTER_TOP, text, font.clone(), theme::p().faint);
         }
-        let t = anchor + k as f64 * step;
-        p.text(pos2(g.x(t), r.bottom() + 4.0), Align2::CENTER_TOP, time_label(t, step), font.clone(), theme::p().faint);
     }
     // round values (0 V, 1 V...), each trace's over its own band when the traces lie apart
     let scales: Vec<ScaleTrace> = traces
@@ -967,7 +967,9 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, traces: &[&T
         })
         .collect();
     let mut last_y = f32::NEG_INFINITY;
-    for (y, v, i) in scope_scale(&scales, -V_DIVS as f64 / 2.0, V_DIVS as f64 / 2.0) {
+    let scale = scope_scale(&scales, -V_DIVS as f64 / 2.0, V_DIVS as f64 / 2.0);
+    let labels = scope_labels(&scale, |i| traces[i].unit);
+    for ((y, _, i), label) in scale.into_iter().zip(labels) {
         let py = g.y(y);
         // a short plot keeps the labels apart
         if (py - last_y).abs() < 14.0 {
@@ -976,8 +978,7 @@ fn axis_labels(p: &egui::Painter, g: &Geom, step: f64, anchor: f64, traces: &[&T
         last_y = py;
         let t = traces[i];
         let c = theme::dim(t.source.color(), 0.75);
-        let v = if v.abs() < t.vdiv * 1e-6 { 0.0 } else { v };
-        p.text(pos2(r.left() - 27.0, py), Align2::RIGHT_CENTER, si(v, t.unit), font.clone(), c);
+        p.text(pos2(r.left() - 27.0, py), Align2::RIGHT_CENTER, label, font.clone(), c);
         p.line_segment([pos2(r.left(), py), pos2(r.left() + 5.0, py)], Stroke::new(1.0, c));
     }
 }
@@ -1233,7 +1234,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
         let ch = src.channel().unwrap_or(1);
         let coupling = &s.coupling[ch - 1];
         let probe = s.probe[ch - 1];
-        let mut text = format!("{}/", si(t.vdiv, "V"));
+        let mut text = format!("{}/div", si(t.vdiv, "V"));
         if !coupling.is_empty() {
             text += &format!(" {coupling}");
         }
@@ -1245,7 +1246,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
     }
     if let Some(t) = d.trace(Source::Math) {
         let c = if show[2] { theme::p().math } else { theme::p().faint };
-        x = badge(p, x, "M", format!("{}  {}/", t.label, si(t.vdiv, t.unit)), c);
+        x = badge(p, x, "M", format!("{}  {}/div", t.label, si(t.vdiv, t.unit)), c);
     }
     let tb = format!("{}/div  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"));
     x = badge(p, x, "H", tb, theme::p().ink);

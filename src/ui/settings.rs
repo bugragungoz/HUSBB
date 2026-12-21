@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use husbb::figure::{Curve, Face, Grid, Place};
+use husbb::figure::{Curve, Face, Grid, Place, Units};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
@@ -283,6 +283,11 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
         widgets::segmented(ui, &mut fp.face, &items);
         widgets::caption(ui, if fp.face == Face::Serif { "Liberation Serif, with the metrics of Times New Roman" } else { "Geist, with JetBrains Mono for numbers" });
+    });
+    setting(ui, "Units", |ui| {
+        let items: Vec<(Units, &str)> = Units::ALL.iter().map(|u| (*u, u.label())).collect();
+        widgets::segmented(ui, &mut fp.units, &items);
+        widgets::caption(ui, format!("{} (Plot style)", fp.units.tip()));
     });
     setting(ui, "Grid", |ui| {
         let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();

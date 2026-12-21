@@ -11,7 +11,7 @@ use husbb::bode::{self, Config, Point, Summary, Sweep};
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
 use husbb::demo::RECORD_DIVS;
 use husbb::figure::{Cursor, CursorAxis, Figure, Place, Role, Row, Samples, Style as FigStyle, Trace};
-use husbb::measure::si;
+use husbb::measure::{si, typeset};
 use std::sync::Arc;
 
 use super::icons::Icon;
@@ -458,7 +458,7 @@ fn csv_comments(points: &[bode::Point]) -> Vec<String> {
     let mut out =
         vec![format!("{} {} - {} - Bode plot - {}", super::APP_NAME, env!("CARGO_PKG_VERSION"), super::MODEL, chrono::Local::now().format("%Y-%m-%d %H:%M:%S"))];
     if let (Some(a), Some(b)) = (points.first(), points.last()) {
-        out.push(format!("{} points from {} to {}", points.len(), husbb::measure::si(a.freq, "Hz"), husbb::measure::si(b.freq, "Hz")));
+        out.push(format!("{} points from {} to {}", points.len(), si(a.freq, "Hz"), si(b.freq, "Hz")));
     }
     out
 }
@@ -496,7 +496,8 @@ pub fn figure(app: &HusbbApp) -> Option<Figure> {
     app.prefs.figure.apply(&mut fig);
     fig.style = FigStyle::Plot;
     fig.title = "Frequency response".into();
-    fig.subtitle = format!("CH{} / CH{}  \u{b7}  {} to {}  \u{b7}  {} points", cfg.output(), cfg.input, si(x[0], "Hz"), si(x[x.len() - 1], "Hz"), x.len());
+    let hz = |f: f64| typeset(&si(f, "Hz"));
+    fig.subtitle = format!("CH{} / CH{}  \u{b7}  {} to {}  \u{b7}  {} points", cfg.output(), cfg.input, hz(x[0]), hz(x[x.len() - 1]), x.len());
     (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, true);
     (fig.y_label, fig.y_unit) = ("Gain".into(), "dB".into());
     (fig.right_label, fig.right_unit) = ("Phase".into(), "\u{b0}".into());
@@ -518,9 +519,10 @@ pub fn figure(app: &HusbbApp) -> Option<Figure> {
     if let Some((f, g)) = s.peak {
         fig.table.push(row("Peak gain", format!("{} at {}", db(g), si(f, "Hz"))));
     }
-    for (name, f) in [("-3 dB (low)", s.low_3db), ("-3 dB (high)", s.high_3db)] {
+    for (side, f) in [(" (low)", s.low_3db), (" (high)", s.high_3db)] {
         if let Some(f) = f {
-            fig.table.push(row(if s.low_3db.is_some() && s.high_3db.is_some() { name } else { "-3 dB" }, si(f, "Hz")));
+            let side = if s.low_3db.is_some() && s.high_3db.is_some() { side } else { "" };
+            fig.table.push(row(&format!("\u{2212}3 dB{side}"), si(f, "Hz")));
         }
     }
     if let Some((f, m)) = s.phase_margin {

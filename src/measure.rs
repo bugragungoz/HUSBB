@@ -444,10 +444,21 @@ pub fn pair(a: &[f64], b: &[f64], sample_rate: f64, lsb_a: f64, lsb_b: f64) -> P
 
 const PREFIXES: [(f64, &str); 7] = [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
 
-/// Prefix for a magnitude; `round` (just under 1) moves values that would round up to 1000 into
-/// the next prefix.
-fn prefix_for(magnitude: f64, round: f64) -> (f64, &'static str) {
-    PREFIXES.iter().copied().find(|(s, _)| magnitude >= s * round).unwrap_or(PREFIXES[PREFIXES.len() - 1])
+/// A unit whose first symbol is squared (V², V²/s): a prefix is squared with it, so 1 mV² is
+/// 1e-6 V².
+fn squared(unit: &str) -> bool {
+    unit.chars().nth(1) == Some('²')
+}
+
+/// Prefix for a magnitude of `unit`; `round` (just under 1) moves values that would round up to
+/// 1000 into the next prefix.
+fn prefix_for(magnitude: f64, round: f64, unit: &str) -> (f64, &'static str) {
+    let last = PREFIXES[PREFIXES.len() - 1];
+    if squared(unit) {
+        // six decades to a prefix: 0.01 to 9999
+        return PREFIXES.iter().map(|(s, p)| (s * s, *p)).find(|(s, _)| magnitude >= 0.01 * s * round).unwrap_or((last.0 * last.0, last.1));
+    }
+    PREFIXES.iter().copied().find(|(s, _)| magnitude >= s * round).unwrap_or(last)
 }
 
 /// Format with an SI prefix and 3 significant digits, e.g. `si(0.0002, "V") == "200mV"`.
@@ -464,17 +475,13 @@ pub fn si_sig(value: f64, unit: &str, sig: usize, trim: bool) -> String {
         return format!("--{unit}");
     }
     let round = 1.0 - 0.5 * 10f64.powi(-(sig as i32));
-    let (scale, prefix) = prefix_for(value.abs(), round);
+    let (scale, prefix) = prefix_for(value.abs(), round, unit);
     let x = value / scale;
-    // digits after the point so that `sig` digits show (x is in 1..1000)
-    let int_digits = if x.abs() >= 100.0 * round {
-        3
-    } else if x.abs() >= 10.0 * round {
-        2
-    } else {
-        1
-    };
-    let digits = sig.saturating_sub(int_digits);
+    // digits after the point so that `sig` digits show (x is in 1..1000, of a squared unit in
+    // 0.01..10000)
+    let least = if squared(unit) { -2 } else { 0 };
+    let decade = (least..=3).rev().find(|&d| x.abs() >= 10f64.powi(d) * round).unwrap_or(least);
+    let digits = (sig as i32 - 1 - decade).max(0) as usize;
     // below the smallest prefix's last digit (an interpolated zero, 1e-16): plain zero, not "-0.000n"
     if x.abs() < 0.5 * 10f64.powi(-(digits as i32)) {
         return format!("0{unit}");
@@ -501,16 +508,70 @@ pub fn si_step(value: f64, step: f64, magnitude: f64, unit: &str) -> String {
     if !value.is_finite() {
         return format!("--{unit}");
     }
-    let (scale, prefix) = prefix_for(magnitude.abs().max(step.abs()), 1.0);
+    let (scale, prefix) = prefix_for(magnitude.abs().max(step.abs()), 1.0, unit);
     let digits = step_digits(step / scale);
     let x = value / scale;
     let x = if x.abs() < 0.5 * 10f64.powi(-(digits as i32)) { 0.0 } else { x };
     format!("{x:.digits$}{prefix}{unit}")
 }
 
-/// Parses a number with an optional SI prefix and unit, e.g. `1.5k`, `250 mV`, `2e-3`, `10µs`.
+/// The SI prefix of an axis in `unit` whose numbers go up to `magnitude`: what they are divided
+/// by, and its letter.
+pub fn si_prefix(magnitude: f64, unit: &str) -> (f64, &'static str) {
+    prefix_for(magnitude, 1.0, unit)
+}
+
+/// Numbers as reports set them: a space between a number and its unit (`1.5 kHz`, `1 V/div`,
+/// `50 %`; none before a degree sign) and a true minus sign. For the text HUSBB writes; words
+/// with digits in them (CH1, DSO2D15, 10x) stay as they are.
+pub fn typeset(text: &str) -> String {
+    typeset_with(text, ' ')
+}
+
+/// [`typeset`] with `gap` between the numbers and their units.
+pub fn typeset_with(text: &str, gap: char) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut i = 0;
+    while i < c.len() {
+        let first = if matches!(c[i], '-' | '+') { i + 1 } else { i };
+        let word = i > 0 && (c[i - 1].is_alphanumeric() || matches!(c[i - 1], '_' | '-' | '.' | ','));
+        if word || !digit(first) {
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        if first > i {
+            out.push(if c[i] == '-' { '\u{2212}' } else { c[i] });
+        }
+        let mut end = first;
+        while digit(end) || matches!(c.get(end), Some('.' | ',')) && digit(end + 1) {
+            out.push(c[end]);
+            end += 1;
+        }
+        let unit: usize = c[end..].iter().take_while(|c| c.is_alphabetic()).count();
+        // not a factor (10x), an exponent (1e-5) or a name (1N4148)
+        let name = digit(end + unit) || unit == 1 && matches!(c[end], 'x' | 'e' | 'E');
+        if unit > 0 && !name || c.get(end) == Some(&'%') {
+            out.push(gap);
+        }
+        i = end;
+        // "-3.01 dB", "0.40 div", "0.5 V/V" come with their space
+        let word: String = if c.get(end) == Some(&' ') { c[end + 1..].iter().take_while(|c| !c.is_whitespace()).collect() } else { String::new() };
+        if word.starts_with("dB") || word == "div" || word.contains('/') && word.starts_with(char::is_alphabetic) {
+            out.push(gap);
+            i = end + 1;
+        }
+    }
+    out
+}
+
+/// Parses a number with an optional SI prefix and unit, e.g. `1.5k`, `250 mV`, `2e-3`, `10µs`,
+/// also as [`typeset`] writes it.
 pub fn parse_si(text: &str, unit: &str) -> Option<f64> {
-    let mut s = text.trim().replace(',', ".").replace(' ', "");
+    let mut s = text.trim().replace(',', ".").replace('\u{2212}', "-");
+    s.retain(|c| !c.is_whitespace());
     if !unit.is_empty() && s.to_lowercase().ends_with(&unit.to_lowercase()) {
         s.truncate(s.len() - unit.len());
     }
@@ -528,6 +589,7 @@ pub fn parse_si(text: &str, unit: &str) -> Option<f64> {
         'G' => 9,
         _ => return None,
     };
+    let exp = if squared(unit) { 2 * exp } else { exp };
     let mantissa = &s[..s.len() - last.len_utf8()];
     mantissa.parse::<f64>().ok()?;
     // parse "10e-6" rather than multiply, so 10µ is exactly 1e-5
@@ -766,6 +828,69 @@ mod tests {
     }
 
     #[test]
+    fn numbers_set_for_reports() {
+        for (raw, set) in [
+            ("1.000kHz", "1.000 kHz"),
+            ("-880.8µs", "\u{2212}880.8 µs"),
+            ("1V/div  DC  10x", "1 V/div  DC  10x"),
+            ("200µs/div  1.25MSa/s  3.9Kpt", "200 µs/div  1.25 MSa/s  3.9 Kpt"),
+            ("CH2 ↑ 1.6V  Auto", "CH2 ↑ 1.6 V  Auto"),
+            ("50.00%", "50.00 %"),
+            ("-36.84°", "\u{2212}36.84°"),
+            ("1.47 dBV", "1.47 dBV"),
+            ("-14.02 dBV", "\u{2212}14.02 dBV"),
+            ("+0.40 div", "+0.40 div"),
+            ("12.0dB at 1.5kHz", "12.0 dB at 1.5 kHz"),
+            ("BX-AX = 118.4µs", "BX-AX = 118.4 µs"),
+            ("1/|dX| = 8.446kHz", "1/|dX| = 8.446 kHz"),
+            ("2,5kΩ", "2,5 kΩ"),
+            // words, dates, factors and exponents
+            ("DSO2D15  ·  2026-12-21 20:38", "DSO2D15  ·  2026-12-21 20:38"),
+            ("1N4148", "1N4148"),
+            ("1e-5", "1e-5"),
+            ("0", "0"),
+            ("--", "--"),
+            ("", ""),
+        ] {
+            assert_eq!(typeset(raw), set);
+            // and once set, it stays
+            assert_eq!(typeset(set), set);
+        }
+        // the gap of the figures goes between a number and its unit, not between words
+        for (raw, set) in
+            [("1.5kHz", "1.5|kHz"), ("-3.01 dB", "\u{2212}3.01|dB"), ("12.0 dB at 1.5kHz", "12.0|dB at 1.5|kHz"), ("0.5 V/V", "0.5|V/V"), ("16 points", "16 points")]
+        {
+            assert_eq!(typeset_with(raw, '|'), set);
+        }
+    }
+
+    #[test]
+    fn a_prefix_is_squared_with_its_unit() {
+        // 1 mV² is (1 mV)²: 1e-6 V²
+        for (v, text) in [
+            (4.0, "4V²"),
+            (0.25, "0.25V²"),
+            (0.0123, "0.0123V²"),
+            (0.004, "4000mV²"),
+            (1e-4, "100mV²"),
+            (-1e-4, "-100mV²"),
+            (2.5e-8, "0.025mV²"),
+            (3e-9, "3000µV²"),
+            (2500.0, "2500V²"),
+            (4e4, "0.04kV²"),
+        ] {
+            assert_eq!(si(v, "V²"), text);
+            // and it reads back
+            let back = parse_si(text, "V²").unwrap();
+            assert!((back / v - 1.0).abs() < 1e-9, "{text}: {back}");
+        }
+        assert_eq!(si(1e-4, "V²/s"), "100mV²/s");
+        assert_eq!(si_step(2e-4, 1e-4, 3e-4, "V²"), "200mV²");
+        // only the first symbol takes the prefix
+        assert_eq!(si(1e-4, "V/s²"), "100µV/s²");
+    }
+
+    #[test]
     fn parsing() {
         assert_eq!(parse_si("1.5k", "Hz"), Some(1500.0));
         assert_eq!(parse_si("250 mV", "V"), Some(0.25));
@@ -773,6 +898,9 @@ mod tests {
         assert_eq!(parse_si("2e-3", ""), Some(2e-3));
         assert_eq!(parse_si("3M", "Hz"), Some(3e6));
         assert_eq!(parse_si("abc", "V"), None);
+        // as reports set it
+        assert_eq!(parse_si("\u{2212}1.5 mV", "V"), Some(-1.5e-3));
+        assert_eq!(parse_si("-36.84\u{a0}°", "°"), Some(-36.84));
     }
 
     #[test]

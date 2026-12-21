@@ -15,17 +15,17 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Look, Note, NoteKind, Page, Place, Prim, Rgba, Role, Row, Samples,
-    Scene, Style, Trace, View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, LineStyle, Look, Marker, Note, NoteKind, Page, Place, Prim, Rgba, Role,
+    Row, Samples, Scene, Style, Trace, Units, View,
 };
-use husbb::measure::{parse_si, si, step_125};
+use husbb::measure::{parse_si, si, step_125, typeset};
 use husbb::scope::Slope;
 
 use super::analysis::{Derived, Source, format_sig, format_value};
 use super::icons::{self, Icon};
 use super::screen::{CursorMode, points_label};
 use super::theme::{self, ThemeId};
-use super::{HusbbApp, MODEL, ViewMode, widgets};
+use super::{HusbbApp, MODEL, ViewMode, symbols, widgets};
 
 // --- settings ----------------------------------------------------------------------------------
 
@@ -60,6 +60,8 @@ pub struct FigurePrefs {
     pub smooth: f32,
     /// The typeface of new figures.
     pub face: Face,
+    /// Where the axes of the plot style have their unit.
+    pub units: Units,
 }
 
 fn no_print_width() -> f32 {
@@ -87,6 +89,7 @@ impl Default for FigurePrefs {
             curve: Curve::Lines,
             smooth: 6.0,
             face: Face::Sans,
+            units: Units::Title,
         }
     }
 }
@@ -257,7 +260,7 @@ impl FigurePrefs {
         fig.readout = self.readout;
         fig.grid = self.grid;
         fig.theme = self.theme.clone();
-        fig.face = self.face;
+        (fig.face, fig.units) = (self.face, self.units);
         if !self.table {
             fig.table_place = Place::Off;
         }
@@ -477,7 +480,7 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     app.prefs.figure.apply(&mut fig);
     fig.style = Style::Plot;
     fig.title = "Spectrum".into();
-    let mut sub = vec![format!("{} window", first.window.label()), format!("RBW {}", si(first.rbw, "Hz"))];
+    let mut sub = vec![format!("{} window", first.window.label()), format!("RBW {}", typeset(&si(first.rbw, "Hz")))];
     if d.spectra_averaged > 1 {
         sub.push(format!("{} records combined", d.spectra_averaged));
     }
@@ -716,6 +719,8 @@ pub struct FigureEditor {
     drag: Option<Drag>,
     /// Changed since opened or saved.
     pub dirty: bool,
+    /// The last export without a dialog: the name it asked for and the file it got.
+    exported: Option<(PathBuf, PathBuf)>,
     /// Bumped on every change: the rendered page is kept until it moves.
     rev: u64,
     cache: Option<(u64, ThemeId, Arc<Scene>)>,
@@ -739,8 +744,22 @@ impl FigureEditor {
         self.drag = None;
         self.tool = Tool::Select;
         self.last_key = None;
+        self.exported = None;
         self.rev += 1;
         self.dirty = self.path.is_none();
+    }
+
+    /// What the figure is called: the file it was saved in, else its title, else the data file it
+    /// was made from.
+    pub fn name(&self) -> Option<String> {
+        let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_string());
+        if let Some(p) = &self.path {
+            return stem(p);
+        }
+        let fig = self.fig.as_ref()?;
+        let source = Path::new(&fig.source);
+        let from_file = source.extension().is_some_and(|e| ["csv", "txt", "tsv", "dat"].iter().any(|k| e.eq_ignore_ascii_case(k)));
+        Some(as_file_name(&fig.title)).filter(|t| !t.is_empty()).or_else(|| stem(source).filter(|_| from_file))
     }
 
     fn push_undo(&mut self, s: Snap) {
@@ -1041,10 +1060,59 @@ fn stroke(pen: &figure::Pen, k: f32) -> Stroke {
     Stroke::new((pen.width * k).max(0.4), c32(pen.color))
 }
 
+/// A dashed line on the screen, the dashes counted along the whole line as the files have them.
+/// There the round ends of a pen (`round`) reach half its width past each dash; the pieces here
+/// end square, so they are as much longer.
+fn dashes(pts: &[Pos2], pen: &figure::Pen, [d, g, d2, g2]: [f32; 4], k: f32, round: bool) -> Vec<Shape> {
+    let ends = if round { pen.width } else { 0.0 };
+    let dash = |l: f32| ((l + ends) * k).max(1.0);
+    let gap = |l: f32| ((l - ends) * k).max(1.0);
+    let lengths = [dash(d), gap(g), dash(d2), gap(g2)];
+    let stroke = stroke(pen, k);
+    let Some(&first) = pts.first() else { return Vec::new() };
+    // noise from edge to edge has more dashes than anyone could tell apart
+    let total: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if total / lengths.iter().sum::<f32>() > 8000.0 {
+        return vec![Shape::line(pts.to_vec(), stroke)];
+    }
+    let mut out = Vec::new();
+    let mut piece = vec![first];
+    // the dash or gap at hand and what is left of it
+    let (mut n, mut left) = (0, lengths[0]);
+    for w in pts.windows(2) {
+        let length = w[0].distance(w[1]);
+        let mut at = 0.0;
+        while length - at > left {
+            at += left;
+            let q = w[0] + (w[1] - w[0]) * (at / length);
+            if n % 2 == 0 {
+                piece.push(q);
+                out.push(Shape::line(std::mem::take(&mut piece), stroke));
+            } else {
+                piece.push(q);
+            }
+            n = (n + 1) % 4;
+            left = lengths[n];
+        }
+        left -= length - at;
+        if n % 2 == 0 {
+            piece.push(w[1]);
+        }
+    }
+    if n % 2 == 0 && piece.len() > 1 {
+        out.push(Shape::line(piece, stroke));
+    }
+    out
+}
+
 /// The scene as egui shapes: the same display list the SVG and PNG files are made of.
 fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
+    paint_prims(base, &scene.prims, xf);
+}
+
+fn paint_prims(base: &egui::Painter, prims: &[Prim], xf: Xf) {
     let mut p = base.clone();
-    for prim in &scene.prims {
+    for prim in prims {
         match prim {
             Prim::Clip(Some(b)) => p = base.with_clip_rect(xf.r(*b).intersect(base.clip_rect())),
             Prim::Clip(None) => p = base.clone(),
@@ -1059,9 +1127,9 @@ fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
                         None => {
                             p.rect_stroke(rect, cr, stroke(pen, xf.k), StrokeKind::Middle);
                         }
-                        Some([d, g]) => {
-                            let pts = vec![rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
-                            p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), d * xf.k, g * xf.k));
+                        Some(d) => {
+                            let pts = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
+                            p.extend(dashes(&pts, pen, d, xf.k, false));
                         }
                     }
                 }
@@ -1072,9 +1140,7 @@ fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
                     None => {
                         p.add(Shape::line(pts, stroke(pen, xf.k)));
                     }
-                    Some([d, g]) => {
-                        p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), (d * xf.k).max(1.0), (g * xf.k).max(1.0)));
-                    }
+                    Some(d) => p.extend(dashes(&pts, pen, d, xf.k, true)),
                 }
             }
             Prim::Poly { pts, fill } => {
@@ -1090,15 +1156,27 @@ fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
                         None => {
                             p.add(Shape::ellipse_stroke(center, radius, stroke(pen, xf.k)));
                         }
-                        Some([d, g]) => {
+                        Some(d) => {
                             let pts: Vec<Pos2> = (0..=96)
                                 .map(|i| {
                                     let a = i as f32 / 96.0 * std::f32::consts::TAU;
                                     center + vec2(a.cos() * radius.x, a.sin() * radius.y)
                                 })
                                 .collect();
-                            p.extend(Shape::dashed_line(&pts, stroke(pen, xf.k), d * xf.k, g * xf.k));
+                            p.extend(dashes(&pts, pen, d, xf.k, false));
                         }
+                    }
+                }
+            }
+            Prim::Marks { at, shape, r, fill, stroke: pen } => {
+                let (fill, line) = (fill.map_or(Color32::TRANSPARENT, c32), pen.as_ref().map_or(Stroke::NONE, |q| stroke(q, xf.k)));
+                for c in at {
+                    if *shape == Marker::Circle {
+                        p.add(egui::epaint::CircleShape { center: xf.p(*c), radius: r * xf.k, fill, stroke: line });
+                    }
+                    for part in shape.corners(*c, *r) {
+                        let pts: Vec<Pos2> = part.iter().map(|q| xf.p(*q)).collect();
+                        p.add(if shape.is_closed() { Shape::convex_polygon(pts, fill, line) } else { Shape::line(pts, line) });
                     }
                 }
             }
@@ -1115,33 +1193,64 @@ fn paint_scene(base: &egui::Painter, scene: &Scene, xf: Xf) {
     }
 }
 
+/// Words as a figure sets them, scripts and all, with their baseline at `at`.
+pub(super) fn paint_words(p: &egui::Painter, at: Pos2, text: &str, size: f32, color: Color32) {
+    let words = figure::Text {
+        at: [at.x, at.y],
+        text: text.to_string(),
+        size,
+        font: husbb::fonts::Font::Regular,
+        color: rgba(color),
+        anchor: Anchor::Start,
+        vertical: false,
+        italic: false,
+        link: None,
+    };
+    paint_text(p, &words, Xf { origin: Pos2::ZERO, k: 1.0 });
+}
+
 fn paint_text(p: &egui::Painter, t: &figure::Text, xf: Xf) {
     let size = t.size * xf.k;
     if t.text.is_empty() || size < 2.0 {
         return;
     }
     let color = c32(t.color);
-    let mut job = egui::text::LayoutJob::simple_singleline(t.text.clone(), FontId::new(size, theme::fig_family(t.font)), color);
-    if t.italic
-        && let Some(s) = job.sections.first_mut()
-    {
-        s.format.italics = true;
-    }
-    let galley = p.layout_job(job);
-    let w = galley.size().x;
-    let base = galley.rows.first().and_then(|r| r.row.glyphs.first().map(|g| r.pos.y + g.pos.y)).unwrap_or(size * 0.8);
+    let runs = husbb::fonts::runs(&t.text, t.font);
+    let galleys: Vec<_> = runs
+        .iter()
+        .map(|r| {
+            let mut job = egui::text::LayoutJob::simple_singleline(r.text.clone(), FontId::new(size * r.scale, theme::fig_family(r.font)), color);
+            if t.italic
+                && let Some(s) = job.sections.first_mut()
+            {
+                s.format.italics = true;
+            }
+            p.layout_job(job)
+        })
+        .collect();
+    // a line in one piece is as wide as egui sets it; the pieces of others stand where the
+    // exported files have them
+    let w = match (&galleys[..], runs.last()) {
+        ([one], _) => one.size().x,
+        (_, last) => last.map_or(0.0, |r| (r.x + r.width) * size),
+    };
     let shift = match t.anchor {
         Anchor::Start => 0.0,
         Anchor::Middle => w / 2.0,
         Anchor::End => w,
     };
     let at = xf.p(t.at);
-    if t.vertical {
-        // turned a quarter to the left about the anchor on the baseline
-        let pos = pos2(at.x - base, at.y + shift);
-        p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(-std::f32::consts::FRAC_PI_2));
-    } else {
-        p.galley(pos2(at.x - shift, at.y - base), galley, color);
+    for (r, galley) in runs.iter().zip(galleys) {
+        let base = galley.rows.first().and_then(|row| row.row.glyphs.first().map(|g| row.pos.y + g.pos.y)).unwrap_or(size * r.scale * 0.8);
+        // along the line and above its baseline
+        let (along, up) = (r.x * size - shift, r.rise * size + base);
+        if t.vertical {
+            // turned a quarter to the left about the anchor on the baseline
+            let pos = pos2(at.x - up, at.y - along);
+            p.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(-std::f32::consts::FRAC_PI_2));
+        } else {
+            p.galley(pos2(at.x + along, at.y - up), galley, color);
+        }
     }
 }
 
@@ -1442,7 +1551,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         }
         caret.on_hover_text("From the spectrum or the Bode sweep");
         if ed.fig.is_some() {
-            let name = ed.path.as_ref().and_then(|p| p.file_stem()).map_or("Untitled figure".to_string(), |s| s.to_string_lossy().to_string());
+            let name = ed.name().unwrap_or_else(|| "Untitled figure".to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
             ui.add_space(6.0);
             // the name in what is left of the bar, cut short where it is longer
@@ -2109,10 +2218,6 @@ fn fit_slider(ui: &mut Ui) {
     ui.spacing_mut().slider_width = (ui.available_width() - 76.0).max(60.0);
 }
 
-fn field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
-    ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY))
-}
-
 /// A text box for a number with its unit ("1.5 ms"); the value once typed in.
 fn si_field(ui: &mut Ui, id: egui::Id, value: f64, unit: &str) -> Option<f64> {
     let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| chart::fmt_value(value, unit, 5));
@@ -2257,14 +2362,8 @@ fn look_accent() -> Color32 {
 fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus: &mut bool) {
     let page = fig.page();
     let Some(n) = fig.notes.get_mut(i) else { return };
-    let mut out = egui::TextEdit::multiline(&mut n.text).desired_rows(2).desired_width(f32::INFINITY).hint_text("Text (a new line with Enter)").show(ui);
-    if std::mem::take(focus) {
-        out.response.request_focus();
-        let end = n.text.chars().count();
-        out.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end))));
-        out.state.store(ui.ctx(), out.response.id);
-    }
-    ch.run(out.response.changed(), "note-text", i);
+    let r = symbols::lines(ui, &mut n.text, "Text (a new line with Enter)", std::mem::take(focus));
+    ch.run(r.changed(), "note-text", i);
     widgets::row(ui, "Text size", |ui| {
         fit_slider(ui);
         let mut pt = page.note_points(n.size);
@@ -2349,7 +2448,7 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
 
 fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus_text: &mut bool) {
     let Some(d) = fig.dots.get(i).cloned() else { return };
-    let r = field(ui, &mut fig.dots[i].name, "Name: Vmax, H3, -3 dB...");
+    let r = symbols::line(ui, &mut fig.dots[i].name, "Name: Vmax, H3, -3 dB...");
     if std::mem::take(focus_text) {
         r.request_focus();
     }
@@ -2418,12 +2517,12 @@ fn place_row(ui: &mut Ui, label: &str, value: &mut Place, options: &[Place], ch:
 
 fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Changes, focus_title: bool) {
     widgets::group(ui, "fig-page", "Figure", None, None, true, |ui| {
-        let r = field(ui, &mut fig.title, "Title");
+        let r = symbols::line(ui, &mut fig.title, "Title");
         if focus_title {
             r.request_focus();
         }
         ch.run(r.changed(), "title", 0);
-        let r = field(ui, &mut fig.subtitle, "Subtitle: circuit, conditions...");
+        let r = symbols::line(ui, &mut fig.subtitle, "Subtitle: circuit, conditions...");
         ch.run(r.changed(), "subtitle", 0);
         ui.add_space(2.0);
         widgets::row(ui, "Style", |ui| {
@@ -2471,13 +2570,86 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
             ch.step_if(widgets::toggle(ui, &mut fig.footer).on_hover_text("bugra and github.com/bugragungoz along the bottom").changed());
         });
         if fig.header {
-            let r = field(ui, &mut fig.source, "Source, at the right of the band");
+            let r = symbols::line(ui, &mut fig.source, "Source, at the right of the band");
             ch.run(r.changed(), "source", 0);
         }
     });
 }
 
 const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nValues, cursors and dots always read the samples themselves.";
+
+/// A row that explains itself while the mouse is on it.
+fn tip_row(ui: &mut Ui, label: &str, tip: &str, body: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| widgets::row(ui, label, body)).response.on_hover_text(tip);
+}
+
+/// A trace's line in the list: shown or not, its line and marks as in the legend, its name, and
+/// the button for the rest. True when that was clicked.
+fn trace_header(ui: &mut Ui, tr: &mut Trace, i: usize, look: &Look, open: bool, ch: &mut Changes) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let icon = if tr.visible { Icon::Eye } else { Icon::EyeOff };
+        if widgets::icon_button(ui, icon, if tr.visible { "Shown: click to hide" } else { "Hidden: click to show" }, 26.0).clicked() {
+            tr.visible = !tr.visible;
+            ch.step();
+        }
+        let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+        paint_prims(ui.painter(), &figure::legend_sample(tr, look), Xf { origin: r.left_center(), k: 1.0 });
+        clicked |= resp.clicked();
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width() - 27.0);
+            let r = symbols::line(ui, &mut tr.name, "Name");
+            ch.run(r.changed(), "trace-name", i);
+        });
+        let (icon, tip) = if open { (Icon::ChevronDown, "Less") } else { (Icon::ChevronRight, "Colour, line, points and more") };
+        clicked |= widgets::icon_button(ui, icon, tip, 22.0).clicked();
+    });
+    clicked
+}
+
+/// How a trace is drawn: its line, the marks on its samples and what goes between them.
+fn trace_line(ui: &mut Ui, tr: &mut Trace, i: usize, ch: &mut Changes) {
+    const COMBO: f32 = 124.0;
+    tip_row(ui, "Line", "Lines of different patterns stay apart in a black and white print", |ui| {
+        let items: Vec<(LineStyle, String)> = LineStyle::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
+        ch.step_if(widgets::combo(ui, &format!("fig-line-{i}"), &mut tr.line, COMBO, &items));
+        let r = ui.add(egui::DragValue::new(&mut tr.width).range(0.5..=8.0).speed(0.05).max_decimals(2).suffix(" px"));
+        ch.run(r.changed(), "trace-width", i);
+    });
+    tip_row(ui, "Points", MARKS_TIP, |ui| {
+        // each closed shape filled and open
+        let items: Vec<((Marker, bool), String)> = Marker::ALL
+            .iter()
+            .flat_map(|m| {
+                let open = m.is_closed().then(|| ((*m, true), format!("Open {}", m.label().to_lowercase())));
+                [Some(((*m, false), m.label().to_string())), open]
+            })
+            .flatten()
+            .collect();
+        let mut mark = (tr.marker, tr.hollow && tr.marker.is_closed());
+        if widgets::combo(ui, &format!("fig-marks-{i}"), &mut mark, COMBO, &items) {
+            (tr.marker, tr.hollow) = mark;
+            ch.step();
+        }
+        if tr.marker.is_shape() {
+            let r = ui.add(egui::DragValue::new(&mut tr.mark_size).range(4.0..=40.0).speed(0.1).max_decimals(1).suffix(" px"));
+            ch.run(r.changed(), "trace-marks", i);
+        }
+    });
+    tip_row(ui, "Curve", CURVE_TIP, |ui| {
+        let items: Vec<(Curve, String)> = Curve::ALL.iter().map(|c| (*c, c.label().to_string())).collect();
+        ch.step_if(widgets::combo(ui, &format!("fig-curve-{i}"), &mut tr.curve, COMBO, &items));
+        if tr.curve == Curve::Smooth {
+            let r = ui
+                .add(egui::DragValue::new(&mut tr.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" smp"))
+                .on_hover_text("How many samples wide the smoothing is: wider hides more of the steps and the noise, and rounds the edges more");
+            ch.run(r.changed(), "trace-smooth", i);
+        }
+    });
+}
+
+const MARKS_TIP: &str = "Auto: a dot on each sample where they are few and far apart.\nA shape marks every sample while they stand apart, and places along the line where there are too many.\nMarks without a line show measured points beside a calculated curve.";
 
 fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, have_record: bool, ask: &mut Option<Act>) {
     let n = fig.traces.len();
@@ -2490,60 +2662,49 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, 
     let home = |t: &Trace| (t.data.x.first().map(|x| x - t.shift), t.data.x.last().map(|x| x - t.shift));
     let first = fig.traces.first().map(home);
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
+        let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
-            if i > 0 {
+            // two traces show all there is to set; of more, the ones that are opened
+            let id = ui.make_persistent_id(("fig-trace-open", i));
+            let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(n <= 2 || i == 0);
+            if above {
                 ui.separator();
             }
-            let auto = look.role(tr.role);
-            let col = look.trace(tr);
-            ui.horizontal(|ui| {
-                let icon = if tr.visible { Icon::Eye } else { Icon::EyeOff };
-                if widgets::icon_button(ui, icon, if tr.visible { "Shown: click to hide" } else { "Hidden: click to show" }, 26.0).clicked() {
-                    tr.visible = !tr.visible;
-                    ch.step();
-                }
-                let (r, _) = ui.allocate_exact_size(vec2(14.0, 26.0), Sense::hover());
-                ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(12.0, 4.0)), CornerRadius::same(2), c32(col));
-                let resp = ui.add(egui::TextEdit::singleline(&mut tr.name).desired_width(f32::INFINITY));
-                ch.run(resp.changed(), "trace-name", i);
-            });
-            if colour_row(ui, &mut tr.color, auto, look) {
+            if trace_header(ui, tr, i, look, open, ch) {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            above = open;
+            if !open {
+                continue;
+            }
+            if colour_row(ui, &mut tr.color, look.role(tr.role), look) {
                 ch.run(true, "trace-colour", i);
             }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Width").size(12.5).color(theme::p().muted));
-                let r = ui.add(egui::DragValue::new(&mut tr.width).range(0.5..=8.0).speed(0.05).max_decimals(2).suffix(" px"));
-                ch.run(r.changed(), "trace-width", i);
-                ui.add_space(6.0);
-                ch.step_if(widgets::check(ui, &mut tr.dashed, "Dashed").changed());
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Curve").size(12.5).color(theme::p().muted));
-                let items: Vec<(Curve, String)> = Curve::ALL.iter().map(|c| (*c, c.label().to_string())).collect();
-                ch.step_if(widgets::combo(ui, &format!("fig-curve-{i}"), &mut tr.curve, 112.0, &items));
-                if tr.curve == Curve::Smooth {
-                    let r = ui
-                        .add(egui::DragValue::new(&mut tr.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" samples"))
-                        .on_hover_text("How wide the smoothing is: wider hides more of the steps and the noise, and rounds the edges more");
-                    ch.run(r.changed(), "trace-smooth", i);
-                }
-            })
-            .response
-            .on_hover_text(CURVE_TIP);
+            trace_line(ui, tr, i, ch);
             if style == Style::Plot {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Axis").size(12.5).color(theme::p().muted));
+                tip_row(ui, "Axis", "A trace in other units (the phase beside the gain) reads best on an axis of its own at the right", |ui| {
                     let mut right = tr.right;
                     if widgets::segmented(ui, &mut right, &[(false, "Left"), (true, "Right")]) {
                         to_right.push((i, right));
                     }
-                })
-                .response
-                .on_hover_text("A trace in other units (the phase beside the gain) reads best on an axis of its own at the right");
+                });
+            } else {
+                widgets::row(ui, "Scale", |ui| {
+                    let text = format!("{}/div", si(tr.per_div, &tr.unit));
+                    let s = widgets::spin(ui, ("fig-vdiv", i), &text, 124.0, None);
+                    if s.step != 0 {
+                        tr.per_div = step_125(tr.per_div, s.step);
+                        ch.step();
+                    }
+                });
+                widgets::row(ui, "Position", |ui| {
+                    let r = ui.add(egui::DragValue::new(&mut tr.offset).range(-12.0..=12.0).speed(0.02).max_decimals(2).suffix(" div"));
+                    ch.run(r.changed(), "trace-offset", i);
+                });
             }
             if !log_x && (tr.shift != 0.0 || Some(home(tr)) != first) {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Shift").size(12.5).color(theme::p().muted));
+                widgets::row(ui, "Shift", |ui| {
                     let mut s = tr.shift;
                     let unit = x_unit.clone();
                     let r = ui
@@ -2565,18 +2726,6 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, 
                     if ui.small_button("Line up").on_hover_text("Moves the trace to where it matches the measured trace it is most like").clicked() {
                         line_up = Some(i);
                     }
-                });
-            }
-            if style == Style::Scope {
-                ui.horizontal(|ui| {
-                    let text = format!("{}/div", si(tr.per_div, &tr.unit));
-                    let s = widgets::spin(ui, ("fig-vdiv", i), &text, 128.0, None);
-                    if s.step != 0 {
-                        tr.per_div = step_125(tr.per_div, s.step);
-                        ch.step();
-                    }
-                    let r = ui.add(egui::DragValue::new(&mut tr.offset).range(-12.0..=12.0).speed(0.02).max_decimals(2).suffix(" div")).on_hover_text("Position");
-                    ch.run(r.changed(), "trace-offset", i);
                 });
             }
         }
@@ -2682,7 +2831,7 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
             ("Y unit", &mut fig.y_unit, "y-unit"),
         ] {
             widgets::row(ui, label, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                let r = symbols::line(ui, text, "");
                 ch.run(r.changed(), key, 0);
             });
         }
@@ -2690,10 +2839,15 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
             widgets::caption(ui, "Log scales and exact limits come with the Plot style.");
             return;
         }
+        widgets::row(ui, "Units", |ui| {
+            let items: Vec<(Units, &str)> = Units::ALL.iter().map(|u| (*u, u.label())).collect();
+            ch.step_if(widgets::segmented(ui, &mut fig.units, &items));
+        });
+        widgets::caption(ui, fig.units.tip());
         if has_right {
             for (label, text, key) in [("Right name", &mut fig.right_label, "r-label"), ("Right unit", &mut fig.right_unit, "r-unit")] {
                 widgets::row(ui, label, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                    let r = symbols::line(ui, text, "");
                     ch.run(r.changed(), key, 0);
                 });
             }
@@ -2806,8 +2960,13 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         }
         Act::QuickExport => match app.prefs.export_dir.clone() {
             Some(dir) => {
-                let p = dir.join(default_name(app, "png"));
+                // the same figure again: its own file, never another's of that name
+                let name = dir.join(default_name(app, "png"));
+                let p = app.figure.exported.take().filter(|(asked, _)| *asked == name).map_or_else(|| free_path(&name), |(_, p)| p);
                 let r = export(app, Out::Png(app.prefs.figure.scale), &p);
+                if r.is_ok() {
+                    app.figure.exported = Some((name, p.clone()));
+                }
                 report(app, r, &p);
             }
             None => run(app, Act::Export(Out::Png(app.prefs.figure.scale)), d),
@@ -2833,12 +2992,38 @@ fn report(app: &mut HusbbApp, r: Result<(), String>, path: &Path) {
     }
 }
 
-/// The file name for an export: the figure's own name when it was saved, else the time.
+/// The file name for an export: what the figure is called, else the time.
 fn default_name(app: &HusbbApp, ext: &str) -> String {
-    match app.figure.path.as_ref().and_then(|p| p.file_stem()) {
-        Some(s) => format!("{}.{ext}", s.to_string_lossy()),
+    match app.figure.name() {
+        Some(name) => format!("{name}.{ext}"),
         None => format!("{}_figure.{ext}", super::file_stem()),
     }
+}
+
+/// `path`, or while there is such a file the same name with a number: "Filter (2).png".
+fn free_path(path: &Path) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let numbered = (2..10_000).map(|n| path.with_file_name(format!("{stem} ({n}){ext}")));
+    std::iter::once(path.to_path_buf()).chain(numbered).find(|p| !p.exists()).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// A title as the name of a file: without the signs no file name may have, and not too long.
+fn as_file_name(title: &str) -> String {
+    let plain: String = title
+        .chars()
+        .filter_map(|c| match c {
+            // of the scripts, and a colon between words
+            '{' | '}' | '\\' | ':' | '^' => None,
+            '/' | '|' | '<' | '>' | '*' | '?' => Some('-'),
+            '"' => Some('\''),
+            c if c.is_control() => Some(' '),
+            c => Some(c),
+        })
+        .collect();
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let name: String = words.join(" ").chars().take(80).collect();
+    name.trim_matches(|c: char| c == '.' || c == ' ' || c == '-').to_string()
 }
 
 /// Writes the figure as PNG, SVG or PDF, each with how wide it prints.
@@ -2898,7 +3083,7 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
     };
     let fp = &app.prefs.figure;
     fig.set_page(fp.page());
-    (fig.header, fig.footer, fig.theme, fig.face) = (fp.header, fp.footer, fp.theme.clone(), fp.face);
+    (fig.header, fig.footer, fig.theme, fig.face, fig.units) = (fp.header, fp.footer, fp.theme.clone(), fp.face, fp.units);
     // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
     if !sim {
         fp.shape(&mut fig);
@@ -3033,6 +3218,22 @@ pub fn select_auto(ed: &mut FigureEditor, v: &str) {
     ed.sel = item.filter(|&it| ed.fig.as_ref().is_some_and(|f| exists(f, it)));
 }
 
+/// The line and the marks of a trace, for screenshots: "1:off:circle:open", "0:dashed".
+pub fn style_auto(ed: &mut FigureEditor, v: &str) {
+    let mut it = v.split(':').map(str::trim);
+    let i: usize = it.next().and_then(|i| i.parse().ok()).unwrap_or(0);
+    let (line, mark, open) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next() == Some("open"));
+    if let Some(t) = ed.fig.as_mut().and_then(|f| f.traces.get_mut(i)) {
+        t.line = match line {
+            "off" => LineStyle::Off,
+            l => LineStyle::ALL.into_iter().find(|s| s.label().eq_ignore_ascii_case(l)).unwrap_or(t.line),
+        };
+        // by the start of the name: "circle", "tri", "plus"
+        t.marker = Marker::ALL.into_iter().find(|m| !mark.is_empty() && m.label().to_lowercase().starts_with(mark)).unwrap_or(t.marker);
+        t.hollow = open;
+    }
+}
+
 /// Writes the figure to `path`, the format from its extension (`--set figexport=...`).
 pub fn export_auto(app: &HusbbApp, path: &Path) -> Result<(), String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -3126,6 +3327,63 @@ mod tests {
     }
 
     #[test]
+    fn a_figure_is_named_after_its_title_or_its_data() {
+        let mut ed = editor();
+        ed.path = None;
+        let mut named = |title: &str, source: &str| {
+            let fig = ed.fig.as_mut().unwrap();
+            (fig.title, fig.source) = (title.into(), source.into());
+            ed.name()
+        };
+        assert_eq!(named("", "rc.csv").as_deref(), Some("rc"));
+        assert_eq!(named("", "DSO2D15 \u{b7} 2026-12-21 21:12"), None);
+        // what no file name may have is left out or replaced
+        assert_eq!(named("RC low-pass: V_{out}/V_{in} at 10^-3 A?", "rc.csv").as_deref(), Some("RC low-pass V_out-V_in at 10-3 A"));
+        assert_eq!(named(" ... ", "").as_deref(), None);
+        assert_eq!(named(&"\u{11f}".repeat(200), "").map(|n| n.chars().count()), Some(80));
+        ed.path = Some(PathBuf::from("/tmp/report 3.husbbfig"));
+        assert_eq!(ed.name().as_deref(), Some("report 3"));
+    }
+
+    #[test]
+    fn an_export_finds_a_free_name() {
+        let dir = std::env::temp_dir().join(format!("husbb_free_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("RC filter.png");
+        assert_eq!(free_path(&p), p);
+        std::fs::write(&p, "1").unwrap();
+        assert_eq!(free_path(&p), dir.join("RC filter (2).png"));
+        std::fs::write(dir.join("RC filter (2).png"), "2").unwrap();
+        assert_eq!(free_path(&p), dir.join("RC filter (3).png"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dashes_run_through_the_points() {
+        // a line of a thousand steps, each shorter than a dash
+        let pts: Vec<Pos2> = (0..=1000).map(|i| pos2(i as f32, 5.0)).collect();
+        let pen = figure::Pen::new(2.0, Rgba(0, 0, 0, 255)).dashed(8.0, 5.0);
+        let ends = |s: &Shape| match s {
+            Shape::Path(p) => (p.points[0].x, p.points[p.points.len() - 1].x),
+            Shape::LineSegment { points, .. } => (points[0].x, points[1].x),
+            s => panic!("{s:?}"),
+        };
+        let d = dashes(&pts, &pen, pen.dash.unwrap(), 1.0, true);
+        // 10 px with the round ends and 3 px between them
+        assert_eq!(d.len(), 77);
+        for (i, s) in d.iter().enumerate().take(76) {
+            let (a, b) = ends(s);
+            assert!((a - 13.0 * i as f32).abs() < 0.01 && (b - a - 10.0).abs() < 0.01, "{i}: {a} {b}");
+        }
+        // the same around a corner, and a line shorter than a dash
+        let corner = [pos2(0.0, 0.0), pos2(6.0, 0.0), pos2(6.0, 20.0)];
+        let d = dashes(&corner, &pen, pen.dash.unwrap(), 1.0, true);
+        assert!(matches!(&d[0], Shape::Path(p) if p.points == [pos2(0.0, 0.0), pos2(6.0, 0.0), pos2(6.0, 4.0)]), "{d:?}");
+        assert_eq!(dashes(&corner[..2], &pen, pen.dash.unwrap(), 1.0, true).len(), 1);
+        assert!(dashes(&[], &pen, pen.dash.unwrap(), 1.0, true).is_empty());
+    }
+
+    #[test]
     fn notes_cursors_and_dots_from_the_tools() {
         let mut ed = editor();
         let scene = ed.scene(ThemeId::Bugra).unwrap();
@@ -3143,7 +3401,7 @@ mod tests {
         let fig = ed.fig.as_ref().unwrap();
         assert_eq!(fig.cursors.len(), 2);
         assert_eq!(fig.cursor_name(1), "B");
-        assert!(fig.readout_lines().iter().any(|l| l.starts_with("BX-AX")));
+        assert!(fig.readout_lines(&look(ThemeId::Bugra)).iter().any(|l| l.starts_with("BX-AX")));
         // an arrow by a click points at the click
         ed.tool = Tool::Arrow;
         click(&mut ed, &scene, c, 7.0, false);

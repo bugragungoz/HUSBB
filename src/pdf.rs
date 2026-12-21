@@ -9,7 +9,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use subsetter::GlyphRemapper;
 
-use crate::figure::{Anchor, Bx, Pen, Prim, Rgba, Scene, Text};
+use crate::figure::{Anchor, Bx, Marker, Pen, Prim, Rgba, Scene, Text};
 use crate::fonts::{self, Face, Font};
 
 /// tan 12°: the slant of italic text, as the SVG draws it.
@@ -36,6 +36,16 @@ pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
                 Prim::Line { pts, pen } if pts.len() >= 2 => page.shape(None, Some(pen), true, |p| p.polyline(pts, false)),
                 Prim::Poly { pts, fill } if pts.len() >= 3 => page.shape(Some(*fill), None, false, |p| p.polyline(pts, true)),
                 Prim::Ellipse { c, r, fill, stroke } => page.shape(*fill, stroke.as_ref(), false, |p| p.ellipse(*c, *r)),
+                Prim::Marks { at, shape, r, fill, stroke } if !at.is_empty() => page.shape(*fill, stroke.as_ref(), true, |p| {
+                    for c in at {
+                        if *shape == Marker::Circle {
+                            p.ellipse(*c, [*r; 2]);
+                        }
+                        for part in shape.corners(*c, *r) {
+                            p.polyline(&part, shape.is_closed());
+                        }
+                    }
+                }),
                 Prim::Dots { pts, size, color } if !pts.is_empty() => page.shape(Some(*color), None, false, |p| {
                     let s = num(*size);
                     for q in pts {
@@ -102,8 +112,8 @@ impl Page {
 
     fn pen(&mut self, p: &Pen, round: bool) {
         let _ = write!(self.ops, "{} w {} RG {} ", num(p.width), rgb(p.color), if round { "1 J 1 j" } else { "0 J 0 j" });
-        if let Some([d, g]) = p.dash {
-            let _ = write!(self.ops, "[{} {}] 0 d ", num(d), num(g));
+        if let Some(dash) = p.dash {
+            let _ = write!(self.ops, "[{}] 0 d ", dash.map(num).join(" "));
         }
     }
 
@@ -187,31 +197,30 @@ impl Page {
             return;
         }
         let runs = fonts::runs(&t.text, t.font);
-        let total: f32 = runs.iter().map(|(f, s)| fonts::width(s, t.size, *f)).sum();
+        let total = runs.last().map_or(0.0, |r| (r.x + r.width) * t.size);
         let back = match t.anchor {
             Anchor::Start => 0.0,
             Anchor::Middle => total / 2.0,
             Anchor::End => total,
         };
-        // the way the line runs on the canvas, and the text matrix that turns the letters upright
-        // again under the page's flip
-        let (dir, matrix) = if t.vertical {
-            ([0.0, -1.0], "0 -1 -1 0".to_string())
+        // the way the line runs on the canvas and the way up from it, and the text matrix that
+        // turns the letters upright again under the page's flip
+        let (dir, up, matrix) = if t.vertical {
+            ([0.0, -1.0], [-1.0, 0.0], "0 -1 -1 0".to_string())
         } else if t.italic {
-            ([1.0, 0.0], format!("1 0 {} -1", num(SLANT)))
+            ([1.0, 0.0], [SLANT, -1.0], format!("1 0 {} -1", num(SLANT)))
         } else {
-            ([1.0, 0.0], "1 0 0 -1".to_string())
+            ([1.0, 0.0], [0.0, -1.0], "1 0 0 -1".to_string())
         };
         let start = [t.at[0] - back * dir[0], t.at[1] - back * dir[1]];
-        let mut at = start;
         self.ops.push_str("q ");
         self.alpha(t.color.3, 255);
         let _ = write!(self.ops, "BT {} rg ", rgb(t.color));
-        for (f, run) in &runs {
-            let (i, hex) = self.encode(*f, run);
-            let _ = write!(self.ops, "/F{i} {} Tf {matrix} {} {} Tm <{hex}> Tj ", num(t.size), num(at[0]), num(at[1]));
-            let w = fonts::width(run, t.size, *f);
-            at = [at[0] + w * dir[0], at[1] + w * dir[1]];
+        for r in &runs {
+            let (i, hex) = self.encode(r.font, &r.text);
+            let (x, y) = (r.x * t.size, r.rise * t.size);
+            let at = [start[0] + x * dir[0] + y * up[0], start[1] + x * dir[1] + y * up[1]];
+            let _ = write!(self.ops, "/F{i} {} Tf {matrix} {} {} Tm <{hex}> Tj ", num(r.scale * t.size), num(at[0]), num(at[1]));
         }
         self.ops.push_str("ET Q\n");
         if let Some(url) = &t.link {
