@@ -129,17 +129,26 @@ fn draw_button(ui: &mut Ui, icon: Option<Icon>, label: &str, enabled: bool, acti
     resp
 }
 
+fn caret_width() -> f32 {
+    if theme::p().pill { 30.0 } else { 26.0 }
+}
+
+/// How wide a [`split_button`] with `label` is (empty: the icon alone).
+pub fn split_width(ui: &Ui, label: &str) -> f32 {
+    button_width(ui, Some(Icon::Caret), label).0 + caret_width()
+}
+
 /// `[icon label | v]`: a main action and a menu of related ones in one control. Returns the
 /// main part and the menu part.
 pub fn split_button(ui: &mut Ui, icon: Icon, label: &str) -> (Response, Response) {
     let t = theme::p();
     let h = t.control_h;
     let (main_w, galley) = button_width(ui, Some(icon), label);
-    let caret_w = if t.pill { 30.0 } else { 26.0 };
+    let caret_w = caret_width();
     let (rect, _) = ui.allocate_exact_size(vec2(main_w + caret_w, h), Sense::hover());
     let main = Rect::from_min_size(rect.min, vec2(main_w, h));
     let caret = Rect::from_min_max(pos2(main.right(), rect.top()), rect.max);
-    let id = ui.scope_id().with(("split", label));
+    let id = ui.scope_id().with(("split", icon as usize));
     let main_resp = ui.interact(main, id.with(0), Sense::click());
     let caret_resp = ui.interact(caret, id.with(1), Sense::click());
     let pa = ui.painter();
@@ -161,7 +170,8 @@ pub fn split_button(ui: &mut Ui, icon: Icon, label: &str) -> (Response, Response
     pa.rect_stroke(rect, cr, Stroke::new(1.0, stroke), StrokeKind::Inside);
     pa.line_segment([pos2(caret.left(), rect.top() + 6.0), pos2(caret.left(), rect.bottom() - 6.0)], Stroke::new(1.0, t.line_strong));
     let pad = if t.pill { 13.0 } else { 10.0 };
-    icons::paint(pa, Rect::from_center_size(pos2(main.left() + pad + 7.0, main.center().y), Vec2::splat(16.0)), icon, fg);
+    let icon_x = if label.is_empty() { main.center().x + 1.0 } else { main.left() + pad + 7.0 };
+    icons::paint(pa, Rect::from_center_size(pos2(icon_x, main.center().y), Vec2::splat(16.0)), icon, fg);
     pa.galley(pos2(main.left() + pad + 21.0, main.center().y - galley.size().y / 2.0), galley, fg);
     icons::paint(pa, Rect::from_center_size(caret.center() - vec2(if t.pill { 2.0 } else { 0.0 }, 0.0), Vec2::splat(15.0)), Icon::Caret, fg);
     (main_resp, caret_resp)

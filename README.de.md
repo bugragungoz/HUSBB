@@ -152,6 +152,10 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 - Farben standardmäßig aus dem Theme, jede Farbe, Linienbreite und Strichart frei wählbar; Volt pro
   Teilung und Position je Kurve; Kurven wie abgetastet, **sin(x)/x** oder **geglättet**. Export als
   **PNG (1x, 2x, 4x), SVG oder PDF** oder in die Zwischenablage.
+- **Für den Druck**: Seiten in **Zentimetern** (seitenbreit, mittel, Spalte eines Artikels oder
+  beliebig breit) mit der Beschriftung in **Punkt**; PNG-, SVG- und PDF-Dateien tragen diese Breite.
+  PDF als **Vektorgrafik**, eine **Serifenschrift** mit den Breiten von Times New Roman und
+  Simulationen aus **LTspice** über der Messung.
 - **Jedes exportierte Bild ist signiert**: oben ein Titelband (*HUSBB HantekUSBBridge*), unten ein
   Signaturband (links *bugra*, rechts *github.com/bugragungoz*), im Stil des Themes; beide lassen
   sich in den Einstellungen abschalten.

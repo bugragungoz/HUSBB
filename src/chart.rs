@@ -935,6 +935,34 @@ pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> io::Result<()> {
     image::save_buffer(path, rgba, w, h, image::ExtendedColorType::Rgba8).map_err(io::Error::other)
 }
 
+/// Saves rendered pixels as PNG that prints `width_cm` wide: the file carries the resolution,
+/// so a program that reads it places the image at that size.
+pub fn save_png_printed(path: &Path, rgba: &[u8], w: u32, h: u32, width_cm: f32) -> io::Result<()> {
+    use image::ImageEncoder as _;
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).map_err(io::Error::other)?;
+    std::fs::write(path, with_resolution(png, (w as f32 / width_cm.max(0.1) * 100.0).round() as u32))
+}
+
+/// A PNG file with its resolution in pixels per metre, in a `pHYs` chunk after the header's.
+fn with_resolution(mut png: Vec<u8>, per_metre: u32) -> Vec<u8> {
+    // the signature (8 bytes) and the header chunk (4 length, 4 name, 13 data, 4 checksum)
+    const AFTER_HEADER: usize = 33;
+    if png.len() < AFTER_HEADER || &png[12..16] != b"IHDR" {
+        return png;
+    }
+    let mut body = b"pHYs".to_vec();
+    body.extend(per_metre.to_be_bytes());
+    body.extend(per_metre.to_be_bytes());
+    body.push(1);
+    let crc = !body.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }));
+    let mut chunk = 9u32.to_be_bytes().to_vec();
+    chunk.extend(body);
+    chunk.extend(crc.to_be_bytes());
+    png.splice(AFTER_HEADER..AFTER_HEADER, chunk);
+    png
+}
+
 fn column_title(label: &str, unit: &str) -> String {
     if unit.is_empty() { label.to_string() } else { format!("{label} ({unit})") }
 }
@@ -1160,6 +1188,29 @@ mod tests {
         assert!(lo < 1.0 && hi > 3.0 && hi < 3.2);
         c.zero_y = true;
         assert_eq!(c.auto_y((0.0, 2.0)).unwrap().0, 0.0);
+    }
+
+    #[test]
+    fn a_png_carries_how_wide_it_prints() {
+        let dir = std::env::temp_dir().join(format!("husbb-png-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("printed.png");
+        let px: Vec<u8> = (0..320 * 180).flat_map(|i| [(i % 256) as u8, 40, 200, 255]).collect();
+        save_png_printed(&path, &px, 320, 180, 16.0).unwrap();
+        let png = std::fs::read(&path).unwrap();
+        // 320 px across 16 cm: 2000 px per metre both ways, right after the header
+        assert_eq!(&png[33..41], b"\x00\x00\x00\x09pHYs");
+        assert_eq!(&png[41..50], [0, 0, 7, 208, 0, 0, 7, 208, 1]);
+        // the reader takes the file, checksums and all, and gets the pixels back
+        let back = image::open(&path).unwrap().to_rgba8();
+        assert_eq!((back.width(), back.height()), (320, 180));
+        assert_eq!(back.into_raw(), px);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // the checksum of a known chunk: 2835 px per metre (72 dpi)
+        let mut plain = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        plain.resize(33, 0);
+        assert_eq!(&with_resolution(plain, 2835)[50..54], [0x00, 0x9a, 0x9c, 0x18]);
+        assert_eq!(with_resolution(vec![1, 2, 3], 2835), [1, 2, 3]);
     }
 
     #[test]

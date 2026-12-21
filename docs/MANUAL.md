@@ -102,9 +102,10 @@ has run (click it for the Record tab).
 - **Appearance**: seven themes - **Bugra**, **Bugra light** (a white screen that prints well),
   **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
   **Paper** (white, for print) - and the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0).
-- **Images and figures**: what every new figure starts with (theme, size, PNG resolution, text
-  size, grid, curves, where the legend, the cursor read-out and the measurement table go) and the
-  **title band and signature** on exported images, with a preview of the record on the screen.
+- **Images and figures**: what every new figure starts with (theme, size, print width, axis
+  labels, PNG resolution, grid, curves, where the legend, the cursor read-out and the measurement
+  table go) and the **title band and signature** on exported images, with a preview of the record
+  on the screen.
 - **Export and files**: the export folder, what E saves, the start of file names and the **CSV
   format**, with a preview.
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
@@ -377,8 +378,9 @@ again.
 
 **The inspector** (right): the title and subtitle; the style - **Scope** (eight divisions, each trace
 on its own scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the
-theme (like the app, or any of the seven); the size and text size; the font (**Sans**, or **Serif**
-with the widths of Times New Roman, for reports set in Times); the grid; in the Plot style the
+theme (like the app, or any of the seven); the size, the width in print and the size of the labels
+(see *For print* below); the font (**Sans**, or **Serif** with the widths of Times New Roman, for
+reports set in Times); the grid; in the Plot style the
 **axes** (a logarithmic frequency or vertical axis, and a right axis for the traces in other units:
 each trace's **Axis**, Left or Right); the title band and the signature; for each trace its name,
 colour, width, dashes, curve, volts per division and position; and where the legend, the cursor
@@ -391,14 +393,19 @@ samples per period looks round. **Smoothed** averages over a chosen number of sa
 steps and the noise go, and edges get rounder as it widens. Values, cursors and dots always read
 the samples themselves.
 
-**For print**: choose the size for where the figure goes - **Page width** for a figure across the
-page, **Half page** or **Paper column** for smaller ones, which come with larger text. On a page
-width figure printed 16 cm wide, the axis labels come out at about 4 pt at 100 % text, 6 pt at
-150 % and 8 pt at 200 %. When the text is large for the page, the figure gives way step by step so
-that nothing overlaps: the table drops its mean, min and max, then moves under the plot in groups
-or shrinks; the legend goes under the plot; the line of settings shrinks a little or takes a
-second row; axis labels thin out; a long title wraps. The inspector says what gave way - a larger
-page or smaller text gives it room.
+**For print**: choose the **Size** for where the figure goes - **Page width** (16 cm, the text width
+of an A4 page), **Medium** (12 cm), **Column** (8.5 cm, for a paper in two columns) or **Slide** -
+or set another width with **Printed**. **Labels** is the size of the axis labels on paper, in
+points: 6 pt to start with, 7 or 8 pt for a report read at arm's length; they keep it when you
+change the size. A note's text is in points as well. The exported PNG, SVG and PDF carry the
+width; leave a figure at the size it comes in at, and its labels are the size you chose. (Scaled to
+half its width, 6 pt becomes 3 pt.)
+
+When the labels are large for the page, the figure gives way step by step so that nothing overlaps:
+the table drops its mean, min and max, then moves under the plot in groups or shrinks; the legend
+goes under the plot; the line of settings shrinks a little, takes a second row or is left out; axis
+labels thin out; a long title wraps. The inspector says what gave way - a larger page or smaller
+labels give it room.
 
 **Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF - the PDF in vectors, with real text
 and its fonts embedded, sharp in print and ready for LaTeX (`\includegraphics`) or Word; **Copy**

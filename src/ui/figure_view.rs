@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Look, Note, NoteKind, Place, Prim, Rgba, Role, Row, Samples, Scene,
-    Style, Trace, View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Look, Note, NoteKind, Page, Place, Prim, Rgba, Role, Row, Samples,
+    Scene, Style, Trace, View,
 };
 use husbb::measure::{parse_si, si, step_125};
 use husbb::scope::Slope;
@@ -41,6 +41,10 @@ pub struct FigurePrefs {
     pub height: u32,
     /// Text size factor.
     pub text: f32,
+    /// How wide figures print, in centimetres; 0 in settings from before there was one (see
+    /// [`FigurePrefs::page`]).
+    #[serde(default = "no_print_width")]
+    pub print_cm: f32,
     /// PNG export: image pixels per figure pixel.
     pub scale: f32,
     pub table: bool,
@@ -58,14 +62,20 @@ pub struct FigurePrefs {
     pub face: Face,
 }
 
+fn no_print_width() -> f32 {
+    0.0
+}
+
 impl Default for FigurePrefs {
     fn default() -> Self {
+        let page = PRESETS[0].page();
         Self {
             header: true,
             footer: true,
-            width: 1600,
-            height: 900,
-            text: 1.0,
+            width: page.width,
+            height: page.height,
+            text: page.text,
+            print_cm: page.print_cm,
             scale: 2.0,
             table: true,
             table_stats: true,
@@ -81,31 +91,166 @@ impl Default for FigurePrefs {
     }
 }
 
-/// Page sizes offered: pixels at 1x, and the text size that reads well where the page is
-/// printed (a figure for half a page or a paper's column prints small, so its text is larger).
-pub const SIZES: [(u32, u32, f32, &str); 8] = [
-    (1600, 900, 1.0, "Page width 16:9  1600 x 900"),
-    (1500, 1000, 1.0, "Page width 3:2  1500 x 1000"),
-    (1600, 1200, 1.0, "Page width 4:3  1600 x 1200"),
-    (1200, 900, 1.35, "Half page 4:3  1200 x 900"),
-    (1000, 750, 1.7, "Paper column 4:3  1000 x 750"),
-    (1920, 1080, 1.0, "Slide 16:9  1920 x 1080"),
-    (1800, 900, 1.0, "Wide 2:1  1800 x 900"),
-    (1200, 1200, 1.0, "Square 1:1  1200 x 1200"),
+/// A page offered: its size in pixels at 1x, how wide it prints, and its axis labels in points
+/// there.
+pub struct Preset {
+    pub width: u32,
+    pub height: u32,
+    pub cm: f32,
+    pub points: f32,
+    pub label: &'static str,
+}
+
+impl Preset {
+    const fn new(width: u32, height: u32, cm: f32, points: f32, label: &'static str) -> Self {
+        Self { width, height, cm, points, label }
+    }
+
+    pub fn page(&self) -> Page {
+        Page { width: self.width, height: self.height, text: 1.0, print_cm: self.cm }.with_points(self.points)
+    }
+
+    /// Its name and how wide it prints.
+    fn title(&self) -> String {
+        format!("{}, {} cm", self.label, self.cm)
+    }
+}
+
+/// Axis labels in a report: about the size of a footnote's figures.
+const PRINT_PT: f32 = 6.0;
+/// Below this, labels are hard to read on paper.
+const SMALL_PT: f32 = 5.0;
+
+/// The pages offered: across the text of an A4 page, a smaller figure, a column of a paper (or
+/// two figures side by side), and a slide, which is read from afar.
+pub const PRESETS: [Preset; 8] = [
+    Preset::new(1600, 900, 16.0, PRINT_PT, "Page width 16:9"),
+    Preset::new(1500, 1000, 16.0, PRINT_PT, "Page width 3:2"),
+    Preset::new(1600, 1200, 16.0, PRINT_PT, "Page width 4:3"),
+    Preset::new(1800, 900, 16.0, PRINT_PT, "Page width 2:1"),
+    Preset::new(1200, 900, 12.0, PRINT_PT, "Medium 4:3"),
+    Preset::new(1200, 1200, 12.0, PRINT_PT, "Medium 1:1"),
+    Preset::new(1000, 750, 8.5, PRINT_PT, "Column 4:3"),
+    Preset::new(1920, 1080, 33.9, 12.0, "Slide 16:9"),
 ];
 
-/// The preset of a page size, if it is one.
-pub fn size_preset(w: u32, h: u32) -> Option<usize> {
-    SIZES.iter().position(|(pw, ph, _, _)| *pw == w && *ph == h)
+/// The preset of a page's pixels, if it is one.
+fn preset_of(width: u32, height: u32) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.width == width && p.height == height)
+}
+
+/// `page` on another preset: its labels keep their size in points, unless one of the two is a
+/// slide, which has a size of its own.
+pub fn on_preset(page: Page, to: &Preset) -> Page {
+    let here = preset_of(page.width, page.height).map_or(PRINT_PT, |p| p.points);
+    let points = if here == to.points { page.points().0 } else { to.points };
+    to.page().with_points(points)
+}
+
+/// The pages offered, in a list; the page itself when it is none of them.
+pub fn page_combo(ui: &mut Ui, id: &str, page: &mut Page, width: f32) -> bool {
+    let is = |p: &Preset| p.width == page.width && p.height == page.height && (p.cm - page.print_cm).abs() < 0.05;
+    let mut sel = PRESETS.iter().position(is).unwrap_or(usize::MAX);
+    let mut items: Vec<(usize, String)> = PRESETS.iter().enumerate().map(|(i, p)| (i, p.title())).collect();
+    if sel == usize::MAX {
+        items.push((usize::MAX, format!("{} x {}, {:.1} cm", page.width, page.height, page.print_cm)));
+    }
+    let picked = widgets::combo(ui, id, &mut sel, width, &items) && sel < PRESETS.len();
+    if picked {
+        *page = on_preset(*page, &PRESETS[sel]);
+    }
+    picked
+}
+
+/// A control that changes the page's size: the labels keep the points they had when the drag
+/// began, wherever the text sizes ran out on the way.
+fn keep_points(ui: &mut Ui, page: &mut Page, salt: &str, edit: impl FnOnce(&mut Ui, &mut Page) -> egui::Response) -> bool {
+    let id = egui::Id::unique(("keep-points", salt));
+    let had = page.points().0;
+    let r = edit(ui, page);
+    if r.drag_started() {
+        ui.data_mut(|d| d.insert_temp(id, had));
+    }
+    if !r.changed() {
+        return false;
+    }
+    let points = if r.dragged() { ui.data(|d| d.get_temp(id)).unwrap_or(had) } else { had };
+    *page = page.with_points(points);
+    true
+}
+
+/// The page's pixels.
+pub fn page_pixels(ui: &mut Ui, page: &mut Page) -> bool {
+    keep_points(ui, page, "page-pixels", |ui, page| {
+        let a = ui.add(egui::DragValue::new(&mut page.width).range(400..=8000).speed(4.0).suffix(" px"));
+        ui.label(RichText::new("x").color(theme::p().muted));
+        let b = ui.add(egui::DragValue::new(&mut page.height).range(300..=8000).speed(4.0).suffix(" px"));
+        a.union(b)
+    })
+}
+
+/// How wide the page prints.
+pub fn print_width(ui: &mut Ui, page: &mut Page) -> bool {
+    keep_points(ui, page, "page-print", |ui, page| {
+        ui.add(egui::DragValue::new(&mut page.print_cm).range(3.0..=60.0).speed(0.05).fixed_decimals(1).suffix(" cm wide")).on_hover_text(
+            "How wide the figure goes in the report: 16 cm spans the text of an A4 page, 8.5 cm a column.\nExported files carry this size, so Word and LaTeX place the figure at it.",
+        )
+    })
+}
+
+/// The size of the axis labels in print; every other text goes with them.
+pub fn label_points(ui: &mut Ui, page: &mut Page) -> bool {
+    let (mut pt, title) = page.points();
+    let (lo, hi) = page.point_range();
+    // in tenths of a point
+    let range = (lo * 10.0).ceil() / 10.0..=(hi * 10.0).floor() / 10.0;
+    let r = ui.add(egui::Slider::new(&mut pt, range).step_by(0.1).fixed_decimals(1).suffix(" pt")).on_hover_text(format!(
+        "The axis labels as printed {:.1} cm wide; the other text goes with them (the title: {title:.1} pt).\n6 to 8 pt reads well in a report.",
+        page.print_cm
+    ));
+    if r.changed() {
+        *page = page.with_points(pt);
+    }
+    r.changed()
+}
+
+/// Says so when the labels print too small to read.
+pub fn small_print(ui: &mut Ui, page: &Page) {
+    let (pt, _) = page.points();
+    if pt < SMALL_PT - 0.05 {
+        let text = format!("{pt:.1} pt is hard to read on paper: 6 to 8 pt reads well");
+        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(theme::p().warn)).wrap());
+    }
 }
 
 impl FigurePrefs {
+    /// The page of new figures. Settings from before there was a print width take their size's;
+    /// the text that size came with then becomes its text now, a size set by hand stays.
+    pub fn page(&self) -> Page {
+        let page = Page { width: self.width.clamp(400, 8000), height: self.height.clamp(300, 8000), text: self.text, print_cm: self.print_cm };
+        if self.print_cm > 0.0 {
+            return page;
+        }
+        let preset = preset_of(self.width, self.height);
+        let came_with = match (self.width, self.height) {
+            (1200, 900) => 1.35,
+            (1000, 750) => 1.7,
+            _ => 1.0,
+        };
+        match preset {
+            Some(p) if (self.text - came_with).abs() < 0.01 => p.page(),
+            _ => Page { print_cm: preset.map_or(16.0, |p| p.cm), ..page },
+        }
+    }
+
+    pub fn set_page(&mut self, p: Page) {
+        (self.width, self.height, self.text, self.print_cm) = (p.width, p.height, p.text, p.print_cm);
+    }
+
     pub fn apply(&self, fig: &mut Figure) {
         fig.header = self.header;
         fig.footer = self.footer;
-        fig.width = self.width.clamp(400, 8000);
-        fig.height = self.height.clamp(300, 8000);
-        fig.text = self.text.clamp(0.5, 3.0);
+        fig.set_page(self.page());
         fig.table_stats = self.table_stats;
         fig.show_info = self.info;
         fig.legend = self.legend;
@@ -1184,10 +1329,18 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             ed.fit();
         }
     }
+    // where the room runs out (a narrow window, a large interface) the buttons drop their words:
+    // Open and Save first, then all of them
+    let gap = ui.spacing().item_spacing.x;
+    let room = ui.available_width() - 12.0;
+    let [from_l, open_l, save_l, export_l] = [["From screen", "Open", "Save", "Export"], ["From screen", "", "", "Export"], [""; 4]]
+        .into_iter()
+        .find(|set| set.iter().map(|l| widgets::split_width(ui, l) + gap).sum::<f32>() <= room)
+        .unwrap_or([""; 4]);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if ed.fig.is_some() {
-            let (main, caret) = widgets::split_button(ui, Icon::Export, "Export");
-            egui::Popup::menu(&caret).width(250.0).show(|ui| {
+        if let Some(dpi) = ed.fig.as_ref().map(|f| f.page().dpi()) {
+            let (main, caret) = widgets::split_button(ui, Icon::Export, export_l);
+            egui::Popup::menu(&caret).width(290.0).show(|ui| {
                 for (label, out) in [
                     ("PNG for reports (2x)...", Out::Png(2.0)),
                     ("PNG (1x)...", Out::Png(1.0)),
@@ -1195,7 +1348,11 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                     ("SVG, vector...", Out::Svg),
                     ("PDF, vector (LaTeX, print)...", Out::Pdf),
                 ] {
-                    if ui.button(label).clicked() {
+                    let mut button = egui::Button::new(label);
+                    if let Out::Png(scale) = out {
+                        button = button.shortcut_text(format!("{:.0} dpi", dpi * scale));
+                    }
+                    if ui.add(button).clicked() {
                         act = Some(Act::Export(out));
                         ui.close();
                     }
@@ -1210,7 +1367,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 act = Some(Act::QuickExport);
             }
             caret.on_hover_text("PNG, SVG, PDF or the clipboard");
-            let (save, caret) = widgets::split_button(ui, Icon::SaveAs, "Save");
+            let (save, caret) = widgets::split_button(ui, Icon::SaveAs, save_l);
             egui::Popup::menu(&caret).width(200.0).show(|ui| {
                 if ui.add(egui::Button::new("Save as...")).clicked() {
                     act = Some(Act::SaveAs);
@@ -1222,7 +1379,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             }
         }
         let has_fig = ed.fig.is_some();
-        let (open, caret) = widgets::split_button(ui, Icon::Folder, "Open");
+        let (open, caret) = widgets::split_button(ui, Icon::Folder, open_l);
         egui::Popup::menu(&caret).width(270.0).show(|ui| {
             if ui.button("Open...").on_hover_text("A saved figure (.husbbfig), data (CSV, TXT) or an LTspice export, as a new figure").clicked() {
                 act = Some(Act::Open);
@@ -1237,7 +1394,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             act = Some(Act::Open);
         }
         caret.on_hover_text("Or add a file's traces to this figure");
-        let (main, caret) = widgets::split_button(ui, Icon::Camera, "From screen");
+        let (main, caret) = widgets::split_button(ui, Icon::Camera, from_l);
         egui::Popup::menu(&caret).width(250.0).show(|ui| {
             for (a, label, tip, on) in [
                 (Act::FromScreen, "Scope screen", "The record with its cursors, markers and measurements", have_record),
@@ -1263,7 +1420,22 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             let name = ed.path.as_ref().and_then(|p| p.file_stem()).map_or("Untitled figure".to_string(), |s| s.to_string_lossy().to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
             ui.add_space(6.0);
-            ui.label(RichText::new(text).size(12.5).color(t.muted));
+            // the name in what is left of the bar, cut short where it is longer
+            let left = ui.available_width() - 12.0;
+            if left > 80.0 {
+                let galley = egui::WidgetText::from(RichText::new(&text).size(12.5).color(t.muted)).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    left,
+                    egui::TextStyle::Body,
+                );
+                let (r, resp) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                let cut = galley.elided;
+                ui.painter().galley(r.min, galley, t.muted);
+                if cut {
+                    resp.on_hover_text(text);
+                }
+            }
         }
     });
     act
@@ -1809,7 +1981,13 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
             }
             s
         }
-        None => format!("{} x {} px   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu", fig.width, fig.height),
+        None => {
+            let cm = [fig.print_cm, fig.print_cm * fig.height as f32 / fig.width.max(1) as f32];
+            format!(
+                "{} x {} px   ·   prints {:.1} x {:.1} cm   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu",
+                fig.width, fig.height, cm[0], cm[1]
+            )
+        }
     };
     pa.text(pos2(page.left(), y), egui::Align2::LEFT_CENTER, text, theme::mono(11.5), t.muted);
 }
@@ -1884,7 +2062,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
 
 /// A slider and its value in the width left on the row.
 fn fit_slider(ui: &mut Ui) {
-    ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
+    ui.spacing_mut().slider_width = (ui.available_width() - 76.0).max(60.0);
 }
 
 fn field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
@@ -2033,6 +2211,7 @@ fn look_accent() -> Color32 {
 }
 
 fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus: &mut bool) {
+    let page = fig.page();
     let Some(n) = fig.notes.get_mut(i) else { return };
     let mut out = egui::TextEdit::multiline(&mut n.text).desired_rows(2).desired_width(f32::INFINITY).hint_text("Text (a new line with Enter)").show(ui);
     if std::mem::take(focus) {
@@ -2044,7 +2223,13 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
     ch.run(out.response.changed(), "note-text", i);
     widgets::row(ui, "Text size", |ui| {
         fit_slider(ui);
-        let r = ui.add(egui::Slider::new(&mut n.size, 10.0..=48.0).step_by(1.0).suffix(" px"));
+        let mut pt = page.note_points(n.size);
+        let tenths = |v: f32| (v * 10.0).round() / 10.0;
+        let range = tenths(page.note_points(10.0))..=tenths(page.note_points(48.0));
+        let r = ui.add(egui::Slider::new(&mut pt, range).step_by(0.1).fixed_decimals(1).suffix(" pt")).on_hover_text("As printed, like the size of the labels");
+        if r.changed() {
+            n.size = page.note_size(pt);
+        }
         ch.run(r.changed(), "note-size", i);
     });
     let auto = match n.kind {
@@ -2199,23 +2384,16 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
                 ch.step();
             }
         });
-        widgets::row(ui, "Size", |ui| {
-            let mut sel = size_preset(fig.width, fig.height).unwrap_or(usize::MAX);
-            let mut items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, _, l))| (i, l.to_string())).collect();
-            if sel == usize::MAX {
-                items.push((usize::MAX, format!("{} x {}", fig.width, fig.height)));
-            }
-            if widgets::combo(ui, "fig-size", &mut sel, ui.available_width(), &items) && sel < SIZES.len() {
-                (fig.width, fig.height, fig.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
-                ch.step();
-            }
+        let mut page = fig.page();
+        widgets::row(ui, "Size", |ui| ch.step_if(page_combo(ui, "fig-size", &mut page, ui.available_width())));
+        widgets::row(ui, "", |ui| ch.run(page_pixels(ui, &mut page), "size", 0));
+        widgets::row(ui, "Printed", |ui| ch.run(print_width(ui, &mut page), "print", 0));
+        widgets::row(ui, "Labels", |ui| {
+            fit_slider(ui);
+            ch.run(label_points(ui, &mut page), "text", 0);
         });
-        widgets::row(ui, "", |ui| {
-            let a = ui.add(egui::DragValue::new(&mut fig.width).range(400..=8000).speed(4.0).suffix(" px"));
-            ui.label(RichText::new("x").color(theme::p().muted));
-            let b = ui.add(egui::DragValue::new(&mut fig.height).range(300..=8000).speed(4.0).suffix(" px"));
-            ch.run(a.changed() || b.changed(), "size", 0);
-        });
+        small_print(ui, &page);
+        fig.set_page(page);
         widgets::row(ui, "Font", |ui| {
             let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
             ch.step_if(widgets::segmented(ui, &mut fig.face, &items));
@@ -2223,11 +2401,6 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
         if fig.face == Face::Serif {
             widgets::caption(ui, "Liberation Serif: the metrics of Times New Roman, for a report set in it");
         }
-        widgets::row(ui, "Text size", |ui| {
-            fit_slider(ui);
-            let r = ui.add(egui::Slider::new(&mut fig.text, 0.6..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
-            ch.run(r.changed(), "text", 0);
-        });
         widgets::row(ui, "Grid", |ui| {
             let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
             ch.step_if(widgets::segmented(ui, &mut fig.grid, &items));
@@ -2399,6 +2572,9 @@ fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut
         }
         if fitted.scale < 0.97 {
             gave.push(format!("boxes at {:.0} % of their size", fitted.scale * 100.0));
+        }
+        if fitted.info_left_out {
+            gave.push("no room for the scope's settings".into());
         }
         if !gave.is_empty() {
             widgets::caption(ui, format!("To fit the page: {}. A larger page or smaller text gives them room.", gave.join(", ")));
@@ -2607,7 +2783,7 @@ fn default_name(app: &HusbbApp, ext: &str) -> String {
     }
 }
 
-/// Writes the figure as PNG, SVG or PDF.
+/// Writes the figure as PNG, SVG or PDF, each with how wide it prints.
 pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
     let fig = app.figure.fig.as_ref().ok_or("no figure to export")?;
     write_figure(fig, &look(theme_of(fig, app.prefs.theme)), out, path)
@@ -2616,13 +2792,13 @@ pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
 pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
     let scene = figure::render(fig, look);
     match out {
-        Out::Svg => std::fs::write(path, figure::svg(&scene)).map_err(|e| e.to_string()),
+        Out::Svg => std::fs::write(path, figure::svg_printed(&scene, fig.print_cm)).map_err(|e| e.to_string()),
         Out::Png(scale) => {
             let (px, w, h) = figure::png(&figure::svg(&scene), scale.clamp(0.25, 8.0))?;
-            chart::save_png(path, &px, w, h).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &px, w, h, fig.print_cm).map_err(|e| e.to_string())
         }
         // vector: sharp at any zoom, its text searchable, the fonts embedded
-        Out::Pdf => std::fs::write(path, husbb::pdf::write(&scene, &fig.title)).map_err(|e| e.to_string()),
+        Out::Pdf => std::fs::write(path, husbb::pdf::write(&scene, &fig.title, fig.print_cm)).map_err(|e| e.to_string()),
     }
 }
 
@@ -2663,7 +2839,8 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
         }
     };
     let fp = &app.prefs.figure;
-    (fig.header, fig.footer, fig.width, fig.height, fig.text, fig.theme, fig.face) = (fp.header, fp.footer, fp.width, fp.height, fp.text, fp.theme.clone(), fp.face);
+    fig.set_page(fp.page());
+    (fig.header, fig.footer, fig.theme, fig.face) = (fp.header, fp.footer, fp.theme.clone(), fp.face);
     // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
     if !sim {
         fp.shape(&mut fig);
@@ -2812,6 +2989,39 @@ pub fn export_auto(app: &HusbbApp, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_keeps_its_labels_in_points() {
+        for p in &PRESETS {
+            assert!((p.page().points().0 - p.points).abs() < 0.02, "{}: {:?}", p.label, p.page().points());
+            assert_eq!(preset_of(p.width, p.height).map(|q| q.label), Some(p.label));
+        }
+        let to = |label: &str| PRESETS.iter().find(|p| p.label.starts_with(label)).unwrap();
+        // a size set by hand stays on every page of a report
+        let page = on_preset(Page { print_cm: 14.0, ..PRESETS[0].page() }.with_points(5.5), to("Column"));
+        assert_eq!((page.width, page.height, page.print_cm), (1000, 750, 8.5));
+        assert!((page.points().0 - 5.5).abs() < 1e-3, "{:?}", page.points());
+        // a slide is read from afar: its own size, and the report's on the way back
+        let slide = on_preset(page, to("Slide"));
+        assert!((slide.points().0 - 12.0).abs() < 1e-3);
+        assert!((on_preset(slide, to("Medium 4:3")).points().0 - PRINT_PT).abs() < 1e-3);
+    }
+
+    #[test]
+    fn settings_from_before_print_widths() {
+        let old = |text: &str| ron::from_str::<FigurePrefs>(text).unwrap().page();
+        // the text a size came with becomes the size's text now
+        assert_eq!(old("(width: 1600, height: 900, text: 1.0)"), PRESETS[0].page());
+        assert_eq!(old("(width: 1200, height: 900, text: 1.35)"), preset_of(1200, 900).unwrap().page());
+        // one set by hand stays, on the size's print width
+        assert_eq!(old("(width: 1000, height: 750, text: 2.0)"), Page { width: 1000, height: 750, text: 2.0, print_cm: 8.5 });
+        assert_eq!(old("(width: 1700, height: 1000, text: 1.0)"), Page { width: 1700, height: 1000, text: 1.0, print_cm: 16.0 });
+        // settings saved now read back as they are
+        let mut now = FigurePrefs::default();
+        now.set_page(Page { width: 1600, height: 900, text: 1.0, print_cm: 12.5 });
+        assert_eq!(old(&ron::to_string(&now).unwrap()), now.page());
+        assert_eq!(FigurePrefs::default().page(), PRESETS[0].page());
+    }
 
     #[test]
     fn every_theme_makes_a_readable_figure() {

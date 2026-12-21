@@ -32,9 +32,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **A GitHub button** at the top right opens github.com/bugragungoz.
 - **Settings in sections.** Appearance, Images and figures, Export and files, Acquisition, Remote
   control and About HUSBB, each on a page of its own with a short description. Images and figures
-  sets what every new figure starts with (theme, size, PNG resolution, text size, grid, where the
-  legend and the cursor read-out go, the measurement table, the scope's settings) and shows a live
-  preview of the record on the screen.
+  sets what every new figure starts with (theme, size, print width and label size, PNG resolution,
+  grid, where the legend and the cursor read-out go, the measurement table, the scope's settings)
+  and shows a live preview of the record on the screen.
 - **CSV the way the spreadsheet wants it.** Comma, semicolon or tab between columns, a decimal
   point or a decimal comma (Turkish and European Excel), scientific or plain numbers, 4 to 12
   significant digits, time in s, ms or µs, and optional `#` lines with the scope's settings above
@@ -82,8 +82,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   decades on a log axis, values between the samples are read in decades too, and the limits of
   every axis can be typed. A CSV with a frequency over two decades or more (a Bode sweep) opens on
   a log axis.
-- **Page sizes for reports.** Page width (16:9, 3:2, 4:3), half a page and a paper's column (4:3,
-  with larger text as they print small), a slide, wide and square.
+- **Pages in centimetres, labels in points.** A figure knows how wide it prints. The sizes name
+  where it goes - across the page at 16 cm (16:9, 3:2, 4:3, 2:1), a medium figure at 12 cm, a
+  paper's column at 8.5 cm, a slide - and *Printed* takes any other width. *Labels* sets the axis
+  labels in points on paper, 6 pt to start with, and they stay that size on another page; under
+  5 pt HUSBB says they will be hard to read. A note's text is set in points too. PNG, SVG and PDF
+  files carry the width, so the figure comes in at the size it was made for.
 - **Measured and simulated on one figure.** *Add traces* (in the figure's Traces section, under
   Open, or *Add the screen's traces* under From screen) lays the traces of a file or of the
   record on the screen over the figure: a simulation over its measurement, before against after.
@@ -102,15 +106,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   fonts embedded (only the letters used): sharp at any zoom and in print, the text selectable
   and searchable, and a few tens of kilobytes. LaTeX (`\includegraphics`) and Word take it as it
   is.
-- **Figures that hold at large text.** At 150 to 200 % text the page gives way step by step
-  instead of letting boxes run into each other or off the page: the measurement table drops its
-  mean, min and max, moves under the plot in two or three groups, or shrinks, whichever keeps the
-  plot largest; the legend goes under the plot when no corner is free; the scope's settings line
-  shrinks a little or takes a second row; axis labels thin out to every 2nd or 5th division; a
-  long title shrinks or wraps; and the title band and the signature grow at half the rate of the
-  text. Notes stay inside the plot, tracking-dot labels keep off them, and the legend, read-out
-  and table never take the same corner. The inspector says what gave way and that a larger page
-  or smaller text gives it room.
+- **Figures that hold at large text.** With large labels on a small page, the page gives way
+  step by step instead of letting boxes run into each other or off the page: the measurement table
+  drops its mean, min and max, moves under the plot in two or three groups, or shrinks, whichever
+  keeps the plot largest; the legend goes under the plot when no corner is free; the scope's
+  settings line shrinks a little, takes a second row or, last of all, is left out; axis labels thin
+  out to every 2nd or 5th division; a long title shrinks or wraps; and the title, the title band
+  and the signature grow at half the rate of the labels. The legend, the read-out and the table
+  never lie on one another; the cursors' flags and the tracking dots' labels move out of their way,
+  and out of the way of the traces and the notes. The inspector says what gave way and that a
+  larger page or smaller text gives it room.
 
 ### Changed
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,

@@ -157,10 +157,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Ölçüm ve simülasyon bir arada**: bir figüre LTspice çıktısı (transient, dB ve fazıyla AC
   taraması, `.step` koşuları) ya da başka bir kayıt ekleyin. Ölçümle kendiliğinden hizalanır,
   onun ölçeğini alır, kendi renginde kesik çizgiyle çizilir; *Shift* ve *Line up* onu kaydırır.
-- **Baskı için**: tam genişlik, yarım sayfa ve makale sütunu için sayfa boyutları, Times New
-  Roman genişliklerinde **serif yazı tipi**, Bode çizimleri için logaritmik eksenler ve sağ eksen,
-  ve %200 yazıda da bozulmayan bir yerleşim (tablo sadeleşir, grafiğin altına geçer ya da küçülür;
-  denetçi paneli bunu söyler).
+- **Baskı için**: **santimetre** cinsinden sayfalar (sayfa boyunca, orta boy, makale sütunu ya da
+  istediğiniz genişlik) ve **punto** cinsinden etiketler; PNG, SVG ve PDF dosyaları bu genişliği
+  taşır, figür kendi boyutunda gelir. Times New Roman genişliklerinde **serif yazı tipi**, Bode
+  çizimleri için logaritmik eksenler ve sağ eksen, ve büyük yazıda da bozulmayan bir yerleşim
+  (tablo sadeleşir, grafiğin altına geçer ya da küçülür; denetçi paneli bunu söyler).
 - **Dışa aktarılan her görüntü imzalıdır**: üstte bir başlık bandı (*HUSBB HantekUSBBridge*),
   altta bir imza bandı (solda *bugra*, sağda *github.com/bugragungoz*), temanın stilinde -
   figürler, ekran, grafikler, Bode çizimleri ve osiloskobun kendi ekranı. İkisi de Ayarlar'dan

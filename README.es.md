@@ -154,6 +154,10 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 - Colores del tema por defecto, y cada color, grosor y trazo se puede cambiar; voltios por división
   y posición por traza; curvas tal como se muestrearon, **sin(x)/x** o **suavizadas**. Exporta
   **PNG (1x, 2x, 4x), SVG o PDF**, o copia la imagen.
+- **Para imprimir**: páginas en **centímetros** (ancho de página, mediana, columna de un artículo o
+  cualquier ancho) con las etiquetas en **puntos**; los archivos PNG, SVG y PDF llevan ese ancho.
+  PDF **vectorial**, letra **con serifa** con los anchos de Times New Roman y simulaciones de
+  **LTspice** sobre la medición.
 - **Toda imagen exportada va firmada**: una banda de título arriba (*HUSBB HantekUSBBridge*) y una
   banda de firma abajo (*bugra* a la izquierda, *github.com/bugragungoz* a la derecha), con el
   estilo del tema; ambas se desactivan en Ajustes.

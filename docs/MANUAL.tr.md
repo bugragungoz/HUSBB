@@ -105,9 +105,9 @@ logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
 - **Appearance**: yedi tema - **Bugra**, **Bugra light** (iyi yazdırılan beyaz ekran), **Lab**,
   **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
   için beyaz) - ve arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0).
-- **Images and figures**: her yeni figürün başlangıç ayarları (tema, boyut, PNG çözünürlüğü, yazı
-  boyutu, ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
-  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
+- **Images and figures**: her yeni figürün başlangıç ayarları (tema, boyut, baskı genişliği, eksen
+  etiketleri, PNG çözünürlüğü, ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri)
+  ve dışa aktarılan görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
 - **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
   önizlemeli **CSV biçimi**.
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
@@ -393,8 +393,9 @@ ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), o
 
 **Denetçi** (sağda): başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz
 kendi ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); tema (uygulamadaki
-gibi ya da yedisinden biri); boyut ve yazı boyutu; yazı tipi (**Sans**, ya da Times ile dizilmiş
-raporlar için Times New Roman genişliklerinde **Serif**); ızgara; Plot stilinde **eksenler**
+gibi ya da yedisinden biri); boyut, baskıdaki genişlik ve etiketlerin boyutu (aşağıda, *Baskı için*);
+yazı tipi (**Sans**, ya da Times ile dizilmiş raporlar için Times New Roman genişliklerinde
+**Serif**); ızgara; Plot stilinde **eksenler**
 (logaritmik frekans ya da dikey eksen ve başka birimdeki izler için sağ eksen: her izin **Axis**
 ayarı, Left ya da Right); başlık bandı ve imza; her iz için adı, rengi, kalınlığı, kesik çizgisi,
 eğrisi, volt/bölmesi ve konumu; lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer,
@@ -406,14 +407,19 @@ bir sinüs yuvarlak görünür. **Smoothed** seçilen sayıda örnek üzerinden 
 basamakları ve gürültü kaybolur, genişledikçe kenarlar yuvarlaklaşır. Değerler, imleçler ve noktalar
 her zaman örneklerin kendisini okur.
 
-**Baskı için**: boyutu figürün gideceği yere göre seçin - sayfa boyunca bir figür için **Page
-width**, daha küçükleri için **Half page** ya da **Paper column**; bunlar daha büyük yazıyla gelir.
-16 cm genişlikte basılan bir Page width figüründe eksen etiketleri %100 yazıda yaklaşık 4 pt, %150'de
-6 pt, %200'de 8 pt çıkar. Yazı sayfaya göre büyük olduğunda figür hiçbir şey üst üste binmesin diye
-adım adım yer açar: tablo önce ortalama, en küçük ve en büyük sütunlarını bırakır, sonra gruplar
-halinde çizimin altına geçer ya da küçülür; lejant çizimin altına iner; ayar satırı biraz küçülür ya
-da ikinci satıra geçer; eksen etiketleri seyrekleşir; uzun bir başlık alt satıra kayar. Denetçi neyin
-yer açtığını söyler - daha büyük bir sayfa ya da daha küçük yazı ona yer bırakır.
+**Baskı için**: **Size** ayarını figürün gideceği yere göre seçin - **Page width** (16 cm, bir A4
+sayfasının yazı genişliği), **Medium** (12 cm), **Column** (8,5 cm, iki sütunlu makaleler için) ya da
+**Slide** - veya **Printed** ile başka bir genişlik verin. **Labels**, eksen etiketlerinin kâğıttaki
+boyutudur, punto cinsinden: başlangıçta 6 pt; rahat okunan bir rapor için 7 ya da 8 pt. Sayfa
+boyutunu değiştirseniz de aynı kalır. Notların yazısı da punto ile ayarlanır. Dışa aktarılan PNG, SVG
+ve PDF bu genişliği taşır; figürü geldiği boyutta bırakırsanız etiketler seçtiğiniz boyutta çıkar.
+(Yarı genişliğe küçültülürse 6 pt, 3 pt olur.)
+
+Etiketler sayfaya göre büyük olduğunda figür hiçbir şey üst üste binmesin diye adım adım yer açar:
+tablo önce ortalama, en küçük ve en büyük sütunlarını bırakır, sonra gruplar halinde çizimin altına
+geçer ya da küçülür; lejant çizimin altına iner; ayar satırı biraz küçülür, ikinci satıra geçer ya da
+hiç konmaz; eksen etiketleri seyrekleşir; uzun bir başlık alt satıra kayar. Denetçi neyin yer
+açtığını söyler - daha büyük bir sayfa ya da daha küçük etiketler ona yer bırakır.
 
 **Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar - PDF vektöreldir: yazı tipleri
 gömülü gerçek metin; baskıda keskindir, LaTeX (`\includegraphics`) ve Word onu olduğu gibi alır;

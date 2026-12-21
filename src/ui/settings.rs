@@ -6,7 +6,7 @@ use husbb::figure::{Curve, Face, Grid, Place};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
-use super::figure_view::{self, SIZES};
+use super::figure_view;
 use super::icons::{self, Icon};
 use super::theme::{self, ThemeId};
 use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, Pace, widgets};
@@ -260,29 +260,29 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         }
         widgets::caption(ui, "Paper prints well");
     });
-    setting(ui, "Size", |ui| {
-        let mut sel = figure_view::size_preset(fp.width, fp.height).unwrap_or(0);
-        let items: Vec<(usize, String)> = SIZES.iter().enumerate().map(|(i, (_, _, _, l))| (i, l.to_string())).collect();
-        if widgets::combo(ui, "set-fig-size", &mut sel, 230.0, &items) {
-            (fp.width, fp.height, fp.text) = (SIZES[sel].0, SIZES[sel].1, SIZES[sel].2);
-        }
-        widgets::caption(ui, "Smaller pages come with larger text");
+    let mut page = fp.page();
+    let mut changed = setting(ui, "Size", |ui| figure_view::page_combo(ui, "set-fig-size", &mut page, 230.0));
+    changed |= setting(ui, "Print width", |ui| figure_view::print_width(ui, &mut page));
+    changed |= setting(ui, "Axis labels", |ui| {
+        ui.spacing_mut().slider_width = 180.0;
+        let changed = figure_view::label_points(ui, &mut page);
+        figure_view::small_print(ui, &page);
+        changed
     });
+    if changed {
+        fp.set_page(page);
+    }
     setting(ui, "PNG resolution", |ui| {
         let mut k = (fp.scale.round() as u32).clamp(1, 4);
         if widgets::segmented(ui, &mut k, &[(1, "1x"), (2, "2x"), (3, "3x"), (4, "4x")]) {
             fp.scale = k as f32;
         }
-        widgets::caption(ui, format!("{} x {} px", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale));
+        widgets::caption(ui, format!("{} x {} px, {:.0} dpi in print", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale, fp.page().dpi() * fp.scale));
     });
     setting(ui, "Font", |ui| {
         let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
         widgets::segmented(ui, &mut fp.face, &items);
         widgets::caption(ui, if fp.face == Face::Serif { "Liberation Serif, with the metrics of Times New Roman" } else { "Geist, with JetBrains Mono for numbers" });
-    });
-    setting(ui, "Text size", |ui| {
-        ui.spacing_mut().slider_width = 180.0;
-        ui.add(egui::Slider::new(&mut fp.text, 0.6..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
     });
     setting(ui, "Grid", |ui| {
         let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();

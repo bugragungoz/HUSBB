@@ -12,24 +12,23 @@ use subsetter::GlyphRemapper;
 use crate::figure::{Anchor, Bx, Pen, Prim, Rgba, Scene, Text};
 use crate::fonts::{self, Face, Font};
 
-/// Points per figure pixel: a pixel is 1/96 inch, as in SVG.
-pub const PT_PER_PX: f32 = 0.75;
-
 /// tan 12°: the slant of italic text, as the SVG draws it.
 const SLANT: f32 = 0.212_556_56;
 
 /// Length of the Bézier handles of a quarter circle, per unit of radius.
 const KAPPA: f32 = 0.552_284_8;
 
-/// The PDF of a rendered figure: one page of the figure's size.
-pub fn write(scene: &Scene, title: &str) -> Vec<u8> {
+/// The PDF of a rendered figure: one page, `width_cm` wide.
+pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
     // the scene holds the very fonts it was measured in
     fonts::with_face(Face::Sans, || {
         let c = scene.frame.canvas;
         let (w, h) = (c.w().max(1.0), c.h().max(1.0));
-        let mut page = Page { ops: String::with_capacity(256 * 1024), fonts: Vec::new(), alphas: Vec::new(), links: Vec::new(), height: h };
+        // points per canvas pixel
+        let scale = width_cm.clamp(1.0, 500.0) / 2.54 * 72.0 / w;
+        let mut page = Page { ops: String::with_capacity(256 * 1024), fonts: Vec::new(), alphas: Vec::new(), links: Vec::new(), height: h, scale };
         // canvas pixels with y down, onto the page in points with y up
-        let _ = writeln!(page.ops, "{} 0 0 {} 0 {} cm", num(PT_PER_PX), num(-PT_PER_PX), num(h * PT_PER_PX));
+        let _ = writeln!(page.ops, "{scale:.6} 0 0 {:.6} 0 {} cm", -scale, num(h * scale));
         let mut clipped = false;
         for prim in &scene.prims {
             match prim {
@@ -60,7 +59,7 @@ pub fn write(scene: &Scene, title: &str) -> Vec<u8> {
         if clipped {
             page.ops.push_str("Q\n");
         }
-        page.finish(w * PT_PER_PX, h * PT_PER_PX, title)
+        page.finish(w * scale, h * scale, title)
     })
 }
 
@@ -82,6 +81,8 @@ struct Page {
     links: Vec<([f32; 4], String)>,
     /// Canvas height, pixels.
     height: f32,
+    /// Points per canvas pixel.
+    scale: f32,
 }
 
 impl Page {
@@ -217,7 +218,7 @@ impl Page {
             let (asc, desc) = (fonts::ascent(t.size, t.font), fonts::descent(t.size, t.font));
             let (x0, y0, x1, y1) =
                 if t.vertical { (start[0] - asc, start[1] - total, start[0] + desc, start[1]) } else { (start[0], start[1] - asc, start[0] + total, start[1] + desc) };
-            let k = PT_PER_PX;
+            let k = self.scale;
             self.links.push(([x0 * k, (self.height - y1) * k, x1 * k, (self.height - y0) * k], url.clone()));
         }
     }
@@ -460,11 +461,13 @@ mod tests {
         for face in [Face::Sans, Face::Serif] {
             let fig = Figure { face, ..figure() };
             let scene = figure::render(&fig, &Look::light());
-            let pdf = write(&scene, &fig.title);
+            let pdf = write(&scene, &fig.title, 16.0);
             assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
             let text = String::from_utf8_lossy(&pdf);
-            // the page is the figure's size in points, the fonts are embedded subsets
-            assert!(text.contains("/MediaBox [0 0 1200 675]"), "{}", &text[..300.min(text.len())]);
+            // the page is as wide as the figure prints (16 cm), the fonts are embedded subsets
+            let media = &text[text.find("/MediaBox [0 0 ").unwrap() + 15..];
+            let size: Vec<f32> = media[..media.find(']').unwrap()].split(' ').map(|v| v.parse().unwrap()).collect();
+            assert!((size[0] - 453.543).abs() < 0.01 && (size[1] - 255.118).abs() < 0.01, "{size:?}");
             assert!(text.contains("/Subtype /Type0") && text.contains("/FontFile2") && text.contains("/ToUnicode"));
             let serif = text.contains("+LiberationSerif");
             assert_eq!(serif, face == Face::Serif);

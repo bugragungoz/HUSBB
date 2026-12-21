@@ -149,10 +149,11 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Measured against simulated**: add an LTspice export (a transient, an AC sweep in dB and
   phase, `.step` runs) or another record to a figure. It lines itself up with the measurement,
   takes its scale, and goes on dashed in a colour of its own; *Shift* and *Line up* move it.
-- **Made for print**: page sizes for a full width, half a page or a paper's column, a **serif
-  face** with the widths of Times New Roman, log axes and a right axis for Bode plots, and a
-  layout that holds at 200 % text (the table gets leaner, moves under the plot or shrinks, and the
-  inspector says so).
+- **Made for print**: pages in **centimetres** (across the page, medium, a paper's column, or any
+  width) with the labels in **points**, carried by the PNG, SVG and PDF files, so a figure comes
+  in at its size; a **serif face** with the widths of Times New Roman; log axes and a right axis
+  for Bode plots; and a layout that holds at large text (the table gets leaner, moves under the
+  plot or shrinks, and the inspector says so).
 - **Every exported image is signed**: a title band on top (*HUSBB HantekUSBBridge*) and a
   signature band at the bottom (*bugra* on the left, *github.com/bugragungoz* on the right), in
   the style of the theme - figures, the screen, graphs, Bode plots and the scope's own screen.

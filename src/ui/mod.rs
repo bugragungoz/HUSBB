@@ -1454,12 +1454,13 @@ const FRESH: Duration = Duration::from_secs(10);
 
 /// The toolbar stays on one line by dropping words, then controls, step by step: 0 shows
 /// everything; 1 drops the model name and the link's word; 2 shows Single, Auto and Hold as
-/// icons; 3 puts the views in a drop-down. Each step's width is measured as it is drawn, so the
-/// widest step that fits is chosen whatever the theme, the interface size or the window.
+/// icons; 3 puts the views in a drop-down; 4 shows Export as an icon. Each step's width is
+/// measured as it is drawn, so the widest step that fits is chosen whatever the theme, the
+/// interface size or the window.
 #[derive(Default)]
 struct ToolbarFit {
     /// The width the bar needed at each step; 0 until that step has been drawn.
-    need: [f32; 4],
+    need: [f32; ToolbarFit::LAST + 1],
     /// What the widths depend on: the theme, the interface size, a session and hold.
     key: Option<(theme::ThemeId, u32, bool, bool)>,
 }
@@ -1467,13 +1468,15 @@ struct ToolbarFit {
 impl ToolbarFit {
     /// Room kept between the two halves of the bar.
     const GAP: f32 = 12.0;
+    /// The narrowest step.
+    const LAST: usize = 4;
 
     fn step(&mut self, width: f32, key: (theme::ThemeId, u32, bool, bool)) -> usize {
         if self.key != Some(key) {
             *self = ToolbarFit { key: Some(key), ..Default::default() };
         }
         // the first step not known to be too wide; one never drawn is tried
-        (0..3).find(|&i| self.need[i] == 0.0 || self.need[i] + Self::GAP <= width).unwrap_or(3)
+        (0..Self::LAST).find(|&i| self.need[i] == 0.0 || self.need[i] + Self::GAP <= width).unwrap_or(Self::LAST)
     }
 
     /// After drawing: where the left half ended and the right one began. True when the step
@@ -1482,7 +1485,7 @@ impl ToolbarFit {
         let need = width - (right_start - left_end);
         let first = self.need[step] == 0.0;
         self.need[step] = need;
-        first && step < 3 && need + Self::GAP > width
+        first && step < Self::LAST && need + Self::GAP > width
     }
 }
 
@@ -1595,7 +1598,7 @@ impl HusbbApp {
                 }
                 widgets::divider(ui, 24.0);
                 // export: one click to the folder from Settings; the caret opens Save as
-                let (export, caret) = widgets::split_button(ui, Icon::Export, "Export");
+                let (export, caret) = widgets::split_button(ui, Icon::Export, if step >= ToolbarFit::LAST { "" } else { "Export" });
                 if self.open_menu == Some("export") && d.is_some() {
                     self.open_menu = None;
                     egui::Popup::open_id(ctx, egui::Popup::default_response_id(&caret));
@@ -2838,17 +2841,28 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
-        ("figtext", v) => p.figure.text = v.parse::<f32>().unwrap_or(1.0).clamp(0.5, 3.0),
+        // the text size as a factor, or the axis labels in points; the print width in centimetres
+        ("figtext" | "figpt" | "figcm", v) => {
+            if let Ok(v) = v.parse::<f32>() {
+                let page = p.figure.page();
+                p.figure.set_page(match k {
+                    "figtext" => husbb::figure::Page { text: v.clamp(husbb::figure::TEXT_MIN, husbb::figure::TEXT_MAX), ..page },
+                    "figpt" => page.with_points(v),
+                    _ => husbb::figure::Page { print_cm: v.clamp(3.0, 60.0), ..page }.with_points(page.points().0),
+                });
+            }
+        }
         ("figface", v) => p.figure.face = if v == "serif" { husbb::figure::Face::Serif } else { husbb::figure::Face::Sans },
-        // "1000x750": a page size, with the text size of its preset
+        // "1000x750": a page offered with its print width, or any other size
         ("figsize", v) => {
             if let Some((w, h)) = v.split_once('x')
                 && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
             {
-                (p.figure.width, p.figure.height) = (w.clamp(400, 8000), h.clamp(300, 8000));
-                if let Some(i) = figure_view::size_preset(w, h) {
-                    p.figure.text = figure_view::SIZES[i].2;
-                }
+                let page = p.figure.page();
+                p.figure.set_page(match figure_view::PRESETS.iter().find(|q| q.width == w && q.height == h) {
+                    Some(q) => figure_view::on_preset(page, q),
+                    None => husbb::figure::Page { width: w.clamp(400, 8000), height: h.clamp(300, 8000), ..page }.with_points(page.points().0),
+                });
             }
         }
         ("pace", v) => p.pace = if v == "fast" { Pace::Fast } else { Pace::Balanced },
