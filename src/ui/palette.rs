@@ -34,6 +34,8 @@ pub enum Act {
     Hold,
     Channel(usize, bool),
     View(ViewMode),
+    /// The harmonics as bars, in the FFT view or under the traces.
+    Harmonics,
     Dock(DockTab),
     ToggleDock,
     ToggleBottom,
@@ -122,7 +124,12 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         (ViewMode::Editor, "Wave editor"),
         (ViewMode::Figure, "Figure (for reports)"),
     ] {
-        v.push(Entry::new(format!("View: {name}"), "F", Act::View(view), app.prefs.view != view));
+        let bars = app.prefs.fft.harmonics.on;
+        v.push(Entry::new(format!("View: {name}"), "F", Act::View(view), app.prefs.view != view || view == ViewMode::Fft && bars));
+        if view == ViewMode::Fft {
+            let there = bars && matches!(app.prefs.view, ViewMode::Split | ViewMode::Fft);
+            v.push(Entry::new("View: Harmonics as bars (THD, power analyser)", "", Act::Harmonics, !there));
+        }
     }
     for (tab, name) in [
         (DockTab::Scope, "Scope (channels, timebase, trigger)"),
@@ -309,7 +316,17 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         Act::ForceTrigger => app.acq.send(Command::ForceTrigger),
         Act::Hold => app.toggle_hold(),
         Act::Channel(ch, on) => app.acq.send(Command::ChannelDisplay(ch, on)),
-        Act::View(v) => app.prefs.view = v,
+        Act::View(v) => {
+            app.prefs.view = v;
+            // its row says "spectrum"
+            app.prefs.fft.harmonics.on &= v != ViewMode::Fft;
+        }
+        Act::Harmonics => {
+            app.prefs.fft.harmonics.on = true;
+            if app.prefs.view != ViewMode::Split {
+                app.prefs.view = ViewMode::Fft;
+            }
+        }
         Act::Dock(tab) => {
             app.prefs.dock = tab;
             app.prefs.dock_visible = true;

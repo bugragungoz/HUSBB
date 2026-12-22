@@ -24,6 +24,15 @@ pub struct SpecView {
     /// Spectrogram image (built by the app from the pipeline's rows) and the frequencies it
     /// covers.
     pub waterfall: Option<(egui::TextureHandle, (f64, f64))>,
+    /// The harmonic under the pointer, on its bars or in their table, and the one clicked: it
+    /// stays when the pointer is elsewhere.
+    pub pointed: Option<usize>,
+    pub kept: Option<usize>,
+    /// How far the wheel has been turned over the bars since the last step of their scale.
+    pub(super) turned: f32,
+    /// The full height of the bars' scale, and what it counts.
+    pub(super) full: f64,
+    pub(super) full_of: super::analysis::Level,
 }
 
 impl SpecView {
@@ -74,14 +83,14 @@ fn follow_end(f0: f64, was: Option<f64>) -> f64 {
     was.filter(|w| (10.2 * f0..=16.0 * f0).contains(w)).unwrap_or_else(|| round_up(10.5 * f0))
 }
 
-const LEFT: f32 = 58.0;
-const RIGHT: f32 = 16.0;
-const TOP: f32 = 30.0;
-const BOTTOM: f32 = 24.0;
+pub(super) const LEFT: f32 = 58.0;
+pub(super) const RIGHT: f32 = 16.0;
+pub(super) const TOP: f32 = 30.0;
+pub(super) const BOTTOM: f32 = 24.0;
 /// Width of the list of peaks, and the least a plot keeps beside it: in a narrower window the
 /// list lies over the plot.
 const LIST: f32 = 226.0;
-const BESIDE_LIST: f32 = 440.0;
+pub(super) const BESIDE_LIST: f32 = 440.0;
 const DB_DIVS: f64 = 10.0;
 const DB_PER_DIV: f64 = 10.0;
 
@@ -124,10 +133,33 @@ pub(super) fn harmonic(f: f64, f0: f64, resolution: f64) -> Option<u32> {
     (k >= 1.0 && (f - k * f0).abs() < (0.004 * f).max(0.5 * resolution).min(0.3 * f0)).then_some(k as u32)
 }
 
+/// The records combined into what is shown, as a menu.
+pub(super) fn combine_menu(ui: &mut egui::Ui, cfg: &mut FftCfg) {
+    ui.menu_button("Combine", |ui| {
+        for (c, label) in [
+            (Combine::Off, "Off"),
+            (Combine::Average(4), "Average 4"),
+            (Combine::Average(16), "Average 16"),
+            (Combine::Average(64), "Average 64"),
+            (Combine::PeakHold, "Peak hold"),
+        ] {
+            if ui.add(egui::Button::new(label).selected(cfg.combine == c)).clicked() {
+                cfg.combine = c;
+                ui.close();
+            }
+        }
+    });
+}
+
 /// The right-click menu of the spectrum; returns what the app has to do (copy, export).
 fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, update_figure: bool) -> Option<ScreenAction> {
     let mut action = None;
     ui.set_min_width(230.0);
+    if ui.button("Harmonics as bars").on_hover_text("How much of each multiple of the fundamental there is, as a power analyser shows it").clicked() {
+        cfg.harmonics.on = true;
+        ui.close();
+    }
+    ui.separator();
     let tip = d.tone.map_or_else(
         || format!("{} has no line clear of its noise: the whole span shows", cfg.main.display()),
         |f| format!("{} and its harmonics up to the 10th", si(f, "Hz")),
@@ -158,20 +190,7 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecV
             }
         }
     });
-    ui.menu_button("Combine", |ui| {
-        for (c, label) in [
-            (Combine::Off, "Off"),
-            (Combine::Average(4), "Average 4"),
-            (Combine::Average(16), "Average 16"),
-            (Combine::Average(64), "Average 64"),
-            (Combine::PeakHold, "Peak hold"),
-        ] {
-            if ui.add(egui::Button::new(label).selected(cfg.combine == c)).clicked() {
-                cfg.combine = c;
-                ui.close();
-            }
-        }
-    });
+    combine_menu(ui, cfg);
     ui.menu_button("Peaks listed", |ui| {
         for n in [0usize, 3, 5, 10] {
             let label = if n == 0 { "None".to_string() } else { n.to_string() };
@@ -204,10 +223,41 @@ pub struct Extras<'a> {
     pub hover: bool,
     /// A figure is open that takes this spectrum in the place of its own.
     pub update_figure: bool,
+    /// This frame is for a picture: nothing on it to click.
+    pub clean: bool,
 }
 
-/// Paints the spectra of `d`; returns the screen rectangle and what its menu asked for.
+/// The line over the plot, from `x` on: what is shown, with the switch between the two there are,
+/// and the tags. Returns where it ends.
+pub(super) fn top_line(ui: &mut egui::Ui, p: &egui::Painter, at: Pos2, on: &mut bool, with: &Extras, info: &str) -> f32 {
+    let tag = |x: f32, text: &str, c: Color32| -> f32 {
+        let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), c);
+        let r = Align2::LEFT_CENTER.anchor_size(pos2(x, at.y), g.size() + vec2(12.0, 6.0));
+        p.rect_filled(r, CornerRadius::same(2), theme::p().overlay);
+        p.galley(r.min + vec2(6.0, 3.0), g, c);
+        r.right() + 6.0
+    };
+    let names = ["Spectrum", "Harmonics"];
+    let mut x = if with.clean {
+        tag(at.x, names[usize::from(*on)], theme::p().ink)
+    } else {
+        let mut switch = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(at.x, at.y - 12.0), vec2(260.0, 24.0))));
+        super::widgets::segmented_low(&mut switch, on, &[(false, names[0]), (true, names[1])]);
+        switch.min_rect().right() + 8.0
+    };
+    for (s, c) in with.left_tags {
+        x = tag(x, s, *c);
+    }
+    if info.is_empty() { x } else { tag(x, info, theme::p().muted) }
+}
+
+/// Paints the spectra of `d`, or their harmonics; returns the screen rectangle and what its menu
+/// asked for.
 pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, with: &Extras) -> (Rect, Option<ScreenAction>) {
+    if cfg.harmonics.on {
+        return super::harmonics_view::show(ui, d, cfg, st, with);
+    }
+    st.pointed = None;
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
@@ -401,23 +451,10 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     if shown.len() >= 2 {
         text_panel(&p, at, if beside { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, &shown);
     }
-    // top line
     let y = outer.top() + TOP / 2.0;
-    let mut x = plot.left();
-    let tag = |p: &egui::Painter, x: f32, text: &str, c: Color32| -> f32 {
-        let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), c);
-        let r = Align2::LEFT_CENTER.anchor_size(pos2(x, y), g.size() + vec2(12.0, 6.0));
-        p.rect_filled(r, CornerRadius::same(2), theme::p().overlay);
-        p.galley(r.min + vec2(6.0, 3.0), g, c);
-        r.right() + 6.0
-    };
-    x = tag(&p, x, "FFT", theme::p().ink);
-    for (s, c) in with.left_tags {
-        x = tag(&p, x, s, *c);
-    }
     let s0 = &d.spectra[0].1;
     let info = format!("{}  RBW {}  Δf {}", s0.window.label(), si(s0.rbw, "Hz"), si(s0.resolution(), "Hz"));
-    let x = tag(&p, x, &info, theme::p().muted);
+    let x = top_line(ui, &p, pos2(plot.left(), y), &mut cfg.harmonics.on, with, &info);
     // on the right: how many spectra are combined, and the part of the spectrum shown
     let mut right = full.right();
     let hz = |f: f64| if f == 0.0 { "0".to_string() } else { si(f, "Hz") };

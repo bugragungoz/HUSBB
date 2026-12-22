@@ -13,7 +13,7 @@ use husbb::record::{MeasureLog, WaveRecorder, Waveform};
 use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
 
-use super::analysis::{AcqMode, Derived, FftSpan, Gate, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
+use super::analysis::{AcqMode, Derived, FftSpan, Gate, Level, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
 use super::controls::{self, current_word};
 use super::icons::Icon;
 use super::screen::{self, CursorMode, Interp, RefTrace};
@@ -424,19 +424,25 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::caption(ui, "Computed on the PC from the records (averaged ones when averaging is on).");
     });
 
-    let fft_summary = p.fft.window.label().to_string();
+    let bars = p.fft.harmonics.on;
+    let fft_summary = if bars { "harmonics".to_string() } else { p.fft.window.label().to_string() };
     let fft_open = matches!(p.view, super::ViewMode::Split | super::ViewMode::Fft);
     widgets::section(ui, "fft", "Spectrum (FFT)", Some(&fft_summary), fft_open, |ui| {
-        widgets::row(ui, "Window", |ui| {
-            let items: Vec<(Window, String)> = Window::ALL.iter().map(|&w| (w, w.label().to_string())).collect();
-            widgets::combo(ui, "window", &mut p.fft.window, 150.0, &items);
+        widgets::row(ui, "Show", |ui| {
+            widgets::segmented(ui, &mut p.fft.harmonics.on, &[(false, "Spectrum"), (true, "Harmonics")]);
         });
+        if !bars {
+            widgets::row(ui, "Window", |ui| {
+                let items: Vec<(Window, String)> = Window::ALL.iter().map(|&w| (w, w.label().to_string())).collect();
+                widgets::combo(ui, "window", &mut p.fft.window, 150.0, &items);
+            });
+        }
         widgets::row(ui, "Traces", |ui| {
             for (i, name) in ["CH1", "CH2", "MATH"].iter().enumerate() {
                 widgets::check(ui, &mut p.fft.show[i], name);
             }
         });
-        widgets::row(ui, "Peaks of", |ui| {
+        widgets::row(ui, if bars { "Main" } else { "Peaks of" }, |ui| {
             widgets::segmented_with(
                 ui,
                 &mut p.fft.main,
@@ -458,6 +464,29 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             ];
             widgets::combo(ui, "combine", &mut p.fft.combine, 120.0, &items);
         });
+        if bars {
+            let h = &mut p.fft.harmonics;
+            widgets::row(ui, "Up to", |ui| {
+                widgets::segmented(ui, &mut h.orders, &[(10, "10th"), (25, "25th"), (50, "50th")]);
+            });
+            widgets::row(ui, "Height", |ui| {
+                widgets::segmented(ui, &mut h.level, &[(Level::Percent, "%"), (Level::Rms, "RMS"), (Level::Db, "dB")]);
+            });
+            widgets::row(ui, "Fundamental", |ui| {
+                let found = d.and_then(|d| d.harmonics.iter().find(|(s, _)| *s == d.cfg.fft.main)).map(|(_, h)| h.f0);
+                if let Some(f) = super::controls::num_entry(ui, "f0", h.f0.or(found), "Hz", 84.0, true).filter(|f| *f > 0.0) {
+                    h.f0 = Some(f);
+                }
+                if widgets::button_ex(ui, Some(Icon::Auto), "Find", true, h.f0.is_none()).on_hover_text("Look for it in each record").clicked() {
+                    h.f0 = None;
+                }
+            });
+            widgets::caption(
+                ui,
+                "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again.",
+            );
+            return;
+        }
         widgets::row(ui, "Frequency", |ui| {
             widgets::segmented(ui, &mut p.fft.log_freq, &[(false, "Linear"), (true, "Log")]);
         });

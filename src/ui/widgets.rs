@@ -322,6 +322,11 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
     segmented_with(ui, value, items.iter().map(|(v, l)| (*v, Seg::Text(l))).collect::<Vec<_>>().as_slice(), None)
 }
 
+/// A lower one, for the line over a plot.
+pub fn segmented_low<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]) -> bool {
+    segmented_sized(ui, value, items.iter().map(|(v, l)| (*v, Seg::Text(l))).collect::<Vec<_>>().as_slice(), None, 24.0)
+}
+
 pub fn segmented_icons<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, Icon, &str)]) -> bool {
     let segs: Vec<(T, Seg)> = items.iter().map(|(v, i, t)| (*v, Seg::Icon(*i, t))).collect();
     segmented_with(ui, value, &segs, None)

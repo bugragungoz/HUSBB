@@ -125,8 +125,10 @@ pub enum ScreenAction {
     Autoset,
     /// The record into the figure view.
     ToFigure,
-    /// The spectrum into the figure view.
+    /// The spectrum, or its harmonics, into the figure view.
     SpectrumToFigure,
+    /// The table of harmonics onto the clipboard.
+    CopyHarmonics,
     /// New data into the figure that is open there.
     UpdateFigure,
 }
@@ -213,6 +215,9 @@ pub struct TimeInput<'a> {
     pub highlight: Option<(f64, f64)>,
     /// A figure is open that takes this record in the place of its own.
     pub update_figure: bool,
+    /// The harmonic pointed at among the bars: what the signal is with the harmonics up to it is
+    /// drawn over the trace, and the harmonic itself.
+    pub upto: Option<usize>,
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -551,8 +556,14 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
             band(&clip, d, t, &g, lo, hi, i0, i1);
         }
         let width = if input.persistence { 1.1 } else { 1.4 };
+        let parts = input.upto.and_then(|k| d.harmonics.iter().find(|(s, h)| *s == src && k <= h.lines.len()).map(|(_, h)| (k, h)));
+        // (behind the curves of its harmonics)
+        let color = if parts.is_some() { src.color().gamma_multiply(0.55) } else { src.color() };
         for run in trace_points(d, t, &g, i0, i1, input.interp) {
-            clip.line(run, Stroke::new(width, src.color()));
+            clip.line(run, Stroke::new(width, color));
+        }
+        if let Some((k, h)) = parts {
+            harmonic_curves(&clip, d, t, &g, h, k);
         }
         let px_per_sample = (g.x(d.time(1.0)) - g.x(d.time(0.0))).abs();
         if input.dots || px_per_sample > 7.0 {
@@ -879,6 +890,25 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
         ui.close();
     }
     action
+}
+
+/// The signal of a trace as its harmonics up to the `k`th give it, and the `k`th by itself (dashed,
+/// around the mean).
+fn harmonic_curves(p: &egui::Painter, d: &Derived, t: &TraceData, g: &Geom, h: &husbb::harmonics::Harmonics, k: usize) {
+    let ink = theme::p().ink;
+    let (mut sum, mut own) = (Vec::new(), Vec::new());
+    for px in g.plot.left().floor() as i32..=g.plot.right().ceil() as i32 {
+        let x = px as f32;
+        let at = g.t(x) - d.time(0.0);
+        let (all, before) = (h.at(at, k), h.at(at, k - 1));
+        let y = |v: f64| g.y(t.y_div(v).clamp(-4.6, 4.6));
+        sum.push(pos2(x, y(all)));
+        own.push(pos2(x, y(h.dc + all - before)));
+    }
+    if k > 1 {
+        p.extend(egui::Shape::dashed_line(&own, Stroke::new(1.0, ink.gamma_multiply(0.75)), 5.0, 3.0));
+    }
+    p.line(sum, Stroke::new(1.6, ink));
 }
 
 /// The time grid as (step, anchor): lines at `anchor + k * step`. Round steps from the trigger

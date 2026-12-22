@@ -156,8 +156,15 @@ impl Table<'_> {
         }
         writeln!(f, "{}", self.names.join(&sep))?;
         let time_digits = fmt.digits.max(9);
+        // a first column that counts something, the order of a harmonic, reads 1, 2, 3
+        let counts = self.columns.first().is_some_and(|c| c.iter().all(|v| v.fract() == 0.0 && v.abs() < 1e9));
+        let number = |c: usize, v: f64| match c {
+            0 if counts && v.is_finite() => format!("{v:.0}"),
+            0 => fmt.num(v, time_digits),
+            _ => fmt.num(v, fmt.digits),
+        };
         for r in 0..self.rows().min(rows) {
-            let line: Vec<String> = (0..self.columns.len()).map(|c| fmt.num(self.at(c, r), if c == 0 { time_digits } else { fmt.digits })).collect();
+            let line: Vec<String> = (0..self.columns.len()).map(|c| number(c, self.at(c, r))).collect();
             writeln!(f, "{}", line.join(&sep))?;
         }
         Ok(())
@@ -364,6 +371,10 @@ mod tests {
         let (_, cols) = crate::chart::read_columns(&tab).unwrap();
         assert!((cols[0][0] + 1e-3).abs() < 1e-12 && cols[1][0] == 1.5, "{tab}");
         assert_eq!(CsvFormat { time_exp: -6, ..CsvFormat::default() }.time_unit(), "us");
+        // what counts something counts in whole numbers
+        let table = Table { names: vec!["harmonic".into(), "ch1_percent".into()], columns: vec![&[1.0, 2.0, 3.0], &[100.0, 0.05]] };
+        let out = CsvFormat::default().csv_preview_of(&table);
+        assert_eq!(out, "harmonic,ch1_percent\n1,1.000000e2\n2,5.000000e-2\n3,\n");
     }
 
     #[test]

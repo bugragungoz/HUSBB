@@ -257,6 +257,18 @@ pub fn marks(d: &Derived, item: &MeasItem, view: (f64, f64)) -> Marks {
             }
             out.note = "From the first to the last edge at 50 %".into();
         }
+        MeasKind::Thd => {
+            // the whole periods it is worked out over
+            if let Some((_, h)) = d.harmonics.iter().find(|(s, _)| *s == src) {
+                let end = h.periods as f64 / h.f0 / d.dt;
+                marks.extend([edge_time(0.0), edge_time(end)]);
+                let label = if h.periods == 1 { "1 period".to_string() } else { format!("{} periods", h.periods) };
+                marks.push(Mark::Span { source: src, a: time(0.0), b: time(end), v: m.vbase + 0.25 * m.vamp, label });
+                out.note = format!("Harmonics 2 to {} together over the fundamental of {}", h.lines.len(), si(h.f0, "Hz"));
+            } else {
+                out.note = "The harmonics over the fundamental, for a signal that repeats: show a period and a half of it or more".into();
+            }
+        }
         MeasKind::Delay | MeasKind::Phase => {}
     }
     out.marks = marks;

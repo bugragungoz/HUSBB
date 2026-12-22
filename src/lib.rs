@@ -15,6 +15,7 @@ pub mod fit;
 pub mod fonts;
 pub mod formats;
 pub mod graph_page;
+pub mod harmonics;
 pub mod limits;
 pub mod mask;
 pub mod measure;

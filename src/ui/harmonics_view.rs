@@ -1,0 +1,818 @@
+//! The harmonics as bars, the way a power analyser shows them: how much of each multiple of the
+//! fundamental a signal holds - as a share of the fundamental, in volts or in decibels - with the
+//! THD of each source and a table of its harmonics beside them.
+
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
+
+use husbb::harmonics::{Harmonic, Harmonics};
+use husbb::measure::{ceil_125, si, si_sig};
+
+use super::analysis::{Derived, FftCfg, Level, Source};
+use super::screen::{self, ScreenAction, text_panel};
+use super::spectrum_view::{self, BESIDE_LIST, BOTTOM, Extras, LEFT, RIGHT, SpecView, TOP};
+use super::theme;
+
+/// The last orders offered.
+pub const ORDERS: [usize; 3] = [10, 25, 50];
+/// Where the scale can end, over its full height.
+const TOPS: [f64; 10] = [1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001];
+/// Where the scale in decibels can start, under the fundamental.
+const DEPTHS: [f64; 5] = [20.0, 40.0, 60.0, 80.0, 100.0];
+/// Width of the figures and the table beside the bars.
+const TABLE: f32 = 236.0;
+/// The widest bar.
+const WIDEST: f32 = 34.0;
+/// Room over the scale for the tallest bar's value, as a part of the scale.
+const HEAD: f32 = 0.08;
+
+type Of<'a> = &'a (Source, Harmonics);
+
+/// The level of a line as the bars show it.
+fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
+    match kind {
+        Level::Percent => 100.0 * h.share(l),
+        Level::Rms => l.rms,
+        Level::Db => 20.0 * h.share(l).max(1e-9).log10(),
+    }
+}
+
+/// A share as its number of percent: with two decimals where these are small, or `fine`.
+fn percent(v: f64, fine: bool) -> String {
+    if fine { format!("{v:.2}") } else { format!("{v:.1}") }
+}
+
+/// The phase of a line where it means something.
+fn phase_text(h: &Harmonics, l: &Harmonic) -> String {
+    if !h.is_clear(l) {
+        return "\u{2013}".to_string();
+    }
+    let whole = l.phase.round() as i32;
+    format!("{}°", if whole == -180 { 180 } else { whole })
+}
+
+/// The scale of the bars.
+struct Scale {
+    lo: f64,
+    hi: f64,
+    plot: Rect,
+}
+
+impl Scale {
+    fn y(&self, v: f64) -> f32 {
+        let u = ((v - self.lo) / (self.hi - self.lo)) as f32;
+        self.plot.bottom() - u.clamp(0.0, 1.0 + HEAD) * self.plot.height() / (1.0 + HEAD)
+    }
+
+    /// Runs off the top.
+    fn cuts(&self, v: f64) -> bool {
+        v > self.hi + (self.hi - self.lo) * f64::from(HEAD)
+    }
+
+    /// The numbers on it: steps of 1, 2, 2.5 or 5 that meet both ends, as many as there is room
+    /// for.
+    fn ticks(&self) -> Vec<f64> {
+        let span = self.hi - self.lo;
+        let most = f64::from(self.plot.height() / 30.0).clamp(2.0, 10.0);
+        let decade = 10f64.powf((span / most).log10().floor());
+        let whole = |s: &f64| (span / s - (span / s).round()).abs() < 1e-6;
+        let step = [1.0, 2.0, 2.5, 5.0, 10.0, 20.0, 50.0].map(|m| m * decade).into_iter().filter(|s| *s >= span / most * 0.999).find(whole).unwrap_or(span);
+        (0..=(span / step).round() as usize).map(|k| self.lo + k as f64 * step).collect()
+    }
+}
+
+/// Full height of a scale that holds `most`: the one it had, `was`, while that still suits, so
+/// that a level that wavers does not move the scale.
+fn full_height(most: f64, was: f64) -> f64 {
+    if most <= was * 1.03 && most >= was * 0.36 { was } else { ceil_125(most) }
+}
+
+/// Where the bars stand: `sources` of them side by side for each order.
+struct Bars {
+    plot: Rect,
+    orders: usize,
+    sources: usize,
+    ppp: f32,
+}
+
+impl Bars {
+    fn pitch(&self) -> f32 {
+        self.plot.width() / self.orders as f32
+    }
+
+    fn centre(&self, order: usize) -> f32 {
+        self.plot.left() + (order as f32 - 0.5) * self.pitch()
+    }
+
+    /// The left and the right edge of the bar of source number `i`, on whole pixels.
+    fn bar(&self, order: usize, i: usize) -> (f32, f32) {
+        let n = self.sources.max(1) as f32;
+        let gap = if self.pitch() / n > 9.0 { 2.0 } else { 1.0 };
+        let w = ((self.pitch() * 0.8 - gap * (n - 1.0)) / n).clamp(1.0, WIDEST);
+        let left = self.centre(order) - (n * w + (n - 1.0) * gap) / 2.0 + i as f32 * (w + gap);
+        let snap = |x: f32| (x * self.ppp).round() / self.ppp;
+        let l = snap(left);
+        (l, l + (w * self.ppp).round().max(1.0) / self.ppp)
+    }
+
+    fn order_at(&self, at: Pos2) -> Option<usize> {
+        let inside = at.x >= self.plot.left() && at.x < self.plot.right() && at.y >= self.plot.top() && at.y <= self.plot.bottom() + BOTTOM;
+        inside.then(|| ((at.x - self.plot.left()) / self.pitch()) as usize + 1).filter(|k| *k <= self.orders)
+    }
+}
+
+/// The step from `now` to the next of `steps`, `by` places on.
+fn stepped(steps: &[f64], now: f64, by: i32) -> f64 {
+    let at = steps.iter().enumerate().min_by(|a, b| (a.1 / now).ln().abs().total_cmp(&(b.1 / now).ln().abs())).map_or(0, |(i, _)| i as i32);
+    steps[(at + by).clamp(0, steps.len() as i32 - 1) as usize]
+}
+
+/// The harmonics as text for a spreadsheet: a line for each order, tabs between the values.
+pub fn as_text(d: &Derived, orders: usize) -> String {
+    let (names, columns) = columns(d, orders);
+    let mut out = names.join("\t");
+    for i in 0..columns.first().map_or(0, Vec::len) {
+        out.push('\n');
+        let row: Vec<String> = columns.iter().map(|c| c.get(i).filter(|v| v.is_finite()).map_or(String::new(), |v| format!("{v:.6}"))).collect();
+        out += &row.iter().map(|s| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s }).collect::<Vec<_>>().join("\t");
+    }
+    out
+}
+
+/// The harmonics up to `orders` as columns with their names: the order, the frequency, and for
+/// each source the RMS level, the share of the fundamental in percent and the phase in degrees.
+pub fn columns(d: &Derived, orders: usize) -> (Vec<String>, Vec<Vec<f64>>) {
+    let lines = d.harmonics.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(orders);
+    let f0 = d.harmonics.iter().find(|(s, _)| *s == d.cfg.fft.main).or(d.harmonics.first()).map_or(0.0, |(_, h)| h.f0);
+    let mut names = vec!["harmonic".to_string(), "freq_Hz".to_string()];
+    let mut columns = vec![(1..=lines).map(|k| k as f64).collect::<Vec<f64>>(), (1..=lines).map(|k| k as f64 * f0).collect()];
+    for (s, h) in &d.harmonics {
+        let name = s.label().to_lowercase();
+        let unit = d.trace(*s).map_or("V", |t| t.unit);
+        let of = |f: &dyn Fn(&Harmonic) -> f64| (1..=lines).map(|k| h.line(k).map_or(f64::NAN, f)).collect::<Vec<f64>>();
+        // (a source with a fundamental of its own)
+        if (h.f0 / f0 - 1.0).abs() > 1e-3 {
+            names.push(format!("{name}_freq_Hz"));
+            columns.push(of(&|l| l.freq));
+        }
+        names.extend([format!("{name}_{}rms", if unit.is_empty() { String::new() } else { unit.to_string() }), format!("{name}_percent"), format!("{name}_phase_deg")]);
+        columns.extend([of(&|l| l.rms), of(&|l| 100.0 * h.share(l)), of(&|l| l.phase)]);
+    }
+    (names, columns)
+}
+
+/// What was taken apart, a line for each source: for the head of a file.
+pub fn summary(d: &Derived) -> Vec<String> {
+    let line = |(s, h): Of| {
+        let unit = d.trace(*s).map_or("V", |t| t.unit);
+        let thd = h.thd().map_or(String::new(), |v| format!("  THD {:.2} %", 100.0 * v));
+        let count = format!("{} period{}", h.periods, if h.periods == 1 { "" } else { "s" });
+        format!("Harmonics of {}: fundamental {}  {} RMS{thd}  DC {}  over {count}", s.label(), si(h.f0, "Hz"), si(h.lines[0].rms, unit), si(h.dc, unit))
+    };
+    let combined = (d.spectra_averaged > 1).then(|| format!("Harmonics: {} records combined", d.spectra_averaged));
+    d.harmonics.iter().map(line).chain(combined).collect()
+}
+
+/// The right-click menu of the bars; returns what the app has to do.
+fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, update_figure: bool) -> Option<ScreenAction> {
+    let mut action = None;
+    ui.set_min_width(230.0);
+    if ui.button("Spectrum").on_hover_text("dBV against frequency, with what lies between the harmonics").clicked() {
+        cfg.harmonics.on = false;
+        ui.close();
+    }
+    ui.separator();
+    let h = &mut cfg.harmonics;
+    ui.menu_button("Harmonics shown", |ui| {
+        for n in ORDERS {
+            if ui.add(egui::Button::new(format!("Up to the {n}th")).selected(h.orders == n)).clicked() {
+                h.orders = n;
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Height of the bars", |ui| {
+        for (level, label) in [(Level::Percent, "% of the fundamental"), (Level::Rms, "RMS value"), (Level::Db, "dB under the fundamental")] {
+            if ui.add(egui::Button::new(label).selected(h.level == level)).clicked() {
+                h.level = level;
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Fundamental", |ui| {
+        if ui.add(egui::Button::new("Found in the record").selected(h.f0.is_none())).clicked() {
+            h.f0 = None;
+            ui.close();
+        }
+        let told = h.f0.filter(|f| ![50.0, 60.0, 400.0].contains(f));
+        for f in [50.0, 60.0, 400.0].into_iter().chain(told) {
+            if ui.add(egui::Button::new(si(f, "Hz")).selected(h.f0 == Some(f))).clicked() {
+                h.f0 = Some(f);
+                ui.close();
+            }
+        }
+        ui.weak("Any other in Analysis, Spectrum");
+    });
+    spectrum_view::combine_menu(ui, cfg);
+    ui.separator();
+    let some = !d.harmonics.is_empty();
+    ui.add_enabled_ui(some, |ui| {
+        let tip = "The bars in a figure for a report, with the THD and the strongest harmonics";
+        action = action.or(screen::figure_items(ui, update_figure, ScreenAction::SpectrumToFigure, tip));
+        if ui.button("Copy the table").on_hover_text("Order, frequency, RMS, percent and phase, to paste into a spreadsheet").clicked() {
+            action = Some(ScreenAction::CopyHarmonics);
+            ui.close();
+        }
+    });
+    if ui.button("Copy screen").clicked() {
+        action = Some(ScreenAction::Copy);
+        ui.close();
+    }
+    if ui.add(egui::Button::new("Export").shortcut_text("E")).clicked() {
+        action = Some(ScreenAction::Export);
+        ui.close();
+    }
+    action
+}
+
+/// Paints the harmonics of `d`; returns the screen rectangle and what its menu asked for.
+pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, with: &Extras) -> (Rect, Option<ScreenAction>) {
+    let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let outer = resp.rect;
+    let t = theme::p();
+    p.rect_filled(outer, CornerRadius::ZERO, t.screen);
+    let full = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM));
+    let line = pos2(full.left(), outer.top() + TOP / 2.0);
+    let mut action = None;
+    resp.context_menu(|ui| action = context_menu(ui, d, cfg, with.update_figure));
+
+    // what the settings show; the main source when that is nothing
+    let mut shown: Vec<Of> = d.harmonics.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
+    if shown.is_empty() {
+        shown = d.harmonics.iter().filter(|(s, _)| *s == cfg.main).collect();
+    }
+    let Some(first) = shown.iter().find(|(s, _)| *s == cfg.main).or(shown.first()).copied() else {
+        st.pointed = None;
+        nothing(&p, full, d, cfg);
+        spectrum_view::top_line(ui, &p, line, &mut cfg.harmonics.on, with, "");
+        return (outer, action);
+    };
+
+    // the wheel over the bars: a closer look at the small ones, or back
+    if resp.hovered() {
+        st.turned += super::widgets::wheel(ui);
+        let by = (st.turned / 50.0).trunc() as i32;
+        if by != 0 {
+            st.turned -= by as f32 * 50.0;
+            let h = &mut cfg.harmonics;
+            match h.level {
+                Level::Db => h.depth = stepped(&DEPTHS, h.depth, -by),
+                _ => h.top = stepped(&TOPS, h.top, by),
+            }
+        }
+    }
+    if resp.double_clicked() {
+        (cfg.harmonics.top, cfg.harmonics.depth) = (1.0, 60.0);
+    }
+    st.kept = st.kept.filter(|k| *k <= cfg.harmonics.orders);
+    let h = cfg.harmonics;
+
+    let beside = full.width() - TABLE - RIGHT >= BESIDE_LIST;
+    let plot = Rect::from_min_max(full.min, full.max - vec2(if beside { TABLE + RIGHT } else { 0.0 }, 0.0));
+    let seen = |x: &Harmonics| x.lines.len().min(h.orders);
+    let most = |of: &dyn Fn(&Harmonics, &Harmonic) -> f64| shown.iter().flat_map(|(_, x)| x.lines[..seen(x)].iter().map(|l| of(x, l))).fold(0.0, f64::max);
+    let (lo, hi) = match h.level {
+        Level::Db => {
+            let top = (20.0 * most(&|x, l| x.share(l)).max(1.0).log10() / 10.0 - 0.03).ceil().max(0.0) * 10.0;
+            (top - h.depth, top)
+        }
+        Level::Percent => {
+            st.full = full_height(most(&|x, l| x.share(l)).max(1.0), if st.full_of == Level::Percent { st.full } else { 1.0 });
+            (0.0, 100.0 * st.full * h.top)
+        }
+        Level::Rms => {
+            st.full = full_height(most(&|_, l| l.rms), if st.full_of == Level::Rms { st.full } else { 0.0 });
+            (0.0, st.full * h.top)
+        }
+    };
+    st.full_of = h.level;
+    let scale = Scale { lo, hi, plot };
+    let bars = Bars { plot, orders: h.orders, sources: shown.len(), ppp: ui.ctx().pixels_per_point() };
+
+    // what is pointed at: a bar, or a line of the table
+    let pointer = resp.hover_pos().filter(|_| with.hover && !with.clean && !resp.context_menu_opened());
+    let units: Vec<&str> = shown.iter().map(|(s, _)| d.trace(*s).map_or("V", |t| t.unit)).collect();
+    let mut pointed = pointer.and_then(|at| bars.order_at(at));
+    let table = Table { shown: &shown, units: &units, cfg };
+    let column = Rect::from_min_max(pos2(full.right() - TABLE, full.top()), pos2(full.right(), outer.bottom() - 6.0));
+    let rows = if beside { table.rows(column) } else { Vec::new() };
+    if pointed.is_none() {
+        pointed = pointer.and_then(|at| rows.iter().find(|(r, _)| r.contains(at)).map(|(_, k)| *k));
+    }
+    if resp.clicked()
+        && let Some(k) = pointed
+    {
+        st.kept = (st.kept != Some(k)).then_some(k);
+    }
+    if st.pointed != pointed {
+        // the curves over the trace are drawn before the bars
+        ui.ctx().request_repaint();
+    }
+    st.pointed = pointed;
+
+    grid(&p, &scale, h.level, units[0]);
+    for (k, light) in [(pointed, 0.09), (st.kept, 0.13)] {
+        if let Some(k) = k {
+            let (l, r) = (bars.centre(k) - bars.pitch() / 2.0, bars.centre(k) + bars.pitch() / 2.0);
+            p.rect_filled(Rect::from_x_y_ranges(l..=r, plot.y_range()), CornerRadius::ZERO, t.ink.gamma_multiply(light));
+        }
+    }
+    paint_bars(&p, &bars, &scale, h.level, &shown);
+    // (of several sources only where the numbers of an order have room side by side)
+    if shown.len() == 1 || bars.pitch() / shown.len() as f32 > 26.0 {
+        values(&p, &bars, &scale, h.level, &shown, &units);
+    }
+    orders(&p, &bars, pointed.or(st.kept), seen(&first.1));
+
+    if beside {
+        table.paint(&p, column, &rows, [pointed, st.kept]);
+    } else {
+        // the main figures over the corner the bars leave free
+        let lines: Vec<(String, Color32)> = shown
+            .iter()
+            .zip(&units)
+            .map(|((s, x), unit)| {
+                let thd = x.thd().map_or("--".to_string(), |v| format!("{:.1}%", 100.0 * v));
+                (format!("{:<4} THD {thd:>6}  H1 {}", s.display(), si(x.lines[0].rms, unit)), s.color())
+            })
+            .collect();
+        text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &lines);
+    }
+
+    let info = format!("{}  {}", si(first.1.f0, "Hz"), if first.1.periods == 1 { "1 period".to_string() } else { format!("{} periods", first.1.periods) });
+    let info = if d.cfg.gate.is_some() { format!("{info} in the gate") } else { info };
+    let x = spectrum_view::top_line(ui, &p, line, &mut cfg.harmonics.on, with, &info);
+    let mut right = full.right();
+    let without: Vec<String> = Source::ALL
+        .into_iter()
+        .filter(|s| cfg.show[s.index()] && d.trace(*s).is_some() && !d.harmonics.iter().any(|(o, _)| o == s))
+        .map(|s| format!("{} does not repeat", s.display()))
+        .collect();
+    let zoomed = match h.level {
+        Level::Db => h.depth != 60.0,
+        _ => h.top != 1.0,
+    };
+    let notes = [
+        zoomed.then(|| ("double-click: the whole scale".to_string(), t.faint)),
+        (!without.is_empty()).then(|| (without.join(", "), t.muted)),
+        (d.spectra_averaged > 0).then(|| (format!("{} records", d.spectra_averaged), t.muted)),
+    ];
+    for (text, color) in notes.into_iter().flatten() {
+        let g = p.layout_no_wrap(text, theme::mono(11.0), color);
+        let left = right - g.size().x;
+        if left > x {
+            p.galley(pos2(left, line.y - g.size().y / 2.0), g, color);
+            right = left - 18.0;
+        }
+    }
+    if let (Some(k), Some(at)) = (pointed, pointer.filter(|at| bars.order_at(*at).is_some())) {
+        read_out(&p, &bars, at, k, &shown, &units);
+    }
+    (outer, action)
+}
+
+/// What to do when there are no harmonics to show.
+fn nothing(p: &egui::Painter, full: Rect, d: &Derived, cfg: &FftCfg) {
+    let t = theme::p();
+    let main = cfg.main.display();
+    let length = d.dt * d.points() as f64;
+    let (head, tip) = match cfg.harmonics.f0 {
+        _ if d.trace(cfg.main).is_none() && !d.traces.iter().any(|t| cfg.show[t.source.index()]) => ("No harmonics: turn on a channel".to_string(), String::new()),
+        Some(f) if length * f < 0.999 => {
+            (format!("Less than one period of {}", si(f, "Hz")), "Choose a longer time base, or another fundamental (right-click)".to_string())
+        }
+        Some(f) => {
+            (format!("Nothing at {} or its multiples", si(f, "Hz")), "Turn the volts per division down, or let HUSBB find the fundamental (right-click)".to_string())
+        }
+        None => (
+            format!("{main} does not repeat in this record"),
+            "Show a period and a half of it or more (a longer time base), or tell the fundamental (right-click)".to_string(),
+        ),
+    };
+    p.text(full.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, head, FontId::new(14.0, theme::medium()), t.muted);
+    p.text(full.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, tip, FontId::proportional(12.5), t.faint);
+}
+
+/// The scale at the left with its lines.
+fn grid(p: &egui::Painter, scale: &Scale, kind: Level, unit: &str) {
+    let t = theme::p();
+    let r = scale.plot;
+    let font = theme::mono(10.5);
+    let ticks = scale.ticks();
+    let step = if ticks.len() > 1 { ticks[1] - ticks[0] } else { 1.0 };
+    let decimals = (-(step + 1e-12).log10().floor()).clamp(0.0, 3.0) as usize;
+    for v in &ticks {
+        let y = scale.y(*v);
+        if *v > scale.lo {
+            p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], t.grid_axis, 4.0, 0.6));
+        }
+        let text = match kind {
+            Level::Percent => format!("{v:.decimals$}%"),
+            Level::Rms if *v == 0.0 => format!("0{unit}"),
+            Level::Rms => si(*v, unit),
+            Level::Db => format!("{v:.0}dB"),
+        };
+        // (the lowest one keeps clear of the word under it)
+        let y = if *v > scale.lo { y } else { y - 3.0 };
+        p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, text, font.clone(), t.faint);
+    }
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, t.grid_axis), StrokeKind::Outside);
+}
+
+/// The numbers under the bars; `last` is the last one the record reaches.
+fn orders(p: &egui::Painter, bars: &Bars, pointed: Option<usize>, last: usize) {
+    let t = theme::p();
+    let y = bars.plot.bottom() + 4.0;
+    let step = [1, 2, 4, 8].into_iter().find(|s| bars.pitch() * *s as f32 >= 19.0).unwrap_or(8);
+    p.text(pos2(bars.plot.left() - 6.0, y), Align2::RIGHT_TOP, "order", theme::mono(10.5), t.faint);
+    for k in 1..=bars.orders {
+        let own = pointed == Some(k);
+        // the one pointed at takes the place of those beside it
+        let covered = pointed.is_some_and(|o| o != k && (bars.centre(o) - bars.centre(k)).abs() < 17.0);
+        if own || (k - 1) % step == 0 && !covered {
+            let color = if own { t.ink } else { t.faint };
+            p.text(pos2(bars.centre(k), y), Align2::CENTER_TOP, k.to_string(), theme::mono(10.5), color);
+        }
+    }
+    // beyond half the sample rate there is nothing to show
+    if last < bars.orders {
+        let x = bars.centre(last) + bars.pitch() / 2.0;
+        let rest = Rect::from_min_max(pos2(x, bars.plot.top()), bars.plot.right_bottom());
+        p.rect_filled(rest, CornerRadius::ZERO, t.ink.gamma_multiply(0.05));
+        let mut y = rest.center().y - 9.0;
+        for text in ["beyond half the sample rate", "a faster time base shows them"] {
+            let g = p.layout(text.to_string(), FontId::proportional(11.5), t.faint, (rest.width() - 12.0).max(60.0));
+            if g.size().x + 8.0 < rest.width() {
+                let h = g.size().y;
+                p.galley(pos2(rest.center().x - g.size().x / 2.0, y), g, t.faint);
+                y += h + 3.0;
+            }
+        }
+    }
+}
+
+fn paint_bars(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[Of]) {
+    let t = theme::p();
+    let bottom = scale.plot.bottom();
+    for (i, (s, h)) in shown.iter().enumerate() {
+        let color = s.color();
+        for l in h.lines.iter().take(bars.orders) {
+            let v = level_of(kind, h, l);
+            let (left, right) = bars.bar(l.order, i);
+            let y = scale.y(v);
+            if bottom - y < 0.4 {
+                continue;
+            }
+            let r = Rect::from_min_max(pos2(left, y.min(bottom - 1.0)), pos2(right, bottom));
+            let round = ((right - left) / 3.0).min(3.0).min(r.height()) as u8;
+            if scale.cuts(v) {
+                // it goes on: the bar runs into the top, broken by a slanted gap
+                p.rect_filled(r, CornerRadius::ZERO, color);
+                let (y, w) = (r.top() + 13.0, 2.5);
+                let gap = vec![pos2(left - 1.0, y + 3.0), pos2(right + 1.0, y - 3.0), pos2(right + 1.0, y - 3.0 + w), pos2(left - 1.0, y + 3.0 + w)];
+                p.add(Shape::convex_polygon(gap, t.screen, Stroke::NONE));
+            } else {
+                p.rect_filled(r, CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, color);
+            }
+        }
+    }
+    p.line_segment([pos2(scale.plot.left(), bottom), pos2(scale.plot.right(), bottom)], Stroke::new(1.0, t.muted));
+}
+
+/// The levels over the bars, the strongest first, where they cover neither a bar nor each other;
+/// for an order either those of all its bars or none.
+fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[Of], units: &[&str]) {
+    let t = theme::p();
+    let font = theme::mono(10.0);
+    let fine = scale.hi < 5.0;
+    let last = shown.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(bars.orders);
+    let top_of = |k: usize, i: usize| {
+        let h = &shown[i].1;
+        h.line(k).map(|l| (level_of(kind, h, l), l)).filter(|(v, l)| h.is_clear(l) && scale.plot.bottom() - scale.y(*v) > 3.0)
+    };
+    let mut taken: Vec<Rect> = Vec::new();
+    for k in 1..=last {
+        for i in 0..shown.len() {
+            if let Some((v, _)) = top_of(k, i) {
+                let (l, r) = bars.bar(k, i);
+                taken.push(Rect::from_min_max(pos2(l, scale.y(v)), pos2(r, scale.plot.bottom())));
+            }
+        }
+    }
+    let height = |k: usize| (0..shown.len()).filter_map(|i| top_of(k, i)).map(|(v, _)| v).fold(f64::NEG_INFINITY, f64::max);
+    let mut order: Vec<usize> = (1..=last).filter(|k| height(*k).is_finite()).collect();
+    order.sort_by(|a, b| height(*b).total_cmp(&height(*a)));
+    for k in order {
+        let labels: Vec<(Rect, std::sync::Arc<egui::Galley>)> = (0..shown.len())
+            .filter_map(|i| {
+                let (v, _) = top_of(k, i)?;
+                let text = match kind {
+                    Level::Percent if v > 99.95 => format!("{v:.0}"),
+                    Level::Percent => percent(v, fine),
+                    Level::Rms => si(v, units[i]),
+                    Level::Db => format!("{:.0}", v.round() + 0.0),
+                };
+                let g = p.layout_no_wrap(text, font.clone(), t.ink);
+                let (l, r) = bars.bar(k, i);
+                let mut at = Align2::CENTER_BOTTOM.anchor_size(pos2((l + r) / 2.0, scale.y(v) - 1.0), g.size());
+                if scale.cuts(v) {
+                    // beside a bar that runs off the top
+                    at = Align2::LEFT_TOP.anchor_size(pos2(r + 3.0, scale.plot.top() + 2.0), g.size());
+                }
+                // (the first and the last one may stand a little to the side)
+                let aside = (scale.plot.left() + 1.0 - at.left()).max(0.0) - (at.right() - scale.plot.right() + 1.0).max(0.0);
+                Some((at.translate(vec2(aside, 0.0)), g))
+            })
+            .collect();
+        let free = |i: usize| {
+            let r = labels[i].0.expand2(vec2(1.0, 0.0));
+            r.left() >= scale.plot.left()
+                && r.right() <= scale.plot.right()
+                && !taken.iter().any(|o| o.intersects(r))
+                && !labels[..i].iter().any(|(o, _)| o.intersects(r))
+        };
+        if (0..labels.len()).all(free) {
+            for (r, g) in labels {
+                p.galley(r.min, g, t.ink);
+                taken.push(r);
+            }
+        }
+    }
+}
+
+/// All about one order, beside the pointer.
+fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], units: &[&str]) {
+    let main = &shown[0].1;
+    let own = shown.iter().any(|(_, h)| (h.f0 / main.f0 - 1.0).abs() > 1e-3);
+    let mut lines = vec![(if own { format!("H{k}") } else { format!("H{k}   {}", si(k as f64 * main.f0, "Hz")) }, theme::p().ink)];
+    for ((s, h), unit) in shown.iter().zip(units) {
+        let Some(l) = h.line(k) else { continue };
+        let f = if own { format!("  {}", si(l.freq, "Hz")) } else { String::new() };
+        let db = level_of(Level::Db, h, l);
+        let (share, volts) = (percent(100.0 * h.share(l), true), si_sig(l.rms, unit, 3, false));
+        lines.push((format!("{:<4} {share:>6}%  {volts:>7}  {:>7}  {:>5}{f}", s.display(), format!("{db:.1}dB"), phase_text(h, l)), s.color()));
+    }
+    let right_side = at.x + 300.0 < bars.plot.right();
+    let below = at.y < bars.plot.center().y;
+    let anchor = at + vec2(if right_side { 14.0 } else { -14.0 }, if below { 14.0 } else { -14.0 });
+    let align = match (right_side, below) {
+        (true, true) => Align2::LEFT_TOP,
+        (false, true) => Align2::RIGHT_TOP,
+        (true, false) => Align2::LEFT_BOTTOM,
+        (false, false) => Align2::RIGHT_BOTTOM,
+    };
+    text_panel(p, anchor, align, &lines);
+}
+
+/// The figures beside the bars: of each source its THD, fundamental and mean, and under them the
+/// harmonics that count.
+struct Table<'a> {
+    shown: &'a [Of<'a>],
+    units: &'a [&'a str],
+    cfg: &'a FftCfg,
+}
+
+const PAD: f32 = 10.0;
+const ROW: f32 = 17.0;
+/// The names and the THD under them.
+const NAMES: f32 = 21.0;
+const THD: f32 = 26.0;
+
+impl Table<'_> {
+    /// How many lines of figures there are under the THD, and rows of harmonics under these, in
+    /// so much height.
+    fn plan(height: f32) -> (usize, usize) {
+        let left = height - 2.0 * PAD - NAMES - THD;
+        let rows = |figures: usize| ((left - figures as f32 * ROW - 12.0 - ROW) / ROW).floor().max(0.0) as usize;
+        if rows(3) >= 4 {
+            (3, rows(3))
+        } else if rows(0) >= 2 {
+            (0, rows(0))
+        } else {
+            (((left / ROW).floor().max(0.0) as usize).min(3), 0)
+        }
+    }
+
+    /// Where the rows of the table go and which orders they show: those worth listing, the
+    /// strongest when there is no room for all, in their order.
+    fn rows(&self, column: Rect) -> Vec<(Rect, usize)> {
+        let (figures, room) = Self::plan(column.height());
+        let share = |k: usize| self.shown.iter().filter_map(|(_, h)| h.line(k).filter(|l| h.is_clear(l)).map(|l| h.share(l))).fold(0.0, f64::max);
+        let last = self.shown.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(self.cfg.harmonics.orders);
+        // a thousandth is what an oscilloscope of 8 bits can tell
+        let least = if self.cfg.harmonics.top <= 0.02 { 1e-4 } else { 1e-3 };
+        let mut orders: Vec<usize> = (1..=last).filter(|k| *k == 1 || share(*k) >= least).collect();
+        orders.sort_by(|a, b| share(*b).total_cmp(&share(*a)));
+        orders.truncate(room);
+        orders.sort_unstable();
+        let top = column.top() + PAD + NAMES + THD + figures as f32 * ROW + 12.0 + ROW;
+        orders.into_iter().enumerate().map(|(i, k)| (Rect::from_min_size(pos2(column.left() + 4.0, top + i as f32 * ROW), vec2(column.width() - 8.0, ROW)), k)).collect()
+    }
+
+    fn paint(&self, p: &egui::Painter, column: Rect, rows: &[(Rect, usize)], lit: [Option<usize>; 2]) {
+        let t = theme::p();
+        let (figures, _) = Self::plan(column.height());
+        let bottom = rows.last().map_or(column.top() + PAD + NAMES + THD + figures as f32 * ROW, |(r, _)| r.bottom()) + PAD - 2.0;
+        let panel = Rect::from_min_max(column.min, pos2(column.right(), bottom));
+        if theme::hantek_screen() {
+            p.rect_filled(panel, CornerRadius::same(4), t.overlay);
+        } else {
+            p.rect(panel, CornerRadius::same(t.r_field.min(8)), t.overlay, Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
+        }
+        let (small, mono) = (FontId::new(11.0, theme::medium()), theme::mono(12.0));
+        let bold = |size: f32| FontId::new(size, theme::mono_bold());
+        let (left, right) = (panel.left() + PAD, panel.right() - PAD);
+        let n = self.shown.len();
+        let one = n == 1;
+        // the right edges of the sources' columns
+        let label = 34.0;
+        let edge = |i: usize| left + label + (right - left - label) * (i + 1) as f32 / n as f32;
+        let text = |at: Pos2, align: Align2, s: String, font: &FontId, c: Color32| {
+            p.text(at, align, s, font.clone(), c);
+        };
+        let mut y = panel.top() + PAD - 2.0;
+        // the names and the THD
+        if one {
+            let (s, h) = self.shown[0];
+            text(pos2(left, y), Align2::LEFT_TOP, s.display(), &bold(12.5), s.color());
+            let thd = h.thd().map_or("--".to_string(), |v| format!("{:.1} %", 100.0 * v));
+            let r = p.text(pos2(left, y + NAMES - 3.0), Align2::LEFT_TOP, thd, bold(18.0), t.ink);
+            text(pos2(r.right() + 8.0, r.bottom() - 3.0), Align2::LEFT_BOTTOM, "THD".into(), &small, t.muted);
+        } else {
+            text(pos2(left, y + NAMES + 4.0), Align2::LEFT_TOP, "THD".into(), &small, t.muted);
+            for (i, (s, h)) in self.shown.iter().enumerate() {
+                let g = p.layout_no_wrap(clipped(&s.display(), if n == 2 { 11 } else { 7 }), bold(12.5), s.color());
+                p.galley(pos2(edge(i) - g.size().x, y), g, s.color());
+                let thd = h.thd().map_or("--".to_string(), |v| format!("{:.1}%", 100.0 * v));
+                text(pos2(edge(i), y + NAMES), Align2::RIGHT_TOP, thd, &bold(if n == 2 { 15.0 } else { 13.0 }), t.ink);
+            }
+        }
+        y += NAMES + THD;
+        // the fundamental, its level and the mean
+        let volts = |v: f64, unit: &str| si_sig(v, unit, 3, false);
+        let figure = |k: usize, h: &Harmonics, unit: &str| match k {
+            0 => si_sig(h.f0, "Hz", if n == 3 { 3 } else { 4 }, false),
+            1 => volts(h.lines[0].rms, unit),
+            _ => volts(if h.dc.abs() < 1e-6 { 0.0 } else { h.dc }, unit),
+        };
+        for (k, name) in [if one { "Fundamental" } else { "f\u{2080}" }, "H1", "DC"].into_iter().enumerate().take(figures) {
+            let name = match (one, k) {
+                (true, 1) => "H1, RMS",
+                (true, 2) => "Mean (DC)",
+                _ => name,
+            };
+            text(pos2(left, y + 1.0), Align2::LEFT_TOP, name.into(), &small, t.muted);
+            for (i, ((_, h), unit)) in self.shown.iter().zip(self.units).enumerate() {
+                text(pos2(edge(i), y), Align2::RIGHT_TOP, figure(k, h, unit), &mono, t.ink);
+            }
+            y += ROW;
+        }
+        if rows.is_empty() {
+            return;
+        }
+        // the harmonics
+        y += 5.0;
+        p.line_segment([pos2(left, y), pos2(right, y)], Stroke::new(1.0, t.line_strong));
+        y += 6.0;
+        let kind = self.cfg.harmonics.level;
+        let fine = self.cfg.harmonics.top <= 0.05;
+        let of_base = |h: &Harmonics| if h.base().order == 1 { String::new() } else { format!(" of H{}", h.base().order) };
+        text(pos2(left, y), Align2::LEFT_TOP, "n".into(), &small, t.muted);
+        let thirds = [0.44, 0.75, 1.0].map(|f| left + (right - left) * f);
+        if one {
+            let h = &self.shown[0].1;
+            let share = if kind == Level::Db { "dB".to_string() } else { format!("%{}", of_base(h)) };
+            for (x, s) in thirds.into_iter().zip([share, "RMS".into(), "phase".into()]) {
+                text(pos2(x, y), Align2::RIGHT_TOP, s, &small, t.muted);
+            }
+        } else {
+            for (i, (_, h)) in self.shown.iter().enumerate() {
+                let s = match kind {
+                    Level::Percent => format!("%{}", of_base(h)),
+                    Level::Rms => "RMS".to_string(),
+                    Level::Db => "dB".to_string(),
+                };
+                text(pos2(edge(i), y), Align2::RIGHT_TOP, s, &small, t.muted);
+            }
+        }
+        for (r, k) in rows {
+            for (of, light) in lit.into_iter().zip([0.1, 0.14]) {
+                if of == Some(*k) {
+                    p.rect_filled(*r, CornerRadius::same(3), t.ink.gamma_multiply(light));
+                }
+            }
+            let y = r.top() + 1.0;
+            text(pos2(left, y), Align2::LEFT_TOP, k.to_string(), &mono, t.muted);
+            let number = |h: &Harmonics, l: &Harmonic, unit: &str, kind: Level| match kind {
+                Level::Percent => percent(100.0 * h.share(l), fine),
+                Level::Db => format!("{:.1}", level_of(Level::Db, h, l) + 0.0),
+                Level::Rms => volts(l.rms, unit),
+            };
+            if one {
+                let (h, unit) = (&self.shown[0].1, self.units[0]);
+                let Some(l) = h.line(*k) else { continue };
+                let share = if kind == Level::Db { Level::Db } else { Level::Percent };
+                for (x, s) in thirds.into_iter().zip([number(h, l, unit, share), volts(l.rms, unit), phase_text(h, l)]) {
+                    text(pos2(x, y), Align2::RIGHT_TOP, s, &mono, t.ink);
+                }
+            } else {
+                for (i, ((_, h), unit)) in self.shown.iter().zip(self.units).enumerate() {
+                    let s = h.line(*k).map_or(String::new(), |l| number(h, l, unit, kind));
+                    text(pos2(edge(i), y), Align2::RIGHT_TOP, s, &mono, t.ink);
+                }
+            }
+        }
+    }
+}
+
+/// `text` in at most `n` characters.
+fn clipped(text: &str, n: usize) -> String {
+    if text.chars().count() > n { format!("{}\u{2026}", text.chars().take(n - 1).collect::<String>()) } else { text.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scale(lo: f64, hi: f64, height: f32) -> Scale {
+        Scale { lo, hi, plot: Rect::from_min_size(pos2(50.0, 30.0), vec2(600.0, height)) }
+    }
+
+    #[test]
+    fn the_scale_has_round_numbers_from_end_to_end() {
+        let of = |lo: f64, hi: f64, h: f32| scale(lo, hi, h).ticks();
+        assert_eq!(of(0.0, 100.0, 420.0), (0..=10).map(|k| 10.0 * k as f64).collect::<Vec<_>>());
+        assert_eq!(of(0.0, 100.0, 200.0), [0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
+        assert_eq!(of(0.0, 50.0, 130.0), [0.0, 25.0, 50.0]);
+        assert_eq!(of(-60.0, 0.0, 130.0), [-60.0, -40.0, -20.0, 0.0]);
+        for top in TOPS {
+            for h in [70.0, 120.0, 200.0, 333.0, 500.0, 900.0] {
+                let s = scale(0.0, 100.0 * top, h);
+                let t = s.ticks();
+                assert!(t.len() >= 2 && t.len() <= 11, "{top} {h}: {t:?}");
+                assert!((t.last().unwrap() - s.hi).abs() < 1e-9 * s.hi, "{top} {h}: {t:?}");
+                assert!(s.y(t[0]) - s.y(t[1]) > 24.0, "{top} {h}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_that_wavers_does_not_move_the_scale() {
+        assert_eq!(full_height(1.8, 0.0), 2.0);
+        assert_eq!([full_height(1.97, 2.0), full_height(2.05, 2.0), full_height(0.8, 2.0)], [2.0; 3]);
+        assert_eq!([full_height(2.2, 2.0), full_height(0.5, 2.0)], [5.0, 0.5]);
+        let s = scale(0.0, 20.0, 300.0);
+        assert!(!s.cuts(20.5) && s.cuts(33.0));
+        assert_eq!(s.y(1e9), s.plot.top());
+        assert!((s.y(20.0) - s.plot.top() - 300.0 * HEAD / (1.0 + HEAD)).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_wheel_goes_through_the_scales() {
+        assert_eq!([stepped(&TOPS, 1.0, 1), stepped(&TOPS, 1.0, -1), stepped(&TOPS, 0.05, 2), stepped(&TOPS, 0.001, 3)], [0.5, 1.0, 0.01, 0.001]);
+        assert_eq!([stepped(&DEPTHS, 60.0, -1), stepped(&DEPTHS, 60.0, 5)], [40.0, 100.0]);
+    }
+
+    #[test]
+    fn bars_stand_side_by_side_within_their_order() {
+        for orders in ORDERS {
+            for sources in 1..=3 {
+                for width in [330.0, 660.0, 1400.0] {
+                    let b = Bars { plot: Rect::from_min_size(pos2(58.0, 30.0), vec2(width, 300.0)), orders, sources, ppp: 1.0 };
+                    let mut end = b.plot.left();
+                    for k in 1..=orders {
+                        for i in 0..sources {
+                            let (l, r) = b.bar(k, i);
+                            assert!(l >= end - 0.01 || b.pitch() / sources as f32 <= 3.0, "{orders} {sources} {width}: H{k} bar {i} at {l}, {end} taken");
+                            assert!(r > l && r - l <= WIDEST + 1.0);
+                            end = r;
+                        }
+                        assert_eq!(b.order_at(pos2(b.centre(k), 100.0)), Some(k));
+                    }
+                    assert!(end <= b.plot.right() + 1.0);
+                    assert_eq!((b.order_at(pos2(20.0, 100.0)), b.order_at(pos2(b.plot.right() + 1.0, 100.0))), (None, None));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_fits_its_column() {
+        for h in [60.0, 90.0, 140.0, 200.0, 300.0, 480.0, 900.0] {
+            let (figures, rows) = Table::plan(h);
+            let used = 2.0 * PAD + NAMES + THD + figures as f32 * ROW + if rows > 0 { 12.0 + ROW + rows as f32 * ROW } else { 0.0 };
+            assert!(used <= h.max(2.0 * PAD + NAMES + THD), "{h}: {figures} figures and {rows} rows take {used}");
+        }
+        assert_eq!(Table::plan(480.0).0, 3);
+        assert!(Table::plan(200.0).1 >= 4);
+    }
+}

@@ -12,6 +12,7 @@ mod dock;
 mod figure_view;
 mod generator;
 mod graph;
+mod harmonics_view;
 mod icons;
 mod limit_test;
 mod mask_test;
@@ -317,6 +318,10 @@ pub struct HusbbApp {
     /// Changes Ctrl+Z puts back.
     undo: undo::History,
     auto_shot: Option<(PathBuf, Instant)>,
+    /// The last frame of those a picture of the screen may be taken of, and whether this is one:
+    /// then nothing is on the screen that belongs to the program and not to the measurement.
+    picture_until: std::cell::Cell<u64>,
+    clean: bool,
     selected: Option<MeasItem>,
     /// The measurement row under the pointer this frame: the screen shows where it is taken.
     hover_item: Option<MeasItem>,
@@ -455,6 +460,8 @@ impl HusbbApp {
             fullscreen: false,
             auto_pdf: opts.setup.iter().find_map(|s| s.strip_prefix("pdf=").map(PathBuf::from)),
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
+            picture_until: std::cell::Cell::new(0),
+            clean: false,
             selected: None,
             hover_item: None,
             row_drag: None,
@@ -528,6 +535,8 @@ impl HusbbApp {
                 "open=commands" => app.palette = Some(palette::Palette::default()),
                 "link=off" => app.acq.set_link(false),
                 "tips=on" => app.prefs.tips_seen = false,
+                // the harmonic clicked
+                kv if kv.starts_with("harmkeep=") => app.spec.kept = kv["harmkeep=".len()..].parse().ok(),
                 kv if kv.starts_with("commands=") => app.palette = Some(palette::Palette::with_query(&kv["commands=".len()..])),
                 // a time span in seconds from the trigger: "-0.0005,0.0005"
                 kv if kv.starts_with("zoom=") || kv.starts_with("cursors=") => {
@@ -639,6 +648,11 @@ impl HusbbApp {
                 *s |= n;
             }
         }
+        // (another view's figures want the harmonics of one source or another as well)
+        let mut harmonics = if need_fft { fft.harmonics_of() } else { [false; 3] };
+        for it in self.prefs.items.iter().filter(|it| it.kind == analysis::MeasKind::Thd) {
+            harmonics[it.source.index()] = true;
+        }
         let formula = self.prefs.math.op == husbb::dsp::MathOp::Formula;
         ProcCfg {
             gate: self.gate_span(),
@@ -650,6 +664,7 @@ impl HusbbApp {
             formula_unit: if formula { analysis::math_unit(&self.prefs.math_unit) } else { "" },
             fft,
             need_fft,
+            harmonics,
             decode: self.prefs.decode,
         }
     }
@@ -746,6 +761,9 @@ impl HusbbApp {
         let ppp = ctx.pixels_per_point();
         let quit_ctx = ctx.clone();
         let brand = crop.map(|_| brand::Branding::new(self, self.prefs.theme));
+        if crop.is_some() {
+            self.take_picture(ctx);
+        }
         ctx.request_screenshot(move |img| {
             match save_color_image(&img, crop, ppp, brand.as_ref(), &path) {
                 Ok(()) => log::info!("saved {}", path.display()),
@@ -755,6 +773,13 @@ impl HusbbApp {
                 quit_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
+    }
+
+    /// The next frame, which a picture asked for now is taken of, shows the measurement alone: no
+    /// messages, switches or read-outs at the pointer.
+    fn take_picture(&self, ctx: &egui::Context) {
+        self.picture_until.set(ctx.cumulative_frame_nr() + 1);
+        ctx.request_repaint();
     }
 
     /// Opens Settings at a section.
@@ -790,9 +815,18 @@ impl HusbbApp {
             if self.prefs.export_csv {
                 write_derived_csv(&base.with_extension("csv"), d, self.prefs.show, &self.prefs.csv)?;
                 saved.push("CSV");
-                if !d.spectra.is_empty() && matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft) {
-                    write_spectrum_csv(&dir.join(format!("{}_fft.csv", file_stem())), d, self.prefs.show, &self.prefs.csv)?;
-                    saved.push("spectrum CSV");
+                // and what is under the traces, or in their place
+                let beside = |what: &str| dir.join(format!("{}_{what}.csv", file_stem()));
+                match matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft).then_some(self.prefs.fft.harmonics.on) {
+                    Some(true) if !d.harmonics.is_empty() => {
+                        write_harmonics_csv(&beside("harmonics"), d, self.prefs.show, &self.prefs.csv)?;
+                        saved.push("harmonics CSV");
+                    }
+                    Some(false) if !d.spectra.is_empty() => {
+                        write_spectrum_csv(&beside("fft"), d, self.prefs.show, &self.prefs.csv)?;
+                        saved.push("spectrum CSV");
+                    }
+                    _ => {}
                 }
             }
             if self.prefs.export_wav {
@@ -1126,6 +1160,16 @@ fn write_spectrum_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::fo
     Table { names, columns }.write_csv(path, fmt, &csv_comments(d, show))
 }
 
+/// The harmonics of a record, a line for each order, written as Settings say.
+fn write_harmonics_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat) -> std::io::Result<()> {
+    if d.harmonics.is_empty() {
+        return Err(std::io::Error::other("no harmonics"));
+    }
+    let (names, columns) = harmonics_view::columns(d, husbb::harmonics::ORDERS);
+    let comments: Vec<String> = csv_comments(d, show).into_iter().chain(harmonics_view::summary(d)).collect();
+    Table { names, columns: columns.iter().map(Vec::as_slice).collect() }.write_csv(path, fmt, &comments)
+}
+
 fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
     let (rgb, w, h) = crop_rgb(img, crop, ppp, false);
     let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
@@ -1236,6 +1280,7 @@ impl HusbbApp {
     fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let shared = self.acq.shared();
+        self.clean = ctx.cumulative_frame_nr() <= self.picture_until.get();
         self.hover_item = None;
         self.hover_decode = None;
         let title = self.session.as_ref().map_or_else(window_title, |s| format!("{} - {APP_NAME}", s.name));
@@ -1726,10 +1771,17 @@ impl HusbbApp {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_fft.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
             {
-                match write_spectrum_csv(&path, d, self.prefs.show, &self.prefs.csv) {
-                    Ok(()) => self.snack(format!("Saved {}", path.display())),
-                    Err(e) => self.snack(format!("Error: {e}")),
-                }
+                self.report(write_spectrum_csv(&path, d, self.prefs.show, &self.prefs.csv), &path);
+            }
+            ui.close();
+        }
+        let has_bars = d.is_some_and(|d| !d.harmonics.is_empty());
+        let bars = ui.add_enabled(has_bars, egui::Button::new("Harmonics as CSV...")).on_disabled_hover_text("Once the FFT view shows Harmonics");
+        if bars.on_hover_text("Order, frequency, RMS, percent of the fundamental and phase, up to the 50th").clicked() {
+            if let Some(d) = d
+                && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_harmonics.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
+            {
+                self.report(write_harmonics_csv(&path, d, self.prefs.show, &self.prefs.csv), &path);
             }
             ui.close();
         }
@@ -1835,7 +1887,7 @@ impl HusbbApp {
     /// A short confirmation over the bottom of the screen; one that tells of a change has an
     /// Undo button and stays while the pointer is on it.
     fn paint_snack(&mut self, ui: &mut Ui) {
-        let Some(snack) = &self.snack else { return };
+        let Some(snack) = self.snack.as_ref().filter(|_| !self.clean) else { return };
         let (life, age) = (snack.life(), snack.at.elapsed().as_secs_f32());
         if age > life {
             self.snack = None;
@@ -2034,6 +2086,15 @@ impl HusbbApp {
             let full_span = d.dt * d.points().saturating_sub(1) as f64;
             right_tags.insert(0, (format!("Zoom {:.1}x", full_span / (b - a)), theme::p().info));
         }
+        // the harmonic pointed at under the traces: they are drawn as the harmonics up to it give
+        // them
+        let upto = (self.prefs.view == ViewMode::Split && self.prefs.fft.harmonics.on)
+            .then(|| self.spec.pointed.filter(|_| !self.clean).or(self.spec.kept))
+            .flatten()
+            .filter(|k| d.harmonics.iter().any(|(_, h)| *k <= h.lines.len()));
+        if let Some(k) = upto {
+            right_tags.insert(0, (if k == 1 { "H1".to_string() } else { format!("H1 to H{k}") }, theme::p().ink));
+        }
         let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
         let overlay: Vec<(String, String, Color32)> =
             if self.prefs.overlay { self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect() } else { Vec::new() };
@@ -2049,6 +2110,7 @@ impl HusbbApp {
             (meas_marks::marks(d, &it, self.time.zoom.window.unwrap_or(full)), it.color())
         });
         let [update_figure, update_spectrum] = [ViewMode::Time, ViewMode::Fft].map(|of| figure_view::takes(&self.figure, of));
+        let (hover, clean) = (!self.ephemeral && !self.clean, self.clean);
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -2062,7 +2124,7 @@ impl HusbbApp {
             persistence: self.prefs.persist != Persist::Off,
             axis: self.prefs.axis,
             footer,
-            hover: !self.ephemeral,
+            hover,
             decoded: &d.decoded,
             mask: self.mask.mask.as_ref().map(|(m, src)| screen::MaskOverlay { mask: m, source: *src, failures: self.mask.failures(d.frame.seq) }),
             scope_edit: scope_ready && live,
@@ -2075,6 +2137,7 @@ impl HusbbApp {
             marks: marks.as_ref().map(|(m, c)| (m, *c)),
             highlight: self.hover_decode.or(self.decode_sel),
             update_figure,
+            upto,
         };
         let mut screen_action = None;
         match self.prefs.view {
@@ -2097,14 +2160,14 @@ impl HusbbApp {
                 screen_action = out.action;
                 ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-                let with = spectrum_view::Extras { left_tags: &[], strip: self.prefs.strip, hover: !self.ephemeral, update_figure: update_spectrum };
+                let with = spectrum_view::Extras { left_tags: &[], strip: self.prefs.strip, hover, update_figure: update_spectrum, clean };
                 let (r2, spec_action) = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &with);
                 screen_action = screen_action.or(spec_action);
                 self.screen_rect = out.rect.union(r2);
             }
             ViewMode::Fft => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
-                let with = spectrum_view::Extras { left_tags: &left_tags, strip: self.prefs.strip, hover: !self.ephemeral, update_figure: update_spectrum };
+                let with = spectrum_view::Extras { left_tags: &left_tags, strip: self.prefs.strip, hover, update_figure: update_spectrum, clean };
                 let (r, spec_action) = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &with);
                 self.screen_rect = r;
                 screen_action = spec_action;
@@ -2222,6 +2285,13 @@ impl HusbbApp {
             }
             ScreenAction::Hold => self.toggle_hold(),
             ScreenAction::Copy => self.copy_screen(ctx, false),
+            ScreenAction::CopyHarmonics => {
+                let orders = self.prefs.fft.harmonics.orders;
+                match clipboard_text(harmonics_view::as_text(d, orders)) {
+                    Ok(()) => self.snack(format!("Copied the harmonics up to the {orders}th: paste into a spreadsheet or a document")),
+                    Err(e) => self.snack(format!("Error: clipboard: {e}")),
+                }
+            }
             ScreenAction::Export => self.export_now(ctx, Some(d)),
             ScreenAction::Autoset => undo::autoset(self),
             ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
@@ -2397,8 +2467,8 @@ impl HusbbApp {
             ui.label(RichText::new("Keys and mouse").font(FontId::new(15.0, theme::semibold())));
             ui.add_space(6.0);
             // the first HELP_LEFT groups go in the left column
-            const HELP_LEFT: usize = 3;
-            let groups: [(&str, &[(&str, &str)]); 7] = [
+            const HELP_LEFT: usize = 4;
+            let groups: [(&str, &[(&str, &str)]); 8] = [
                 (
                     "Scope",
                     &[
@@ -2436,6 +2506,16 @@ impl HusbbApp {
                         ("Right-click a marker", "Remove it"),
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),
+                    ],
+                ),
+                (
+                    "Spectrum and harmonics",
+                    &[
+                        ("Wheel, drag", "Zoom at the pointer, move along"),
+                        ("Shift + wheel", "Move the dB scale"),
+                        ("Double-click", "Whole scale again; the other span"),
+                        ("Wheel over bars", "Look closer at small harmonics"),
+                        ("Click a bar", "Keep its sum drawn over the traces (Time + FFT)"),
                     ],
                 ),
                 (
@@ -2562,6 +2642,7 @@ impl HusbbApp {
     }
 
     fn save_pdf(&self, ctx: &egui::Context, path: PathBuf, crop: Rect, lines: Vec<String>) {
+        self.take_picture(ctx);
         let ppp = ctx.pixels_per_point();
         let brand = brand::Branding::new(self, self.prefs.theme);
         ctx.request_screenshot(move |img| {
@@ -2578,6 +2659,7 @@ impl HusbbApp {
     }
 
     fn copy_screen(&mut self, ctx: &egui::Context, inverted: bool) {
+        self.take_picture(ctx);
         let ppp = ctx.pixels_per_point();
         let crop = self.screen_rect;
         // inverted for print: a light band, whatever the theme
@@ -2821,6 +2903,28 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("span", v) => p.fft.span = if v == "whole" { analysis::FftSpan::Whole } else { analysis::FftSpan::Harmonics },
         ("hold", _) => return false, // handled at run time
         ("waterfall", v) => p.fft.waterfall = v == "on",
+        ("ffttraces", v) => {
+            for (s, on) in Source::ALL.into_iter().zip(&mut p.fft.show) {
+                *on = v.split(',').any(|x| x.eq_ignore_ascii_case(s.label()));
+            }
+        }
+        ("fftmain", v) => {
+            if let Some(s) = Source::ALL.into_iter().find(|s| v.eq_ignore_ascii_case(s.label())) {
+                p.fft.main = s;
+            }
+        }
+        ("harmonics", v) => p.fft.harmonics.on = v == "on",
+        ("orders", v) => p.fft.harmonics.orders = v.parse().unwrap_or(25).clamp(1, husbb::harmonics::ORDERS),
+        ("harmlevel", v) => {
+            p.fft.harmonics.level = match v {
+                "rms" => analysis::Level::Rms,
+                "db" => analysis::Level::Db,
+                _ => analysis::Level::Percent,
+            }
+        }
+        // where the scale ends, in percent of its whole height
+        ("harmtop", v) => p.fft.harmonics.top = v.parse().map_or(1.0, |x: f64| (x / 100.0).clamp(1e-3, 1.0)),
+        ("f0", v) => p.fft.harmonics.f0 = v.parse().ok().filter(|f| *f > 0.0),
         ("gen" | "gentype" | "genfreq" | "timebase" | "trig" | "coupling1" | "upload" | "scopeshot" | "pdf", _) => return false, // handled elsewhere
         ("decode", "uart") => p.decode.protocol = analysis::Protocol::Uart,
         ("decode", "i2c") => p.decode.protocol = analysis::Protocol::I2c,

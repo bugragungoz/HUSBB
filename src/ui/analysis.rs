@@ -4,7 +4,7 @@
 //! Live records advance the accumulators; history records (when browsing on hold) are shown raw.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::Instant;
 
 use eframe::egui::{Color32, ColorImage};
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use husbb::acquire::Frame;
 use husbb::decode::{self, Annotation, CanCfg, SpiCfg, UartCfg};
 use husbb::dsp::{self, MathOp, Stats};
+use husbb::harmonics::{self, About, Harmonics};
 use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
 use husbb::protocol::COUNTS_PER_DIV;
 use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window};
@@ -158,6 +159,41 @@ pub enum FftSpan {
     Whole,
 }
 
+/// What the height of a harmonic's bar stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Level {
+    /// Its share of the fundamental.
+    #[default]
+    Percent,
+    /// RMS volts.
+    Rms,
+    /// Decibels under the fundamental.
+    Db,
+}
+
+/// The harmonics as bars, as a power analyser shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HarmCfg {
+    /// Shown in the place of the spectrum.
+    pub on: bool,
+    /// The last order shown.
+    pub orders: usize,
+    pub level: Level,
+    /// The fundamental in Hz when it is told; looked for in the record otherwise.
+    pub f0: Option<f64>,
+    /// Where the scale ends: 1 at the fundamental's height, less to see small harmonics.
+    pub top: f64,
+    /// Where the scale in decibels starts, under the fundamental.
+    pub depth: f64,
+}
+
+impl Default for HarmCfg {
+    fn default() -> Self {
+        Self { on: false, orders: 25, level: Level::Percent, f0: None, top: 1.0, depth: 60.0 }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FftCfg {
@@ -174,6 +210,21 @@ pub struct FftCfg {
     pub ref_db: f64,
     /// Spectrogram of the main source under the spectrum.
     pub waterfall: bool,
+    pub harmonics: HarmCfg,
+}
+
+impl FftCfg {
+    /// Whether records combined with `other` go on as they are with these settings: the scales of
+    /// the axes, say, change nothing about them.
+    fn combines_like(&self, other: &FftCfg) -> bool {
+        let of = |c: &FftCfg| (c.window, c.combine, c.show, c.main, c.waterfall, c.harmonics.f0);
+        of(self) == of(other)
+    }
+
+    /// The sources whose harmonics the screen shows; the main one always, for its figures.
+    pub fn harmonics_of(&self) -> [bool; 3] {
+        Source::ALL.map(|s| self.harmonics.on && (self.show[s.index()] || s == self.main))
+    }
 }
 
 impl Default for FftCfg {
@@ -188,6 +239,7 @@ impl Default for FftCfg {
             main: Source::Ch1,
             ref_db: 20.0,
             waterfall: false,
+            harmonics: HarmCfg::default(),
         }
     }
 }
@@ -295,6 +347,8 @@ pub struct ProcCfg {
     pub formula_unit: &'static str,
     pub fft: FftCfg,
     pub need_fft: bool,
+    /// Sources whose harmonics are worked out.
+    pub harmonics: [bool; 3],
     pub decode: DecodeCfg,
 }
 
@@ -363,10 +417,11 @@ pub enum MeasKind {
     RisingEdges,
     FallingEdges,
     BurstWidth,
+    Thd,
 }
 
 impl MeasKind {
-    pub const VOLTAGE: [MeasKind; 22] = [
+    pub const VOLTAGE: [MeasKind; 23] = [
         MeasKind::Vpp,
         MeasKind::Vmax,
         MeasKind::Vmin,
@@ -386,6 +441,7 @@ impl MeasKind {
         MeasKind::Area,
         MeasKind::CycleArea,
         MeasKind::Crest,
+        MeasKind::Thd,
         MeasKind::Dbv,
         MeasKind::Dbu,
         MeasKind::Dbm,
@@ -461,6 +517,7 @@ impl MeasKind {
             MeasKind::RisingEdges => "REDGes",
             MeasKind::FallingEdges => "FEDGes",
             MeasKind::BurstWidth => "BWIDth",
+            MeasKind::Thd => "THD",
         }
     }
 
@@ -507,6 +564,7 @@ impl MeasKind {
             MeasKind::RisingEdges => "Rising edges",
             MeasKind::FallingEdges => "Falling edges",
             MeasKind::BurstWidth => "Burst width",
+            MeasKind::Thd => "THD",
         }
     }
 
@@ -554,6 +612,7 @@ impl MeasKind {
             MeasKind::RisingEdges => "Rising edges at 50 % of base to top",
             MeasKind::FallingEdges => "Falling edges at 50 % of base to top",
             MeasKind::BurstWidth => "From the first to the last edge",
+            MeasKind::Thd => "Total harmonic distortion: the 2nd to the 50th harmonic together, percent of the fundamental",
         }
     }
 
@@ -599,7 +658,7 @@ impl MeasKind {
             },
             MeasKind::Crest => "",
             MeasKind::PosPulses | MeasKind::NegPulses | MeasKind::RisingEdges | MeasKind::FallingEdges => "#",
-            MeasKind::Duty | MeasKind::NegDuty | MeasKind::Overshoot | MeasKind::Preshoot => "%",
+            MeasKind::Duty | MeasKind::NegDuty | MeasKind::Overshoot | MeasKind::Preshoot | MeasKind::Thd => "%",
             MeasKind::Phase => "°",
             MeasKind::Dbv => "dBV",
             MeasKind::Dbu => "dBu",
@@ -650,7 +709,8 @@ impl MeasKind {
             MeasKind::RisingEdges => Some(m.rising_edges as f64),
             MeasKind::FallingEdges => Some(m.falling_edges as f64),
             MeasKind::BurstWidth => m.burst_width,
-            MeasKind::Delay | MeasKind::Phase => None,
+            // (from more than one trace, or from its harmonics)
+            MeasKind::Delay | MeasKind::Phase | MeasKind::Thd => None,
         }
     }
 }
@@ -754,6 +814,12 @@ pub struct Derived {
     pub distortion: Option<Distortion>,
     /// The fundamental of the spectrum's main source, when it has a line clear of its noise.
     pub tone: Option<f64>,
+    /// The harmonics of the sources asked for that repeat, combined over records like the
+    /// spectra.
+    pub harmonics: Vec<(Source, Harmonics)>,
+    /// The THD of each source in this record alone; of one not asked for it is worked out when
+    /// somebody wants to know.
+    thd: [OnceLock<Option<f64>>; 3],
     /// Records combined into the traces (averaging) or the spectra.
     pub averaged: usize,
     pub spectra_averaged: usize,
@@ -804,10 +870,56 @@ impl Derived {
         self.traces.first().map_or(0, |t| t.volts.len())
     }
 
+    /// The samples of a trace that are measured (all of them or those in the gate), and the time
+    /// of the first one from the record's first.
+    fn gated(&self, t: &TraceData) -> Option<(Vec<f64>, f64)> {
+        let (a, b) = self.measured?;
+        let v = t.volts.get(a..b.min(t.volts.len()))?;
+        Some((v.iter().map(|x| if x.is_finite() { *x } else { 0.0 }).collect(), a as f64 * self.dt))
+    }
+
+    /// The harmonics of a source in the samples measured. One that repeats a whole number of
+    /// times faster than `main`, the fundamental of the main source, or not at all is taken apart
+    /// at that fundamental.
+    fn take_apart(&self, src: Source, main: Option<f64>) -> Option<Harmonics> {
+        let t = self.trace(src)?;
+        let (v, first) = self.gated(t)?;
+        let rate = 1.0 / self.dt;
+        let about = match self.cfg.fft.harmonics.f0 {
+            Some(f) => About::Told(f),
+            None => {
+                let measured = self.meas.get(&src).and_then(|m| m.freq);
+                let shown = self.spectra.iter().find(|(s, _)| self.cfg.gate.is_none() && *s == src);
+                let guess = match shown {
+                    Some((_, s)) => fundamental(s, measured),
+                    None => Spectrum::compute(&v, rate, Window::Hann).and_then(|s| fundamental(&s, measured)),
+                };
+                let whole = |f0: f64, f: f64| (f / f0).round() >= 1.0 && (f / f0 - (f / f0).round()).abs() < 0.02 * (f / f0).round();
+                match (guess.or(measured), main) {
+                    (guess, Some(f0)) if guess.is_none_or(|g| whole(f0, g)) => About::Told(f0),
+                    (guess, _) => About::Guess(guess?),
+                }
+            }
+        };
+        let mut h = Harmonics::of(&v, rate, t.lsb, about)?;
+        h.zero += first;
+        Some(h)
+    }
+
+    /// The fundamental of the main source, once its harmonics are known.
+    fn main_fundamental(&self) -> Option<f64> {
+        self.harmonics.iter().find(|(s, _)| *s == self.cfg.fft.main).map(|(_, h)| h.f0)
+    }
+
     pub fn value(&self, item: &MeasItem) -> Option<f64> {
         match item.kind {
             MeasKind::Delay => self.pair.delay,
             MeasKind::Phase => self.pair.phase,
+            MeasKind::Thd => {
+                let src = item.source;
+                let thd = self.thd[src.index()].get_or_init(|| self.take_apart(src, self.main_fundamental()).and_then(|h| h.thd()));
+                thd.map(|x| 100.0 * x)
+            }
             // times from the first sample on the time axis of the screen (0 = trigger)
             MeasKind::TMax | MeasKind::TMin => Some(self.t0 + item.kind.of(self.meas.get(&item.source)?)?),
             k => k.of(self.meas.get(&item.source)?),
@@ -1031,6 +1143,7 @@ pub struct Pipeline {
     env: [Option<(Vec<f64>, Vec<f64>)>; 3],
     spec_avg: [Averager; 3],
     spec_last: [Option<Spectrum>; 3],
+    harm_avg: [harmonics::Averager; 3],
     /// Math channel scale (per division, position) and whether it follows the signal.
     pub math_scale: Option<(f64, f64)>,
     pub math_auto: bool,
@@ -1062,6 +1175,7 @@ impl Default for Pipeline {
             env: [None, None, None],
             spec_avg: Default::default(),
             spec_last: Default::default(),
+            harm_avg: Default::default(),
             math_scale: None,
             math_auto: true,
             persistence: Persistence::default(),
@@ -1092,6 +1206,7 @@ impl Pipeline {
             a.reset();
         }
         self.spec_last = Default::default();
+        self.harm_avg = Default::default();
         self.persistence.clear();
     }
 
@@ -1104,7 +1219,7 @@ impl Pipeline {
         let cfg_changed = self.cfg.as_ref() != Some(cfg);
         if cfg_changed {
             let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math || c.formula != cfg.formula || c.formula_unit != cfg.formula_unit);
-            let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || c.fft != cfg.fft);
+            let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || !c.fft.combines_like(&cfg.fft));
             if math_changed {
                 self.math_scale = None;
                 self.math_auto = true;
@@ -1202,6 +1317,7 @@ impl Pipeline {
         // stays for when that view comes back
         let mut cfg = ProcCfg { mode: had.mode, avg_n: had.avg_n, need_fft: cfg.need_fft || had.need_fft, ..*cfg };
         cfg.fft.show.iter_mut().zip(had.fft.show).for_each(|(s, h)| *s |= h);
+        cfg.harmonics.iter_mut().zip(had.harmonics).for_each(|(s, h)| *s |= h);
         if cfg == *had {
             return None;
         }
@@ -1220,6 +1336,13 @@ impl Pipeline {
             }
             new.spectra_averaged = d.spectra_averaged;
             new.read_main_spectrum();
+            if cfg.fft.harmonics.f0 == had.fft.harmonics.f0 && cfg.gate == had.gate {
+                for (s, h) in new.harmonics.iter_mut().filter(|(s, _)| math || *s != Source::Math) {
+                    if let Some((_, old)) = d.harmonics.iter().find(|(o, _)| o == s) {
+                        *h = old.clone();
+                    }
+                }
+            }
         }
         Some(new)
     }
@@ -1281,6 +1404,14 @@ impl Pipeline {
             }
             d.spectra_averaged = count;
             d.read_main_spectrum();
+            for (s, h) in &mut d.harmonics {
+                let a = &mut self.harm_avg[s.index()];
+                if advance {
+                    *h = a.push(h, cfg.fft.combine);
+                } else if let Some(last) = a.last() {
+                    *h = last.clone();
+                }
+            }
         }
         if advance
             && cfg.need_fft
@@ -1392,6 +1523,8 @@ impl Pipeline {
             spectra,
             distortion: None,
             tone: None,
+            harmonics: Vec::new(),
+            thd: Default::default(),
             averaged: 0,
             spectra_averaged: 0,
             raw: false,
@@ -1401,6 +1534,15 @@ impl Pipeline {
             cfg: *cfg,
         };
         d.read_main_spectrum();
+        // the harmonics, those of the main source first
+        let mut order = Source::ALL;
+        order.sort_by_key(|s| *s != cfg.fft.main);
+        for s in order.into_iter().filter(|s| cfg.harmonics[s.index()]) {
+            let found = d.take_apart(s, d.main_fundamental());
+            let _ = d.thd[s.index()].set(found.as_ref().and_then(Harmonics::thd));
+            d.harmonics.extend(found.map(|h| (s, h)));
+        }
+        d.harmonics.sort_by_key(|(s, _)| s.index());
         d
     }
 
@@ -1568,6 +1710,7 @@ mod tests {
             formula_unit: math_unit(unit),
             fft: FftCfg::default(),
             need_fft: false,
+            harmonics: [false; 3],
             decode: DecodeCfg::default(),
         }
     }
@@ -1606,7 +1749,7 @@ mod tests {
         }
         let distinct: std::collections::HashSet<&String> = forms.iter().collect();
         assert_eq!(distinct.len(), forms.len());
-        assert_eq!(MeasKind::all().count(), 41);
+        assert_eq!(MeasKind::all().count(), 42);
 
         assert_eq!(math_unit("Ω"), "Ω");
         assert_eq!(math_unit("parsecs"), "V");
@@ -1654,6 +1797,107 @@ mod tests {
         let again = pipe.derive_again(&combined, &other).unwrap();
         assert!(again.spectra_averaged == 0 && again.spectra[0].1.vrms[1] != 7.0);
     }
+
+    /// A record of 4 ms with these two waves on the channels, volts over seconds.
+    fn waves(a: impl Fn(f64) -> f64, b: impl Fn(f64) -> f64) -> Frame {
+        let of = |f: &dyn Fn(f64) -> f64, vdiv: f64| (0..4000).map(|k| (f(k as f64 * 1e-6) / vdiv * COUNTS_PER_DIV).round() as i8).collect();
+        let f = frame();
+        let traces = vec![Trace { channel: 1, samples: of(&a, 1.0) }, Trace { channel: 2, samples: of(&b, 0.5) }];
+        Frame { acq: Arc::new(Acquisition { header: f.acq.header.clone(), traces }), ..f }
+    }
+
+    fn sine(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
+        move |t| amplitude * (std::f64::consts::TAU * f * t).sin()
+    }
+
+    fn square(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
+        // (its edges between two samples)
+        move |t| if (f * (t + 0.5e-6)).fract() < 0.5 { amplitude } else { -amplitude }
+    }
+
+    #[test]
+    fn channels_are_taken_apart_at_the_same_fundamental() {
+        let thd = |d: &Derived, s: Source| d.value(&MeasItem::new(MeasKind::Thd, s));
+        let f = waves(square(1000.0, 2.0), sine(3000.0, 1.0));
+        let mut asked = ProcCfg { harmonics: [true, true, false], ..cfg(MathOp::Off, "", "V") };
+        let mut pipe = Pipeline::default();
+        let d = pipe.derive_raw(&f, &asked);
+        let [(Source::Ch1, a), (Source::Ch2, b)] = &d.harmonics[..] else { panic!("{:?}", d.harmonics) };
+        assert!((a.f0 - 1000.0).abs() < 0.2 && (b.f0 - 1000.0).abs() < 0.2, "{} {}", a.f0, b.f0);
+        assert!((100.0 * a.share(&a.lines[2]) - 33.3).abs() < 0.3 && b.base().order == 3);
+        assert!((thd(&d, Source::Ch1).unwrap() - 47.0).abs() < 1.0 && thd(&d, Source::Ch2).is_none());
+        // with the faster one in charge each has its own
+        asked.fft.main = Source::Ch2;
+        let d = pipe.derive_raw(&f, &asked);
+        assert!((d.harmonics[1].1.f0 - 3000.0).abs() < 1.0 && (d.harmonics[0].1.f0 - 1000.0).abs() < 0.2);
+        assert!(thd(&d, Source::Ch2).unwrap() < 1.5);
+        // one nobody asked for is found when its THD is wanted
+        let d = pipe.derive_raw(&f, &cfg(MathOp::Off, "", "V"));
+        assert!(d.harmonics.is_empty() && (thd(&d, Source::Ch1).unwrap() - 47.0).abs() < 1.0);
+        assert!(thd(&d, Source::Math).is_none());
+        // a fundamental that is told counts for all of them
+        asked.fft.harmonics.f0 = Some(500.0);
+        let d = pipe.derive_raw(&f, &asked);
+        assert_eq!(d.harmonics.iter().map(|(_, h)| h.base().order).collect::<Vec<_>>(), [2, 6]);
+    }
+
+    #[test]
+    fn harmonics_are_of_the_samples_in_the_gate() {
+        // a sine that turns into a square in the middle of the record
+        let f = waves(|t| if t < 2e-3 { sine(1000.0, 2.0)(t) } else { square(1000.0, 2.0)(t) }, |_| 0.0);
+        let mut asked = ProcCfg { harmonics: [true, false, false], ..cfg(MathOp::Off, "", "V") };
+        // (the time axis starts at 0.5 ms)
+        for (gate, least, most) in [((0.6e-3, 2.4e-3), 0.0, 1.5), ((2.7e-3, 4.4e-3), 45.0, 49.0)] {
+            asked.gate = Some(gate);
+            let d = Pipeline::default().derive_raw(&f, &asked);
+            let (_, h) = &d.harmonics[0];
+            let thd = 100.0 * h.thd().unwrap();
+            assert!((least..most).contains(&thd), "{gate:?}: {thd}");
+            // its times count from the first sample of the record, not of the gate
+            let volts = &d.trace(Source::Ch1).unwrap().volts;
+            for i in [700, 1300, 2700, 3300] {
+                let (t, v) = (i as f64 * d.dt, volts[i]);
+                let (a, b) = d.measured.unwrap();
+                if (a..b).contains(&i) {
+                    assert!((h.at(t, 50) - v).abs() < 0.2, "{gate:?}: {} at {t}, {v} sampled", h.at(t, 50));
+                }
+            }
+        }
+        // a gate shorter than a period and a half has nothing to tell the period from
+        asked.gate = Some((1e-3, 2.1e-3));
+        assert!(Pipeline::default().derive_raw(&f, &asked).harmonics.is_empty());
+    }
+
+    #[test]
+    fn harmonics_of_several_records_are_averaged_and_a_new_scale_does_not_start_them_anew() {
+        let mut asked = ProcCfg { harmonics: [true, false, false], need_fft: true, ..cfg(MathOp::Off, "", "V") };
+        asked.fft.combine = Combine::Average(4);
+        let mut pipe = Pipeline::default();
+        let level = |pipe: &mut Pipeline, asked: &ProcCfg, k: u64, amplitude: f64| {
+            let f = waves(sine(1000.0, amplitude), |_| 0.0);
+            let f = Frame { seq: k, changed_at: f.changed_at + std::time::Duration::from_millis(k), ..f };
+            let d = pipe.update(Some(&f), asked, &[]).unwrap().derived;
+            (d.spectra_averaged, d.harmonics[0].1.lines[0].rms * std::f64::consts::SQRT_2)
+        };
+        assert_eq!(level(&mut pipe, &asked, 1, 1.0).0, 1);
+        let (n, v) = level(&mut pipe, &asked, 2, 2.0);
+        assert!(n == 2 && (v - 1.5).abs() < 0.02, "{n} {v}");
+        // looking closer at small harmonics, or on a logarithmic axis, changes nothing about them
+        (asked.fft.harmonics.top, asked.fft.log_freq, asked.fft.ref_db) = (0.1, true, 0.0);
+        let (n, v) = level(&mut pipe, &asked, 3, 3.0);
+        assert!(n == 3 && (v - 2.0).abs() < 0.02, "{n} {v}");
+        // the record held: the same while the fundamental is looked for in the same way
+        let held = pipe.live.clone().unwrap();
+        let more = ProcCfg { harmonics: [true, true, false], ..asked };
+        let again = pipe.derive_again(&held, &more).unwrap();
+        assert!((again.harmonics[0].1.lines[0].rms * std::f64::consts::SQRT_2 - 2.0).abs() < 0.02);
+        asked.fft.harmonics.f0 = Some(1000.0);
+        let again = pipe.derive_again(&held, &asked).unwrap();
+        assert!((again.harmonics[0].1.lines[0].rms * std::f64::consts::SQRT_2 - 3.0).abs() < 0.02);
+        // told another fundamental, the average starts anew
+        let (n, v) = level(&mut pipe, &asked, 4, 1.0);
+        assert!(n == 1 && (v - 1.0).abs() < 0.02, "{n} {v}");
+    }
 }
 
 /// Time per record of the analysis, with demo records: `cargo test --release --bin HUSBB --
@@ -1686,6 +1930,7 @@ mod speed {
             formula_unit: "",
             fft: FftCfg::default(),
             need_fft: false,
+            harmonics: [false; 3],
             decode: DecodeCfg::default(),
         }
     }
@@ -1711,6 +1956,7 @@ mod speed {
         println!("{} points per trace", frames[0].acq.points());
         run("time view", &frames, &cfg());
         run("with the spectrum", &frames, &ProcCfg { need_fft: true, ..cfg() });
+        run("with the harmonics", &frames, &ProcCfg { need_fft: true, harmonics: [true, true, false], ..cfg() });
         run("statistics per cycle", &frames, &ProcCfg { per_cycle: true, ..cfg() });
         run("average of 16", &frames, &ProcCfg { mode: AcqMode::Average, ..cfg() });
         run("envelope", &frames, &ProcCfg { mode: AcqMode::Envelope, ..cfg() });
