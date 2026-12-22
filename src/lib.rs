@@ -13,6 +13,7 @@ pub mod expr;
 pub mod figure;
 pub mod fonts;
 pub mod formats;
+pub mod graph_page;
 pub mod limits;
 pub mod mask;
 pub mod measure;

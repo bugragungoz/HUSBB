@@ -137,7 +137,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Measured points beside a calculated curve.** A CSV column with a value here and there between
   blank cells (24 points measured by hand beside a computed curve, say) opens as open circles on
   the curve, without a line through them.
-
+- **Graphs and Bode plots exported like the figures.** The images of the Graphs and the Bode view
+  are drawn as figures are: in the app's typeface (or the serif one chosen for figures), numbers
+  written the SI way under axis titles that name the unit once, the plots of a column on one line,
+  the names of the traces over the plot instead of on it, and the statistics as a table without
+  its empty columns. They print as wide as Settings says, at 6 pt and more; SVG and PDF are
+  vectors with real text, and the Bode view saves both besides PNG.
+- **Margins and corners on the Bode plot.** The phase margin is an arrow from -180° up to the
+  curve and the gain margin one up to 0 dB, each with its value; the corner frequency is named on
+  the gain plot and the phase there on the phase plot. The two plots start on one line, on screen
+  and in the file.
 - **The spectrum shows the signal's harmonics.** The FFT view opens on the first ten harmonics
   and follows the signal in round steps, where it used to show everything up to half the sample
   rate and a 1 kHz signal sat in the first hundredth of the axis. The peak list names the
@@ -151,6 +160,13 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **A file from another program opens on common axes.** Volts against time from a simulator or a
   spreadsheet come up in the Plot style, all on one scale; the Scope style, each trace on a
   scale and position of its own, is for the scope's CH1, CH2 and MATH, and a click away.
+- **Two vertical axes share one grid.** The numbers of a figure's right axis stand on the grid
+  lines of the left one, at round values on both - a gain in steps of 10 dB beside its phase in
+  steps of 45° - and a figure whose traces are all on the right has no empty left axis.
+- **Graphs name the unit once on screen too**, in the axis titles over plain numbers. Their legend
+  goes to the corner where it hides the least, the mean of a histogram and the σ lines of a
+  distribution show on the screen as they do in the file, and statistics at the markers have
+  their columns once there are markers.
 - **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
   Bode view, instead of every 20 or 50.
 - **A figure goes by its title**, or by the file its data came from, in the toolbar and in the
@@ -185,6 +201,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope's yellow and green) instead of one dark palette.
 
 ### Fixed
+- A passive filter whose gain wavers about 0 dB in its pass band was given a phase margin; there
+  is one now only where the gain has risen above 0 dB.
+- A trend's first record was at 0.3 µs or so instead of 0 s.
+- On the light themes, the channels in the Graphs view were darker than everywhere else.
+- HUSBB read through all the fonts of the computer at the start; exported images no longer need
+  them.
 - The small omega was drawn as the capital: "ω = 2πf" read "Ω = 2πf". The interface's font has
   that shape for both; ω now comes from the next font that tells them apart.
 - Zoomed in, the scope screen's time labels ran out of digits (`1ms`, `1ms`, `1ms`); they now

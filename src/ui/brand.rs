@@ -2,7 +2,7 @@
 //! exported images: the scope screen, graphs, Bode plots and the scope's own screen. Each is a
 //! switch in Settings (Images and figures), on by default, and drawn in the style of a theme.
 
-use husbb::figure::{Bands, Look};
+use husbb::figure::{Bands, Look, Rgba};
 
 use super::theme::ThemeId;
 use super::{HusbbApp, MODEL, figure_view};
@@ -53,10 +53,16 @@ impl Branding {
         }
     }
 
-    /// The bands for an SVG document `w` units wide (a graph laid out at 1280 or 1600).
+    /// The bands for a page `w` units wide.
     pub fn bands(&self, w: f32) -> Bands {
         Bands::new(&self.look, w, w / 1600.0, &self.source, self.top, self.bottom)
     }
+}
+
+/// White paper, with the traces and the bands of `theme` or of its light counterpart.
+pub fn paper(theme: ThemeId) -> Look {
+    let white = Rgba::rgb(0xffffff);
+    Look { page: white, plot: white, panel: white, band: white, ..look_for(theme, true) }
 }
 
 /// The look of `theme`, or of its counterpart of the other brightness: Bugra and Bugra light

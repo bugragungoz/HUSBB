@@ -1125,7 +1125,9 @@ impl Pipeline {
             }
             self.records += 1;
             let d = self.process(f, cfg, true);
-            let t = self.trend.start.get_or_insert_with(Instant::now).elapsed().as_secs_f64();
+            // the first record is at 0 s
+            let now = Instant::now();
+            let t = now.duration_since(*self.trend.start.get_or_insert(now)).as_secs_f64();
             self.add_values(&d, t, items, cfg.per_cycle);
             self.live = Some(d.clone());
             return Some(Ingest { derived: d });

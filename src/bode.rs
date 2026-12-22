@@ -454,6 +454,14 @@ fn cross(f0: f64, y0: f64, f1: f64, y1: f64, level: f64) -> Option<f64> {
     Some(f0 * (f1 / f0).powf(t))
 }
 
+/// The value of a sweep's curve at `f`, between two of its frequencies on a log frequency axis.
+pub fn at(freqs: &[f64], values: &[f64], f: f64) -> Option<f64> {
+    let i = freqs.windows(2).position(|w| w[0] <= f && f <= w[1])?;
+    let (f0, f1) = (freqs[i], freqs[i + 1]);
+    let t = if f1 > f0 { (f / f0).ln() / (f1 / f0).ln() } else { 0.0 };
+    Some(values[i] + t * (values[i + 1] - values[i]))
+}
+
 pub fn summary(points: &[Point]) -> Summary {
     let mut s = Summary::default();
     let valid: Vec<(f64, f64, f64)> = points.iter().zip(unwrapped_phase(points)).filter(|(p, _)| p.valid()).map(|(p, ph)| (p.freq, p.gain_db, ph)).collect();
@@ -486,6 +494,11 @@ pub fn summary(points: &[Point]) -> Summary {
     }
     s.shape = Some(shape);
     s.reference = Some(reference);
+    // margins are read off a gain that falls through 0 dB: a filter that passes its band at 0 dB
+    // only wavers about it
+    if gp < 0.5 {
+        return s;
+    }
     for w in valid.windows(2) {
         let ((f0, g0, p0), (f1, g1, p1)) = (w[0], w[1]);
         if s.phase_margin.is_none()
@@ -506,7 +519,6 @@ pub fn summary(points: &[Point]) -> Summary {
     s
 }
 
-/// Frequency, gain, unwrapped phase and the two amplitudes, one row per frequency.
 /// The sweep as CSV in `fmt`: frequency, gain, unwrapped phase and both RMS levels; `comments`
 /// go above the columns when the format has them.
 pub fn write_csv(path: &Path, points: &[Point], fmt: &crate::formats::CsvFormat, comments: &[String]) -> io::Result<()> {
@@ -597,6 +609,33 @@ mod tests {
         let s = summary(&rlp);
         assert_eq!((s.shape, s.low_3db), (Some(Shape::LowPass), None));
         assert!((s.high_3db.unwrap() - 7150.0).abs() < 30.0, "{s:?}");
+    }
+
+    #[test]
+    fn a_passive_filter_has_no_margins() {
+        // an RC low-pass whose pass band wavers about 0 dB by the noise of the measurement
+        let pts: Vec<Point> = frequencies(10.0, 1e5, 10)
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let h = Complex64::new(1.0, f / 1000.0).inv();
+                let noise = if i % 2 == 0 { 0.03 } else { -0.03 };
+                Point { freq: f, gain_db: 20.0 * h.norm().log10() + noise, phase_deg: h.arg().to_degrees(), vin: 1.0, vout: h.norm() }
+            })
+            .collect();
+        let s = summary(&pts);
+        assert!(s.peak.unwrap().1 > 0.0, "{s:?}");
+        assert_eq!((s.phase_margin, s.gain_margin), (None, None));
+        assert!((s.high_3db.unwrap() - 1000.0).abs() < 40.0, "{s:?}");
+    }
+
+    #[test]
+    fn values_between_two_frequencies() {
+        let (f, v) = ([10.0, 1000.0, 2000.0], [0.0, -90.0, -100.0]);
+        assert_eq!(at(&f, &v, 10.0), Some(0.0));
+        assert!((at(&f, &v, 100.0).unwrap() + 45.0).abs() < 1e-9);
+        assert_eq!(at(&f, &v, 2000.0), Some(-100.0));
+        assert_eq!((at(&f, &v, 5.0), at(&f, &v, 3000.0), at(&[], &[], 1.0)), (None, None, None));
     }
 
     #[test]

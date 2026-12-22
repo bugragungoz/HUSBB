@@ -13,10 +13,10 @@ use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::chart::{self, Axis};
+use crate::chart::{self, Axis, AxisTicks, axis_ticks, axis_title, label_ticks, names_unit};
 pub use crate::fonts::Face;
 use crate::fonts::{self, Font};
-use crate::measure::{ceil_125, si, si_prefix, si_sig, si_step, step_digits, typeset_with};
+use crate::measure::{ceil_125, si, si_step, typeset_with};
 
 pub const BRAND: &str = "HUSBB";
 pub const BRAND_LONG: &str = "HantekUSBBridge";
@@ -837,6 +837,11 @@ impl Figure {
         self.visible().any(|(_, t)| self.on_right(t))
     }
 
+    /// The left axis shows: always, but when every visible trace is on the right one.
+    pub fn has_left(&self) -> bool {
+        !self.has_right() || self.visible().any(|(_, t)| !self.on_right(t))
+    }
+
     /// Where value `v` of trace `t` is drawn, in the view's vertical units (those of the left
     /// axis: a trace on the right axis is converted).
     pub fn height_of(&self, t: &Trace, v: f64) -> f64 {
@@ -902,10 +907,23 @@ impl Figure {
         match self.style {
             Style::Scope => (self.view.y0, self.view.y1) = (-4.0, 4.0),
             Style::Plot => {
-                (self.view.y0, self.view.y1) = self.fitted_y(false);
-                (self.view.r0, self.view.r1) = self.fitted_y(true);
+                let (left, right) = (self.fitted_y(false), self.fitted_y(true));
+                let shared = self.share_grid(left, right, false);
+                ((self.view.y0, self.view.y1), (self.view.r0, self.view.r1)) = shared.unwrap_or((left, right));
             }
         }
+    }
+
+    /// Ranges for the two vertical axes that take in `left` and `right`, on one grid (see
+    /// [`shared_grid`]); none with one axis or on a log axis. With `keep`, the left one stays.
+    fn share_grid(&self, left: Limits, right: Limits, keep: bool) -> Option<(Limits, Limits)> {
+        if !(self.has_right() && self.has_left()) || self.log_y() || self.log_right() {
+            return None;
+        }
+        // about how many lines the plot will have
+        let (page, text) = page_scale(self.width, self.height, self.text);
+        let lines = grid_lines(0.62 * self.height as f32, page * text);
+        shared_grid(left, right, [&self.y_unit, &self.right_unit], lines, keep)
     }
 
     /// The left (or right) axis's range that shows its traces, with a margin.
@@ -935,17 +953,25 @@ impl Figure {
 
     /// Puts trace `i` on the right axis or back on the left; the axis it joins fits its traces.
     pub fn set_right(&mut self, i: usize, right: bool) {
-        let Some(t) = self.traces.get_mut(i) else { return };
-        if t.right == right {
+        if self.traces.get(i).is_none_or(|t| t.right == right) {
             return;
         }
+        let before = self.view;
+        self.fit_y();
+        let fitted = self.view == before;
+        self.view = before;
+        let t = &mut self.traces[i];
         t.right = right;
         if right && self.right_unit.is_empty() && self.right_label.is_empty() {
             (self.right_label, self.right_unit) = (t.name.clone(), t.unit.clone());
         }
         if self.style == Style::Plot {
-            if right {
-                (self.view.r0, self.view.r1) = self.fitted_y(true);
+            if fitted {
+                self.fit_y();
+            } else if right {
+                // zoomed in: the left axis stays as it is
+                let (left, fit) = ((self.view.y0, self.view.y1), self.fitted_y(true));
+                (self.view.r0, self.view.r1) = self.share_grid(left, fit, true).map_or(fit, |g| g.1);
             } else {
                 (self.view.y0, self.view.y1) = self.fitted_y(false);
             }
@@ -1217,6 +1243,19 @@ pub enum Prim {
     Clip(Option<Bx>),
 }
 
+impl Prim {
+    /// Itself, `dy` further down.
+    fn down(mut self, dy: f32) -> Prim {
+        match &mut self {
+            Prim::Rect { r, .. } | Prim::Clip(Some(r)) => (r.y0, r.y1) = (r.y0 + dy, r.y1 + dy),
+            Prim::Line { pts, .. } | Prim::Poly { pts, .. } | Prim::Dots { pts, .. } | Prim::Marks { at: pts, .. } => pts.iter_mut().for_each(|q| q[1] += dy),
+            Prim::Ellipse { c: at, .. } | Prim::Text(Text { at, .. }) => at[1] += dy,
+            Prim::Clip(None) => {}
+        }
+        self
+    }
+}
+
 /// Something in the figure the editor can pick.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
@@ -1360,6 +1399,15 @@ pub struct Scene {
     pub fitted: Fitted,
 }
 
+impl Scene {
+    /// A page `w` x `h` at scale `k` that holds no figure: bands, graphs.
+    fn plain(w: f32, h: f32, k: f32, prims: Vec<Prim>) -> Scene {
+        let canvas = Bx::new(0.0, 0.0, w, h);
+        let frame = Frame { canvas, plot: canvas, view: View::default(), k, note_k: k, x_log: false, y_log: false, r_log: false };
+        Scene { frame, prims, hits: Vec::new(), fitted: Fitted::default() }
+    }
+}
+
 /// What gave way for the boxes around the plot to fit the page: nothing, at the sizes they
 /// were made for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1382,30 +1430,36 @@ impl Default for Fitted {
 
 // --- layout and drawing ------------------------------------------------------------------------
 
-struct Painter<'a> {
-    look: &'a Look,
+/// Collects the display list of a page, in the colours of a look.
+pub(crate) struct Painter<'a> {
+    pub look: &'a Look,
     k: f32,
-    out: Vec<Prim>,
+    pub out: Vec<Prim>,
     hits: Vec<Hit>,
 }
 
-impl Painter<'_> {
-    fn rect(&mut self, r: Bx, fill: Option<Rgba>, stroke: Option<Pen>, radius: f32) {
+impl<'a> Painter<'a> {
+    /// An empty page of scale `k`.
+    pub fn new(look: &'a Look, k: f32) -> Self {
+        Painter { look, k, out: Vec::new(), hits: Vec::new() }
+    }
+
+    pub fn rect(&mut self, r: Bx, fill: Option<Rgba>, stroke: Option<Pen>, radius: f32) {
         self.out.push(Prim::Rect { r, fill, stroke, radius });
     }
 
-    fn line(&mut self, pts: Vec<[f32; 2]>, pen: Pen) {
+    pub fn line(&mut self, pts: Vec<[f32; 2]>, pen: Pen) {
         if pts.len() >= 2 {
             self.out.push(Prim::Line { pts, pen });
         }
     }
 
-    fn seg(&mut self, a: [f32; 2], b: [f32; 2], pen: Pen) {
+    pub fn seg(&mut self, a: [f32; 2], b: [f32; 2], pen: Pen) {
         self.line(vec![a, b], pen);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, at: [f32; 2], text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
+    pub fn text(&mut self, at: [f32; 2], text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
         let text = text.into();
         let w = fonts::width(&text, size, font);
         let x0 = match anchor {
@@ -1422,11 +1476,11 @@ impl Painter<'_> {
 
     /// Text centred vertically on `y` (on half its capital height).
     #[allow(clippy::too_many_arguments)]
-    fn text_mid(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
+    pub fn text_mid(&mut self, x: f32, y: f32, text: impl Into<String>, size: f32, font: Font, color: Rgba, anchor: Anchor) -> Bx {
         self.text([x, y + fonts::cap_height(size, font) / 2.0], text, size, font, color, anchor)
     }
 
-    fn last_text(&mut self) -> Option<&mut Text> {
+    pub fn last_text(&mut self) -> Option<&mut Text> {
         match self.out.last_mut() {
             Some(Prim::Text(t)) => Some(t),
             _ => None,
@@ -1434,68 +1488,113 @@ impl Painter<'_> {
     }
 }
 
-/// The ticks of a plot axis: the labelled ones and the minor ones between them (the 2 to 9 of
-/// each decade on a log axis). A log axis narrower than a 1-2-5 step has linear ticks.
-struct AxisTicks {
-    major: Vec<(f64, String)>,
-    minor: Vec<f64>,
-    /// The labels are numbers alone, not each with its unit.
-    plain: bool,
-    /// What the title has to say of the unit: all of it, with the prefix of the numbers ("ms"),
-    /// or nothing where every label carries it.
-    unit: String,
-}
-
 impl AxisTicks {
     /// The labels as `look` sets them.
-    fn labels(self, look: &Look) -> impl Iterator<Item = (f64, String)> {
+    pub(crate) fn labels(self, look: &Look) -> impl Iterator<Item = (f64, String)> {
         self.major.into_iter().map(move |(v, s)| (v, if self.plain { look.plain_number(s) } else { look.number(s) }))
     }
 }
 
-/// The ticks from `lo` to `hi`, about `target` of them; `bare`, as plain numbers under a title
-/// with the unit.
-fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64, log: bool, bare: bool) -> AxisTicks {
-    let mut axis = Axis { label: String::new(), unit: unit.to_string(), log, min: lo, max: hi };
-    let mut t = chart::ticks(&axis, target);
-    if log && t.major.len() < 2 {
-        axis.log = false;
-        t = chart::ticks(&axis, target.min(5.0));
-        t.minor.clear();
-    }
-    let with_prefix = chart::uses_si(unit);
-    // what the numbers are divided by and the letter for it, or none where one does not suit all
-    // the decades of a log axis: then each has its own ("10k")
-    let common = if !bare || !with_prefix || unit == "s" && t.magnitude >= 1000.0 {
-        // seconds stay seconds: no kiloseconds
-        Some((1.0, ""))
-    } else if axis.log {
-        let (first, last) = (t.major.first().copied().unwrap_or(1.0), t.major.last().copied().unwrap_or(1.0));
-        // a frequency reads 1, 10, 100 "kHz" or 100, 1k, 10k "Hz"; the others 1 to 1000 "nV", or
-        // 0.001 to 10 "V"
-        let (least, most) = if unit == "Hz" { (0.9, 999.0) } else { (0.0009, 1001.0) };
-        (0..3).map(|n| si_prefix(first * 1000f64.powi(n), unit)).find(|p| first / p.0 > least && last / p.0 < most)
-    } else {
-        Some(si_prefix(t.magnitude.max(t.step), unit))
-    };
-    let label = |v: f64| {
-        if v == 0.0 {
-            // a plain 0, not "0kHz"
-            "0".to_string()
-        } else if !bare || !with_prefix {
-            chart::tick_label(v, &t, &axis)
-        } else {
-            match common {
-                Some((scale, _)) if axis.log => chart::decimal(v / scale),
-                Some((scale, _)) => format!("{:.*}", step_digits(t.step / scale), v / scale),
-                None => si_sig(v, "", 3, true),
+/// About how many horizontal grid lines suit a plot `height` pixels high on a page of scale `k`.
+fn grid_lines(height: f32, k: f32) -> f64 {
+    (height / (60.0 * k)).clamp(3.0, 12.0) as f64
+}
+
+/// The lowest and the highest value of an axis.
+type Limits = (f64, f64);
+
+/// Ranges for two vertical axes that take in `left` and `right` and lay the round values of the
+/// right one on the grid lines of the left one, as datasheets draw a gain and its phase: those
+/// that leave the traces the most height and give both axes numbers that read well, and rather
+/// those with zero on zero. `lines`: about how many the plot has. With `keep`, the left range
+/// stays as it is, and there may be none for the right one.
+fn shared_grid(left: Limits, right: Limits, units: [&str; 2], lines: f64, keep: bool) -> Option<(Limits, Limits)> {
+    let zeros = [left, right].iter().all(|r| r.0 <= 0.0 && r.1 >= 0.0);
+    let (span_l, span_r) = (left.1 - left.0, right.1 - right.0);
+    let mut best: Option<(f64, Limits, Limits)> = None;
+    for (sl, _) in chart::round_steps(span_l, units[0], (0.3 * lines, 1.4 * lines), false) {
+        // in steps of each axis, value `m` of the right one lies on line `m - d` of the left
+        let (a0, a1) = (left.0 / sl, left.1 / sl);
+        let counts = if keep { (0.1 * (a1 - a0), a1 - a0) } else { (0.3 * lines, 1.6 * lines) };
+        for (sr, _) in chart::round_steps(span_r, units[1], counts, true) {
+            let (b0, b1) = (right.0 / sr, right.1 / sr);
+            for d in [0.0, (b0 - a0).floor(), (b0 - a0).ceil(), (b1 - a1).floor(), (b1 - a1).ceil()] {
+                let (lo, hi) = (a0.min(b0 - d), a1.max(b1 - d));
+                if keep && (lo < a0 || hi > a1) {
+                    continue;
+                }
+                // how much of the height each axis's traces have
+                let (l, r) = ((a1 - a0) / (hi - lo), (b1 - b0) / (hi - lo));
+                let height = (l.min(r).powi(2) + 0.1 * l.max(r)) * if zeros && d == 0.0 { 1.1 } else { 1.0 };
+                if best.is_some_and(|b| height <= b.0) {
+                    continue;
+                }
+                let v = View { y0: lo * sl, y1: hi * sl, r0: (lo + d) * sr, r1: (hi + d) * sr, ..View::default() };
+                // on this page, and a little on one with room for more lines or fewer
+                let reads = |f: f64| steps_together(&v, units, (lines * f).clamp(3.0, 12.0)).map_or(0.6, |s| s.2);
+                let score = height * reads(1.0) * (0.8 + (reads(0.5) + reads(0.75) + reads(1.3)) / 15.0);
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, (v.y0, v.y1), (v.r0, v.r1)));
+                }
             }
         }
+    }
+    best.map(|(_, l, r)| (l, r))
+}
+
+/// Round steps of the left and the right axis for a plot with about `lines` grid lines, the
+/// right one's multiples on the lines of the left one, and how well the two scales read (1 at
+/// best): by their numbers, by how many each has, and by how near the lines are to those the left
+/// axis takes by itself.
+fn steps_together(v: &View, units: [&str; 2], lines: f64) -> Option<(f64, f64, f64)> {
+    let left = Axis { unit: units[0].into(), min: v.y0, max: v.y1, ..Axis::default() };
+    let usual = chart::ticks(&left, lines).step;
+    let per = (v.r1 - v.r0) / (v.y1 - v.y0);
+    let few = |lo: f64, hi: f64, step: f64| match ((hi / step).floor() - (lo / step).ceil()) as i64 {
+        i64::MIN..=0 => 0.0,
+        1 => 0.6,
+        2 => 0.8,
+        _ => 1.0,
     };
-    let prefix = common.map_or("", |c| c.1);
-    let major = t.major.iter().map(|&v| (v, label(v))).collect();
-    let plain = bare || !with_prefix;
-    AxisTicks { major, minor: if log { t.minor } else { Vec::new() }, plain, unit: if plain { format!("{prefix}{unit}") } else { String::new() } }
+    // far from zero the multiples of a step such as 1.5 no longer look round (12.465, 12.480)
+    let plain = |reads: f64, lo: f64, hi: f64, step: f64| if lo.abs().max(hi.abs()) > 25.0 * step { reads.powi(4) } else { reads };
+    let mut best: Option<(f64, f64, f64)> = None;
+    for (l, reads_l) in chart::round_steps(v.y1 - v.y0, units[0], (0.4 * lines, 2.4 * lines), true) {
+        // from one line to the next on the right axis, and the line at its zero in those steps
+        let gap = per * l;
+        let zero = (v.r0 - v.y0 * per) / gap;
+        if !(gap > 0.0 && (zero - zero.round()).abs() < 1e-4) {
+            continue;
+        }
+        let far = (l / usual).log2();
+        let near = 1.0 - if far > 0.0 { 0.08 * far } else { -0.12 * far };
+        // a value on every line, or on every 2nd to 5th
+        for n in 1..=5 {
+            if let Some((r, reads_r)) = chart::round_step(gap * n as f64, units[1]) {
+                let (reads_l, reads_r) = (plain(reads_l, v.y0, v.y1, l), plain(reads_r, v.r0, v.r1, r));
+                let reads = reads_l * reads_r * near * (1.05 - 0.05 * n as f64) * few(v.y0, v.y1, l) * few(v.r0, v.r1, r);
+                if reads > best.map_or(0.0, |b| b.2) {
+                    best = Some((l, r, reads));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The ticks of the left and the right axis of a plot with about `lines` grid lines: the right
+/// one's on the left one's lines where the two ranges go together (see [`shared_grid`]).
+fn y_axes(fig: &Figure, v: &View, lines: f64) -> (AxisTicks, AxisTicks) {
+    let (bare_l, bare_r) = (fig.unit_in_title(&fig.y_label), fig.unit_in_title(&fig.right_label));
+    let axis = |unit: &str, min: f64, max: f64| Axis { unit: unit.into(), min, max, ..Axis::default() };
+    let (left, right) = (axis(&fig.y_unit, v.y0, v.y1), axis(&fig.right_unit, v.r0, v.r1));
+    let both = fig.has_right() && fig.has_left() && !fig.log_y() && !fig.log_right();
+    if let Some((l, r, _)) = both.then(|| steps_together(v, [&fig.y_unit, &fig.right_unit], lines)).flatten() {
+        let every = |axis: &Axis, step: f64, bare: bool| label_ticks(chart::ticks_every(axis, step), axis, bare);
+        return (every(&left, l, bare_l), every(&right, r, bare_r));
+    }
+    let own = |a: &Axis, log: bool, bare: bool| axis_ticks(a.min, a.max, &a.unit, lines, log, bare);
+    (own(&left, fig.log_y(), bare_l), own(&right, fig.log_right(), bare_r))
 }
 
 /// The time grid of the scope style as (step, anchor): one line per division from the record's
@@ -1783,7 +1882,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // the bands, the margins and the title grow at half the pace of the labels, which leaves the
     // room to the plot on a page set in large type
     let head_k = page_k * head_text(text);
-    let mut p = Painter { look, k, out: Vec::new(), hits: Vec::new() };
+    let mut p = Painter::new(look, k);
     let canvas = Bx::new(0.0, 0.0, w, h);
     p.rect(canvas, Some(look.page), None, 0.0);
     let pad = 28.0 * head_k;
@@ -1841,7 +1940,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let x_title = fig.style == Style::Plot && !fig.x_label.is_empty();
     let view = fig.drawn_view();
     let (log_x, log_y, log_r) = (fig.log_x(), fig.log_y(), fig.log_right());
-    let has_right = fig.has_right();
+    let (has_left, has_right) = (fig.has_left(), fig.has_right());
     let axis_colours = axis_colours(fig, look);
 
     // the cursor read-out: in a box wider than two fifths of the page, each value on a line of
@@ -1868,11 +1967,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let scope_labels: Vec<(f64, String, Rgba)> = if fig.style == Style::Scope { scope_y_labels(fig, look) } else { Vec::new() };
     let y_labels = |plot_h: f32| -> AxisLabels {
         match fig.style {
-            Style::Plot => {
-                let target = (plot_h / (60.0 * k)).clamp(3.0, 12.0) as f64;
-                let t = axis_ticks(view.y0, view.y1, &fig.y_unit, target, log_y, fig.unit_in_title(&fig.y_label));
-                AxisLabels::new(t, &fig.y_label, look, axis_colours[0])
-            }
+            Style::Plot if !has_left => AxisLabels::default(),
+            Style::Plot => AxisLabels::new(y_axes(fig, &view, grid_lines(plot_h, k)).0, &fig.y_label, look, axis_colours[0]),
             Style::Scope => AxisLabels { ticks: scope_labels.clone(), title: String::new() },
         }
     };
@@ -1880,9 +1976,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         if !has_right {
             return AxisLabels::default();
         }
-        let target = (plot_h / (60.0 * k)).clamp(3.0, 12.0) as f64;
-        let t = axis_ticks(view.r0, view.r1, &fig.right_unit, target, log_r, fig.unit_in_title(&fig.right_label));
-        AxisLabels::new(t, &fig.right_label, look, axis_colours[1])
+        AxisLabels::new(y_axes(fig, &view, grid_lines(plot_h, k)).1, &fig.right_label, look, axis_colours[1])
     };
     let widest = |labels: &AxisLabels| labels.ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     // while weighing the ways to fit the boxes: the labels of a plot about as high as it gets
@@ -1917,7 +2011,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         let (y_ticks, r_ticks) = if exact { (y_labels(plot_bottom - plot_top), r_labels(plot_bottom - plot_top)) } else { Default::default() };
         let (label_w, r_label_w) = if exact { (widest(&y_ticks), widest(&r_ticks)) } else { (rough_w[0], rough_w[1]) };
         let mut xl = pad + label_w + 12.0 * k;
-        if fig.style == Style::Plot && !fig.y_label.is_empty() {
+        if fig.style == Style::Plot && has_left && !fig.y_label.is_empty() {
             xl += axis_size * 1.6;
         }
         if fig.style == Style::Scope {
@@ -2203,7 +2297,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // read-out where they were put or in the emptiest corners left, never on another box. What
     // can move out of their way, the cursors' flags and the dots' labels, is placed after them.
     let mut marks: Vec<Hit> = {
-        let mut probe = Painter { look, k, out: Vec::new(), hits: Vec::new() };
+        let mut probe = Painter::new(look, k);
         for (i, c) in fig.cursors.iter().enumerate() {
             probe.hits.push(Hit { item: Item::Cursor(i), bx: cursor_line(&frame, c), seg: None });
             if c.axis == CursorAxis::Y {
@@ -2663,7 +2757,13 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
                 return;
             }
             let xt = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, f.x_log, true);
-            let yt = axis_ticks(f.view.y0, f.view.y1, &fig.y_unit, (r.h() / (60.0 * k)).clamp(3.0, 12.0) as f64, f.y_log, true);
+            // the lines go with the left axis, or with the right one where it is alone
+            let v = &f.view;
+            let left = fig.has_left();
+            let (y0, y1, y_log) = if left { (v.y0, v.y1, f.y_log) } else { (v.r0, v.r1, f.r_log) };
+            let at = |y: f64| if left { f.py(y) } else { f.py_r(y) };
+            let axes = y_axes(fig, v, grid_lines(r.h(), k));
+            let yt = if left { axes.0 } else { axes.1 };
             let pen = if fig.grid == Grid::Dotted { line.dashed(1.5 * k, 3.5 * k) } else { line };
             // a log axis: the 2 to 9 of each decade, thinner and fainter than the decades
             let decades = |log: bool| if log { Pen { color: look.grid.mix(look.axis, 0.3), ..pen } } else { pen };
@@ -2674,7 +2774,7 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
                 p.seg([px, r.y0], [px, r.y1], minor);
             }
             for &y in &yt.minor {
-                let py = f.py(y);
+                let py = at(y);
                 p.seg([r.x0, py], [r.x1, py], minor);
             }
             for (x, _) in xt.major {
@@ -2682,12 +2782,12 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
                 p.seg([px, r.y0], [px, r.y1], decades(f.x_log));
             }
             for (y, _) in yt.major {
-                let py = f.py(y);
-                p.seg([r.x0, py], [r.x1, py], decades(f.y_log));
+                let py = at(y);
+                p.seg([r.x0, py], [r.x1, py], decades(y_log));
             }
             // zero lines
-            if !f.y_log && f.view.y0 < 0.0 && f.view.y1 > 0.0 {
-                p.seg([r.x0, f.py(0.0)], [r.x1, f.py(0.0)], axis);
+            if !y_log && y0 < 0.0 && y1 > 0.0 {
+                p.seg([r.x0, at(0.0)], [r.x1, at(0.0)], axis);
             }
         }
         Style::Scope => {
@@ -2950,19 +3050,6 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
             p.text_mid(x0 + fw / 2.0, y, tag, 12.0 * k, Font::MonoBold, look.ink_on(c), Anchor::Middle);
         }
     }
-}
-
-/// "Time (ms)": the unit once, unless the title was typed with one.
-fn axis_title(label: &str, unit: &str) -> String {
-    let label = label.trim();
-    if label.is_empty() || unit.is_empty() || names_unit(label) { label.to_string() } else { format!("{label} ({unit})") }
-}
-
-/// A title that ends in a unit of its own, in brackets after a space ("Time (s)", "Output [V]");
-/// not "V(out)", which is a name.
-fn names_unit(title: &str) -> bool {
-    let t = title.trim_end();
-    [(')', '('), (']', '[')].iter().any(|(close, open)| t.strip_suffix(*close).and_then(|t| t.rfind(*open)).is_some_and(|i| t[..i].ends_with(char::is_whitespace)))
 }
 
 /// The labels of a vertical axis and its title.
@@ -3642,7 +3729,7 @@ fn legend_entry(p: &mut Painter, x: f32, cy: f32, (s, t): &(String, &Trace)) {
 
 /// The line and the mark of a trace as the legend shows them, 26 px wide from the origin.
 pub fn legend_sample(t: &Trace, look: &Look) -> Vec<Prim> {
-    let mut p = Painter { look, k: 1.0, out: Vec::new(), hits: Vec::new() };
+    let mut p = Painter::new(look, 1.0);
     sample_line(&mut p, 0.0, 0.0, t);
     p.out
 }
@@ -4099,6 +4186,7 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                 // their own, each placed by hand (a run with its own x is shaped alone; otherwise
                 // resvg would draw the whole line in the font that has them all)
                 let runs = fonts::runs(&t.text, t.font);
+                let mut style = "";
                 let (anchor, body) = match &runs[..] {
                     [] => (anchor, String::new()),
                     [one] => (anchor, esc(&one.text)),
@@ -4109,6 +4197,8 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                             Anchor::Middle => t.at[0] - total / 2.0,
                             Anchor::End => t.at[0] - total,
                         };
+                        // kerning would leave gaps between the runs: they were measured without
+                        style = r#" style="font-kerning:none""#;
                         let mut body = String::new();
                         for r in &runs {
                             let _ = write!(body, r#"<tspan x="{:.2}""#, x0 + r.x * t.size);
@@ -4123,7 +4213,7 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                     }
                 };
                 let text = format!(
-                    r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{transform} xml:space="preserve">{body}</text>"#,
+                    r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{style}{transform} xml:space="preserve">{body}</text>"#,
                     t.at[0],
                     t.at[1],
                     t.font.css_family(),
@@ -4214,16 +4304,10 @@ impl Bands {
     pub fn new(look: &Look, w: f32, k: f32, source: &str, top: bool, bottom: bool) -> Bands {
         let w = w.round().max(1.0);
         let scene = |h: f32, draw: &dyn Fn(&mut Painter)| -> Scene {
-            let mut p = Painter { look, k, out: Vec::new(), hits: Vec::new() };
-            let canvas = Bx::new(0.0, 0.0, w, h);
-            p.rect(canvas, Some(look.page), None, 0.0);
+            let mut p = Painter::new(look, k);
+            p.rect(Bx::new(0.0, 0.0, w, h), Some(look.page), None, 0.0);
             draw(&mut p);
-            Scene {
-                frame: Frame { canvas, plot: canvas, view: View::default(), k, note_k: k, x_log: false, y_log: false, r_log: false },
-                prims: p.out,
-                hits: p.hits,
-                fitted: Fitted::default(),
-            }
+            Scene::plain(w, h, k, p.out)
         };
         let fh = (FOOTER_H * k).round();
         Bands {
@@ -4250,38 +4334,14 @@ impl Bands {
         (h(&self.top), h(&self.bottom))
     }
 
-    fn width(&self) -> f32 {
-        self.top.as_ref().or(self.bottom.as_ref()).map_or(0.0, |s| s.frame.canvas.w())
-    }
-
-    /// An SVG document `h` units high, as wide as the bands, between them.
-    pub fn around_svg(&self, inner: &str, h: f32) -> String {
-        if self.is_empty() {
-            return inner.to_string();
-        }
-        let (ht, hb) = self.heights();
-        let (w, total) = (self.width(), ht + h.round() + hb);
-        let mut s = String::with_capacity(inner.len() + 16 * 1024);
-        let _ =
-            writeln!(s, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{total}" viewBox="0 0 {w} {total}">"#);
-        if let Some(t) = &self.top {
-            s.push_str(&svg(t));
-        }
-        // an XML declaration may only start a document
-        let inner = match inner.trim_start().strip_prefix("<?xml") {
-            Some(rest) => rest.split_once("?>").map_or(inner, |(_, body)| body),
-            None => inner,
-        };
-        let _ = writeln!(s, r#"<g transform="translate(0 {ht})">"#);
-        s.push_str(inner.trim());
-        s.push_str("\n</g>\n");
-        if let Some(b) = &self.bottom {
-            let _ = writeln!(s, r#"<g transform="translate(0 {})">"#, ht + h.round());
-            s.push_str(&svg(b));
-            s.push_str("</g>\n");
-        }
-        s.push_str("</svg>\n");
-        s
+    /// A page of `prims`, `w` x `h`, between the bands.
+    pub fn around(&self, prims: Vec<Prim>, w: f32, h: f32) -> Scene {
+        let (top, bottom) = self.heights();
+        let of = |band: &Option<Scene>| band.as_ref().map_or(Vec::new(), |b| b.prims.clone());
+        let mut all = of(&self.top);
+        all.extend(prims.into_iter().map(|p| p.down(top)));
+        all.extend(of(&self.bottom).into_iter().map(|p| p.down(top + h)));
+        Scene::plain(w, top + h + bottom, 1.0, all)
     }
 
     /// Pixels (RGBA, `w` x `h`, rendered at `scale` x the bands' units) between the bands.
@@ -5296,6 +5356,136 @@ mod tests {
         assert!(!fig.has_right() && !fig.log_right());
     }
 
+    /// A plot of a left and a right trace that run from the one to the other of their two values.
+    fn two_axes(left: (f64, f64, &str), right: (f64, f64, &str)) -> Figure {
+        let x: Vec<f64> = (0..=100).map(|i| i as f64 * 1e-3).collect();
+        let trace = |(a, b, unit): (f64, f64, &str), right: bool| Trace {
+            name: if right { "R" } else { "L" }.into(),
+            unit: unit.into(),
+            role: Role::Other(right as u8),
+            right,
+            data: Arc::new(Samples { y: x.iter().map(|x| a + (b - a) * x / 0.1).collect(), x: x.clone() }),
+            ..Trace::default()
+        };
+        let mut fig = Figure {
+            style: Style::Plot,
+            y_unit: left.2.into(),
+            right_unit: right.2.into(),
+            right_label: "R".into(),
+            traces: vec![trace(left, false), trace(right, true)],
+            ..Figure::default()
+        };
+        fig.fit();
+        fig
+    }
+
+    #[test]
+    fn two_axes_share_one_grid() {
+        // values of the left axis's lines and of the right one's labels, at `lines` of the plot
+        let grid = |fig: &Figure, lines: f64| -> (Vec<f64>, Vec<f64>) {
+            let (left, right) = y_axes(fig, &fig.drawn_view(), lines);
+            (left.major.iter().map(|t| t.0).collect(), right.major.iter().map(|t| t.0).collect())
+        };
+        // whether every label of the right axis is on a line, and there are two or more
+        let on_lines = |fig: &Figure, lines: f64| -> bool {
+            let v = fig.drawn_view();
+            let (left, right) = grid(fig, lines);
+            assert!(right.len() >= 2, "{v:?} {lines}: {right:?}");
+            let height = |r: &f64| v.y0 + (r - v.r0) / (v.r1 - v.r0) * (v.y1 - v.y0);
+            right.iter().map(height).all(|y| left.iter().any(|l| (l - y).abs() < 1e-6 * (v.y1 - v.y0)))
+        };
+        let mut zoomed = Vec::new();
+        for (l, r) in [
+            // a filter's gain and phase, of the first, second and third order, low-pass and high-pass
+            ((0.0, -57.5, "dB"), (0.0, -90.0, "\u{b0}")),
+            ((4.0, -52.0, "dB"), (0.0, -178.0, "\u{b0}")),
+            ((-60.0, 0.0, "dB"), (270.0, 0.0, "\u{b0}")),
+            ((-38.0, -3.0, "dB"), (88.0, -85.0, "\u{b0}")),
+            // a voltage and its current, one of them of both signs; and both
+            ((0.0, 5.0, "V"), (-5e-3, 5e-3, "A")),
+            ((-2.0, 2.0, "V"), (-13e-3, 13e-3, "A")),
+            ((0.0, 3.3, "V"), (0.0, 0.47, "A")),
+            // far from zero, and narrow
+            ((11.92, 12.08, "V"), (20.0, 85.0, "\u{b0}C")),
+            ((0.0, 1.0, "V"), (999.2e3, 1000.9e3, "Hz")),
+            ((1e-9, 7e-9, "A"), (0.31, 0.72, "V")),
+            ((0.0, 12.0, "V"), (0.0, 1.7, "A")),
+            ((3.1, 3.4, "V"), (0.0, 250.0, "A")),
+            ((0.0, 230.0, "V"), (0.0, 16.0, "A")),
+            ((-325.0, 325.0, "V"), (-4.2, 4.2, "A")),
+            ((-10.0, 10.0, "V"), (0.0, 8.0, "A")),
+            ((0.0, 100.0, "%"), (25.0, 61.0, "\u{b0}C")),
+        ] {
+            let mut fig = two_axes(l, r);
+            let v = fig.view;
+            for ((a, b, _), (lo, hi)) in [(l, (v.y0, v.y1)), (r, (v.r0, v.r1))] {
+                let (a, b) = (a.min(b), a.max(b));
+                assert!(lo < a && hi > b, "{l:?} {r:?}: {v:?}");
+                // and the grid costs neither much of its height (a margin of 8 % at each end is 0.86)
+                assert!((b - a) / (hi - lo) > 0.7, "{l:?} {r:?}: {:.2} of {v:?}", (b - a) / (hi - lo));
+            }
+            for lines in [3.0, 4.5, 6.0, 7.5, 9.0, 12.0] {
+                assert!(on_lines(&fig, lines), "{lines}: {:?}", grid(&fig, lines));
+            }
+            // zooming both by the same share keeps them together
+            for (at, z) in [(0.3, 0.5), (0.7, 0.4), (0.1, 0.7)] {
+                let w = fig.view;
+                (fig.view.y0, fig.view.y1) = axis_zoom(w.y0, w.y1, w.y0 + at * (w.y1 - w.y0), z, false);
+                (fig.view.r0, fig.view.r1) = axis_zoom(w.r0, w.r1, w.r0 + at * (w.r1 - w.r0), z, false);
+                zoomed.push(on_lines(&fig, 9.0));
+            }
+        }
+        // but where a close look leaves the right axis a single round value on a line
+        assert!(zoomed.iter().filter(|on| !**on).count() <= zoomed.len() / 10, "{zoomed:?}");
+        // the numbers a datasheet has, one for each on every line
+        let values = |l, r| {
+            let (left, right) = grid(&two_axes(l, r), 9.0);
+            (left.iter().map(|v| v.round() as i64).collect::<Vec<_>>(), right.iter().map(|v| v.round() as i64).collect::<Vec<_>>())
+        };
+        assert_eq!(values((0.0, -57.5, "dB"), (0.0, -90.0, "\u{b0}")), (vec![-60, -50, -40, -30, -20, -10, 0], vec![-90, -75, -60, -45, -30, -15, 0]));
+        assert_eq!(values((4.0, -52.0, "dB"), (0.0, -178.0, "\u{b0}")), (vec![-60, -50, -40, -30, -20, -10, 0], vec![-180, -150, -120, -90, -60, -30, 0]));
+        // far from zero, steps of 1, 2 or 5
+        let far = two_axes((40e-3, 44.6e-3, "V"), (12.533e3, 12.466e3, "Hz"));
+        let (l, r, _) = steps_together(&far.view, ["V", "Hz"], 9.0).unwrap();
+        assert!([l * 1e3, r].iter().all(|s| [0.5, 1.0, 2.0, 5.0, 10.0, 20.0].iter().any(|u| (s - u).abs() < 1e-9)), "{l} {r}");
+        // zero on zero where both have both signs
+        let v = two_axes((-2.0, 2.0, "V"), (-13e-3, 13e-3, "A")).view;
+        assert!((v.y0 / v.y1 - v.r0 / v.r1).abs() < 1e-9, "{v:?}");
+        // limits typed by hand that do not go together: round numbers where they fall
+        let mut fig = two_axes((0.0, 5.0, "V"), (0.0, 1.0, "A"));
+        (fig.view.y0, fig.view.y1, fig.view.r0, fig.view.r1) = (0.0, 5.0, 0.0, 1.3);
+        let own: Vec<String> = y_axes(&fig, &fig.drawn_view(), 6.0).1.major.into_iter().map(|t| t.1).collect();
+        assert_eq!(own, ["0", "0.2", "0.4", "0.6", "0.8", "1.0", "1.2"]);
+    }
+
+    #[test]
+    fn a_trace_moved_across_leaves_a_zoom() {
+        let mut fig = two_axes((0.0, 5.0, "V"), (0.0, 20e-3, "A"));
+        fig.traces[1].right = false;
+        // zoomed: the left axis stays, and the right one goes on its lines
+        let zoomed = View { y0: 1.1, y1: 2.6, ..fig.view };
+        fig.view = zoomed;
+        fig.set_right(1, true);
+        let v = fig.view;
+        assert_eq!((v.y0, v.y1), (zoomed.y0, zoomed.y1));
+        assert!(v.r0 < 0.0 && v.r1 > 20e-3, "{v:?}");
+        assert!(steps_together(&v, ["V", "A"], 9.0).is_some(), "{v:?}");
+        // fitted: both fit again
+        fig.fit();
+        fig.set_right(1, false);
+        assert!(fig.view.y0 < 0.0 && fig.view.y1 > 5.0 && fig.view.y1 < 5.5, "{:?}", fig.view);
+        // every trace on the right: the left axis goes, with its title and its room
+        let look = Look::light();
+        let wide = render(&fig, &look).frame.plot.w();
+        fig.y_label = "Voltage".into();
+        fig.set_right(1, true);
+        fig.set_right(0, true);
+        assert!(!fig.has_left());
+        let s = render(&fig, &look);
+        assert!(!texts(&s).iter().any(|t| t.contains("Voltage")), "{:?}", texts(&s));
+        assert!(s.frame.plot.w() < wide && s.frame.plot.x0 < 60.0, "{:?}", s.frame.plot);
+    }
+
     #[test]
     fn log_axes_map_decades_evenly() {
         let view = View { x0: 10.0, x1: 1e5, y0: 1e-3, y1: 1.0, ..View::default() };
@@ -5405,13 +5595,12 @@ mod tests {
             let i = ((y * w + x) * 4) as usize;
             [rgba[i], rgba[i + 1], rgba[i + 2]]
         };
-        // an SVG document between the bands, drawn where it belongs at twice the size
-        let inner = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="800" height="300" viewBox="0 0 800 300"><rect width="800" height="300" fill="#ff0000"/></svg>"##;
-        let svg = bands.around_svg(inner, 300.0);
-        assert!(!svg.contains("<?xml"));
-        let (rgba, w, h) = png(&svg, 2.0).unwrap();
+        // a page between the bands, drawn where it belongs at twice the size
+        let page = vec![Prim::Rect { r: Bx::new(0.0, 0.0, 800.0, 300.0), fill: Some(Rgba::rgb(0xff0000)), stroke: None, radius: 0.0 }];
+        let (rgba, w, h) = png(&svg(&bands.around(page.clone(), 800.0, 300.0)), 2.0).unwrap();
         assert_eq!((w, h), (1600, ((top + 300.0 + bottom) * 2.0) as u32));
-        assert_eq!(px(&rgba, w, 800, (top * 2.0) as u32 + 300), [255, 0, 0]);
+        let (first, last) = ((top * 2.0) as u32, ((top + 300.0) * 2.0) as u32 - 1);
+        assert_eq!((px(&rgba, w, 800, first), px(&rgba, w, 800, last)), ([255, 0, 0], [255, 0, 0]));
         assert_eq!(px(&rgba, w, 1500, 4), [255, 255, 255], "the page above the accent rule");
         assert_eq!(px(&rgba, w, 1500, h - 4), [255, 255, 255]);
         // pixels between the bands, with a band a pixel off the image's width
@@ -5424,7 +5613,7 @@ mod tests {
         // nothing switched on: the image as it is
         let none = Bands::new(&look, 801.0, 1.0, "", false, false);
         assert_eq!(none.around_pixels(&image, 801, 100, 1.0).unwrap(), (image.clone(), 801, 100));
-        assert_eq!(none.around_svg(inner, 300.0), inner);
+        assert_eq!(none.around(page.clone(), 800.0, 300.0).prims, page);
     }
 
     #[test]

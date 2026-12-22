@@ -8,7 +8,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Rect, RichText, Stroke, Ui, pos2, vec2};
 use husbb::acquire::Shared;
 use husbb::bode::{self, Config, Point, Summary, Sweep};
-use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
+use husbb::chart::{self, Axis, Chart, Rgb, Series, Span, Style, VLine};
 use husbb::demo::RECORD_DIVS;
 use husbb::figure::{Cursor, CursorAxis, Figure, Place, Role, Row, Samples, Style as FigStyle, Trace};
 use husbb::measure::{si, typeset};
@@ -23,6 +23,8 @@ use super::{APP_NAME, HusbbApp, MODEL, controls, theme, widgets};
 pub struct BodeState {
     pub sweep: Option<Sweep>,
     views: [PlotView; 2],
+    /// The room the wider labels of the two graphs take, so that both start on one line.
+    left: f32,
     /// Automation: start a sweep as soon as the scope delivers records.
     pub auto_start: bool,
 }
@@ -107,11 +109,14 @@ pub fn view(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) -> Re
     let top = Rect::from_min_max(area.min, pos2(area.right(), mid));
     let bottom = Rect::from_min_max(pos2(area.left(), mid + 1.0), area.max);
     ui.painter().line_segment([pos2(area.left(), mid), pos2(area.right(), mid)], Stroke::new(1.0, t.line));
-    let opts = plot::Opts { tool: Tool::Pointer, grid: true, legend: false, points: true, hover: !app.ephemeral, focused: false };
+    let opts = plot::Opts { tool: Tool::Pointer, grid: true, legend: false, points: true, hover: !app.ephemeral, focused: false, left: app.bode.left };
     let o1 = plot::show(ui, top.shrink2(vec2(8.0, 6.0)), ui.scope_id().with("bode_gain"), &gain, &mut app.bode.views[0], &opts);
     let o2 = plot::show(ui, bottom.shrink2(vec2(8.0, 6.0)), ui.scope_id().with("bode_phase"), &phase, &mut app.bode.views[1], &opts);
-    overlay(ui, o1.plot, app.bode.views[0].shown.0, &gain.vlines);
-    overlay(ui, o2.plot, app.bode.views[1].shown.0, &phase.vlines);
+    let left = o1.left.max(o2.left);
+    if left != app.bode.left {
+        app.bode.left = left;
+        ui.ctx().request_repaint();
+    }
     // one frequency axis for both graphs
     if o1.x_changed {
         let x = app.bode.views[0].x;
@@ -123,7 +128,7 @@ pub fn view(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) -> Re
     for action in [o1.action, o2.action].into_iter().flatten() {
         match action {
             plot::Action::SaveCsv => save_csv(app),
-            plot::Action::Export | plot::Action::CopyImage => save_png(app),
+            plot::Action::Export | plot::Action::CopyImage => save_image(app),
             plot::Action::LogX | plot::Action::LogY => {}
         }
     }
@@ -167,8 +172,8 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
             app.bode.sweep = None;
             app.bode.views = Default::default();
         }
-        if widgets::button_ex(ui, Some(Icon::Export), "Save PNG", has, false).on_hover_text("Gain and phase graphs as one picture").clicked() {
-            save_png(app);
+        if widgets::button_ex(ui, Some(Icon::Export), "Save image", has, false).on_hover_text("Both graphs as one picture: PNG, SVG or PDF").clicked() {
+            save_image(app);
         }
         if widgets::button_ex(ui, Some(Icon::Figure), "To figure", has, false)
             .on_hover_text("Gain and phase in one figure for a report: title, notes, cursors; PNG, SVG or PDF")
@@ -277,44 +282,6 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
     });
 }
 
-/// The chart's vertical lines over the interactive graph, which draws only its own markers.
-fn overlay(ui: &Ui, plot: Rect, x: (f64, f64), lines: &[VLine]) {
-    let (a, b) = (x.0.max(f64::MIN_POSITIVE).log10(), x.1.max(f64::MIN_POSITIVE).log10());
-    if b <= a || !plot.is_positive() {
-        return;
-    }
-    let p = ui.painter_at(plot);
-    let mut placed: Vec<(f32, f32, f32)> = Vec::new();
-    for l in lines {
-        if l.x.is_nan() || l.x <= 0.0 {
-            continue;
-        }
-        let u = (l.x.log10() - a) / (b - a);
-        if !(0.0..=1.0).contains(&u) {
-            continue;
-        }
-        let x = plot.left() + u as f32 * plot.width();
-        let c = Color32::from_rgb(l.color.0, l.color.1, l.color.2);
-        let ends = [pos2(x, plot.top()), pos2(x, plot.bottom())];
-        if l.dashed {
-            p.extend(egui::Shape::dashed_line(&ends, Stroke::new(1.0, c), 5.0, 4.0));
-        } else {
-            p.line_segment(ends, Stroke::new(1.0, c));
-        }
-        if !l.label.is_empty() {
-            let g = p.layout_no_wrap(l.label.clone(), theme::mono(11.0), c);
-            let (x0, x1) = (x + 3.0, x + 7.0 + g.size().x);
-            let mut y = plot.top() + 4.0;
-            while placed.iter().any(|&(a, b, yy)| yy == y && a < x1 && x0 < b) {
-                y += g.size().y + 4.0;
-            }
-            placed.push((x0, x1, y));
-            p.rect_filled(Rect::from_min_size(pos2(x0, y - 1.0), vec2(x1 - x0, g.size().y + 2.0)), CornerRadius::same(2), theme::p().screen);
-            p.galley(pos2(x + 5.0, y), g, c);
-        }
-    }
-}
-
 fn rgb(c: Color32) -> Rgb {
     Rgb(c.r(), c.g(), c.b())
 }
@@ -347,7 +314,7 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
     gain.series.push(Series::new("Gain", "dB", rgb(t.ch1), xs.clone(), gs).style(Style::Line));
     let mut phase = Chart {
         title: "Phase".into(),
-        subtitle: format!("CH{output} - CH{input}"),
+        subtitle: format!("CH{output} \u{2212} CH{input}"),
         x,
         y: Axis::new("Phase", "°"),
         grid: true,
@@ -357,23 +324,24 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
     };
     phase.series.push(Series::new("Phase", "°", rgb(t.ch2), xs, ps).style(Style::Line));
 
-    let mut marks: Vec<(f64, String, Color32)> = Vec::new();
-    if let Some(f) = s.low_3db {
-        marks.push((f, format!("-3 dB {}", si(f, "Hz")), t.muted));
+    let line = |x: f64, label: String, c: Color32| VLine { x, label, color: rgb(c), dashed: true };
+    // the corners: the frequency on the gain's graph, the phase there on the other
+    for f in [s.low_3db, s.high_3db].into_iter().flatten() {
+        gain.vlines.push(line(f, format!("-3 dB at {}", si(f, "Hz")), t.muted));
+        let there = bode::at(&phase.series[0].xs, &phase.series[0].ys, f).map_or(String::new(), |p| format!("{p:.1}°"));
+        phase.vlines.push(line(f, there, t.muted));
     }
-    if let Some(f) = s.high_3db {
-        marks.push((f, format!("-3 dB {}", si(f, "Hz")), t.muted));
-    }
+    // the margins as arrows: from -180° up to the phase where the gain is 0 dB, and from the gain
+    // up to 0 dB where the phase is -180°
     if let Some((f, m)) = s.phase_margin {
-        marks.push((f, format!("PM {m:.0}°"), t.warn));
+        gain.vlines.push(line(f, String::new(), t.warn));
+        phase.vlines.push(line(f, String::new(), t.warn));
+        phase.spans.push(Span { x: f, from: -180.0, to: m - 180.0, label: format!("PM {m:.0}°"), color: rgb(t.warn) });
     }
     if let Some((f, m)) = s.gain_margin {
-        marks.push((f, format!("GM {m:.1} dB"), t.warn));
-    }
-    for (f, label, c) in marks {
-        for chart in [&mut gain, &mut phase] {
-            chart.vlines.push(VLine { x: f, label: label.clone(), color: rgb(c), dashed: true });
-        }
+        gain.vlines.push(line(f, String::new(), t.warn));
+        phase.vlines.push(line(f, String::new(), t.warn));
+        gain.spans.push(Span { x: f, from: -m, to: 0.0, label: format!("GM {m:.1} dB"), color: rgb(t.warn) });
     }
     if let Some(f) = current {
         gain.vlines.push(VLine { x: f, label: String::new(), color: rgb(t.info), dashed: false });
@@ -391,7 +359,7 @@ fn unsigned_zero(v: f64, half_step: f64) -> f64 {
     if v.abs() < half_step { 0.0 } else { v }
 }
 
-/// The summary as lines under an exported graph.
+/// The summary, for under an exported graph.
 fn footer(s: &Summary) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((f, g)) = s.peak {
@@ -431,26 +399,32 @@ fn save_csv(app: &mut HusbbApp) {
     app.snack(msg);
 }
 
-fn save_png(app: &mut HusbbApp) {
-    let points = app.bode.points().to_vec();
-    if points.is_empty() {
+fn save_image(app: &mut HusbbApp) {
+    if app.bode.points().is_empty() {
         return;
     }
-    let Some(path) = pick_path(app, &format!("{}_bode.png", super::file_stem()), "PNG", "png") else { return };
-    let msg = match write_png(app, &path) {
+    let mut dialog = rfd::FileDialog::new().set_file_name(format!("{}_bode.png", super::file_stem()));
+    for (name, ext) in [("PNG image", "png"), ("SVG drawing", "svg"), ("PDF", "pdf")] {
+        dialog = dialog.add_filter(name, &[ext]);
+    }
+    if let Some(dir) = &app.prefs.export_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(path) = dialog.save_file() else { return };
+    let msg = match write_image(app, &path) {
         Ok(()) => format!("Saved {}", path.display()),
         Err(e) => format!("Error: {e}"),
     };
     app.snack(msg);
 }
 
-/// Automation: writes the last sweep as PNG or CSV.
-pub fn export_to(app: &HusbbApp, path: &std::path::Path, png: bool) -> Result<(), String> {
+/// Automation: writes the last sweep as an image or CSV.
+pub fn export_to(app: &HusbbApp, path: &std::path::Path, image: bool) -> Result<(), String> {
     let points = app.bode.points();
     if points.is_empty() {
         return Err("no sweep".into());
     }
-    if png { write_png(app, path) } else { bode::write_csv(path, points, &app.prefs.csv, &csv_comments(points)).map_err(|e| e.to_string()) }
+    if image { write_image(app, path) } else { bode::write_csv(path, points, &app.prefs.csv, &csv_comments(points)).map_err(|e| e.to_string()) }
 }
 
 /// The `#` lines above a sweep's columns.
@@ -540,20 +514,13 @@ pub fn figure(app: &HusbbApp) -> Option<Figure> {
     Some(fig)
 }
 
-/// Both graphs as on screen, one above the other, with the summary under them.
-fn write_png(app: &HusbbApp, path: &std::path::Path) -> Result<(), String> {
-    let points = app.bode.points();
-    let s = bode::summary(points);
-    let (gain, phase) = charts(points, &s, &app.prefs.bode, None);
-    let (mut gain, mut phase) = (ranged(&app.bode.views[0], &gain), ranged(&app.bode.views[1], &phase));
-    gain.title = format!("{APP_NAME} - Hantek {MODEL} - frequency response: gain");
-    phase.title = "Phase".into();
-    phase.footer = footer(&s);
-    // between the title band and the signature, as switched in Settings; 1920 x 1500 in all
-    let bands = super::brand::Branding::for_image(app, true).bands(1280.0);
-    let (top, bottom) = bands.heights();
-    let svg = chart::grid_svg(&[gain, phase], 1, 1280.0, (1000.0 - (top + bottom) as f64).round(), &chart::Theme::light());
-    let (rgba, w, h) = chart::render(&svg, 1.5)?;
-    let (rgba, w, h) = bands.around_pixels(&rgba, w, h, 1.5)?;
-    chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
+/// Both graphs as on screen, one above the other on white paper, with the summary under them.
+fn write_image(app: &HusbbApp, path: &std::path::Path) -> Result<(), String> {
+    let s = bode::summary(app.bode.points());
+    let (gain, phase) = charts(app.bode.points(), &s, &app.prefs.bode, None);
+    let (gain, mut phase) = (ranged(&app.bode.views[0], &gain), ranged(&app.bode.views[1], &phase));
+    phase.table = Some(chart::Table { header: footer(&s).join("   ·   "), ..Default::default() });
+    let size = (1920, 1500);
+    let page = super::graph::page(app, vec![gain, phase], 1, size, true);
+    super::graph::write_page(app, &page, path, size.0, &format!("{APP_NAME} - Hantek {MODEL} - frequency response"))
 }

@@ -1,15 +1,14 @@
 //! Charts for the graph workspace: the data model, axis ticks, statistics over a region, and
-//! export as SVG, PNG and CSV.
+//! CSV export.
 //!
-//! The window draws the same model (`ui::plot`) with the same ticks, so a saved graph matches
-//! what is on screen. PNG files are the SVG rendered by resvg, so both look identical.
+//! The window draws the model with `ui::plot`, an exported graph is drawn by
+//! [`crate::graph_page`]: both with the same ticks and labels, so a saved graph matches what is
+//! on screen.
 
-use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::sync::LazyLock;
 
-use crate::measure::{si_sig, si_step, step_digits};
+use crate::measure::{si_prefix, si_sig, si_step, step_digits};
 
 // --- data model ------------------------------------------------------------------------------
 
@@ -101,7 +100,7 @@ impl Series {
     }
 
     /// Width of one histogram bin (spacing of the first two points).
-    fn bin_width(&self) -> f64 {
+    pub fn bin_width(&self) -> f64 {
         if self.len() >= 2 { (self.xs[1] - self.xs[0]).abs() } else { 0.0 }
     }
 
@@ -207,12 +206,74 @@ pub struct VLine {
     pub dashed: bool,
 }
 
+/// An arrow with two heads between two heights at `x`, its length beside it (a phase margin).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub x: f64,
+    pub from: f64,
+    pub to: f64,
+    pub label: String,
+    pub color: Rgb,
+}
+
+/// Where the labels of vertical lines go: the left edge and the row of each. A label stands beside
+/// its line, right of it or left, in the first row where it lies on no other label; those that find
+/// room across no other line go first, the rest take what is left. `lines`: the place of each line
+/// and the width of its label (0 without one); `gap`: between the two.
+pub fn line_labels(lines: &[(f64, f64)], (left, right): (f64, f64), gap: f64) -> Vec<(f64, usize)> {
+    let mut spots: Vec<Option<(f64, usize)>> = vec![None; lines.len()];
+    for only_clear in [true, false] {
+        for (i, &(x, w)) in lines.iter().enumerate() {
+            if spots[i].is_some() {
+                continue;
+            }
+            let clear = |a: f64| lines.iter().enumerate().all(|(j, l)| j == i || l.0 < a - 1.0 || l.0 > a + w + 1.0);
+            let free = |a: f64, row: usize| {
+                let on_label =
+                    |(j, s): (usize, &Option<(f64, usize)>)| s.is_some_and(|(b, r)| r == row && lines[j].1 > 0.0 && b < a + w + gap && a < b + lines[j].1 + gap);
+                a >= left && a + w <= right && !spots.iter().enumerate().any(on_label)
+            };
+            let sides = [x + gap, x - gap - w];
+            spots[i] = (0..6).flat_map(|row| sides.map(|a| (a, row))).find(|&(a, row)| (!only_clear || clear(a)) && free(a, row));
+        }
+    }
+    spots.into_iter().zip(lines).map(|(s, l)| s.unwrap_or((l.0 + gap, 0))).collect()
+}
+
 /// A text note pinned to a point of the graph.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     pub x: f64,
     pub y: f64,
     pub text: String,
+}
+
+/// Values in columns under a graph: at its markers, and of the region between them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    /// What the values are taken over.
+    pub header: String,
+    /// How to get more of them, for the screen only.
+    pub hint: String,
+    /// Column titles; the first column has the names. Without any, the header stands alone.
+    pub cols: Vec<String>,
+    /// Rows, each with the colour of its trace. `--` stands for no value.
+    pub rows: Vec<(Rgb, Vec<String>)>,
+}
+
+impl Table {
+    /// Without the columns that have no value in any row.
+    pub fn filled(self) -> Table {
+        let used: Vec<bool> =
+            (0..self.cols.len()).map(|k| k == 0 || self.rows.is_empty() || self.rows.iter().any(|(_, row)| row.get(k).is_some_and(|s| s != "--"))).collect();
+        let keep = |cells: Vec<String>| cells.into_iter().zip(&used).filter(|(_, u)| **u).map(|(c, _)| c).collect();
+        Table { cols: keep(self.cols), rows: self.rows.into_iter().map(|(c, row)| (c, keep(row))).collect(), ..self }
+    }
+
+    /// The table for a file: [`Table::filled`], and without the hint.
+    pub fn for_file(self) -> Table {
+        Table { hint: String::new(), ..self }.filled()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -223,13 +284,14 @@ pub struct Chart {
     pub y: Axis,
     pub series: Vec<Series>,
     pub vlines: Vec<VLine>,
+    pub spans: Vec<Span>,
     /// Shaded x region (between the markers).
     pub band: Option<(f64, f64)>,
     pub notes: Vec<Note>,
     pub legend: bool,
     pub grid: bool,
-    /// Lines under the graph (a statistics table), set in a fixed-width font.
-    pub footer: Vec<String>,
+    /// Statistics under an exported graph.
+    pub table: Option<Table>,
     /// The y range includes zero and bars stand on it (histograms).
     pub zero_y: bool,
     /// The automatic y range shows at most this much below the top (spectra in dB).
@@ -262,6 +324,9 @@ impl Chart {
     /// Range covering the y values of the points with x in `x`, with a margin.
     pub fn auto_y(&self, x: (f64, f64)) -> Option<(f64, f64)> {
         let mut r = y_extent(&self.series, x, self.y.log)?;
+        for s in self.spans.iter().filter(|s| s.x >= x.0 && s.x <= x.1) {
+            r = (r.0.min(s.from).min(s.to), r.1.max(s.from).max(s.to));
+        }
         if self.zero_y && !self.y.log {
             r = (r.0.min(0.0), r.1.max(0.0));
             let span = r.1 - r.0;
@@ -271,6 +336,34 @@ impl Chart {
             r.0 = r.0.max(r.1 - max_span);
         }
         Some(pad(r, 0.06, self.y.log))
+    }
+
+    /// How much of the traces is in the box `x` by `y`, each from the lower value to the upper one:
+    /// the places, of 24 along `x`, where a trace is in it or has just passed through it.
+    pub fn hits(&self, x: (f64, f64), y: (f64, f64)) -> usize {
+        const N: usize = 24;
+        let log = self.x.log && x.0 > 0.0;
+        let at = |i: usize| {
+            let f = i as f64 / N as f64;
+            if log { x.0 * (x.1 / x.0).powf(f) } else { x.0 + (x.1 - x.0) * f }
+        };
+        let of = |s: &Series| {
+            if !s.sorted {
+                let inside = s.xs.iter().zip(&s.ys).filter(|(a, b)| (x.0..=x.1).contains(a) && (y.0..=y.1).contains(b)).count();
+                return (4 * N * inside).div_ceil(s.len().max(1));
+            }
+            let mut last = None;
+            (0..=N)
+                .filter(|&i| {
+                    let v = s.value_at(at(i)).filter(|v| v.is_finite());
+                    let side = v.map(|v| i32::from(v > y.1) - i32::from(v < y.0));
+                    let hit = side == Some(0) || matches!((last, side), (Some(a), Some(b)) if a != b);
+                    last = side.or(last);
+                    hit
+                })
+                .count()
+        };
+        self.series.iter().map(of).sum()
     }
 
     /// True when some series has points to draw.
@@ -392,6 +485,58 @@ pub fn ticks(axis: &Axis, target: f64) -> Ticks {
     linear_ticks(lo, hi, if axis.unit == "°" { angle_step(hi - lo, target) } else { nice_step(hi - lo, target) })
 }
 
+/// The ticks of a linear axis at every multiple of `step`.
+pub fn ticks_every(axis: &Axis, step: f64) -> Ticks {
+    linear_ticks(axis.min.min(axis.max), axis.min.max(axis.max), (step, 1))
+}
+
+/// Steps that read well on an axis, how well next to the usual ones (1), and whether [`ticks`]
+/// takes them: by their first digits, and in degrees.
+const STEPS: [(f64, f64, bool); 9] = [
+    (1.0, 1.0, true),
+    (1.5, 0.9, false),
+    (2.0, 1.0, true),
+    (2.5, 0.97, false),
+    (3.0, 0.9, false),
+    (4.0, 0.93, false),
+    (5.0, 1.0, true),
+    (6.0, 0.85, false),
+    (8.0, 0.8, false),
+];
+const ANGLES: [(f64, f64, bool); 9] = [
+    (10.0, 0.95, true),
+    (15.0, 1.0, true),
+    (20.0, 0.85, false),
+    (30.0, 1.0, true),
+    (45.0, 1.0, true),
+    (60.0, 0.85, false),
+    (90.0, 1.0, true),
+    (180.0, 1.0, true),
+    (360.0, 1.0, true),
+];
+
+/// The round steps from `least` to `most` of an axis in `unit`: each with how well its labels read
+/// (1 at best) and whether [`ticks`] takes it.
+fn steps_between(least: f64, most: f64, unit: &str) -> impl Iterator<Item = (f64, f64, bool)> {
+    let degrees = unit == "°";
+    let sound = least > 0.0 && most.is_finite();
+    let decades = if sound { (least.log10().floor() as i32 - 1)..=(most.log10().ceil() as i32) } else { 0..=0 };
+    let plain = decades.flat_map(|e| STEPS.into_iter().map(move |(m, reads, usual)| (m * 10f64.powi(e), reads, usual))).filter(move |s| !degrees || s.0 < 8.0);
+    plain.chain(ANGLES.into_iter().filter(move |_| degrees)).filter(move |s| sound && s.0 >= least && s.0 <= most)
+}
+
+/// The steps [`ticks`] takes that cut `span` of an axis in `unit` into `count` (from, to)
+/// intervals; with `rare` the other round ones too, each with how well its labels read.
+pub fn round_steps(span: f64, unit: &str, count: (f64, f64), rare: bool) -> impl Iterator<Item = (f64, f64)> {
+    steps_between(span / count.1, span / count.0, unit).filter(move |s| rare || s.2).map(|s| (s.0, s.1))
+}
+
+/// `step` without its rounding errors when it is a round one for an axis in `unit`, and how well
+/// its labels read (1 at best).
+pub fn round_step(step: f64, unit: &str) -> Option<(f64, f64)> {
+    steps_between(step * (1.0 - 1e-6), step * (1.0 + 1e-6), unit).next().map(|s| (s.0, s.1))
+}
+
 /// The ticks every `step`, with `sub` minor intervals between them.
 fn linear_ticks(lo: f64, hi: f64, (step, sub): (f64, u32)) -> Ticks {
     let magnitude = lo.abs().max(hi.abs());
@@ -476,6 +621,88 @@ pub fn tick_label(v: f64, t: &Ticks, axis: &Axis) -> String {
         return if unit == "s" { format!("{v:.d$}s") } else { format!("{v:.d$}") };
     }
     si_step(v, t.step, t.magnitude, unit)
+}
+
+// --- axis labels as reports have them ------------------------------------------------------------
+
+/// The ticks of a plot axis: the labelled ones and the minor ones between them (the 2 to 9 of
+/// each decade on a log axis). A log axis narrower than a 1-2-5 step has linear ticks.
+pub struct AxisTicks {
+    pub major: Vec<(f64, String)>,
+    pub minor: Vec<f64>,
+    /// The labels are numbers alone, not each with its unit.
+    pub plain: bool,
+    /// What the title has to say of the unit: all of it, with the prefix of the numbers ("ms"),
+    /// or nothing where every label carries it.
+    pub unit: String,
+}
+
+/// The ticks from `lo` to `hi`, about `target` of them; `bare`, as plain numbers under a title
+/// with the unit.
+pub fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64, log: bool, bare: bool) -> AxisTicks {
+    let mut axis = Axis { label: String::new(), unit: unit.to_string(), log, min: lo, max: hi };
+    let mut t = ticks(&axis, target);
+    if log && t.major.len() < 2 {
+        axis.log = false;
+        t = ticks(&axis, target.min(5.0));
+        t.minor.clear();
+    }
+    let mut ticks = label_ticks(t, &axis, bare);
+    if !log {
+        ticks.minor.clear();
+    }
+    ticks
+}
+
+/// The ticks `t` of `axis` with their labels.
+pub fn label_ticks(t: Ticks, axis: &Axis, bare: bool) -> AxisTicks {
+    let unit = axis.unit.as_str();
+    let with_prefix = uses_si(unit);
+    // what the numbers are divided by and the letter for it, or none where one does not suit all
+    // the decades of a log axis: then each has its own ("10k")
+    let common = if !bare || !with_prefix || unit == "s" && t.magnitude >= 1000.0 {
+        // seconds stay seconds: no kiloseconds
+        Some((1.0, ""))
+    } else if axis.log {
+        let (first, last) = (t.major.first().copied().unwrap_or(1.0), t.major.last().copied().unwrap_or(1.0));
+        // a frequency reads 1, 10, 100 "kHz" or 100, 1k, 10k "Hz"; the others 1 to 1000 "nV", or
+        // 0.001 to 10 "V"
+        let (least, most) = if unit == "Hz" { (0.9, 999.0) } else { (0.0009, 1001.0) };
+        (0..3).map(|n| si_prefix(first * 1000f64.powi(n), unit)).find(|p| first / p.0 > least && last / p.0 < most)
+    } else {
+        Some(si_prefix(t.magnitude.max(t.step), unit))
+    };
+    let label = |v: f64| {
+        if v == 0.0 {
+            // a plain 0, not "0kHz"
+            "0".to_string()
+        } else if !bare || !with_prefix {
+            tick_label(v, &t, axis)
+        } else {
+            match common {
+                Some((scale, _)) if axis.log => decimal(v / scale),
+                Some((scale, _)) => format!("{:.*}", step_digits(t.step / scale), v / scale),
+                None => si_sig(v, "", 3, true),
+            }
+        }
+    };
+    let prefix = common.map_or("", |c| c.1);
+    let major = t.major.iter().map(|&v| (v, label(v))).collect();
+    let plain = bare || !with_prefix;
+    AxisTicks { major, minor: t.minor, plain, unit: if plain { format!("{prefix}{unit}") } else { String::new() } }
+}
+
+/// "Time (ms)": the unit once, unless the title was typed with one.
+pub fn axis_title(label: &str, unit: &str) -> String {
+    let label = label.trim();
+    if label.is_empty() || unit.is_empty() || names_unit(label) { label.to_string() } else { format!("{label} ({unit})") }
+}
+
+/// A title that ends in a unit of its own, in brackets after a space ("Time (s)", "Output [V]");
+/// not "V(out)", which is a name.
+pub fn names_unit(title: &str) -> bool {
+    let t = title.trim_end();
+    [(')', '('), (']', '[')].iter().any(|(close, open)| t.strip_suffix(*close).and_then(|t| t.rfind(*open)).is_some_and(|i| t[..i].ends_with(char::is_whitespace)))
 }
 
 /// A value for readouts, `sig` significant digits.
@@ -664,317 +891,7 @@ pub fn histogram(values: &[f64], bins: usize) -> Option<(Vec<f64>, Vec<f64>, f64
     Some((centres, counts, w))
 }
 
-// --- SVG ---------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub struct Theme {
-    pub light: bool,
-    pub bg: Rgb,
-    pub plot: Rgb,
-    pub grid: Rgb,
-    pub grid_minor: Rgb,
-    pub frame: Rgb,
-    pub text: Rgb,
-    pub muted: Rgb,
-}
-
-impl Theme {
-    /// The window's colours.
-    pub fn dark() -> Self {
-        Self {
-            light: false,
-            bg: Rgb(0x15, 0x14, 0x13),
-            plot: Rgb(0x0b, 0x0b, 0x0a),
-            grid: Rgb(0x34, 0x32, 0x2f),
-            grid_minor: Rgb(0x1d, 0x1c, 0x1a),
-            frame: Rgb(0x4a, 0x47, 0x43),
-            text: Rgb(0xec, 0xe8, 0xe1),
-            muted: Rgb(0x9a, 0x93, 0x89),
-        }
-    }
-
-    /// White paper, for reports and printing.
-    pub fn light() -> Self {
-        Self {
-            light: true,
-            bg: Rgb(0xff, 0xff, 0xff),
-            plot: Rgb(0xff, 0xff, 0xff),
-            grid: Rgb(0xcf, 0xcf, 0xcf),
-            grid_minor: Rgb(0xec, 0xec, 0xec),
-            frame: Rgb(0x6a, 0x6a, 0x6a),
-            text: Rgb(0x16, 0x16, 0x16),
-            muted: Rgb(0x55, 0x55, 0x55),
-        }
-    }
-
-    pub fn series(&self, c: Rgb) -> Rgb {
-        if self.light { c.on_light() } else { c }
-    }
-}
-
-const SANS: &str = "Segoe UI, Helvetica, Arial, sans-serif";
-const MONO: &str = "Consolas, Menlo, Courier New, monospace";
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// The chart as a standalone SVG document, `w` x `h` user units.
-pub fn to_svg(c: &Chart, w: f64, h: f64, theme: &Theme) -> String {
-    grid_svg(std::slice::from_ref(c), 1, w, h, theme)
-}
-
-/// Several charts in a grid of `cols` columns, as one SVG document.
-pub fn grid_svg(charts: &[Chart], cols: usize, w: f64, h: f64, theme: &Theme) -> String {
-    let mut s = String::new();
-    let _ = writeln!(s, r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#);
-    let _ = writeln!(s, r#"<rect width="{w}" height="{h}" fill="{}"/>"#, theme.bg.hex());
-    let cols = cols.clamp(1, charts.len().max(1));
-    let rows = charts.len().div_ceil(cols).max(1);
-    let (cw, ch) = (w / cols as f64, h / rows as f64);
-    for (k, c) in charts.iter().enumerate() {
-        let (ox, oy) = ((k % cols) as f64 * cw, (k / cols) as f64 * ch);
-        body(&mut s, c, ox, oy, cw, ch, theme, &format!("c{k}"));
-    }
-    s.push_str("</svg>\n");
-    s
-}
-
-#[allow(clippy::too_many_arguments)]
-fn text(s: &mut String, x: f64, y: f64, size: f64, fill: Rgb, anchor: &str, family: &str, weight: u32, content: &str) {
-    let _ = writeln!(
-        s,
-        r#"<text x="{x:.1}" y="{y:.1}" font-family="{family}" font-size="{size}" font-weight="{weight}" fill="{}" text-anchor="{anchor}" xml:space="preserve">{}</text>"#,
-        fill.hex(),
-        esc(content)
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn body(s: &mut String, c: &Chart, ox: f64, oy: f64, w: f64, h: f64, t: &Theme, id: &str) {
-    let mut top = 14.0;
-    if !c.title.is_empty() {
-        text(s, ox + 18.0, oy + 26.0, 15.0, t.text, "start", SANS, 600, &c.title);
-        top = 40.0;
-        if !c.subtitle.is_empty() {
-            text(s, ox + 18.0, oy + 43.0, 11.0, t.muted, "start", SANS, 400, &c.subtitle);
-            top = 56.0;
-        }
-    }
-    let footer_h = if c.footer.is_empty() { 0.0 } else { 10.0 + 14.0 * c.footer.len() as f64 };
-    let xt = ticks(&c.x, ((w - 120.0) / 90.0).clamp(2.0, 12.0));
-    let yt = ticks(&c.y, ((h - top - 70.0 - footer_h) / 48.0).clamp(2.0, 10.0));
-    let ylabels: Vec<String> = yt.major.iter().map(|&v| tick_label(v, &yt, &c.y)).collect();
-    let label_w = ylabels.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f64 * 6.6;
-    let left = (label_w + 34.0).max(56.0);
-    let right = 18.0;
-    let bottom = 46.0 + footer_h;
-    let (px, py) = (ox + left, oy + top);
-    let (pw, ph) = ((w - left - right).max(10.0), (h - top - bottom).max(10.0));
-    let sx = |v: f64| px + c.x.frac(v) * pw;
-    let sy = |v: f64| py + (1.0 - c.y.frac(v)) * ph;
-
-    let _ = writeln!(s, r#"<rect x="{px:.1}" y="{py:.1}" width="{pw:.1}" height="{ph:.1}" fill="{}"/>"#, t.plot.hex());
-    let _ = writeln!(s, r#"<defs><clipPath id="{id}clip"><rect x="{px:.1}" y="{py:.1}" width="{pw:.1}" height="{ph:.1}"/></clipPath></defs>"#);
-
-    // grid
-    if c.grid {
-        let mut g = String::new();
-        for &v in &xt.minor {
-            let x = sx(v);
-            let _ = write!(g, "M{x:.1} {py:.1}V{:.1}", py + ph);
-        }
-        for &v in &yt.minor {
-            let y = sy(v);
-            let _ = write!(g, "M{px:.1} {y:.1}H{:.1}", px + pw);
-        }
-        let _ = writeln!(s, r#"<path d="{g}" stroke="{}" stroke-width="0.6" fill="none"/>"#, t.grid_minor.hex());
-        let mut g = String::new();
-        for &v in &xt.major {
-            let x = sx(v);
-            let _ = write!(g, "M{x:.1} {py:.1}V{:.1}", py + ph);
-        }
-        for &v in &yt.major {
-            let y = sy(v);
-            let _ = write!(g, "M{px:.1} {y:.1}H{:.1}", px + pw);
-        }
-        let _ = writeln!(s, r#"<path d="{g}" stroke="{}" stroke-width="0.8" fill="none"/>"#, t.grid.hex());
-    }
-
-    // data
-    let _ = writeln!(s, r#"<g clip-path="url(#{id}clip)">"#);
-    if let Some((a, b)) = c.band {
-        let (x0, x1) = (sx(a.min(b)), sx(a.max(b)));
-        let _ = writeln!(s, r#"<rect x="{x0:.1}" y="{py:.1}" width="{:.1}" height="{ph:.1}" fill="{}" fill-opacity="0.08"/>"#, (x1 - x0).max(0.0), t.text.hex());
-    }
-    for ser in &c.series {
-        series_svg(s, ser, c, t, &sx, &sy, pw, (py, ph));
-    }
-    // labels that would overlap go one row lower
-    let mut placed: Vec<(f64, f64, f64)> = Vec::new();
-    for v in &c.vlines {
-        let x = sx(v.x);
-        let dash = if v.dashed { r#" stroke-dasharray="5 4""# } else { "" };
-        let col = t.series(v.color);
-        let _ = writeln!(s, r#"<path d="M{x:.1} {py:.1}V{:.1}" stroke="{}" stroke-width="1.2"{dash}/>"#, py + ph, col.hex());
-        if !v.label.is_empty() {
-            let tw = v.label.chars().count() as f64 * 6.2 + 10.0;
-            let (x0, x1) = (x + 2.0, x + 2.0 + tw);
-            let mut y = py + 2.0;
-            while placed.iter().any(|&(a, b, yy)| yy == y && a < x1 && x0 < b) {
-                y += 18.0;
-            }
-            placed.push((x0, x1, y));
-            let _ = writeln!(s, r#"<rect x="{x0:.1}" y="{y:.1}" width="{tw:.1}" height="16" rx="2" fill="{}"/>"#, col.hex());
-            text(s, x + 7.0, y + 12.0, 10.5, if t.light { Rgb(255, 255, 255) } else { Rgb(0x10, 0x10, 0x10) }, "start", SANS, 600, &v.label);
-        }
-    }
-    for n in &c.notes {
-        let (x, y) = (sx(n.x), sy(n.y));
-        let tw = n.text.chars().count() as f64 * 6.4 + 12.0;
-        let _ = writeln!(s, r#"<circle cx="{x:.1}" cy="{y:.1}" r="3" fill="{}"/>"#, t.text.hex());
-        let _ = writeln!(s, r#"<path d="M{x:.1} {y:.1}L{:.1} {:.1}" stroke="{}" stroke-width="0.8"/>"#, x + 10.0, y - 10.0, t.muted.hex());
-        let _ = writeln!(
-            s,
-            r#"<rect x="{:.1}" y="{:.1}" width="{tw:.1}" height="18" rx="2" fill="{}" stroke="{}" stroke-width="0.8"/>"#,
-            x + 10.0,
-            y - 28.0,
-            t.bg.hex(),
-            t.frame.hex()
-        );
-        text(s, x + 16.0, y - 15.0, 11.0, t.text, "start", SANS, 400, &n.text);
-    }
-    s.push_str("</g>\n");
-    let _ = writeln!(s, r#"<rect x="{px:.1}" y="{py:.1}" width="{pw:.1}" height="{ph:.1}" fill="none" stroke="{}" stroke-width="1"/>"#, t.frame.hex());
-
-    if !c.has_data() {
-        text(s, px + pw / 2.0, py + ph / 2.0, 13.0, t.muted, "middle", SANS, 400, &c.empty);
-    }
-
-    // axes
-    for (&v, label) in yt.major.iter().zip(&ylabels) {
-        text(s, px - 8.0, sy(v) + 3.8, 10.5, t.muted, "end", MONO, 400, label);
-    }
-    for &v in &xt.major {
-        text(s, sx(v), py + ph + 16.0, 10.5, t.muted, "middle", MONO, 400, &tick_label(v, &xt, &c.x));
-    }
-    text(s, px + pw / 2.0, py + ph + 36.0, 11.5, t.text, "middle", SANS, 500, &c.x.title());
-    let (tx, ty) = (ox + 14.0, py + ph / 2.0);
-    let _ = writeln!(
-        s,
-        r#"<text x="{tx:.1}" y="{ty:.1}" transform="rotate(-90 {tx:.1} {ty:.1})" font-family="{SANS}" font-size="11.5" font-weight="500" fill="{}" text-anchor="middle">{}</text>"#,
-        t.text.hex(),
-        esc(&c.y.title())
-    );
-
-    // legend
-    let named: Vec<&Series> = c.series.iter().filter(|s| !s.name.is_empty()).collect();
-    if c.legend && !named.is_empty() {
-        let lw = named.iter().map(|s| s.name.chars().count()).max().unwrap_or(0) as f64 * 6.4 + 40.0;
-        let lh = 8.0 + 16.0 * named.len() as f64;
-        let (lx, ly) = (px + pw - lw - 8.0, py + 8.0);
-        let _ = writeln!(
-            s,
-            r#"<rect x="{lx:.1}" y="{ly:.1}" width="{lw:.1}" height="{lh:.1}" rx="2" fill="{}" fill-opacity="0.9" stroke="{}" stroke-width="0.8"/>"#,
-            t.bg.hex(),
-            t.frame.hex()
-        );
-        for (k, ser) in named.iter().enumerate() {
-            let y = ly + 14.0 + 16.0 * k as f64;
-            let dash = if ser.dashed { r#" stroke-dasharray="4 3""# } else { "" };
-            let col = t.series(ser.color).hex();
-            if ser.style == Style::Bars && !ser.dashed {
-                let _ = writeln!(s, r#"<rect x="{:.1}" y="{:.1}" width="18" height="8" fill="{col}" fill-opacity="0.6"/>"#, lx + 8.0, y - 7.5);
-            } else {
-                let _ = writeln!(s, r#"<path d="M{:.1} {:.1}h18" stroke="{col}" stroke-width="2"{dash}/>"#, lx + 8.0, y - 3.5);
-            }
-            text(s, lx + 32.0, y, 11.0, t.text, "start", SANS, 400, &ser.name);
-        }
-    }
-
-    // footer table
-    for (k, line) in c.footer.iter().enumerate() {
-        text(s, px, py + ph + 56.0 + 14.0 * k as f64, 10.5, t.text, "start", MONO, 400, line);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn series_svg(s: &mut String, ser: &Series, c: &Chart, t: &Theme, sx: &dyn Fn(f64) -> f64, sy: &dyn Fn(f64) -> f64, pw: f64, (py, ph): (f64, f64)) {
-    let col = t.series(ser.color).hex();
-    let dash = if ser.dashed { r#" stroke-dasharray="6 4""# } else { "" };
-    match ser.style {
-        Style::Bars => {
-            let w = ser.bin_width();
-            let base = sy(if c.y.logs() { c.y.min } else { 0f64.clamp(c.y.min.min(c.y.max), c.y.min.max(c.y.max)) });
-            let mut d = String::new();
-            for i in ser.span(c.x.min, c.x.max) {
-                let (x, y) = (ser.xs[i], ser.ys[i]);
-                if !y.is_finite() {
-                    continue;
-                }
-                let (x0, x1) = (sx(x - w * 0.45), sx(x + w * 0.45));
-                let yy = sy(y).clamp(py, py + ph);
-                let _ = write!(d, "M{x0:.2} {base:.2}V{yy:.2}H{x1:.2}V{base:.2}Z");
-            }
-            let _ = writeln!(s, r#"<path d="{d}" fill="{col}" fill-opacity="0.55" stroke="{col}" stroke-width="0.8"/>"#);
-        }
-        Style::Points => {
-            for i in ser.span(c.x.min, c.x.max).take(40_000) {
-                let (x, y) = (ser.xs[i], ser.ys[i]);
-                if x.is_finite() && y.is_finite() {
-                    let _ = writeln!(s, r#"<circle cx="{:.2}" cy="{:.2}" r="1.6" fill="{col}"/>"#, sx(x), sy(y));
-                }
-            }
-        }
-        Style::Line | Style::Step => {
-            let pts = decimate(ser, &c.x, pw.max(1.0) as usize);
-            let mut d = String::new();
-            let mut pen = false;
-            for &(x, y) in &pts {
-                if !y.is_finite() || !x.is_finite() {
-                    pen = false;
-                    continue;
-                }
-                let (qx, qy) = (sx(x), sy(y).clamp(py - 4.0 * ph, py + 5.0 * ph));
-                if !pen {
-                    let _ = write!(d, "M{qx:.2} {qy:.2}");
-                    pen = true;
-                } else if ser.style == Style::Step {
-                    let _ = write!(d, "H{qx:.2}V{qy:.2}");
-                } else {
-                    let _ = write!(d, "L{qx:.2} {qy:.2}");
-                }
-            }
-            let _ = writeln!(s, r#"<path d="{d}" fill="none" stroke="{col}" stroke-width="1.4" stroke-linejoin="round"{dash}/>"#);
-        }
-    }
-}
-
 // --- files -------------------------------------------------------------------------------------
-
-static FONTS: LazyLock<resvg::usvg::FontdbResolver> = LazyLock::new(resvg::usvg::FontdbResolver::system);
-
-/// Renders an SVG document at `scale` x its size: RGBA pixels, width, height.
-pub fn render(svg: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
-    let resolvers = resvg::usvg::Resolvers { font: &*FONTS, ..Default::default() };
-    let opt = resvg::usvg::Options { font_family: "Segoe UI".into(), ..Default::default() };
-    let tree = resvg::usvg::Tree::from_str(svg, &opt, &resolvers).map_err(|e| e.to_string())?;
-    let size = tree.size();
-    let w = (size.width() * scale).round().max(1.0) as u32;
-    let h = (size.height() * scale).round().max(1.0) as u32;
-    if (w as u64) * (h as u64) > 120_000_000 {
-        return Err("the image would be too large".into());
-    }
-    let mut pm = resvg::tiny_skia::Pixmap::new(w, h).ok_or("the image would be too large")?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
-    Ok((pm.data().to_vec(), w, h))
-}
-
-/// Loads the system fonts (in the background at start-up) so the first export is quick.
-pub fn warm_up() {
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><text x="0" y="7" font-size="6">0</text></svg>"#;
-    let _ = render(svg, 1.0);
-}
 
 /// Saves rendered pixels as PNG.
 pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> io::Result<()> {
@@ -1161,6 +1078,42 @@ mod tests {
     }
 
     #[test]
+    fn labels_of_lines_keep_clear() {
+        // alone: right of the line; at the right edge: left of it; no label: where the next may go
+        assert_eq!(line_labels(&[(50.0, 30.0)], (0.0, 200.0), 2.0), [(52.0, 0)]);
+        assert_eq!(line_labels(&[(190.0, 30.0)], (0.0, 200.0), 2.0), [(158.0, 0)]);
+        // a line close at the right: the label goes to the left, and the other's to the right
+        assert_eq!(line_labels(&[(100.0, 40.0), (120.0, 40.0)], (0.0, 200.0), 2.0), [(58.0, 0), (122.0, 0)]);
+        // between two lines there is no room: the next row, on whichever side is free
+        let spots = line_labels(&[(80.0, 40.0), (100.0, 40.0), (120.0, 40.0)], (0.0, 200.0), 2.0);
+        assert_eq!((spots[0], spots[2]), ((38.0, 0), (122.0, 0)));
+        let clash = |a: (f64, usize), b: (f64, usize)| a.1 == b.1 && a.0 < b.0 + 40.0 && b.0 < a.0 + 40.0;
+        assert!(!clash(spots[0], spots[1]) && !clash(spots[1], spots[2]), "{spots:?}");
+        // lines without labels are kept clear too
+        assert_eq!(line_labels(&[(110.0, 0.0), (100.0, 40.0)], (0.0, 200.0), 2.0)[1], (58.0, 0));
+    }
+
+    #[test]
+    fn round_steps_cut_a_span() {
+        let of = |span: f64, unit: &str, count, rare| -> Vec<f64> { round_steps(span, unit, count, rare).map(|s| (s.0 * 1e6).round() / 1e6).collect() };
+        assert_eq!(of(10.0, "V", (4.0, 10.0), false), [1.0, 2.0]);
+        assert_eq!(of(10.0, "V", (4.0, 10.0), true), [1.0, 1.5, 2.0, 2.5]);
+        assert_eq!(of(180.0, "°", (4.0, 12.0), false), [15.0, 30.0, 45.0]);
+        assert_eq!(of(24.0, "°", (3.0, 12.0), true), [2.0, 2.5, 3.0, 4.0, 5.0, 6.0]);
+        for none in [0.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(round_steps(none, "V", (4.0, 10.0), true).count(), 0);
+        }
+        // every step that ticks take is one of them
+        for (span, unit) in [(3.7, "V"), (0.02, "A"), (95.0, "°"), (370.0, "°"), (31.0, "°"), (8e6, "Hz")] {
+            for target in [3.0, 5.0, 8.0, 12.0] {
+                let step = ticks(&Axis { unit: unit.into(), min: 0.0, max: span, ..Axis::default() }, target).step;
+                assert_eq!(round_step(step * (1.0 + 1e-9), unit).map(|s| (s.0 / step * 1e9).round()), Some(1e9), "{span}{unit} {target}: {step}");
+            }
+        }
+        assert_eq!((round_step(7.0, "V"), round_step(75.0, "°"), round_step(14.999999999, "°")), (None, None, Some((15.0, 1.0))));
+    }
+
+    #[test]
     fn a_phase_axis_meets_the_right_angles() {
         let of = |lo: f64, hi: f64, target: f64| {
             let axis = Axis { label: String::new(), unit: "°".into(), log: false, min: lo, max: hi };
@@ -1280,21 +1233,11 @@ mod tests {
     }
 
     #[test]
-    fn svg_renders_and_csv_reads_back() {
-        let mut c = Chart { title: "Test".into(), legend: true, grid: true, ..Default::default() };
-        c.x = Axis::new("Time", "s");
-        c.y = Axis::new("Voltage", "V");
-        c.series.push(line(vec![0.0, 1e-3, 2e-3], vec![0.0, 1.0, 0.5]));
-        c.series.push(line(vec![0.0, 1e-3, 2e-3], vec![1.0, 0.0, 0.25]).dashed(true));
+    fn csv_reads_back() {
+        let series = vec![line(vec![0.0, 1e-3, 2e-3], vec![0.0, 1.0, 0.5]), line(vec![0.0, 1e-3, 2e-3], vec![1.0, 0.0, 0.25]).dashed(true)];
+        let mut c = Chart { x: Axis::new("Time", "s"), y: Axis::new("Voltage", "V"), series, ..Default::default() };
         c.x.set((0.0, 2e-3));
         c.y.set((-0.1, 1.1));
-        c.vlines.push(VLine { x: 1e-3, label: "A".into(), color: Rgb(138, 184, 232), dashed: false });
-        c.notes.push(Note { x: 1e-3, y: 1.0, text: "peak <1>".into() });
-        let svg = to_svg(&c, 640.0, 360.0, &Theme::light());
-        assert!(svg.contains("<path") && svg.contains("peak &lt;1&gt;") && svg.contains("stroke-dasharray"));
-        let (px, w, h) = render(&svg, 1.0).unwrap();
-        assert_eq!((w, h), (640, 360));
-        assert_eq!(px.len(), 640 * 360 * 4);
         let dir = std::env::temp_dir().join(format!("husbb_chart_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.csv");

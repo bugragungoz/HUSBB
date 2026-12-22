@@ -7,16 +7,16 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
-use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, VLine};
-use husbb::figure::Bands;
-use husbb::formats::write_pdf;
+use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, Table, VLine};
+use husbb::figure::{self, Scene};
 use husbb::spectrum::{Spectrum, Window, db};
+use husbb::{fonts, graph_page};
 
 use super::analysis::{Derived, MeasItem, Pipeline, Source, format_value};
-use super::brand::Branding;
+use super::brand::{self, Branding};
 use super::icons::Icon;
 use super::plot::{self, Action, PlotView, Tool};
-use super::{APP_NAME, HusbbApp, MODEL, theme, widgets};
+use super::{APP_NAME, HusbbApp, MODEL, figure_view, theme, widgets};
 
 // --- configuration -----------------------------------------------------------------------------
 
@@ -163,7 +163,7 @@ pub struct ExportCfg {
     pub size: (u32, u32),
     /// White background for print.
     pub light: bool,
-    /// All graphs of the layout in one figure.
+    /// All graphs of the layout in one image.
     pub all: bool,
     pub title: bool,
     pub stats: bool,
@@ -292,57 +292,8 @@ struct Built {
     table: Option<Table>,
 }
 
-/// The statistics under a graph.
-#[derive(Clone, Default)]
-struct Table {
-    header: String,
-    cols: Vec<String>,
-    rows: Vec<(Color32, Vec<String>)>,
-}
-
-impl Table {
-    /// Fixed-width lines, for exported figures.
-    fn lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if !self.header.is_empty() {
-            out.push(self.header.clone());
-        }
-        if self.cols.is_empty() {
-            return out;
-        }
-        let n = self.cols.len();
-        let mut w = vec![0usize; n];
-        for (k, c) in self.cols.iter().enumerate() {
-            w[k] = c.chars().count();
-        }
-        for (_, r) in &self.rows {
-            for (k, c) in r.iter().enumerate().take(n) {
-                w[k] = w[k].max(c.chars().count());
-            }
-        }
-        let fmt = |cells: &[String]| -> String {
-            cells
-                .iter()
-                .enumerate()
-                .take(n)
-                .map(|(k, c)| if k == 0 { format!("{c:<width$}", width = w[k]) } else { format!("{c:>width$}", width = w[k]) })
-                .collect::<Vec<_>>()
-                .join("  ")
-        };
-        out.push(fmt(&self.cols));
-        for (_, r) in &self.rows {
-            out.push(fmt(r));
-        }
-        out
-    }
-}
-
 fn rgb(c: Color32) -> Rgb {
     Rgb(c.r(), c.g(), c.b())
-}
-
-fn c32(c: Rgb) -> Color32 {
-    Color32::from_rgb(c.0, c.1, c.2)
 }
 
 impl Workspace {
@@ -525,7 +476,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                         let median = sorted.get(sorted.len() / 2).copied().unwrap_or(f64::NAN);
                         c.vlines.push(VLine { x: r.mean, label: String::new(), color, dashed: true });
                         let f = |v: f64| chart::fmt_value(v, unit, 4);
-                        tb.rows.push((c32(color), vec![name, r.n.to_string(), f(r.mean), f(r.std), f(r.min), f(r.max), f(median)]));
+                        tb.rows.push((color, vec![name, r.n.to_string(), f(r.mean), f(r.std), f(r.min), f(r.max), f(median)]));
                     }
                 }
             };
@@ -594,7 +545,8 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                         table = Some(Table {
                             header: format!("{} records of the measurement history", r.n),
                             cols: ["", "Mean", "σ", "σ / mean", "Min", "Max", "Spread"].map(String::from).to_vec(),
-                            rows: vec![(c32(TREND_COLORS[0]), vec![it.label(), f(r.mean), f(r.std), rel, f(r.min), f(r.max), f(r.pp())])],
+                            hint: String::new(),
+                            rows: vec![(TREND_COLORS[0], vec![it.label(), f(r.mean), f(r.std), rel, f(r.min), f(r.max), f(r.pp())])],
                         });
                     }
                     c.empty = "Waiting for measurements...".into();
@@ -638,6 +590,7 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
         "Hz" => "Δf",
         _ => "Δx",
     };
+    let mut hint = String::new();
     let header = match (a, b) {
         (Some(a), Some(b)) => {
             let dx = b - a;
@@ -647,7 +600,10 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
             }
             h
         }
-        _ => format!("Visible range {} to {}   (place markers A and B with M for a region)", chart::fmt_value(x0, xu, 4), chart::fmt_value(x1, xu, 4)),
+        _ => {
+            hint = "(place markers A and B with M for a region)".into();
+            format!("Visible range {} to {}", chart::fmt_value(x0, xu, 4), chart::fmt_value(x1, xu, 4))
+        }
     };
     let spectrum = kind == Kind::Spectrum;
     let cols: Vec<String> = if spectrum {
@@ -671,9 +627,9 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
         } else {
             row.extend([f(r.map(|r| r.min)), f(r.map(|r| r.max)), f(r.map(|r| r.mean)), f(r.map(|r| r.rms)), f(r.map(|r| r.pp())), f(r.map(|r| r.std))]);
         }
-        rows.push((c32(s.color), row));
+        rows.push((s.color, row));
     }
-    Table { header, cols, rows }
+    Table { header, hint, cols, rows }
 }
 
 // --- the view ----------------------------------------------------------------------------------
@@ -852,7 +808,7 @@ fn snapshot_menu(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: W
         for (k, s) in app.graph.snapshots.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
-                ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(2.0, c32(s.color)));
+                ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(2.0, plot::c32(s.color)));
                 widgets::check(ui, &mut s.visible, &s.name);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::icon_button(ui, Icon::Trash, "Remove", 20.0).clicked() {
@@ -903,7 +859,7 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     let need = 12.0 + if head { 17.0 } else { 0.0 } + if cols { 15.0 + 17.0 * rows as f32 } else { 0.0 };
     let stats_h = if app.prefs.graph.stats { need.clamp(30.0, (r.height() * 0.42).max(30.0)) } else { 0.0 };
     let plot_rect = Rect::from_min_max(pos2(r.left(), header.bottom()), pos2(r.right(), r.bottom() - stats_h));
-    let opts = plot::Opts { tool: app.prefs.graph.tool, grid: built.chart.grid, legend: built.chart.legend, points: app.prefs.graph.points, hover, focused };
+    let opts = plot::Opts { tool: app.prefs.graph.tool, grid: built.chart.grid, legend: built.chart.legend, points: app.prefs.graph.points, hover, focused, left: 0.0 };
     let id = ui.scope_id().with(("graph", i));
     let out = plot::show(ui, plot_rect.shrink2(vec2(6.0, 4.0)), id, &built.chart, &mut app.graph.views[i], &opts);
     if out.pressed || out.hovered && ui.input(|inp| inp.pointer.any_pressed()) {
@@ -914,7 +870,7 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     if stats_h > 0.0 {
         let sr = Rect::from_min_max(pos2(r.left(), r.bottom() - stats_h), r.max);
         let table = built.table.clone().unwrap_or_else(|| region_table(cfg.kind, &built.chart, &app.graph.views[i]));
-        stats_strip(ui, sr, &table);
+        stats_strip(ui, sr, &table.filled());
     }
 
     match action {
@@ -936,7 +892,7 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
             app.graph.focus = i;
             let cfg = ExportCfg { all: false, ..app.prefs.graph.export.clone() };
             app.graph.built[i] = Some(Built { chart: built.chart.clone(), table: built.table.clone() });
-            *snack = Some(match copy_figure(app, &cfg, d) {
+            *snack = Some(match copy_graph(app, &cfg, d) {
                 Ok(()) => "Graph copied to the clipboard".into(),
                 Err(e) => format!("Error: {e}"),
             });
@@ -1124,7 +1080,8 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     let inner = r.shrink2(vec2(14.0, 6.0));
     let mut y = inner.top();
     if !t.header.is_empty() {
-        p.text(pos2(inner.left(), y), Align2::LEFT_TOP, &t.header, theme::mono(11.0), theme::p().muted);
+        let r = p.text(pos2(inner.left(), y), Align2::LEFT_TOP, &t.header, theme::mono(11.0), theme::p().muted);
+        p.text(pos2(r.right() + 20.0, y), Align2::LEFT_TOP, &t.hint, theme::mono(11.0), theme::p().faint);
         y += 17.0;
     }
     if t.cols.is_empty() {
@@ -1162,7 +1119,7 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
             p.text(pos2(left0, y - 2.0), Align2::LEFT_TOP, "…", cell.clone(), theme::p().muted);
             break;
         }
-        p.rect_filled(Rect::from_min_size(pos2(inner.left(), y + 2.0), vec2(3.0, 12.0)), CornerRadius::ZERO, *color);
+        p.rect_filled(Rect::from_min_size(pos2(inner.left(), y + 2.0), vec2(3.0, 12.0)), CornerRadius::ZERO, plot::c32(*color));
         for (k, c) in row.iter().enumerate().take(n) {
             if k == 0 {
                 let g = p.layout_no_wrap(c.clone(), cell.clone(), theme::p().ink);
@@ -1178,16 +1135,23 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
 
 // --- export --------------------------------------------------------------------------------
 
-fn subtitle(d: Option<&Derived>) -> String {
-    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    match d {
-        Some(d) => format!("Hantek {MODEL}  ·  {now}  ·  {}Sa/s  ·  {} points", husbb::measure::si(1.0 / d.dt, ""), d.points()),
-        None => format!("Hantek {MODEL}  ·  {now}"),
+/// What an exported graph says under its title: where the record is from, unless the band above it
+/// does, and how it was sampled.
+fn subtitle(app: &HusbbApp, d: Option<&Derived>) -> String {
+    let mut parts = Vec::new();
+    if !app.prefs.figure.header {
+        parts.push(format!("Hantek {MODEL}"));
+        parts.push(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
     }
+    if let Some(d) = d {
+        parts.push(format!("{}Sa/s", husbb::measure::si(1.0 / d.dt, "")));
+        parts.push(format!("{} points", d.points()));
+    }
+    parts.join("  ·  ")
 }
 
 /// The charts to export, as on screen, with title and statistics as chosen; and the columns.
-fn figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>, usize) {
+fn exported(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>, usize) {
     let gp = &app.prefs.graph;
     let idx: Vec<usize> = if cfg.all { (0..gp.arrange.count()).collect() } else { vec![app.graph.focus.min(3)] };
     let mut charts = Vec::new();
@@ -1199,14 +1163,14 @@ fn figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>, 
         c.legend = gp.legend;
         if cfg.title {
             if !cfg.all || i == 0 {
-                c.subtitle = subtitle(d);
+                c.subtitle = subtitle(app, d);
             }
         } else {
             c.title.clear();
         }
         if cfg.stats {
             let t = b.table.clone().unwrap_or_else(|| region_table(gp.panels[i].kind, &b.chart, view));
-            c.footer = t.lines();
+            c.table = Some(t.for_file());
         }
         charts.push(c);
     }
@@ -1214,96 +1178,70 @@ fn figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>, 
     (charts, cols)
 }
 
-/// The graphs laid out for export between the title band and the signature (as switched in
-/// Settings), at the scale that renders them at the chosen pixel size.
-struct Picture {
-    graphs: String,
-    /// Height of the graphs alone, in layout units.
-    h: f32,
-    bands: Bands,
-    scale: f32,
-}
-
-impl Picture {
-    fn new(app: &HusbbApp, charts: &[Chart], cols: usize, cfg: &ExportCfg) -> Self {
-        let (w, h) = (cfg.size.0.max(320) as f64, cfg.size.1.max(200) as f64);
-        // lay out at a fixed logical width so that text keeps its size relative to the graph
-        let logical_w = if charts.len() > 1 { 1600.0 } else { 1280.0 };
-        let scale = w / logical_w;
-        let theme = chart_theme(cfg.light);
-        // the bands take their height from the graphs: the image keeps the chosen size
-        let brand = if cfg.light { Branding::for_image(app, true) } else { Branding::new(app, app.prefs.theme) };
-        let bands = brand.bands(logical_w as f32);
-        let (top, bottom) = bands.heights();
-        let graphs_h = (h / scale - (top + bottom) as f64).round().max(160.0);
-        Picture { graphs: chart::grid_svg(charts, cols, logical_w, graphs_h, &theme), h: graphs_h as f32, bands, scale: scale as f32 }
-    }
-
-    fn svg(&self) -> String {
-        self.bands.around_svg(&self.graphs, self.h)
-    }
-
-    fn pixels(&self) -> Result<(Vec<u8>, u32, u32), String> {
-        let (rgba, w, h) = chart::render(&self.graphs, self.scale)?;
-        self.bands.around_pixels(&rgba, w, h, self.scale)
-    }
-}
-
-/// The colours of an exported graph: the theme's, as on screen, or white paper for print.
-fn chart_theme(light: bool) -> chart::Theme {
-    if light {
-        return chart::Theme::light();
-    }
-    let p = theme::p();
-    // the palette's translucent lines, drawn over what they lie on; the grid a little stronger
-    // than on screen, for print
-    let over = |bg: Color32, c: Color32, min_alpha: f32| -> Rgb {
-        let a = c.a() as f32 / 255.0;
-        let k = if a > 0.0 { a.max(min_alpha) / a } else { 0.0 };
-        let ch = |b: u8, x: u8| (b as f32 * (1.0 - a * k) + x as f32 * k).round().clamp(0.0, 255.0) as u8;
-        Rgb(ch(bg.r(), c.r()), ch(bg.g(), c.g()), ch(bg.b(), c.b()))
+/// `charts` laid out for a file of `size` pixels between the title band and the signature (as
+/// switched in Settings), in the colours and the font of the app's figures, or on white paper.
+pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u32, u32), paper: bool) -> Scene {
+    let look = if paper { brand::paper(app.prefs.theme) } else { figure_view::look(app.prefs.theme) };
+    // the channels in this look's colours: on paper, those of a light theme
+    let t = theme::p();
+    let own = |c: &mut Rgb| {
+        if let Some(i) = [t.ch1, t.ch2, t.math].iter().position(|x| rgb(*x) == *c) {
+            *c = Rgb(look.traces[i].0, look.traces[i].1, look.traces[i].2);
+        }
     };
-    chart::Theme {
-        light: !p.dark,
-        bg: over(p.bg, p.panel, 0.0),
-        plot: over(p.bg, p.screen, 0.0),
-        grid: over(p.screen, p.grid, 0.16),
-        grid_minor: over(p.screen, p.grid.gamma_multiply(0.5), 0.08),
-        frame: over(p.panel, p.line_strong, 0.0),
-        text: over(p.panel, p.ink, 0.0),
-        muted: over(p.panel, p.muted, 0.0),
+    for c in &mut charts {
+        c.series.iter_mut().for_each(|s| own(&mut s.color));
+        c.vlines.iter_mut().for_each(|l| own(&mut l.color));
+        c.table.iter_mut().flat_map(|t| &mut t.rows).for_each(|r| own(&mut r.0));
+    }
+    let aspect = size.1.max(200) as f32 / size.0.max(320) as f32;
+    let w = graph_page::width(&charts, cols, aspect);
+    fonts::with_face(app.prefs.figure.face, || {
+        let bands = Branding::with_look(app, look.clone()).bands(w);
+        let (top, bottom) = bands.heights();
+        let h = (w * aspect - top - bottom).max(160.0);
+        bands.around(graph_page::page(&charts, cols, w, h, &look), w, h)
+    })
+}
+
+/// A laid out page as an image `width` pixels wide: its pixels (RGBA), width and height.
+fn pixels(page: &Scene, width: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    figure::png(&figure::svg(page), width as f32 / page.frame.canvas.w())
+}
+
+/// Writes a laid out page as PNG `width` pixels wide, as SVG or as PDF, by the extension of
+/// `path`. The file carries how wide figures print (Settings), so Word and LaTeX place it so.
+pub(super) fn write_page(app: &HusbbApp, page: &Scene, path: &Path, width: u32, title: &str) -> Result<(), String> {
+    let cm = app.prefs.figure.page().print_cm;
+    match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
+        Some("svg") => std::fs::write(path, figure::svg_printed(page, cm)).map_err(|e| e.to_string()),
+        Some("pdf") => std::fs::write(path, husbb::pdf::write(page, title, cm)).map_err(|e| e.to_string()),
+        _ => {
+            let (rgba, w, h) = pixels(page, width)?;
+            chart::save_png_printed(path, &rgba, w, h, cm).map_err(|e| e.to_string())
+        }
     }
 }
 
-fn copy_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<(), String> {
-    let (charts, cols) = figure(app, cfg, d);
+fn copy_graph(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<(), String> {
+    let (charts, cols) = exported(app, cfg, d);
     if charts.is_empty() {
         return Err("nothing to copy".into());
     }
-    let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
+    let (rgba, w, h) = pixels(&page(app, charts, cols, cfg.size, cfg.light), cfg.size.0)?;
     super::clipboard_image(w as usize, h as usize, rgba)
 }
 
-fn save_figure(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path) -> Result<(), String> {
-    let (charts, cols) = figure(app, cfg, d);
+fn save_graph(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path) -> Result<(), String> {
+    let (charts, cols) = exported(app, cfg, d);
     if charts.is_empty() {
         return Err("nothing to export".into());
     }
-    match cfg.format {
-        Format::Csv => chart::write_csv(&charts[0], path, &app.prefs.csv).map_err(|e| e.to_string()),
-        // the SVG keeps the layout size; viewers scale it freely
-        Format::Svg => std::fs::write(path, Picture::new(app, &charts, cols, cfg).svg()).map_err(|e| e.to_string()),
-        Format::Png => {
-            let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
-            chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
-        }
-        Format::Pdf => {
-            let (rgba, w, h) = Picture::new(app, &charts, cols, cfg).pixels()?;
-            let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
-            let title = format!("{APP_NAME} - Hantek {MODEL} - {}", charts.iter().map(|c| c.title.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
-            write_pdf(path, &title, &[subtitle(d)], &rgb, w, h).map_err(|e| e.to_string())
-        }
+    if cfg.format == Format::Csv {
+        return chart::write_csv(&charts[0], path, &app.prefs.csv).map_err(|e| e.to_string());
     }
+    let title = format!("{APP_NAME} - Hantek {MODEL} - {}", charts.iter().map(|c| c.title.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
+    write_page(app, &page(app, charts, cols, cfg.size, cfg.light), path, cfg.size.0, &title)
 }
 
 fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, snack: &mut Option<String>) {
@@ -1325,7 +1263,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
         widgets::row(ui, "Graph", |ui| {
             if many {
                 let sel = format!("Selected: {focus_name}");
-                widgets::segmented(ui, &mut cfg.all, &[(false, sel.as_str()), (true, "All in one figure")]);
+                widgets::segmented(ui, &mut cfg.all, &[(false, sel.as_str()), (true, "All in one image")]);
             } else {
                 cfg.all = false;
                 ui.label(RichText::new(&focus_name).size(12.5));
@@ -1338,12 +1276,10 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
             cfg.all = false;
             widgets::caption(ui, "The data of the selected graph within its visible range, one column per trace.");
         } else {
-            if cfg.format != Format::Svg {
-                widgets::row(ui, "Size", |ui| {
-                    let items: Vec<((u32, u32), String)> = SIZES.iter().map(|(w, h, l)| ((*w, *h), l.to_string())).collect();
-                    widgets::combo(ui, "graph_export_size", &mut cfg.size, 220.0, &items);
-                });
-            }
+            widgets::row(ui, "Size", |ui| {
+                let items: Vec<((u32, u32), String)> = SIZES.iter().map(|(w, h, l)| ((*w, *h), l.to_string())).collect();
+                widgets::combo(ui, "graph_export_size", &mut cfg.size, 220.0, &items);
+            });
             widgets::row(ui, "Colours", |ui| {
                 widgets::segmented(ui, &mut cfg.light, &[(false, "As on screen"), (true, "White, for print")]);
             });
@@ -1354,8 +1290,8 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
             widgets::caption(
                 ui,
                 match cfg.format {
-                    Format::Svg => "Vector graphics: sharp at any size, editable in Inkscape or Illustrator, fits in LaTeX and Word.",
-                    Format::Pdf => "One A4 page with the graph, ready to print or attach.",
+                    Format::Svg => "Vector graphics in the shape chosen: sharp at any size, for Word, Inkscape or Illustrator.",
+                    Format::Pdf => "Vector graphics in the shape chosen, on a page of the graph's size: for LaTeX, or to print.",
                     _ => "Markers, notes, zoom and snapshots are exported as you see them.",
                 },
             );
@@ -1377,7 +1313,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
     });
     let cfg = app.prefs.graph.export.clone();
     if copy {
-        *snack = Some(match copy_figure(app, &cfg, d) {
+        *snack = Some(match copy_graph(app, &cfg, d) {
             Ok(()) => "Graph copied to the clipboard".into(),
             Err(e) => format!("Error: {e}"),
         });
@@ -1391,7 +1327,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
             dialog = dialog.set_directory(dir);
         }
         if let Some(path) = dialog.save_file() {
-            *snack = Some(match save_figure(app, &cfg, d, &path) {
+            *snack = Some(match save_graph(app, &cfg, d, &path) {
                 Ok(()) => format!("Saved {}", path.display()),
                 Err(e) => format!("Error: {e}"),
             });
@@ -1413,7 +1349,7 @@ pub fn export_to(app: &HusbbApp, d: Option<&Derived>, path: &Path, all: bool) ->
         Some("csv") => Format::Csv,
         _ => Format::Png,
     };
-    save_figure(app, &cfg, d, path)
+    save_graph(app, &cfg, d, path)
 }
 
 pub fn default_name(app: &HusbbApp, ext: &str) -> PathBuf {

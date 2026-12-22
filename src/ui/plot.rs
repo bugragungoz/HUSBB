@@ -76,6 +76,8 @@ pub struct PlotView {
     pub notes: Vec<Note>,
     drag: Option<Drag>,
     edit: Option<NoteEdit>,
+    /// The corner the legend is in: see [`legend`].
+    corner: usize,
     /// Ranges drawn in the last frame.
     pub shown: (Range, Range),
 }
@@ -155,6 +157,8 @@ pub struct Opts {
     pub hover: bool,
     /// Highlight the frame (the focused panel).
     pub focused: bool,
+    /// Least room left of the plot, so that plots one above the other line up.
+    pub left: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,13 +178,15 @@ pub struct Out {
     pub pressed: bool,
     pub x_changed: bool,
     pub action: Option<Action>,
+    /// The room this plot needs at its left.
+    pub left: f32,
 }
 
-/// A series colour on screen. The chart palette is made for dark grounds; on a light theme it is
-/// darkened so thin lines keep their contrast.
-fn c32(c: Rgb) -> Color32 {
-    let c = Color32::from_rgb(c.0, c.1, c.2);
-    if theme::p().dark { c } else { theme::mix(c, theme::p().ink, 0.45) }
+/// A series colour on screen, as in an exported graph: the chart palette is made for dark grounds,
+/// and on a light theme the light ones of it are darkened so that thin lines keep their contrast.
+pub fn c32(c: Rgb) -> Color32 {
+    let c = if theme::p().dark { c } else { c.on_light() };
+    Color32::from_rgb(c.0, c.1, c.2)
 }
 
 /// Position along an axis in its own space (decades on a log axis).
@@ -211,8 +217,15 @@ fn pan_range(r: Range, log: bool, df: f64) -> Range {
     (unspace(log, a + d), unspace(log, b + d))
 }
 
+/// The ticks of an axis as an exported graph has them: numbers alone, their unit in the title.
+fn labelled(a: &Axis, target: f64) -> chart::AxisTicks {
+    let mut t = chart::label_ticks(chart::ticks(a, target), a, !a.label.is_empty());
+    t.major.iter_mut().for_each(|(_, s)| *s = s.replace('-', "\u{2212}"));
+    t
+}
+
 pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView, opts: &Opts) -> Out {
-    let mut out = Out { plot: Rect::NOTHING, hovered: false, pressed: false, x_changed: false, action: None };
+    let mut out = Out { plot: Rect::NOTHING, hovered: false, pressed: false, x_changed: false, action: None, left: 0.0 };
     let p = ui.painter_at(outer);
     let log_x = chart.x.log;
     let log_y = chart.y.log;
@@ -245,10 +258,11 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
 
     // layout: tick labels left and below, axis titles outside them
     let mono = theme::mono(10.5);
-    let yt = chart::ticks(&ya, ((outer.height() - 60.0) / 46.0).clamp(2.0, 10.0) as f64);
-    let ylabels: Vec<String> = yt.major.iter().map(|&v| chart::tick_label(v, &yt, &ya)).collect();
-    let label_w = ylabels.iter().map(|l| p.layout_no_wrap(l.clone(), mono.clone(), theme::p().muted).size().x).fold(0.0, f32::max);
-    let left = label_w + 30.0;
+    let y_target = ((outer.height() - 60.0) / 46.0).clamp(2.0, 10.0) as f64;
+    let yt = labelled(&ya, y_target);
+    let label_w = yt.major.iter().map(|(_, l)| p.layout_no_wrap(l.clone(), mono.clone(), theme::p().muted).size().x).fold(0.0, f32::max);
+    out.left = label_w + 30.0;
+    let left = out.left.max(opts.left);
     let plot = Rect::from_min_max(pos2(outer.left() + left, outer.top() + 8.0), pos2(outer.right() - 12.0, outer.bottom() - 38.0));
     out.plot = plot;
     if plot.width() < 40.0 || plot.height() < 30.0 {
@@ -424,8 +438,8 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     view.shown = (xr, yr);
     let to_x = |x: f64| (plot.left() as f64 + xa.frac(x) * plot.width() as f64).clamp(-1e6, 1e6) as f32;
     let to_y = |y: f64| (plot.bottom() as f64 - ya.frac(y) * plot.height() as f64).clamp(-1e6, 1e6) as f32;
-    let yt = chart::ticks(&ya, ((outer.height() - 60.0) / 46.0).clamp(2.0, 10.0) as f64);
-    let xt = chart::ticks(&xa, (plot.width() / 96.0).clamp(2.0, 14.0) as f64);
+    let yt = labelled(&ya, y_target);
+    let xt = labelled(&xa, (plot.width() / 96.0).clamp(2.0, 14.0) as f64);
 
     // --- drawing -------------------------------------------------------------------------
     p.rect_filled(plot, CornerRadius::ZERO, theme::p().screen);
@@ -441,11 +455,11 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             clip.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], minor);
         }
         let major = Stroke::new(1.0, theme::p().grid);
-        for &v in &xt.major {
+        for &(v, _) in &xt.major {
             let x = to_x(v).round() + 0.5;
             clip.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], if v == 0.0 && !log_x { Stroke::new(1.0, theme::p().grid_axis) } else { major });
         }
-        for &v in &yt.major {
+        for &(v, _) in &yt.major {
             let y = to_y(v).round() + 0.5;
             clip.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], if v == 0.0 && !log_y { Stroke::new(1.0, theme::p().grid_axis) } else { major });
         }
@@ -458,6 +472,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     for s in &chart.series {
         draw_series(&clip, s, &xa, &ya, plot, opts.points, &to_x, &to_y);
     }
+    draw_lines(&clip, plot, chart, (&xa, &ya), &to_x, &to_y);
     // markers
     for k in 0..2 {
         if let Some(x) = view.markers[k] {
@@ -487,31 +502,33 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     }
 
     // axes
-    for (&v, label) in yt.major.iter().zip(yt.major.iter().map(|&v| chart::tick_label(v, &yt, &ya))) {
+    let (x_title, y_title) = (chart::axis_title(&xa.label, &xt.unit), chart::axis_title(&ya.label, &yt.unit));
+    for (v, label) in yt.major {
         let y = to_y(v);
         if y >= plot.top() - 1.0 && y <= plot.bottom() + 1.0 {
             p.text(pos2(plot.left() - 6.0, y), Align2::RIGHT_CENTER, label, mono.clone(), theme::p().muted);
         }
     }
     let mut last_right = f32::NEG_INFINITY;
-    for &v in &xt.major {
-        let x = to_x(v);
-        let label = chart::tick_label(v, &xt, &xa);
+    for (v, label) in xt.major {
         let g = p.layout_no_wrap(label, mono.clone(), theme::p().muted);
+        // centred under its line, or moved in at an end of the graph
+        let half = g.size().x / 2.0;
+        let x = to_x(v).min(outer.right() - half).max(outer.left() + half);
         let r = Rect::from_center_size(pos2(x, plot.bottom() + 11.0), g.size());
-        if r.left() > last_right + 6.0 && r.left() >= outer.left() && r.right() <= outer.right() {
+        if r.left() > last_right + 6.0 {
             last_right = r.right();
             p.galley(r.min, g, theme::p().muted);
         }
     }
     let title_font = FontId::new(11.0, theme::medium());
-    p.text(pos2(plot.center().x, outer.bottom() - 8.0), Align2::CENTER_BOTTOM, xa.title(), title_font.clone(), theme::p().muted);
-    let g = p.layout_no_wrap(ya.title(), title_font, theme::p().muted);
+    p.text(pos2(plot.center().x, outer.bottom() - 8.0), Align2::CENTER_BOTTOM, x_title, title_font.clone(), theme::p().muted);
+    let g = p.layout_no_wrap(y_title, title_font, theme::p().muted);
     let gw = g.size().x;
     p.add(Shape::Text(TextShape::new(pos2(outer.left() + 2.0, plot.center().y + gw / 2.0), g, theme::p().muted).with_angle(-std::f32::consts::FRAC_PI_2)));
 
     if opts.legend {
-        legend(&p, plot, &chart.series);
+        legend(&p, plot, chart, (&xa, &ya), &mut view.corner);
     }
 
     // pointer readout
@@ -634,6 +651,58 @@ fn draw_series(p: &egui::Painter, s: &Series, xa: &Axis, ya: &Axis, plot: Rect, 
     }
 }
 
+/// The chart's own lines (a mean, a corner frequency) with their labels, and the arrows between
+/// two heights.
+fn draw_lines(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis), to_x: &dyn Fn(f64) -> f32, to_y: &dyn Fn(f64) -> f32) {
+    let within = |x: f64| (0.0..=1.0).contains(&xa.frac(x));
+    let ground = theme::p().screen.gamma_multiply(0.92);
+    let label = |text: &str, col: Color32| p.layout_no_wrap(text.to_string(), theme::mono(11.0), col);
+    let boxed = |at: Pos2, g: std::sync::Arc<egui::Galley>, col: Color32| {
+        p.rect_filled(Rect::from_min_size(at, g.size() + vec2(6.0, 2.0)), CornerRadius::same(2), ground);
+        p.galley(at + vec2(3.0, 1.0), g, col);
+    };
+    let shown: Vec<(&VLine, f32)> = chart.vlines.iter().filter(|v| within(v.x)).map(|v| (v, to_x(v.x))).collect();
+    for (v, x) in &shown {
+        let ends = [pos2(*x, plot.top()), pos2(*x, plot.bottom())];
+        let stroke = Stroke::new(1.0, c32(v.color));
+        if v.dashed {
+            p.extend(Shape::dashed_line(&ends, stroke, 5.0, 4.0));
+        } else {
+            p.line_segment(ends, stroke);
+        }
+    }
+    let labels: Vec<_> = shown.iter().map(|(v, _)| (!v.label.is_empty()).then(|| label(&v.label, c32(v.color)))).collect();
+    let lines: Vec<(f64, f64)> = shown.iter().zip(&labels).map(|((_, x), g)| (*x as f64, g.as_ref().map_or(0.0, |g| g.size().x as f64 + 6.0))).collect();
+    let spots = chart::line_labels(&lines, (plot.left() as f64, plot.right() as f64), 2.0);
+    for ((g, (v, _)), (x, row)) in labels.into_iter().zip(&shown).zip(spots) {
+        if let Some(g) = g {
+            let h = g.size().y + 4.0;
+            boxed(pos2(x as f32, plot.top() + 3.0 + h * row as f32), g, c32(v.color));
+        }
+    }
+    for a in chart.spans.iter().filter(|a| within(a.x)) {
+        let (x, col) = (to_x(a.x), c32(a.color));
+        let (y0, y1) = (to_y(a.from).min(to_y(a.to)), to_y(a.from).max(to_y(a.to)));
+        p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new(2.0, col));
+        if y1 - y0 > 16.0 {
+            for (y, d) in [(y0, 8.0), (y1, -8.0)] {
+                p.add(Shape::convex_polygon(vec![pos2(x, y), pos2(x - 3.6, y + d), pos2(x + 3.6, y + d)], col, Stroke::NONE));
+            }
+        }
+        let g = label(&a.label, col);
+        let size = g.size() + vec2(6.0, 2.0);
+        let top = ((y0 + y1 - size.y) / 2.0).clamp(plot.top() + 2.0, (plot.bottom() - size.y - 2.0).max(plot.top() + 2.0));
+        // beside the arrow, where no trace is
+        let value = |px: f32| xa.value(((px - plot.left()) / plot.width()) as f64);
+        let level = |py: f32| ya.value(((plot.bottom() - py) / plot.height()) as f64);
+        let fits = |l: f32| l >= plot.left() && l + size.x <= plot.right();
+        let free = |l: f32| fits(l) && chart.hits((value(l - 3.0), value(l + size.x + 3.0)), (level(top + size.y + 3.0), level(top - 3.0))) == 0;
+        let sides = [x + 7.0, x - 7.0 - size.x];
+        let left = sides.into_iter().find(|l| free(*l)).or(sides.into_iter().find(|l| fits(*l))).unwrap_or(sides[0]);
+        boxed(pos2(left, top), g, col);
+    }
+}
+
 fn note_rect(p: &egui::Painter, at: Pos2, text: &str) -> Rect {
     let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.5), theme::p().ink);
     Rect::from_min_size(at + vec2(10.0, -30.0), g.size() + vec2(12.0, 6.0))
@@ -647,15 +716,36 @@ fn draw_note(p: &egui::Painter, at: Pos2, text: &str) {
     p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(11.5), theme::p().ink);
 }
 
-fn legend(p: &egui::Painter, plot: Rect, series: &[Series]) {
-    let named: Vec<&Series> = series.iter().filter(|s| !s.name.is_empty()).collect();
+/// The names of the traces in the `corner` of the plot (top right, top left, bottom right, bottom
+/// left) where they hide the least of them. They change it only for one that is clearly better,
+/// so that a live signal does not send them to and fro.
+fn legend(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis), corner: &mut usize) {
+    let named: Vec<&Series> = chart.series.iter().filter(|s| !s.name.is_empty()).collect();
     if named.is_empty() {
         return;
     }
     let font = FontId::proportional(11.5);
     let w = named.iter().map(|s| p.layout_no_wrap(s.name.clone(), font.clone(), theme::p().ink).size().x).fold(0.0, f32::max) + 38.0;
     let h = 8.0 + 17.0 * named.len() as f32;
-    let r = Rect::from_min_size(pos2(plot.right() - w - 8.0, plot.top() + 8.0), vec2(w, h));
+    let place = |k: usize| {
+        let x = if k.is_multiple_of(2) { plot.right() - w - 8.0 } else { plot.left() + 8.0 };
+        let y = if k < 2 { plot.top() + 8.0 } else { plot.bottom() - h - 8.0 };
+        Rect::from_min_size(pos2(x, y), vec2(w, h))
+    };
+    let hidden = |k: usize| {
+        let r = place(k);
+        let value = |px: f32| xa.value(((px - plot.left()) / plot.width()) as f64);
+        let level = |py: f32| ya.value(((plot.bottom() - py) / plot.height()) as f64);
+        chart.hits((value(r.left()), value(r.right())), (level(r.bottom()), level(r.top())))
+    };
+    let now = hidden(*corner);
+    if now > 0
+        && let Some((best, k)) = (0..4).map(|k| (hidden(k), k)).min()
+        && best + 2 < now
+    {
+        *corner = k;
+    }
+    let r = place(*corner);
     p.rect(r, CornerRadius::same(2), theme::p().bg.gamma_multiply(0.92), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     for (k, s) in named.iter().enumerate() {
         let y = r.top() + 12.5 + 17.0 * k as f32;

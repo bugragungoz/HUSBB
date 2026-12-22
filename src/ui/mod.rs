@@ -408,8 +408,6 @@ impl HusbbApp {
         }
         let mut pipe = Pipeline::default();
         pipe.history_cap = prefs.history_cap;
-        // the first exported graph would otherwise wait for the system fonts to load
-        std::thread::spawn(husbb::chart::warm_up);
         let mut app = Self {
             acq,
             resource: opts.resource,
