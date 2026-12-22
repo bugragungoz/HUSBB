@@ -14,6 +14,7 @@ use husbb::scope::{Slope, Sweep};
 
 use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source, TraceData};
 use super::meas_marks::{Mark, Marks};
+use super::overview::{self, Strip};
 use super::{theme, widgets};
 
 pub const V_DIVS: f32 = 8.0;
@@ -164,6 +165,8 @@ pub struct TimeInput<'a> {
     pub persistence: bool,
     pub axis: Source,
     pub footer: bool,
+    /// The whole record in a strip over the plot while it shows a part of it.
+    pub strip: bool,
     /// Hover readout (off for automated screenshots).
     pub hover: bool,
     /// Serial decoding to draw under the traces.
@@ -332,6 +335,13 @@ fn trace_points(d: &Derived, t: &TraceData, g: &Geom, i0: usize, i1: usize, inte
     runs
 }
 
+/// A trace of the whole record in the strip, on the screen's divisions.
+fn in_small(d: &Derived, t: &TraceData, s: &Strip) -> Vec<Vec<Pos2>> {
+    let (mid, div) = (s.rect.center().y, (s.rect.height() - 4.0) / V_DIVS);
+    let y = |v: f64| mid - t.y_div(v).clamp(-4.0, 4.0) as f32 * div;
+    overview::thinned(t.volts.iter().enumerate().map(|(i, v)| v.is_finite().then(|| pos2(s.x(d.time(i as f64)), y(*v)))))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn band(p: &egui::Painter, d: &Derived, t: &TraceData, g: &Geom, lo: &[f64], hi: &[f64], i0: usize, i1: usize) {
     let mut mesh = Mesh::default();
@@ -364,19 +374,37 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     let outer = resp.rect;
     painter.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let footer_h = if input.footer { FOOTER } else { 0.0 };
-    let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + footer_h + 4.0));
+    let body = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM_LABELS + footer_h + 4.0));
     let d = input.d;
     let tb = d.frame.settings.timebase.max(d.dt);
     let n = d.points();
-    let (full0, full1) = (d.time(0.0), d.time(n.saturating_sub(1) as f64));
-    // zoom window, kept inside the record
-    let (mut t0, mut t1) = st.zoom.window.unwrap_or((full0, full1));
-    // a window from before a time/div change may lie outside the new record
+    let full = (d.time(0.0), d.time(n.saturating_sub(1) as f64));
+    let (full0, full1) = full;
+    // zoom window, kept inside the record; one from before a time/div change may lie outside the
+    // new record
     let eps = (full1 - full0) * 1e-6;
-    if t1.is_nan() || t1 <= t0 || (t1 - t0) >= (full1 - full0) * 0.999 || t0 < full0 - eps || t1 > full1 + eps {
-        (t0, t1) = (full0, full1);
-        st.zoom.window = None;
+    let part = |(a, b): (f64, f64)| (b > a && b - a < (full1 - full0) * 0.999 && a >= full0 - eps && b <= full1 + eps).then_some((a, b));
+    st.zoom.window = st.zoom.window.and_then(part);
+    // at least this much is shown
+    let least = d.dt * 8.0;
+
+    // the whole record over the plot while a part of it is shown
+    let strip_id = resp.id.with("overview");
+    let room = overview::room(ui, strip_id, input.strip && st.zoom.window.is_some(), body.height());
+    let strip = Strip::new(body, room, full);
+    let mut strip_held = false;
+    if let (Some(s), Some(w)) = (&strip, st.zoom.window) {
+        let (r, change) = s.interact(ui, strip_id, w, least);
+        match change {
+            Some(overview::Change::Window(a, b)) => st.zoom.window = part((a, b)),
+            Some(overview::Change::Whole) => st.zoom.window = None,
+            None => {}
+        }
+        strip_held = r.is_pointer_button_down_on();
+        r.on_hover_text_at_pointer("The whole record: drag the frame to move along it, its ends to show more or less; double-click shows all of it (Esc)");
     }
+    let plot = Rect::from_min_max(body.min + vec2(0.0, room), body.max);
+    let (t0, t1) = st.zoom.window.unwrap_or(full);
     let g = Geom { plot, t0, t1 };
 
     // zoom with the wheel, pan by dragging the background
@@ -384,21 +412,15 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         let scroll = super::widgets::wheel(ui);
         if scroll.abs() > 0.5 && n > 8 {
             let k = (1.0 - scroll as f64 * 0.0015).clamp(0.5, 2.0);
-            let at = g.t(ptr.x);
-            let min_span = d.dt * 8.0;
-            let span = ((t1 - t0) * k).clamp(min_span, full1 - full0);
-            let a = at - (at - t0) * span / (t1 - t0);
-            let a = a.clamp(full0, full1 - span);
-            st.zoom.window = Some((a, a + span));
+            st.zoom.window = part(overview::zoomed(g.t(ptr.x), (t0, t1), k, least, full));
         }
     }
     if resp.dragged_by(egui::PointerButton::Primary)
         && let Some((a, b)) = st.zoom.window
     {
         let dt = -(resp.drag_delta().x / plot.width()) as f64 * (b - a);
-        let span = b - a;
-        let a2 = (a + dt).clamp(full0, full1 - span);
-        st.zoom.window = Some((a2, a2 + span));
+        let start = overview::inside(a + dt, b - a, full);
+        st.zoom.window = part((start, start + (b - a)));
     }
     let g = Geom { plot, t0: st.zoom.window.map_or(full0, |w| w.0), t1: st.zoom.window.map_or(full1, |w| w.1) };
     // the markers at the edges: handled before the traces are drawn, so a trace being moved
@@ -530,6 +552,21 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         meas_marks(&clip, &g, d, marks, color);
     }
     level_markers(&painter, &g, d, input.show, st.grab);
+    if let Some(s) = &strip {
+        let lines: Vec<(Vec<Pos2>, Color32)> = order
+            .into_iter()
+            .filter(|src| input.show[src.index()])
+            .filter_map(trace_of)
+            .flat_map(|t| in_small(d, t, s).into_iter().map(|l| (l, t.source.color())))
+            .collect();
+        let mut marks = vec![(0.0, theme::p().trigger)];
+        if st.cursors.mode == CursorMode::Track {
+            marks.extend(st.cursors.t.map(|t| (t, theme::p().cursor)));
+        }
+        marks.retain(|(t, _)| (full0..=full1).contains(t));
+        s.paint(&painter, (g.t0, g.t1), &lines, &marks, strip_held);
+        s.label(&painter, &si(d.dt * n as f64, "s"));
+    }
     let footer_rect = Rect::from_min_max(pos2(outer.left(), outer.bottom() - FOOTER), outer.max);
     if hantek {
         tags_hantek(&painter, outer, &g, &input.tags, d);

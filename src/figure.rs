@@ -3406,7 +3406,7 @@ fn labels_and_flags(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
     // channel flags at each trace's zero
     if fig.style == Style::Scope {
         for (_, t) in fig.visible().collect::<Vec<_>>().into_iter().rev() {
-            flag(p, r.x0 - 2.0 * k, f.py(t.offset.clamp(f.view.y0, f.view.y1)), t);
+            flag(p, r.x0 - 2.0 * k, f.py(t.offset.min(f.view.y1).max(f.view.y0)), t);
         }
     }
 }
@@ -4823,7 +4823,14 @@ impl Bands {
 
 /// Reads a saved figure.
 pub fn read(text: &str) -> Result<Figure, String> {
-    ron::from_str(text).map_err(|e| e.to_string())
+    let mut fig: Figure = ron::from_str(text).map_err(|e| e.to_string())?;
+    // a file written by hand or damaged may hold a page or limits that cannot be drawn
+    (fig.width, fig.height) = (fig.width.clamp(400, 8000), fig.height.clamp(300, 8000));
+    let v = fig.view;
+    if ![(v.x0, v.x1), (v.y0, v.y1), (v.r0, v.r1)].iter().all(|(a, b)| a.is_finite() && b.is_finite() && b > a) {
+        fig.fit();
+    }
+    Ok(fig)
 }
 
 /// A figure as the text of a `.husbbfig` file.
@@ -5576,6 +5583,30 @@ mod tests {
             assert!(text.contains(line));
             assert_eq!(read(&text.replace(line, old)).unwrap().traces[0].line, style);
         }
+    }
+
+    #[test]
+    fn a_damaged_figure_file_can_be_drawn() {
+        let mut fig = sine_figure();
+        fig.cursors = vec![Cursor { axis: CursorAxis::Y, trace: 7, at: f64::NAN, ..Cursor::default() }, Cursor { at: 1e300, ..Cursor::default() }];
+        fig.dots = vec![Dot { trace: 9, x: 0.0, ..Dot::default() }, Dot { trace: 0, x: f64::NAN, label: true, ..Dot::default() }];
+        fig.notes = vec![Note { a: [f64::NAN, 1.0], b: [f64::INFINITY, -1e300], text: "x".into(), ..Note::default() }];
+        let data = Arc::make_mut(&mut fig.traces[0].data);
+        data.y.truncate(5);
+        data.x[2] = f64::NAN;
+        (fig.width, fig.height, fig.text) = (0, 4_000_000_000, -3.0);
+        for view in [View { x0: 5.0, x1: 1.0, ..View::default() }, View { y0: f64::NAN, ..View::default() }, View { r1: f64::INFINITY, ..View::default() }] {
+            for style in [Style::Scope, Style::Plot] {
+                let back = read(&write(&Figure { view, style, ..fig.clone() }).unwrap()).unwrap();
+                let v = back.view;
+                assert!(v.x1 > v.x0 && v.y1 > v.y0 && v.r1 > v.r0, "{v:?}");
+                assert_eq!((back.width, back.height), (400, 8000));
+                for look in [Look::light(), Look::black()] {
+                    assert!(svg(&render(&back, &look)).contains("</svg>"));
+                }
+            }
+        }
+        assert!(read("(title: \"x\"").is_err());
     }
 
     /// A shape and where it stands.

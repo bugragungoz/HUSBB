@@ -44,6 +44,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   and each trace told by its line - solid, dashed, dash-dot, dotted, then in grey; noisy or dense
   ones solid in black and greys, few samples with marks of their own. The PNG is then a greyscale
   image and the PDF has no colour in it. One more click brings the theme's colours back.
+- **The whole record over a zoomed screen.** While the time screen or the spectrum shows a part, a
+  strip along the top has all of it in small, with that part framed, the trigger point and the time
+  cursors: drag the frame to move along the record, its ends to show more or less, press beside it
+  to go there; the wheel zooms and a double-click shows everything. Settings, Appearance turns it
+  off.
 - **A GitHub button** at the top right opens github.com/bugragungoz.
 - **Settings in sections.** Appearance, Images and figures, Export and files, Acquisition, Remote
   control and About HUSBB, each on a page of its own with a short description. Images and figures
@@ -221,6 +226,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope's yellow and green) instead of one dark palette.
 
 ### Fixed
+- **Zooming out no longer closes the program.** With the trigger point moved off the middle, the
+  mouse wheel turned all the way out could end HUSBB at some time/div settings (1 µs/div with the
+  trigger one division away, for one): rounding left the record a hair shorter than itself.
+- **A figure file with impossible limits or page sizes** (damaged, or written by hand) opens with
+  its data fitted to the page.
 - A passive filter whose gain wavers about 0 dB in its pass band was given a phase margin; there
   is one now only where the gain has risen above 0 dB.
 - A trend's first record was at 0.3 µs or so instead of 0 s.

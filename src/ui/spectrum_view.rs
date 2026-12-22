@@ -9,6 +9,7 @@ use husbb::measure::{ceil_125, si};
 use husbb::spectrum::{Combine, Spectrum, Window, db};
 
 use super::analysis::{Derived, FftCfg, FftSpan};
+use super::overview::{self, Strip};
 use super::screen::{ScreenAction, text_panel};
 use super::theme;
 
@@ -192,17 +193,26 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecV
     action
 }
 
+/// What the app adds to the spectrum's screen.
+pub struct Extras<'a> {
+    pub left_tags: &'a [(String, Color32)],
+    /// The whole spectrum in a strip over the plot while it is zoomed.
+    pub strip: bool,
+    /// Hover readout (off for automated screenshots).
+    pub hover: bool,
+}
+
 /// Paints the spectra of `d`; returns the screen rectangle and what its menu asked for.
-pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, left_tags: &[(String, Color32)], with_hover: bool) -> (Rect, Option<ScreenAction>) {
+pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, with: &Extras) -> (Rect, Option<ScreenAction>) {
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let waterfall = cfg.waterfall && !cfg.log_freq && st.waterfall.is_some();
     let wf_h = if waterfall { (outer.height() * 0.38).max(60.0) } else { 0.0 };
-    let plot = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
+    let body = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
     let spectra: Vec<&(super::analysis::Source, Spectrum)> = d.spectra.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
     let Some(nyq) = d.spectra.first().map(|(_, s)| s.nyquist()) else {
-        p.text(plot.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
+        p.text(body.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
         return (outer, None);
     };
     // the lines of a record lie no closer than this
@@ -216,6 +226,36 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         (f0, f1) = whole;
         st.window = None;
     }
+    // places along the axis, and back to frequencies
+    let log = cfg.log_freq;
+    let along = |f: f64| if log { f.max(fmin_log).log10() } else { f };
+    let back = |v: f64| if log { 10f64.powf(v) } else { v };
+    let ends = (along(whole.0), along(nyq));
+    let least = if log { 0.3 } else { (bin * 5.0).min(nyq) };
+    // all the way out is the whole span, whichever the settings choose
+    let window_to = |(a, b): (f64, f64), cfg: &FftCfg| {
+        let (a, b) = (back(a), back(b));
+        if b - a >= (nyq - whole.0) * 0.999 { (cfg.span != FftSpan::Whole).then_some(whole) } else { Some((a, b)) }
+    };
+
+    // the whole spectrum over the plot while a part chosen by hand is shown
+    let strip_id = resp.id.with("overview");
+    let chosen = st.window.is_some() && f1 - f0 < (nyq - whole.0) * 0.999;
+    let room = overview::room(ui, strip_id, with.strip && chosen, body.height());
+    let strip = Strip::new(body, room, ends);
+    let mut strip_held = false;
+    if let Some(s) = strip.as_ref().filter(|_| chosen) {
+        let (r, change) = s.interact(ui, strip_id, (along(f0), along(f1)), least);
+        match change {
+            Some(overview::Change::Window(a, b)) => st.window = window_to((a, b), cfg),
+            Some(overview::Change::Whole) => st.window = (cfg.span != FftSpan::Whole).then_some(whole),
+            None => {}
+        }
+        (f0, f1) = st.window.map_or(whole, |(a, b)| (a.max(whole.0), b.min(nyq)));
+        strip_held = r.is_pointer_button_down_on();
+        r.on_hover_text_at_pointer("The whole spectrum: drag the frame to move along it, its ends to show more or less; double-click shows all of it");
+    }
+    let plot = Rect::from_min_max(body.min + vec2(0.0, room), body.max);
     let mut ax = Axis { plot, f0, f1, log: cfg.log_freq, top_db: cfg.ref_db };
 
     // wheel: zoom frequency around the pointer; Shift+wheel: move the dB scale
@@ -227,33 +267,15 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                 cfg.ref_db = (cfg.ref_db + if scroll > 0.0 { 10.0 } else { -10.0 }).clamp(-80.0, 60.0);
             } else {
                 let k = (1.0 - scroll as f64 * 0.0015).clamp(0.5, 2.0);
-                let at = ax.f(ptr.x);
-                let lo_lim = if cfg.log_freq { fmin_log } else { 0.0 };
-                let (a, b) = if cfg.log_freq {
-                    let (la, lb, lat) = (f0.log10(), f1.log10(), at.log10());
-                    let span = ((lb - la) * k).clamp(0.3, (nyq.log10() - lo_lim.log10()).max(0.3));
-                    let a = (lat - (lat - la) * span / (lb - la)).clamp(lo_lim.log10(), nyq.log10() - span);
-                    (10f64.powf(a), 10f64.powf(a + span))
-                } else {
-                    let span = ((f1 - f0) * k).clamp((bin * 5.0).min(nyq), nyq);
-                    let a = (at - (at - f0) * span / (f1 - f0)).clamp(0.0, nyq - span);
-                    (a, a + span)
-                };
-                // all the way out is the whole span, whichever the settings choose
-                st.window = if (b - a) >= (nyq - lo_lim) * 0.999 { (cfg.span != FftSpan::Whole).then_some(whole) } else { Some((a, b)) };
+                st.window = window_to(overview::zoomed(along(ax.f(ptr.x)), (along(f0), along(f1)), k, least, ends), cfg);
             }
         }
     }
     if resp.dragged_by(egui::PointerButton::Primary) && f1 - f0 < 0.999 * (nyq - whole.0) {
         let by = (resp.drag_delta().x / plot.width()) as f64;
-        let to = if cfg.log_freq {
-            let (la, lb, lo, hi) = (f0.log10(), f1.log10(), whole.0.log10(), nyq.log10());
-            let a = (la - by * (lb - la)).clamp(lo, hi - (lb - la));
-            (10f64.powf(a), 10f64.powf(a + lb - la))
-        } else {
-            let a = (f0 - by * (f1 - f0)).clamp(0.0, nyq - (f1 - f0));
-            (a, a + f1 - f0)
-        };
+        let span = along(f1) - along(f0);
+        let a = overview::inside(along(f0) - by * span, span, ends);
+        let to = (back(a), back(a + span));
         // against the end of the span it stays as it was, following the harmonics
         if (to.0 - f0).abs() > 1e-6 * (f1 - f0) {
             st.window = Some(to);
@@ -279,6 +301,11 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
         p.text(pos2(r.left() - 6.0, r.top()), Align2::RIGHT_TOP, "old", theme::mono(10.0), theme::p().faint);
         p.text(pos2(r.left() - 6.0, r.bottom()), Align2::RIGHT_BOTTOM, "new", theme::mono(10.0), theme::p().faint);
+    }
+    if let Some(s) = &strip {
+        let small = Axis { plot: s.rect.shrink2(vec2(0.0, 2.0)), f0: whole.0, f1: nyq, log, top_db: cfg.ref_db };
+        let lines: Vec<(Vec<Pos2>, Color32)> = spectra.iter().map(|(src, s)| (decimated(s, &small), src.color())).filter(|(l, _)| l.len() >= 2).collect();
+        s.paint(&p, (along(ax.f0), along(ax.f1)), &lines, &[], strip_held);
     }
     let clip = p.with_clip_rect(plot.expand(1.0));
     for (src, s) in &spectra {
@@ -369,7 +396,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         r.right() + 6.0
     };
     x = tag(&p, x, "FFT", theme::p().ink);
-    for (s, c) in left_tags {
+    for (s, c) in with.left_tags {
         x = tag(&p, x, s, *c);
     }
     let s0 = &d.spectra[0].1;
@@ -391,7 +418,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             right = left - 18.0;
         }
     }
-    if with_hover {
+    if with.hover {
         hover(&p, &ax, &spectra, resp.hover_pos());
     }
     (outer, action)

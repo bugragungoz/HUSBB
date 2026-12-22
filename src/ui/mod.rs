@@ -16,6 +16,7 @@ mod icons;
 mod limit_test;
 mod mask_test;
 mod meas_marks;
+mod overview;
 mod palette;
 mod plot;
 mod remote_ctl;
@@ -113,6 +114,8 @@ pub struct Prefs {
     pub export_csv: bool,
     pub export_wav: bool,
     pub overlay: bool,
+    /// The whole record (or spectrum) in a strip over a zoomed screen.
+    pub strip: bool,
     /// Shown in HUSBB: CH1, CH2, MATH.
     pub show: [bool; 3],
     pub view: ViewMode,
@@ -177,6 +180,7 @@ impl Default for Prefs {
             export_csv: true,
             export_wav: false,
             overlay: false,
+            strip: true,
             show: [true, true, true],
             view: ViewMode::Time,
             mode: AcqMode::Normal,
@@ -668,7 +672,7 @@ impl HusbbApp {
         let len = (b - a).abs().max(d.dt);
         let shown = v1 - v0;
         let span = if len * 2.0 <= shown && len * 12.0 >= shown { shown } else { (len * 6.0).max(d.dt * 16.0) }.min(full);
-        let start = ((a + b) / 2.0 - span / 2.0).clamp(full0, full1 - span);
+        let start = overview::inside((a + b) / 2.0 - span / 2.0, span, (full0, full1));
         self.time.zoom.window = (span < full * 0.999).then_some((start, start + span));
         if !matches!(self.prefs.view, ViewMode::Time | ViewMode::Split) {
             self.prefs.view = ViewMode::Time;
@@ -2074,6 +2078,7 @@ impl HusbbApp {
             interp: self.prefs.interp,
             dots: self.prefs.dots,
             histogram: self.prefs.histogram,
+            strip: self.prefs.strip,
             persistence: self.prefs.persist != Persist::Off,
             axis: self.prefs.axis,
             footer,
@@ -2111,13 +2116,15 @@ impl HusbbApp {
                 screen_action = out.action;
                 ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-                let (r2, spec_action) = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &[], !self.ephemeral);
+                let with = spectrum_view::Extras { left_tags: &[], strip: self.prefs.strip, hover: !self.ephemeral };
+                let (r2, spec_action) = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &with);
                 screen_action = screen_action.or(spec_action);
                 self.screen_rect = out.rect.union(r2);
             }
             ViewMode::Fft => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
-                let (r, spec_action) = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &left_tags, !self.ephemeral);
+                let with = spectrum_view::Extras { left_tags: &left_tags, strip: self.prefs.strip, hover: !self.ephemeral };
+                let (r, spec_action) = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &with);
                 self.screen_rect = r;
                 screen_action = spec_action;
             }
@@ -2429,6 +2436,7 @@ impl HusbbApp {
                     &[
                         ("Wheel", "Zoom into the record at the pointer"),
                         ("Drag", "Pan the zoomed record"),
+                        ("Strip at the top", "The whole record: drag the frame or its ends"),
                         ("Drag 1, 2 or M", "Move the trace up or down (double-click: centre)"),
                         ("Drag T", "Trigger level (double-click: middle of the signal)"),
                         ("Drag ▼ at the top", "Trigger position (double-click: centre)"),
@@ -2480,6 +2488,7 @@ impl HusbbApp {
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
                         ("Wheel, right drag", "Zoom at the pointer, pan"),
                         ("F", "The whole record again"),
+                        ("B", "Black and white, for print"),
                         ("E", "Save the figure as PNG"),
                         ("Ctrl+Z  Ctrl+Y", "Undo, redo"),
                         ("Ctrl+D  Ctrl+C", "Duplicate the selection; copy the figure"),
@@ -2797,6 +2806,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         ("window", "hann") => p.fft.window = Window::Hann,
         ("fftavg", n) => p.fft.combine = n.parse().map_or(Combine::Off, Combine::Average),
         ("overlay", v) => p.overlay = v == "on",
+        ("strip", v) => p.strip = v == "on",
         ("histogram", v) => p.histogram = v == "on",
         ("log", v) => p.fft.log_freq = v == "on",
         ("span", v) => p.fft.span = if v == "whole" { analysis::FftSpan::Whole } else { analysis::FftSpan::Harmonics },

@@ -594,7 +594,7 @@ fn draw_series(p: &egui::Painter, s: &Series, xa: &Axis, ya: &Axis, plot: Rect, 
     match s.style {
         Style::Bars => {
             let w = if s.len() >= 2 { (s.xs[1] - s.xs[0]).abs() } else { 0.0 };
-            let base = to_y(if ya.log { ya.min } else { 0f64.clamp(ya.min, ya.max) });
+            let base = to_y(if ya.log { ya.min } else { 0f64.min(ya.max).max(ya.min) });
             for i in s.span(xa.min, xa.max) {
                 let (x, y) = (s.xs[i], s.ys[i]);
                 if !y.is_finite() || y == 0.0 {

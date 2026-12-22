@@ -231,6 +231,8 @@ fn appearance(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
         }
         widgets::caption(ui, "Ctrl + and Ctrl - too; Ctrl 0 resets");
     });
+    heading(ui, "Zoomed screen");
+    switch(ui, &mut app.prefs.strip, "Overview strip", "The whole record, or spectrum, in small over the part on the screen: drag the frame to move along it");
     heading(ui, "Channel names");
     widgets::caption(ui, "Shown on the screen, in the tables, in exported files and in figures (CH1 when empty).");
     for (i, default) in ["CH1", "CH2", "MATH"].iter().enumerate() {
