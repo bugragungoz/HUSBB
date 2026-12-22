@@ -176,6 +176,10 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Copy the screen", "", Act::CopyScreen, d.is_some()));
     v.push(Entry::new("Export to the export folder", "E", Act::Export, d.is_some()));
     v.push(Entry::new("Send to figure (for a report)", "", Act::ToFigure, d.is_some()));
+    if app.figure.fig.is_some() && figure.is_none() {
+        use super::figure_view::{Act as Figure, Fresh};
+        v.push(Entry::new("Update the figure that is open: new data, its words and looks stay", "", Act::Figure(Figure::Update(Fresh::Screen)), d.is_some()));
+    }
     v.push(Entry::new("Open a file (session, setup, figure, CSV)...", "Ctrl+O", Act::OpenAny, app.session_job.is_none()));
     v.push(Entry::new("Save setup...", "", Act::SaveSetup, true));
     v.push(Entry::new("Open setup...", "", Act::OpenSetup, true));

@@ -764,6 +764,8 @@ pub struct Derived {
     pub decode_info: String,
     /// The samples measured: the whole record or the gate (none when the gate holds too few).
     pub measured: Option<(usize, usize)>,
+    /// The settings all of this was worked out with.
+    pub cfg: ProcCfg,
 }
 
 /// The fundamental behind the lines of `s`: the measured frequency when the strongest line is
@@ -780,6 +782,13 @@ fn fundamental(s: &Spectrum, measured: Option<f64>) -> Option<f64> {
 impl Derived {
     pub fn trace(&self, s: Source) -> Option<&TraceData> {
         self.traces.iter().find(|t| t.source == s)
+    }
+
+    /// Reads the distortion and the fundamental off the spectrum of the main source.
+    fn read_main_spectrum(&mut self) {
+        let main = self.spectra.iter().find(|(s, _)| *s == self.cfg.fft.main);
+        self.distortion = main.and_then(|(_, s)| s.distortion());
+        self.tone = main.and_then(|(src, s)| fundamental(s, self.meas.get(src).and_then(|m| m.freq)));
     }
 
     pub fn time(&self, i: f64) -> f64 {
@@ -1185,6 +1194,36 @@ impl Pipeline {
         d
     }
 
+    /// A held record worked out for other settings - math, spectra, decoding, what is measured -
+    /// from its traces as they were held, averages and all; `None` when it has all that is asked.
+    pub fn derive_again(&mut self, d: &Derived, cfg: &ProcCfg) -> Option<Derived> {
+        let had = &d.cfg;
+        // how records are combined is past for one that is held, and what another view needed of it
+        // stays for when that view comes back
+        let mut cfg = ProcCfg { mode: had.mode, avg_n: had.avg_n, need_fft: cfg.need_fft || had.need_fft, ..*cfg };
+        cfg.fft.show.iter_mut().zip(had.fft.show).for_each(|(s, h)| *s |= h);
+        if cfg == *had {
+            return None;
+        }
+        let of = |s: Source| d.trace(s).map(|t| t.volts.clone());
+        let env = |s: Source| d.trace(s).and_then(|t| t.envelope.clone());
+        let held = ([of(Source::Ch1), of(Source::Ch2)], Some([env(Source::Ch1), env(Source::Ch2)]));
+        let mut new = self.build(&d.frame, &cfg, Some(held));
+        (new.averaged, new.raw) = (d.averaged, d.raw);
+        // spectra combined of several records stay so
+        if d.spectra_averaged > 1 && (cfg.fft.window, cfg.fft.combine) == (had.fft.window, had.fft.combine) {
+            let math = (cfg.math, cfg.formula) == (had.math, had.formula);
+            for (s, sp) in new.spectra.iter_mut().filter(|(s, _)| math || *s != Source::Math) {
+                if let Some((_, old)) = d.spectra.iter().find(|(o, _)| o == s) {
+                    *sp = old.clone();
+                }
+            }
+            new.spectra_averaged = d.spectra_averaged;
+            new.read_main_spectrum();
+        }
+        Some(new)
+    }
+
     #[allow(clippy::needless_range_loop)]
     fn process(&mut self, f: &Frame, cfg: &ProcCfg, advance: bool) -> Derived {
         // averaging and envelope on the channel volts
@@ -1241,10 +1280,7 @@ impl Pipeline {
                 count = count.max(self.spec_avg[i].count());
             }
             d.spectra_averaged = count;
-            if let Some((src, s)) = d.spectra.iter().find(|(s, _)| *s == cfg.fft.main) {
-                d.distortion = s.distortion();
-                d.tone = fundamental(s, d.meas.get(src).and_then(|m| m.freq));
-            }
+            d.read_main_spectrum();
         }
         if advance
             && cfg.need_fft
@@ -1343,11 +1379,9 @@ impl Pipeline {
                 }
             }
         }
-        let main = spectra.iter().find(|(s, _)| *s == cfg.fft.main);
-        let distortion = main.and_then(|(_, s)| s.distortion());
-        let tone = main.and_then(|(src, s)| fundamental(s, meas.get(src).and_then(|m: &Measurements| m.freq)));
+
         let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
-        Derived {
+        let mut d = Derived {
             frame: f.clone(),
             dt,
             t0,
@@ -1356,15 +1390,18 @@ impl Pipeline {
             cycles,
             pair,
             spectra,
-            distortion,
-            tone,
+            distortion: None,
+            tone: None,
             averaged: 0,
             spectra_averaged: 0,
             raw: false,
             decoded,
             decode_info,
             measured: span,
-        }
+            cfg: *cfg,
+        };
+        d.read_main_spectrum();
+        d
     }
 
     /// The math trace's scale: kept while the trace fits, refitted when it leaves the screen or
@@ -1557,7 +1594,7 @@ mod tests {
         assert!(d.traces.iter().all(|t| t.source != Source::Math));
         assert!(matches!(&pipe.formula, Some(Err(e)) if e.contains("ch3")));
 
-        // every remote name is told apart by its short and its long form
+        // every remote name has a short and a long form of its own
         let mut forms = Vec::new();
         for k in MeasKind::all() {
             let long = k.scpi().to_ascii_uppercase();
@@ -1574,6 +1611,48 @@ mod tests {
         assert_eq!(math_unit("Ω"), "Ω");
         assert_eq!(math_unit("parsecs"), "V");
         assert_eq!(clip("abcdefghij", 6), "abc...");
+    }
+
+    #[test]
+    fn a_held_record_follows_the_settings_and_stays_what_it_was() {
+        let time_view = ProcCfg { mode: AcqMode::Average, avg_n: 16, ..cfg(MathOp::Off, "", "V") };
+        let mut pipe = Pipeline::default();
+        let mut f = frame();
+        for (k, shift) in [0i8, 4, 8].into_iter().enumerate() {
+            let traces = frame().acq.traces.iter().map(|t| Trace { channel: t.channel, samples: t.samples.iter().map(|s| s + shift).collect() }).collect();
+            f = Frame {
+                acq: Arc::new(Acquisition { header: f.acq.header.clone(), traces }),
+                changed_at: f.changed_at + std::time::Duration::from_millis(1),
+                seq: k as u64 + 1,
+                ..frame()
+            };
+            assert!(pipe.update(Some(&f), &time_view, &[]).is_some());
+        }
+        let held = pipe.live.clone().unwrap();
+        let volts = |d: &Derived| d.trace(Source::Ch1).unwrap().volts.clone();
+        assert!(held.spectra.is_empty() && held.averaged == 3 && volts(&held) != f.acq.volts(1).unwrap());
+        assert!(pipe.derive_again(&held, &time_view).is_none());
+        // the spectrum is asked for, then the math: both of the average that was held
+        let fft_view = ProcCfg { need_fft: true, ..time_view };
+        let with_fft = pipe.derive_again(&held, &fft_view).unwrap();
+        assert!(!with_fft.spectra.is_empty() && volts(&with_fft) == volts(&held) && with_fft.averaged == 3);
+        let math = MathCfg { op: MathOp::Sub, ..fft_view.math };
+        let with_math = pipe.derive_again(&with_fft, &ProcCfg { math, ..fft_view }).unwrap();
+        let (a, b, m) = (volts(&with_math), &with_math.trace(Source::Ch2).unwrap().volts, &with_math.trace(Source::Math).unwrap().volts);
+        assert!(a == volts(&held) && m.iter().zip(a.iter().zip(b)).all(|(m, (a, b))| (m - (a - b)).abs() < 1e-12));
+        // back in the first view nothing is worked out again, nor when it stops being averaged
+        assert!(pipe.derive_again(&with_math, &ProcCfg { math, mode: AcqMode::Normal, ..time_view }).is_none());
+        // spectra combined of several records stay so while they are for the same window
+        let mut combined = with_fft.clone();
+        combined.spectra_averaged = 8;
+        combined.spectra[0].1.vrms[1] = 7.0;
+        let again = pipe.derive_again(&combined, &ProcCfg { math, ..fft_view }).unwrap();
+        assert!(again.spectra_averaged == 8 && again.spectra[0].1.vrms[1] == 7.0 && again.trace(Source::Math).is_some());
+        let mut other = fft_view;
+        other.fft.window = husbb::spectrum::Window::Rectangular;
+        assert_ne!(other.fft.window, fft_view.fft.window);
+        let again = pipe.derive_again(&combined, &other).unwrap();
+        assert!(again.spectra_averaged == 0 && again.spectra[0].1.vrms[1] != 7.0);
     }
 }
 

@@ -21,8 +21,10 @@ use crate::measure::{ceil_125, si, si_step, typeset_with};
 
 mod curves;
 mod readout;
+mod renew;
 pub use curves::{Calc, Theory, axis_names};
 use readout::{ReadoutAt, Strip, readout, readout_size};
+pub use renew::{Given, Made, Origin};
 
 pub const BRAND: &str = "HUSBB";
 pub const BRAND_LONG: &str = "HantekUSBBridge";
@@ -539,6 +541,8 @@ pub struct Trace {
     pub data: Arc<Samples>,
     /// Not measured but worked out from a formula: a theory, a fitted curve.
     pub calc: Option<Box<Calc>>,
+    /// The data the figure was made of, as they came; none for a trace added to compare.
+    pub given: Option<Given>,
 }
 
 /// The marks' size unless set.
@@ -568,6 +572,7 @@ impl Default for Trace {
             path: false,
             data: Arc::default(),
             calc: None,
+            given: None,
         }
     }
 }
@@ -736,11 +741,20 @@ pub struct Cursor {
     pub color: Option<Rgba>,
     /// The trace a Y cursor reads its value from (scope style).
     pub trace: usize,
+    /// Where the data have what it was put on (a −3 dB point); moved, it marks a place of its own.
+    pub found: Option<f64>,
 }
 
 impl Default for Cursor {
     fn default() -> Self {
-        Cursor { axis: CursorAxis::X, at: 0.0, color: None, trace: 0 }
+        Cursor { axis: CursorAxis::X, at: 0.0, color: None, trace: 0, found: None }
+    }
+}
+
+impl Cursor {
+    /// A cursor on something in the data that new data may have elsewhere (see [`Figure::renew`]).
+    pub fn on(at: f64) -> Cursor {
+        Cursor { at, found: Some(at), ..Cursor::default() }
     }
 }
 
@@ -759,6 +773,16 @@ pub struct Dot {
     /// Where the label's centre was put, in canvas pixels from the dot at text size 1; without
     /// it the label looks for the best place itself.
     pub offset: Option<[f32; 2]>,
+    /// What of the data it was put on, a peak of a spectrum: where that is, and what it was called.
+    pub found: Option<(f64, String)>,
+}
+
+impl Dot {
+    /// A labelled dot on something in the data of trace `trace` that new data may have elsewhere
+    /// (see [`Figure::renew`]).
+    pub fn on(trace: usize, x: f64, name: String) -> Dot {
+        Dot { trace, x, label: true, name: name.clone(), found: Some((x, name)), ..Dot::default() }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -810,6 +834,16 @@ pub struct Note {
     pub dashed: bool,
     /// Its text is the equation and the values of a fitted curve, until it is typed over.
     pub fit: Option<FitNote>,
+    /// A line where the data have something, the mean of a distribution: where along the axis, and
+    /// what it was called. Moved, it marks a place of its own.
+    pub found: Option<(f64, String)>,
+}
+
+impl Note {
+    /// What it was put on in the data, as long as it is there.
+    fn stands_on(&self) -> Option<&str> {
+        self.found.as_ref().filter(|(x, _)| self.a[0] == *x && self.b[0] == *x).map(|(_, called)| called.as_str())
+    }
 }
 
 /// Whose values a note tells: the fitted curve's, by its place in the list of traces, so many of
@@ -835,6 +869,7 @@ impl Default for Note {
             plain_edge: false,
             dashed: false,
             fit: None,
+            found: None,
         }
     }
 }
@@ -878,6 +913,9 @@ pub struct Row {
     pub stats: Vec<String>,
     pub role: Option<Role>,
     pub source: RowSource,
+    /// Which measurement it is, however it is called ("FREQuency CH1"); empty where only its name
+    /// tells.
+    pub item: String,
     /// What it was called before it got a name of one's own; its value goes on to follow.
     pub was: Option<String>,
     /// Kept for later, but not in the table.
@@ -963,6 +1001,8 @@ pub struct Figure {
     /// the size exported files carry.
     pub print_cm: f32,
     pub units: Units,
+    /// Where the data are from, and what was written about them.
+    pub made: Made,
 }
 
 impl Default for Figure {
@@ -1005,6 +1045,7 @@ impl Default for Figure {
             right_log: false,
             print_cm: 16.0,
             units: Units::Title,
+            made: Made::default(),
         }
     }
 }
@@ -5280,6 +5321,9 @@ pub fn read(text: &str) -> Result<Figure, String> {
     let mut fig: Figure = ron::from_str(text).map_err(|e| e.to_string())?;
     // a file written by hand or damaged may hold a page or limits that cannot be drawn
     (fig.width, fig.height) = (fig.width.clamp(400, 8000), fig.height.clamp(300, 8000));
+    if fig.made.from == Origin::Unknown {
+        fig.guess_origin();
+    }
     fig.calculate();
     let v = fig.view;
     if ![(v.x0, v.x1), (v.y0, v.y1), (v.r0, v.r1)].iter().all(|(a, b)| a.is_finite() && b.is_finite() && b > a) {
@@ -5457,6 +5501,7 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
         }
         t.role = Role::Other(fig.next_other());
         t.color = None;
+        t.given = None;
         if dashed && matches!(t.line, LineStyle::Auto | LineStyle::Solid) {
             t.line = LineStyle::Dashed;
         }

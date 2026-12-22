@@ -10,7 +10,7 @@ use husbb::acquire::Shared;
 use husbb::bode::{self, Config, Point, Summary, Sweep};
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Span, Style, VLine};
 use husbb::demo::RECORD_DIVS;
-use husbb::figure::{Cursor, CursorAxis, Figure, Place, Role, Row, Samples, Style as FigStyle, Trace};
+use husbb::figure::{Cursor, Figure, Origin, Place, Role, Row, Samples, Style as FigStyle, Trace};
 use husbb::measure::{si, typeset};
 use std::sync::Arc;
 
@@ -498,17 +498,15 @@ pub fn figure(app: &HusbbApp) -> Option<Figure> {
     fig.traces.push(trace("Gain", "dB", 0, rows.iter().map(|r| r.1).collect(), false));
     fig.traces.push(trace("Phase", "\u{b0}", 1, rows.iter().map(|r| r.2).collect(), true));
     // the corner frequencies: a cursor reads the gain and the phase there
-    for f in [s.low_3db, s.high_3db].into_iter().flatten() {
-        fig.cursors.push(Cursor { axis: CursorAxis::X, at: f, ..Cursor::default() });
-    }
+    fig.cursors = [s.low_3db, s.high_3db].into_iter().flatten().map(Cursor::on).collect();
     let row = |name: &str, value: String| Row { name: name.into(), value, ..Row::default() };
     if let Some((f, g)) = s.peak {
         fig.table.push(row("Peak gain", format!("{} at {}", db(g), si(f, "Hz"))));
     }
     for (side, f) in [(" (low)", s.low_3db), (" (high)", s.high_3db)] {
         if let Some(f) = f {
-            let side = if s.low_3db.is_some() && s.high_3db.is_some() { side } else { "" };
-            fig.table.push(row(&format!("\u{2212}3 dB{side}"), si(f, "Hz")));
+            let shown = if s.low_3db.is_some() && s.high_3db.is_some() { side } else { "" };
+            fig.table.push(Row { item: format!("-3 dB{side}"), ..row(&format!("\u{2212}3 dB{shown}"), si(f, "Hz")) });
         }
     }
     if let Some((f, m)) = s.phase_margin {
@@ -523,7 +521,7 @@ pub fn figure(app: &HusbbApp) -> Option<Figure> {
     }
     fig.source = format!("{MODEL}  \u{b7}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
     fig.fit();
-    Some(fig)
+    Some(fig.made_from(Origin::Bode))
 }
 
 /// Both graphs as on screen, one above the other on white paper, with the summary under them.

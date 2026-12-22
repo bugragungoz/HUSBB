@@ -15,22 +15,24 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Letters, LineStyle, Look, Marker, Note, NoteKind, Page, Place, Prim,
-    Rgba, Role, Row, Samples, Scene, Style, Trace, Units, View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Letters, LineStyle, Look, Marker, Note, NoteKind, Origin, Page, Place,
+    Prim, Rgba, Role, Row, Samples, Scene, Style, Trace, Units, View,
 };
 use husbb::measure::{parse_si, si, step_125, typeset};
 use husbb::scope::Slope;
 
-use super::analysis::{Derived, MeasItem, Source, format_sig, format_value};
+use super::analysis::{Derived, MeasItem, MeasKind, Source, format_sig, format_value};
 use super::icons::{self, Icon};
 use super::screen::{CursorMode, points_label};
 use super::theme::{self, ThemeId};
-use super::{HusbbApp, MODEL, ViewMode, symbols, widgets};
+use super::{HusbbApp, MODEL, ViewMode, graph, symbols, widgets};
 use husbb::fit::Model;
 
 mod curves;
 mod table;
+mod update;
 pub use curves::auto as curve_auto;
+pub use update::{Fresh, from_file as update_from, spectra, takes};
 
 // --- settings ----------------------------------------------------------------------------------
 
@@ -412,13 +414,19 @@ pub fn role_of(src: Source) -> Role {
 /// The record on the screen as a figure: the traces shown, the zoom, the cursors and markers,
 /// the measurements with their statistics so far, and the scope's settings.
 pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
+    record_as_figure(app, d, app.prefs.show, false)
+}
+
+/// [`from_record`] with the channels `show` and, with `hidden`, the references that are not shown
+/// as well.
+fn record_as_figure(app: &HusbbApp, d: &Derived, show: [bool; 3], hidden: bool) -> Figure {
     let mut fig = Figure::default();
     app.prefs.figure.apply(&mut fig);
     fig.x_per_div = d.frame.settings.timebase;
     let mut index: [Option<usize>; 3] = [None; 3];
     for src in Source::ALL {
         let Some(t) = d.trace(src) else { continue };
-        if !app.prefs.show[src.index()] || t.volts.is_empty() {
+        if !show[src.index()] || t.volts.is_empty() {
             continue;
         }
         let x: Vec<f64> = (0..t.volts.len()).map(|i| d.time(i as f64)).collect();
@@ -436,7 +444,7 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
     // the references on the screen, in their colours
     for (i, r) in app.refs.iter().enumerate() {
         let Some(r) = r else { continue };
-        if !r.visible || r.wave.time.is_empty() {
+        if !(r.visible || hidden) || r.wave.time.is_empty() {
             continue;
         }
         fig.traces.push(Trace {
@@ -478,21 +486,35 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
         }
     }
     fig.table = measurement_rows(app, d);
-    fig.info = settings_line(d, app.prefs.show);
+    fig.info = settings_line(d, show);
     fig.source = source_line();
     app.prefs.figure.shape(&mut fig);
-    fig
+    fig.made_from(Origin::Screen)
 }
 
 /// The measurements of the list, with their statistics so far.
 pub fn measurement_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
-    let row = |it: &MeasItem| {
-        let unit = d.unit_of(it);
-        let st = app.pipe.stats.get(it).copied().unwrap_or_default();
-        let stats = if st.count > 0 { [st.mean, st.min, st.max].map(|v| format_sig(Some(v), unit, 4)).to_vec() } else { Vec::new() };
-        Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)), ..Row::default() }
-    };
-    app.prefs.items.iter().map(row).collect()
+    app.prefs.items.iter().map(|it| measured_row(app, d, it)).collect()
+}
+
+/// A measurement as a row of the table, with its statistics where it is in the list.
+pub fn measured_row(app: &HusbbApp, d: &Derived, it: &MeasItem) -> Row {
+    let unit = d.unit_of(it);
+    let st = app.pipe.stats.get(it).copied().unwrap_or_default();
+    let stats = if st.count > 0 { [st.mean, st.min, st.max].map(|v| format_sig(Some(v), unit, 4)).to_vec() } else { Vec::new() };
+    let (role, item) = ((!it.kind.is_pair()).then(|| role_of(it.source)), item_key(it));
+    Row { name: it.label(), value: format_value(d.value(it), unit), stats, role, item, ..Row::default() }
+}
+
+/// What a row of the table keeps of the measurement it is, whatever its channel is called.
+pub fn item_key(it: &MeasItem) -> String {
+    format!("{} {}", it.kind.scpi(), it.source.label())
+}
+
+/// The measurement of an [`item_key`].
+fn item_of(key: &str) -> Option<MeasItem> {
+    let (kind, source) = key.split_once(' ')?;
+    Some(MeasItem::new(MeasKind::all().find(|k| k.scpi() == kind)?, Source::ALL.into_iter().find(|s| s.label() == source)?))
 }
 
 /// Where the data came from and when, for the title band: "DSO2D15  ·  2026-12-18 14:03".
@@ -550,8 +572,14 @@ pub fn distortion_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
 /// logarithmic) over the frequencies it shows, the main source's peaks there as labelled dots and
 /// its distortion in the table.
 pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
+    spectrum(app, d, app.prefs.fft.show, None)
+}
+
+/// [`from_spectrum`] of the channels `show`, looked at closely, and its peaks looked for, where the
+/// figure it is for shows it (`close`).
+fn spectrum(app: &HusbbApp, d: &Derived, show: [bool; 3], close: Option<(f64, f64)>) -> Option<Figure> {
     let cfg = &app.prefs.fft;
-    let shown: Vec<&(Source, husbb::spectrum::Spectrum)> = d.spectra.iter().filter(|(s, sp)| cfg.show[s.index()] && sp.vrms.len() > 2).collect();
+    let shown: Vec<&(Source, husbb::spectrum::Spectrum)> = d.spectra.iter().filter(|(s, sp)| show[s.index()] && sp.vrms.len() > 2).collect();
     let first = &shown.first()?.1;
     let mut fig = Figure::default();
     app.prefs.figure.apply(&mut fig);
@@ -560,7 +588,8 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, cfg.log_freq);
     (fig.y_label, fig.y_unit) = ("Level".into(), "dBV".into());
     let start = if cfg.log_freq { first.resolution() } else { 0.0 };
-    let span = app.spec.shown(d, cfg).filter(|(a, b)| b > a && (!cfg.log_freq || *a > 0.0)).unwrap_or((start, first.nyquist()));
+    let view = app.spec.shown(d, cfg).filter(|(a, b)| b > a && (!cfg.log_freq || *a > 0.0)).unwrap_or((start, first.nyquist()));
+    let span = close.filter(|(a, b)| b > a && *a < first.nyquist()).unwrap_or(view);
     let mut main = None;
     for (src, sp) in &shown {
         if *src == cfg.main {
@@ -573,15 +602,15 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     if let Some((k, sp)) = main {
         for p in sp.peaks(100, cfg.ref_db - 90.0).into_iter().filter(|p| (span.0..=span.1).contains(&p.freq)).take(cfg.peaks.min(5)) {
             let name = d.tone.and_then(|f0| super::spectrum_view::harmonic(p.freq, f0, sp.resolution())).map_or_else(String::new, |n| format!("H{n}"));
-            fig.dots.push(Dot { trace: k, x: p.freq, label: true, name, ..Dot::default() });
+            fig.dots.push(Dot::on(k, p.freq, name));
         }
     }
     fig.table = distortion_rows(app, d);
     fig.source = source_line();
     // the frequencies of the view, and its 100 dB of scale
-    (fig.view.x0, fig.view.x1) = span;
+    (fig.view.x0, fig.view.x1) = view;
     (fig.view.y0, fig.view.y1) = (cfg.ref_db - 100.0, cfg.ref_db);
-    Some(fig)
+    Some(fig.made_from(Origin::Spectrum))
 }
 
 /// The scope's settings as the line under the plot: the channels, the time base and the trigger.
@@ -765,6 +794,7 @@ enum Drag {
 struct Snap {
     fig: Figure,
     path: Option<PathBuf>,
+    data: Option<PathBuf>,
 }
 
 const UNDO_MAX: usize = 100;
@@ -774,6 +804,8 @@ pub struct FigureEditor {
     pub fig: Option<Figure>,
     /// The file the figure came from or was saved to.
     pub path: Option<PathBuf>,
+    /// The file its data were read from, to be read again.
+    data: Option<PathBuf>,
     undo: Vec<Snap>,
     redo: Vec<Snap>,
     /// The last change that typing or dragging a value goes on with: one undo step for a run.
@@ -803,11 +835,12 @@ impl FigureEditor {
     /// A new figure in the editor; the one it replaces stays one Ctrl+Z away.
     pub fn set(&mut self, fig: Figure, path: Option<PathBuf>) {
         if let Some(old) = self.fig.take() {
-            self.push_undo(Snap { fig: old, path: self.path.clone() });
+            self.push_undo(self.snap(old));
         }
         self.redo.clear();
         self.fig = Some(fig);
         self.path = path;
+        self.data = None;
         self.sel = None;
         self.show_trace = None;
         self.drag = None;
@@ -831,6 +864,11 @@ impl FigureEditor {
         Some(as_file_name(&fig.title)).filter(|t| !t.is_empty()).or_else(|| stem(source).filter(|_| from_file))
     }
 
+    /// `fig` with the files it has now, for undo.
+    fn snap(&self, fig: Figure) -> Snap {
+        Snap { fig, path: self.path.clone(), data: self.data.clone() }
+    }
+
     fn push_undo(&mut self, s: Snap) {
         self.undo.push(s);
         if self.undo.len() > UNDO_MAX {
@@ -843,7 +881,7 @@ impl FigureEditor {
         let now = Instant::now();
         let same = matches!((key, self.last_key), (Some((k, i)), Some((lk, li, at))) if k == lk && i == li && now - at < Duration::from_millis(1200));
         if !same {
-            self.push_undo(Snap { fig: before, path: self.path.clone() });
+            self.push_undo(self.snap(before));
             self.redo.clear();
         }
         self.last_key = key.map(|(k, i)| (k, i, now));
@@ -885,18 +923,18 @@ impl FigureEditor {
     pub fn undo(&mut self) {
         let Some(prev) = self.undo.pop() else { return };
         if let Some(cur) = self.fig.replace(prev.fig) {
-            self.redo.push(Snap { fig: cur, path: self.path.clone() });
+            self.redo.push(self.snap(cur));
         }
-        self.path = prev.path;
+        (self.path, self.data) = (prev.path, prev.data);
         self.after_history();
     }
 
     pub fn redo(&mut self) {
         let Some(next) = self.redo.pop() else { return };
         if let Some(cur) = self.fig.replace(next.fig) {
-            self.push_undo(Snap { fig: cur, path: self.path.clone() });
+            self.push_undo(self.snap(cur));
         }
-        self.path = next.path;
+        (self.path, self.data) = (next.path, next.data);
         self.after_history();
     }
 
@@ -1068,6 +1106,9 @@ impl FigureEditor {
             self.toggle_mono();
         }
         self.curves_key |= plain(Key::C);
+        if plain(Key::U) {
+            act = Some(Act::Update(Fresh::Again));
+        }
         if plain(Key::E) {
             act = Some(Act::QuickExport);
         }
@@ -1478,6 +1519,8 @@ pub enum Act {
     AddFile,
     /// The screen's traces into the open figure: a new record beside the one it has.
     AddScreen,
+    /// New data in the place of those the open figure has.
+    Update(Fresh),
     Save,
     SaveAs,
     Export(Out),
@@ -1596,6 +1639,12 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if widgets::icon_button(ui, Icon::Fit, "Fit: the whole record (F, or double-click the plot)", t.control_h).clicked() {
             ed.fit();
         }
+        let button = widgets::icon_button(ui, Icon::Update, "Update: new data into this figure; its title, notes, names, colours and size stay (U)", t.control_h);
+        egui::Popup::menu(&button).width(270.0).show(|ui| {
+            if let Some(fig) = &ed.fig {
+                act = act.or_else(|| update::menu(ui, fig, update::Sources::new(have_record, &ed.path, &ed.data)));
+            }
+        });
         let mono = ed.fig.as_ref().is_some_and(|f| f.mono);
         let tip = if mono { "Back to the colours of the theme (B)" } else { "Black and white, for a print without colour (B)" };
         if widgets::icon_toggle(ui, Icon::Contrast, mono, tip).clicked() {
@@ -2341,6 +2390,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
     // in black ink, the line and the marks each trace was given
     let inked = ed.cache.as_ref().filter(|_| fig.mono).and_then(|c| c.2.inked.as_ref().map(|i| i.0.traces.clone())).unwrap_or_default();
     let before = fig.clone();
+    let from = update::Sources::new(have_record, &ed.path, &ed.data);
     let mut ch = Changes::default();
     let mut sel = ed.sel;
     let (mut focus_text, mut focus_title) = (std::mem::take(&mut ed.focus_text), std::mem::take(&mut ed.focus_title));
@@ -2359,7 +2409,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
                 sel = None;
             }
             page_section(ui, fig, app_theme, &mut ch, focus_title);
-            traces_section(ui, fig, &look, &inked, &mut ch, have_record, show, &mut ask);
+            traces_section(ui, fig, &look, &inked, &mut ch, from, show, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             // (of the one that is selected they are above)
             if sel != Some(Item::Table) {
@@ -2875,7 +2925,16 @@ const AREA_TIP: &str = "The area under the trace in a light tint of its colour, 
 const MARKS_TIP: &str = "Auto: a dot on each sample where they are few and far apart.\nA shape marks every sample while they stand apart, and places along the line where there are too many.\nMarks without a line show measured points beside a calculated curve.";
 
 #[allow(clippy::too_many_arguments)]
-fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], ch: &mut Changes, have_record: bool, show: Option<(usize, bool)>, ask: &mut Option<Act>) {
+fn traces_section(
+    ui: &mut Ui,
+    fig: &mut Figure,
+    look: &Look,
+    inked: &[Trace],
+    ch: &mut Changes,
+    from: update::Sources,
+    show: Option<(usize, bool)>,
+    ask: &mut Option<Act>,
+) {
     let n = fig.traces.len();
     let style = fig.style;
     let mut to_right: Vec<(usize, bool)> = Vec::new();
@@ -2989,20 +3048,28 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
             ui.separator();
         }
         ui.add_space(2.0);
-        let add = widgets::button(ui, Some(Icon::Plus), "Add traces")
-            .on_hover_text("Measured against simulated, before against after: traces from a file or the screen, or a theory");
-        egui::Popup::menu(&add).width(270.0).show(|ui| {
-            if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
-                *ask = Some(Act::AddFile);
-                ui.close();
-            }
-            if ui.add_enabled(have_record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
-                *ask = Some(Act::AddScreen);
-                ui.close();
-            }
-            ui.menu_button("Theory", |ui| {
-                ui.set_width(230.0);
-                if let Some(a) = curves::theories(ui, fig) {
+        ui.horizontal(|ui| {
+            let add = widgets::button(ui, Some(Icon::Plus), "Add traces")
+                .on_hover_text("Measured against simulated, before against after: traces from a file or the screen, or a theory");
+            egui::Popup::menu(&add).width(270.0).show(|ui| {
+                if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
+                    *ask = Some(Act::AddFile);
+                    ui.close();
+                }
+                if ui.add_enabled(from.record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+                    *ask = Some(Act::AddScreen);
+                    ui.close();
+                }
+                ui.menu_button("Theory", |ui| {
+                    ui.set_width(230.0);
+                    if let Some(a) = curves::theories(ui, fig) {
+                        *ask = Some(a);
+                    }
+                });
+            });
+            let new = widgets::button(ui, Some(Icon::Update), "Update").on_hover_text(update::TIP);
+            egui::Popup::menu(&new).width(270.0).show(|ui| {
+                if let Some(a) = update::menu(ui, fig, from) {
                     *ask = Some(a);
                 }
             });
@@ -3174,6 +3241,8 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
 pub fn commands(fig: &Figure, letters: Letters, have_record: bool) -> Vec<(String, &'static str, Act, bool)> {
     let mut v = curves::commands(fig);
     v.extend([
+        ("Update the figure: new data, its words and looks stay".into(), "U", Act::Update(Fresh::Again), update::ready(fig, have_record)),
+        ("Update the figure from a file (CSV, TXT, LTspice)...".into(), "", Act::Update(Fresh::File), true),
         ("Add traces from a file (CSV, TXT, LTspice)...".into(), "", Act::AddFile, true),
         ("Add the screen's traces to the figure".into(), "", Act::AddScreen, have_record),
         ("Figure: black and white, or in colour".into(), "B", Act::Ink, true),
@@ -3206,10 +3275,14 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             Some(d) => open(app, from_record(app, d), "The screen"),
             None => app.snack("Error: no record on the screen yet"),
         },
-        Act::FromSpectrum => match d.and_then(|d| from_spectrum(app, d)) {
-            Some(fig) => open(app, fig, "The spectrum"),
-            None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
-        },
+        Act::FromSpectrum => {
+            let show = app.prefs.fft.show;
+            let worked_out = d.filter(|d| d.spectra.is_empty()).map(|d| update::with_spectra(app, d, show));
+            match worked_out.as_ref().or(d).and_then(|d| from_spectrum(app, d)) {
+                Some(fig) => open(app, fig, "The spectrum"),
+                None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
+            }
+        }
         Act::FromXy => match d.and_then(|d| super::graph::xy_figure(app, d)) {
             Some(fig) => open(app, fig, "The XY plot"),
             None => app.snack("Error: XY needs CH1 and CH2 on"),
@@ -3233,6 +3306,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
                 add_path(app, &p);
             }
         }
+        Act::Update(how) => update::run(app, how, d),
         Act::AddScreen => match d {
             Some(d) if app.figure.fig.is_some() => {
                 let other = from_record(app, d);
@@ -3382,7 +3456,7 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
         fp.shape(&mut fig);
     }
     fig.source = name;
-    Ok((fig, sim))
+    Ok((fig.made_from(Origin::File), sim))
 }
 
 /// Opens a saved figure, an LTspice export or data columns (CSV, TXT) as a new figure, in the
@@ -3393,6 +3467,7 @@ pub fn open_path(app: &mut HusbbApp, path: &Path) {
     match read_figure(app, path) {
         Ok((fig, _)) => {
             app.figure.set(fig, saved.then(|| path.to_path_buf()));
+            app.figure.data = (!saved).then(|| path.to_path_buf());
             app.prefs.view = ViewMode::Figure;
             app.snack(format!("Opened {name}"));
         }
@@ -3836,7 +3911,74 @@ mod tests {
         // what suits a frequency response
         let bode = commands(&of("Hz"), Letters::Shapes, false);
         assert!(bode.iter().any(|c| c.0 == "Fit to Vout: Low-pass, first order") && !bode.iter().any(|c| c.0.contains("Exponential")));
-        assert!(bode.iter().all(|c| c.3 != (c.2 == Act::AddScreen)));
+        // without a record there is nothing on the screen to take: a file can be read again
+        let off = |fig: &Figure| commands(fig, Letters::Shapes, false).into_iter().filter(|c| !c.3).map(|c| c.2).collect::<Vec<_>>();
+        assert_eq!(off(&of("Hz")), [Act::Update(Fresh::Again), Act::AddScreen]);
+        assert_eq!(off(&of("s").made_from(Origin::File)), [Act::AddScreen]);
+        assert!(all.iter().all(|c| c.3));
+    }
+
+    #[test]
+    fn an_update_is_one_step_there_and_back() {
+        let mut ed = editor();
+        let made = ed.fig.take().unwrap().made_from(Origin::Screen);
+        ed.set(made.clone(), None);
+        ed.edit(None, |f| {
+            f.title = "RC low-pass".into();
+            f.notes.push(Note { text: "here".into(), a: [2e-4, 0.5], b: [2e-4, 0.5], ..Note::default() });
+        });
+        let steps = ed.undo.len();
+        // the same measured again, at half the level
+        let mut again = made.clone();
+        let t = &mut again.traces[0];
+        t.data = Arc::new(Samples { x: t.data.x.clone(), y: t.data.y.iter().map(|v| v / 2.0).collect() });
+        let top = |ed: &FigureEditor| ed.fig.as_ref().unwrap().traces[0].data.y.iter().fold(0.0f64, |a, v| a.max(*v));
+        assert_eq!(ed.renew(again.clone(), Some("again.csv".into())).unwrap(), Vec::<String>::new());
+        assert!((top(&ed) - 0.5).abs() < 1e-3 && ed.undo.len() == steps + 1);
+        let fig = ed.fig.as_ref().unwrap();
+        assert_eq!((fig.title.as_str(), fig.notes.len(), ed.data.as_deref()), ("RC low-pass", 1, Some(Path::new("again.csv"))));
+        ed.undo();
+        assert!((top(&ed) - 1.0).abs() < 1e-3 && ed.data.is_none() && ed.fig.as_ref().unwrap().title == "RC low-pass");
+        ed.redo();
+        assert!((top(&ed) - 0.5).abs() < 1e-3 && ed.data.is_some());
+        // what does not fit leaves everything as it is
+        let before = format!("{:?}", ed.fig);
+        again.x_unit = "Hz".into();
+        assert!(ed.renew(again.made_from(Origin::Spectrum), None).is_err());
+        assert!(format!("{:?}", ed.fig) == before && ed.undo.len() == steps + 1);
+    }
+
+    #[test]
+    fn a_data_file_is_found_again() {
+        let dir = std::env::temp_dir().join(format!("husbb_again_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (csv, saved) = (dir.join("rc.csv"), Some(dir.join("RC filter.husbbfig")));
+        let mut fig = editor().fig.unwrap();
+        fig.source = "rc.csv".into();
+        let fig = fig.made_from(Origin::File);
+        let data_of = |fig: &Figure, path: &Option<PathBuf>, data: Option<PathBuf>| update::Sources::new(false, path, &data).data_of(fig);
+        assert_eq!(data_of(&fig, &saved, Some(csv.clone())), None);
+        std::fs::write(&csv, "t (s),CH1 (V)\n0,1\n1,2\n").unwrap();
+        // where it was read from, or beside the saved figure
+        assert_eq!(data_of(&fig, &None, Some(csv.clone())), Some(csv.clone()));
+        assert_eq!(data_of(&fig, &saved, None), Some(csv.clone()));
+        assert_eq!(data_of(&fig, &None, None), None);
+        // the source line of a record is not a file
+        assert_eq!(data_of(&fig.clone().made_from(Origin::Screen), &saved, None), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn measurements_are_known_by_what_they_are() {
+        let all: Vec<MeasItem> = MeasKind::all().flat_map(|k| Source::ALL.map(|s| MeasItem::new(k, s))).collect();
+        let mut keys = std::collections::HashMap::new();
+        for it in &all {
+            assert_eq!(item_of(&item_key(it)), Some(*it));
+            assert!(keys.insert(item_key(it), *it).is_none_or(|other| other == *it), "{}", item_key(it));
+        }
+        for not in ["", "Vpp", "-3 dB", "FREQuency", "FREQuency CH9"] {
+            assert_eq!(item_of(not), None, "{not}");
+        }
     }
 
     #[test]

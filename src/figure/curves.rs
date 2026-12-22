@@ -16,6 +16,8 @@ pub struct Calc {
     pub to: Option<f64>,
     /// The curve as it was fitted, until its formula is changed by hand.
     pub fit: Option<Fit>,
+    /// The part of its trace it was fitted to; none: all of it.
+    pub over: Option<(f64, f64)>,
     /// The trace it was fitted to, by its place in the list; of a filter's phase, the curve fitted
     /// to its gain.
     pub of: Option<usize>,
@@ -29,6 +31,25 @@ pub struct Calc {
     /// What the samples were worked out from.
     #[serde(skip)]
     key: u64,
+}
+
+/// Which part of a trace a curve is fitted to.
+#[derive(Clone, Copy, Debug, Default)]
+struct Part {
+    /// What two cursors mark.
+    marked: Option<(f64, f64)>,
+    /// Without them, what it was fitted to before.
+    over: Option<(f64, f64)>,
+    /// Else of what shows one rise or one ringing, the one nearest to here.
+    near: Option<f64>,
+}
+
+/// A curve fitted to a part of a trace: to which, and from where to where it is drawn (none:
+/// along everything).
+struct Fitted {
+    fit: Fit,
+    over: Option<(f64, f64)>,
+    drawn: Option<(f64, f64)>,
 }
 
 /// What a formula calls the place along an axis in `unit`.
@@ -239,24 +260,29 @@ impl Figure {
 
     // --- fits ---------------------------------------------------------------------------------
 
-    /// The part between the outermost two time cursors.
+    /// The part between the outermost two time cursors (those that show where the data have
+    /// something, as a sweep's −3 dB points, mark nothing).
     pub fn marked_span(&self) -> Option<(f64, f64)> {
-        let at = self.cursors.iter().filter(|c| c.axis == CursorAxis::X && c.at.is_finite()).map(|c| (c.at, c.at));
+        let mark = |c: &&Cursor| c.axis == CursorAxis::X && c.at.is_finite() && c.found != Some(c.at);
+        let at = self.cursors.iter().filter(mark).map(|c| (c.at, c.at));
         at.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).filter(|(a, b)| b > a)
     }
 
-    /// Fits `model` to trace `i`: to what two time cursors mark, else to `over`, else to what shows
-    /// of it - of that to one rise or one ringing, the one nearest to `near`. The curve, and from
-    /// where to where it is drawn.
-    fn fitted(&self, i: usize, model: Model, near: Option<f64>, over: Option<(f64, f64)>) -> Result<(Fit, Option<(f64, f64)>), String> {
+    /// A curve of `model` is fitted to one rise or one ringing of trace `i`, not to several.
+    fn fits_one(&self, i: usize, model: Model) -> bool {
+        matches!(model, Model::Exponential | Model::Damped) && self.x_unit == "s" && self.traces.get(i).is_some_and(|t| !t.path)
+    }
+
+    /// Fits `model` to `part` of trace `i`.
+    fn fitted(&self, i: usize, model: Model, part: Part) -> Result<Fitted, String> {
         let t = self.traces.get(i).ok_or("no such trace")?;
-        let marked = self.marked_span();
+        let Part { marked, over, near } = part;
         let v = self.drawn_view();
         let (x0, x1) = marked.or(over).unwrap_or((v.x0, v.x1));
         let d = &t.data;
         let there = |k: &usize| (x0..=x1).contains(&d.x[*k]);
         let (x, y): (Vec<f64>, Vec<f64>) = (0..t.len()).filter(there).map(|k| (d.x[k], d.y[k])).unzip();
-        let single = matches!(model, Model::Exponential | Model::Damped) && !t.path && self.x_unit == "s";
+        let single = self.fits_one(i, model);
         // the span it had is one rise already
         let whole = !single || marked.is_none() && over.is_some();
         let (a, b) = if whole { (0, x.len().saturating_sub(1)) } else { fit::part(model, &x, &y, near.unwrap_or((x0 + x1) / 2.0)) };
@@ -273,29 +299,33 @@ impl Figure {
                 Some((from, if marked.or(over).is_some() && b + 1 == x.len() { x1 } else { x[b] }))
             }
             // a straight line goes on a little, to show where it leads
-            Model::Line if marked.is_some() => {
+            Model::Line if marked.or(over).is_some() => {
                 let more = 0.15 * (x1 - x0);
                 Some((x0 - more, x1 + more))
             }
-            Model::Slope if marked.is_some() && x0 > 0.0 => {
+            Model::Slope if marked.or(over).is_some() && x0 > 0.0 => {
                 let more = (x1 / x0).powf(0.15);
                 Some((x0 / more, x1 * more))
             }
-            _ => marked,
+            _ => marked.or(over),
         };
-        Ok((fit, drawn))
+        let all = t.x_span(self.log_x()).is_none_or(|(lo, hi)| x0 <= lo && x1 >= hi);
+        let over = if single { drawn } else { (!all).then_some((x0, x1)) };
+        // (fitted to everything, it goes on wherever the axis does)
+        let drawn = drawn.filter(|_| single || marked.is_some() || !all);
+        Ok(Fitted { fit, over, drawn })
     }
 
     /// Fits a curve to trace `i` and adds it, dressed to show on that trace in `look`; to a
     /// filter's gain also its phase, where the figure has one. Returns where in the list the curve
     /// is.
     pub fn add_fit(&mut self, i: usize, model: Model, near: Option<f64>, look: &Look) -> Result<usize, String> {
-        let (fit, drawn) = self.fitted(i, model, near, None)?;
+        let Fitted { fit, over, drawn } = self.fitted(i, model, Part { marked: self.marked_span(), over: None, near })?;
         let along = axis_names(&self.x_unit)[0];
         let of = &self.traces[i];
         let (role, line) = self.dress(i, None, look);
         let at = self.traces.len();
-        let calc = Calc { formula: fit.formula(along), from: drawn.map(|d| d.0), to: drawn.map(|d| d.1), of: Some(i), ..Calc::default() };
+        let calc = Calc { formula: fit.formula(along), from: drawn.map(|d| d.0), to: drawn.map(|d| d.1), over, of: Some(i), ..Calc::default() };
         let curve = Trace {
             name: fit.title(),
             role,
@@ -347,13 +377,28 @@ impl Figure {
     /// Fits curve `i` once more, to where the cursors are now or to where it was; its phase, and
     /// what the figure says of it, follow.
     pub fn fit_again(&mut self, i: usize) -> Result<(), String> {
+        self.refit(i, false)
+    }
+
+    /// [`Figure::fit_again`]; with `anew`, to other data than before: cursors count only where they
+    /// mark what it was fitted to, and one rise or one ringing is looked for again near the one it
+    /// was fitted to, as it may be longer now.
+    pub(super) fn refit(&mut self, i: usize, anew: bool) -> Result<(), String> {
         let t = self.traces.get(i).ok_or("no such trace")?;
         let calc = t.calc.as_deref().ok_or("not a fitted curve")?;
         let old = calc.fit.as_ref().ok_or("not a fitted curve")?;
         let source = calc.of.filter(|k| self.traces.get(*k).is_some_and(|t| !t.is_calculated())).ok_or("the trace it was fitted to is gone")?;
-        let whole = self.measured_x();
-        let over = (calc.from.unwrap_or(whole.0), calc.to.unwrap_or(whole.1));
-        let (fit, drawn) = self.fitted(source, old.model, None, Some(over))?;
+        // (a figure from before the part was noted has where the curve goes)
+        let had = calc.over.or(calc.from.zip(calc.to));
+        let same = |m: &(f64, f64)| had.is_some_and(|h| (m.0 - h.0).abs().max((m.1 - h.1).abs()) < 0.05 * (h.1 - h.0));
+        let marked = self.marked_span().filter(|m| !anew || same(m));
+        let part = match had.filter(|_| anew && marked.is_none() && self.fits_one(source, old.model)) {
+            Some((a, b)) => Part { near: Some((a + b) / 2.0), ..Part::default() },
+            None => Part { marked, over: had.or(Some(self.measured_x())), near: None },
+        };
+        let everywhere = marked.is_none() && calc.from.is_none() && calc.to.is_none();
+        let Fitted { fit, over, drawn } = self.fitted(source, old.model, part)?;
+        let drawn = drawn.filter(|_| !everywhere);
         let named = t.name == old.title();
         let along = axis_names(&self.x_unit)[0];
         let phase = self.phase_like(&fit, source).map(|(_, f)| f);
@@ -362,12 +407,12 @@ impl Figure {
             t.name = fit.title();
         }
         if let Some(c) = &mut t.calc {
-            (c.formula, c.from, c.to) = (fit.formula(along), drawn.map(|d| d.0), drawn.map(|d| d.1));
+            (c.formula, c.from, c.to, c.over) = (fit.formula(along), drawn.map(|d| d.0), drawn.map(|d| d.1), over);
             c.fit = Some(fit);
         }
         for c in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()).filter(|c| c.of == Some(i)) {
             if let Some(f) = &phase {
-                (c.formula, c.from, c.to) = (f.clone(), drawn.map(|d| d.0), drawn.map(|d| d.1));
+                (c.formula, c.from, c.to, c.over) = (f.clone(), drawn.map(|d| d.0), drawn.map(|d| d.1), over);
             }
         }
         self.calculate();

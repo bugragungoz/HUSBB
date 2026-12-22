@@ -32,6 +32,7 @@ pub enum Icon {
     Falling,
     Either,
     Reset,
+    Update,
     Folder,
     Trash,
     Pointer,
@@ -101,6 +102,7 @@ fn body(icon: Icon) -> String {
         Icon::Falling => r#"<path d="M3 6h6.5v12H21"/><path d="M7 13l2.5 2.5L12 13"/>"#,
         Icon::Either => r#"<path d="M3 18h4.5V6h9v12H21"/><path d="M5 11l2.5-2.5L10 11M14 13l2.5 2.5L19 13"/>"#,
         Icon::Reset => r#"<path d="M5 8.5A7.8 7.8 0 1 1 4.2 12"/><path d="M5 4v4.5h4.5"/>"#,
+        Icon::Update => r#"<path d="M19.6 10.6A7.8 7.8 0 0 0 5.4 8.4M4.4 13.4a7.8 7.8 0 0 0 14.2 2.2"/><path d="M5 4v4.6h4.6M19 20v-4.6h-4.6"/>"#,
         Icon::Folder => r#"<path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>"#,
         Icon::Trash => {
             r#"<path d="M4.5 7h15M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7M6.5 7l.9 11.6A1.5 1.5 0 0 0 8.9 20h6.2a1.5 1.5 0 0 0 1.5-1.4L17.5 7M10.5 11v5M13.5 11v5"/>"#

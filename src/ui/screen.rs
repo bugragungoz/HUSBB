@@ -127,7 +127,27 @@ pub enum ScreenAction {
     ToFigure,
     /// The spectrum into the figure view.
     SpectrumToFigure,
+    /// New data into the figure that is open there.
+    UpdateFigure,
 }
+
+/// The menus' last words on figures: a new one of what they are of, and new data for the one that
+/// is open (`update`), when it is of that. Returns which was asked for.
+pub fn figure_items(ui: &mut egui::Ui, update: bool, new: ScreenAction, tip: &str) -> Option<ScreenAction> {
+    let mut action = None;
+    if ui.button("Send to figure").on_hover_text(tip).clicked() {
+        action = Some(new);
+    }
+    if update && ui.button("Update the figure").on_hover_text(UPDATE_TIP).clicked() {
+        action = Some(ScreenAction::UpdateFigure);
+    }
+    if action.is_some() {
+        ui.close();
+    }
+    action
+}
+
+pub const UPDATE_TIP: &str = "This into the figure that is open, in the place of its data: its title, notes, names, colours and size stay";
 
 /// Measurements offered in the right-click menu.
 const QUICK_MEASURE: [MeasKind; 12] = [
@@ -191,6 +211,8 @@ pub struct TimeInput<'a> {
     pub marks: Option<(&'a Marks, Color32)>,
     /// A decoded item picked in the decode table: its time span, seconds.
     pub highlight: Option<(f64, f64)>,
+    /// A figure is open that takes this record in the place of its own.
+    pub update_figure: bool,
 }
 
 /// A pass/fail mask on the screen: the band and the failing samples of the record shown.
@@ -827,10 +849,8 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
         action = Some(ScreenAction::Copy);
         ui.close();
     }
-    if ui.button("Send to figure").on_hover_text("A figure for a report: add a title, notes, arrows, cursors and dots, then export PNG, SVG or PDF").clicked() {
-        action = Some(ScreenAction::ToFigure);
-        ui.close();
-    }
+    let tip = "A figure for a report: add a title, notes, arrows, cursors and dots, then export PNG, SVG or PDF";
+    action = action.or(figure_items(ui, input.update_figure, ScreenAction::ToFigure, tip));
     if ui.add(egui::Button::new("Export").shortcut_text("E")).on_hover_text("PNG, CSV or WAV into the export folder, as chosen in Settings").clicked() {
         action = Some(ScreenAction::Export);
         ui.close();

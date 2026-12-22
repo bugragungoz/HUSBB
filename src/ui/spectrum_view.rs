@@ -10,7 +10,7 @@ use husbb::spectrum::{Combine, Spectrum, Window, db};
 
 use super::analysis::{Derived, FftCfg, FftSpan};
 use super::overview::{self, Strip};
-use super::screen::{ScreenAction, text_panel};
+use super::screen::{self, ScreenAction, text_panel};
 use super::theme;
 
 #[derive(Default)]
@@ -121,7 +121,7 @@ pub(super) fn harmonic(f: f64, f0: f64, resolution: f64) -> Option<u32> {
 }
 
 /// The right-click menu of the spectrum; returns what the app has to do (copy, export).
-fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView) -> Option<ScreenAction> {
+fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, update_figure: bool) -> Option<ScreenAction> {
     let mut action = None;
     ui.set_min_width(230.0);
     let tip = d.tone.map_or_else(
@@ -178,10 +178,8 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecV
         }
     });
     ui.separator();
-    if ui.button("Send to figure").on_hover_text("The spectrum in a figure for a report, with its peaks and distortion").clicked() {
-        action = Some(ScreenAction::SpectrumToFigure);
-        ui.close();
-    }
+    let tip = "The spectrum in a figure for a report, with its peaks and distortion";
+    action = action.or(screen::figure_items(ui, update_figure, ScreenAction::SpectrumToFigure, tip));
     if ui.button("Copy screen").clicked() {
         action = Some(ScreenAction::Copy);
         ui.close();
@@ -200,6 +198,8 @@ pub struct Extras<'a> {
     pub strip: bool,
     /// Hover readout (off for automated screenshots).
     pub hover: bool,
+    /// A figure is open that takes this spectrum in the place of its own.
+    pub update_figure: bool,
 }
 
 /// Paints the spectra of `d`; returns the screen rectangle and what its menu asked for.
@@ -285,7 +285,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         cfg.span = if cfg.span == FftSpan::Whole { FftSpan::Harmonics } else { FftSpan::Whole };
     }
     let mut action = None;
-    resp.context_menu(|ui| action = context_menu(ui, d, cfg, st));
+    resp.context_menu(|ui| action = context_menu(ui, d, cfg, st, with.update_figure));
     (ax.f0, ax.f1) = st.shown(d, cfg).map_or(whole, |(a, b)| (a.max(whole.0), b.min(nyq)));
     ax.log = cfg.log_freq;
     if ax.f1 <= ax.f0 {

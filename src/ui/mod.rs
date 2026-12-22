@@ -253,6 +253,8 @@ struct Snack {
     at: Instant,
     /// The message tells of a change Ctrl+Z puts back: it has an Undo button.
     undo: bool,
+    /// That change was made to the figure, which has steps of its own.
+    of_figure: bool,
     /// The file or folder the message names: it has a button to show it.
     file: Option<PathBuf>,
 }
@@ -260,7 +262,7 @@ struct Snack {
 impl Snack {
     fn new(msg: String, undo: bool) -> Self {
         let file = named_path(&msg);
-        Self { msg, at: Instant::now(), undo, file }
+        Self { msg, at: Instant::now(), undo, of_figure: false, file }
     }
 
     /// Seconds on the screen: longer with a button, to leave time to reach it, and for an error,
@@ -546,6 +548,11 @@ impl HusbbApp {
         self.snack = Some(Snack::new(msg.into(), true));
     }
 
+    /// The same of a change to the figure.
+    fn snack_figure(&mut self, msg: impl Into<String>) {
+        self.snack = Some(Snack { of_figure: true, ..Snack::new(msg.into(), true) });
+    }
+
     /// Puts a session or setup file at the top of the recent list.
     fn remember(&mut self, path: &Path) {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -609,6 +616,14 @@ impl HusbbApp {
         let mut need_fft = matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft);
         if self.prefs.view == ViewMode::Graphs
             && let Some(need) = self.prefs.graph.spectra()
+        {
+            need_fft = true;
+            for (s, n) in fft.show.iter_mut().zip(need) {
+                *s |= n;
+            }
+        }
+        if self.prefs.view == ViewMode::Figure
+            && let Some(need) = figure_view::spectra(&self.figure)
         {
             need_fft = true;
             for (s, n) in fft.show.iter_mut().zip(need) {
@@ -790,9 +805,17 @@ impl HusbbApp {
 
     /// The record on screen: the held one, or the live one.
     fn displayed(&mut self) -> Option<Derived> {
-        match &self.hold {
+        match &mut self.hold {
             None => self.pipe.live.clone(),
-            Some(Held::Snapshot(d)) => Some((**d).clone()),
+            Some(Held::Snapshot(_)) => {
+                // worked out again when the analysis settings change, or a view needs more of it
+                let cfg = self.proc_cfg();
+                let Some(Held::Snapshot(d)) = &mut self.hold else { return None };
+                if let Some(new) = self.pipe.derive_again(d, &cfg) {
+                    **d = new;
+                }
+                Some((**d).clone())
+            }
             Some(Held::History(seq)) => {
                 let seq = *seq;
                 // derived again when the analysis settings change (math, FFT, decoding...)
@@ -1605,6 +1628,10 @@ impl HusbbApp {
             }
             ui.close();
         }
+        if figure_view::takes(&self.figure, self.prefs.view) && ui.add_enabled(have, egui::Button::new("Update the figure")).on_hover_text(screen::UPDATE_TIP).clicked() {
+            figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Screen), d);
+            ui.close();
+        }
         if ui.button("Screen as PNG...").on_hover_text("With the title band and the signature, as set in Settings").clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name(file_name("png")).add_filter("PNG", &["png"]).save_file() {
                 self.save_png(ctx, path.clone(), Some(self.screen_rect), false);
@@ -1808,7 +1835,9 @@ impl HusbbApp {
         let ctx = ui.ctx().clone();
         let t = theme::p();
         let alpha = ((life - age) / 0.3).clamp(0.0, 1.0);
-        let (msg, with_undo, file) = (snack.msg.clone(), snack.undo && self.undo.last().is_some(), snack.file.clone());
+        let of_figure = snack.of_figure;
+        let can_undo = if of_figure { self.prefs.view == ViewMode::Figure && self.figure.can_undo() } else { self.undo.last().is_some() };
+        let (msg, with_undo, file) = (snack.msg.clone(), snack.undo && can_undo, snack.file.clone());
         let mut undo_clicked = false;
         let shown = egui::Area::new(egui::Id::unique("husbb_snack"))
             .order(egui::Order::Middle)
@@ -1863,7 +1892,10 @@ impl HusbbApp {
                         });
                     });
             });
-        if undo_clicked {
+        if undo_clicked && of_figure {
+            self.figure.undo();
+            self.snack = None;
+        } else if undo_clicked {
             undo::undo(self);
         } else if shown.response.contains_pointer() {
             // stays while the pointer is on it
@@ -2001,6 +2033,7 @@ impl HusbbApp {
             let full = (d.time(0.0), d.time(d.points().saturating_sub(1) as f64));
             (meas_marks::marks(d, &it, self.time.zoom.window.unwrap_or(full)), it.color())
         });
+        let [update_figure, update_spectrum] = [ViewMode::Time, ViewMode::Fft].map(|of| figure_view::takes(&self.figure, of));
         let time_input = |footer: bool| TimeInput {
             d,
             show: self.prefs.show,
@@ -2026,6 +2059,7 @@ impl HusbbApp {
             gate_span,
             marks: marks.as_ref().map(|(m, c)| (m, *c)),
             highlight: self.hover_decode.or(self.decode_sel),
+            update_figure,
         };
         let mut screen_action = None;
         match self.prefs.view {
@@ -2048,14 +2082,14 @@ impl HusbbApp {
                 screen_action = out.action;
                 ui.painter().line_segment([pos2(top.left(), split), pos2(top.right(), split)], Stroke::new(1.0, theme::p().line));
                 let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
-                let with = spectrum_view::Extras { left_tags: &[], strip: self.prefs.strip, hover: !self.ephemeral };
+                let with = spectrum_view::Extras { left_tags: &[], strip: self.prefs.strip, hover: !self.ephemeral, update_figure: update_spectrum };
                 let (r2, spec_action) = spectrum_view::show(&mut c2, d, &mut self.prefs.fft, &mut self.spec, &with);
                 screen_action = screen_action.or(spec_action);
                 self.screen_rect = out.rect.union(r2);
             }
             ViewMode::Fft => {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(screen_area));
-                let with = spectrum_view::Extras { left_tags: &left_tags, strip: self.prefs.strip, hover: !self.ephemeral };
+                let with = spectrum_view::Extras { left_tags: &left_tags, strip: self.prefs.strip, hover: !self.ephemeral, update_figure: update_spectrum };
                 let (r, spec_action) = spectrum_view::show(&mut child, d, &mut self.prefs.fft, &mut self.spec, &with);
                 self.screen_rect = r;
                 screen_action = spec_action;
@@ -2177,6 +2211,7 @@ impl HusbbApp {
             ScreenAction::Autoset => undo::autoset(self),
             ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
             ScreenAction::SpectrumToFigure => figure_view::run(self, figure_view::Act::FromSpectrum, Some(d)),
+            ScreenAction::UpdateFigure => figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Screen), Some(d)),
         }
     }
 
@@ -2312,6 +2347,11 @@ impl HusbbApp {
                 "figcursors" if self.figure.fig.is_some() => figure_view::cursors_auto(&mut self.figure, v),
                 "figfit" if self.figure.fig.is_some() => figure_view::curve_auto(self, v),
                 "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
+                // after so many records from where the figure has its data, or a file's data at once
+                "figupdate" if self.figure.fig.is_some() && v.parse().map_or(true, |n| records >= n) => match v.parse::<u64>() {
+                    Ok(_) => figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Again), Some(d)),
+                    Err(_) => figure_view::update_from(self, Path::new(v)),
+                },
                 "figaddscreen" if self.figure.fig.is_some() && records >= v.parse().unwrap_or(8) => {
                     figure_view::run(self, figure_view::Act::AddScreen, Some(d));
                 }
@@ -2423,6 +2463,7 @@ impl HusbbApp {
                         ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
                         ("C", "Curves: fit one to a trace, or draw a theory"),
+                        ("U", "Update: new data, its words and looks stay"),
                         ("Wheel, right drag", "Zoom at the pointer, pan"),
                         ("F", "The whole record again"),
                         ("B", "Black and white, for print"),
@@ -2864,7 +2905,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
 }
 
 /// The keys of `--set` that wait for a record or a figure, or for the picture at the end.
-const WHILE_RUNNING: [&str; 25] = [
+const WHILE_RUNNING: [&str; 26] = [
     "snap",
     "markers",
     "note",
@@ -2887,6 +2928,7 @@ const WHILE_RUNNING: [&str; 25] = [
     "figfit",
     "figadd",
     "figaddscreen",
+    "figupdate",
     "screenpng",
     "record",
     "measlog",

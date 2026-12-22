@@ -9,12 +9,12 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use serde::{Deserialize, Serialize};
 
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, Table, VLine};
-use husbb::figure::{self, Cursor, CursorAxis, Figure, LineStyle, Note, NoteKind, Page, Place, Role, Row, Samples, Scene, Trace, axis_frac, axis_value};
+use husbb::figure::{self, Cursor, CursorAxis, Figure, LineStyle, Note, NoteKind, Origin, Page, Place, Role, Row, Samples, Scene, Trace, axis_frac, axis_value};
 use husbb::measure::typeset;
 use husbb::spectrum::{Spectrum, Window, db};
 use husbb::{fonts, graph_page};
 
-use super::analysis::{Derived, MeasItem, Pipeline, Source, format_sig, format_value};
+use super::analysis::{Derived, MeasItem, MeasKind, Pipeline, Source, format_sig, format_value};
 use super::brand::{self, Branding};
 use super::icons::{self, Icon};
 use super::plot::{self, Action, PlotView, Tool};
@@ -44,6 +44,11 @@ impl Kind {
             Kind::Trend => "Trend",
             Kind::Distribution => "Distribution",
         }
+    }
+
+    /// In a sentence.
+    pub fn name(self) -> &'static str {
+        if self == Kind::Xy { "XY" } else { self.file_tag() }
     }
 
     fn file_tag(self) -> &'static str {
@@ -540,7 +545,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
             c.empty = if chosen.is_empty() { "Add measurements in the Measure tab".into() } else { "Waiting for measurements...".into() };
         }
         Kind::Distribution => {
-            let it = cfg.item.filter(|i| items.contains(i)).or_else(|| items.first().copied());
+            let it = distribution_item(cfg, items);
             c.y = Axis { whole: true, ..Axis::new("Records", "") };
             c.zero_y = true;
             match it {
@@ -606,6 +611,11 @@ fn trend_items(cfg: &PanelCfg, items: &[MeasItem], unit_of: &dyn Fn(&MeasItem) -
     let Some(first) = items.first() else { return Vec::new() };
     let unit = unit_of(first);
     items.iter().filter(|i| unit_of(i) == unit).take(3).copied().collect()
+}
+
+/// The measurement whose distribution shows: the chosen one, or the first of the list.
+fn distribution_item(cfg: &PanelCfg, items: &[MeasItem]) -> Option<MeasItem> {
+    cfg.item.filter(|i| items.contains(i)).or_else(|| items.first().copied())
 }
 
 /// What is measured in `unit`.
@@ -1415,16 +1425,37 @@ const TO_FIGURE_TIP: &str = "A figure for a report of this graph, with its zoom,
 /// Graph `i` as a figure for a report, as it shows.
 pub fn figure(app: &HusbbApp, i: usize, d: Option<&Derived>) -> Option<Figure> {
     let b = app.graph.built.get(i)?.as_ref()?;
-    to_figure(app, &app.prefs.graph.panels[i], b, Some(&app.graph.views[i]), d)
+    let view = &app.graph.views[i];
+    to_figure(app, &app.prefs.graph.panels[i], b, Some(view), Some(view.shown.0), d)
+}
+
+/// The graph of a figure once more, of the record and the measurements there are now: `settings`
+/// are those it was made with, `close` what the figure shows of its axis.
+pub fn figure_again(app: &HusbbApp, settings: &str, close: Option<(f64, f64)>, d: &Derived) -> Option<Figure> {
+    let cfg: PanelCfg = ron::from_str(settings).ok()?;
+    to_figure(app, &cfg, &build(&cfg, Some(d), &app.pipe, &app.prefs.items, &app.graph.snapshots), None, close, Some(d))
+}
+
+/// The kind of the graph a figure was made of.
+pub fn kind_of(settings: &str) -> Option<Kind> {
+    ron::from_str(settings).ok().map(|cfg: PanelCfg| cfg.kind)
+}
+
+/// The channels whose spectra that graph shows; none for one of another kind.
+pub fn spectra_of(settings: &str) -> Option<[bool; 3]> {
+    ron::from_str(settings).ok().filter(|cfg: &PanelCfg| cfg.kind == Kind::Spectrum).map(|cfg| cfg.sources)
 }
 
 /// The XY view as a figure: CH2 against CH1.
 pub fn xy_figure(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let cfg = PanelCfg::of(Kind::Xy);
-    to_figure(app, &cfg, &build(&cfg, Some(d), &app.pipe, &app.prefs.items, &[]), None, Some(d))
+    let fig = to_figure(app, &cfg, &build(&cfg, Some(d), &app.pipe, &app.prefs.items, &[]), None, None, Some(d))?;
+    Some(fig.made_from(Origin::Xy))
 }
 
-fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>, d: Option<&Derived>) -> Option<Figure> {
+/// A graph as a figure, in the view it has, or with all it shows; `close` is what of its axis is
+/// kept in detail.
+fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>, close: Option<(f64, f64)>, d: Option<&Derived>) -> Option<Figure> {
     let c = &b.chart;
     if !c.has_data() {
         return None;
@@ -1460,8 +1491,8 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
             others += 1;
             Role::Other(others - 1)
         });
-        let data = match (cfg.kind, shown) {
-            (Kind::Spectrum, Some((x, _))) if s.len() > 2 => {
+        let data = match (cfg.kind, close.filter(|x| x.1 > x.0)) {
+            (Kind::Spectrum, Some(x)) if s.len() > 2 => {
                 let df = s.xs[1] - s.xs[0];
                 figure_view::spectrum_samples(df, 1..s.len() + 1, |i| if cfg.db { figure_view::rounded_db(s.ys[i - 1]) } else { s.ys[i - 1] }, x)
             }
@@ -1517,7 +1548,8 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
     }
     for l in c.vlines.iter().filter(|l| !l.label.is_empty()) {
         let (a, b) = ([l.x, v.y1], [l.x, v.y0]);
-        fig.notes.push(Note { kind: NoteKind::Line, a, b, text: l.label.clone(), width: 1.5, dashed: l.dashed, ..Note::default() });
+        let (text, found) = (l.label.clone(), Some((l.x, l.label.clone())));
+        fig.notes.push(Note { kind: NoteKind::Line, a, b, text, width: 1.5, dashed: l.dashed, found, ..Note::default() });
     }
 
     // what the graph is of
@@ -1555,13 +1587,16 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
             fig.title = format!("{} against {}", fig.y_label, fig.x_label);
             fig.info = figure_view::settings_line(d, [true, true, false]);
             let row = |name: String, value: String, role| Row { name, value, role, ..Row::default() };
+            let of = |kind: MeasKind, src: Source| figure_view::item_key(&MeasItem::new(kind, src));
             for src in [Source::Ch1, Source::Ch2] {
                 if let Some(f) = d.meas.get(&src).and_then(|m| m.freq) {
-                    fig.table.push(row(format!("Frequency {}", src.display()), format_value(Some(f), "Hz"), Some(figure_view::role_of(src))));
+                    let r = row(format!("Frequency {}", src.display()), format_value(Some(f), "Hz"), Some(figure_view::role_of(src)));
+                    fig.table.push(Row { item: of(MeasKind::Freq, src), ..r });
                 }
             }
             if let Some(ph) = d.pair.phase {
-                fig.table.push(row(format!("Phase {}\u{2192}{}", fig.x_label, fig.y_label), format_value(Some(ph), "\u{b0}"), None));
+                let r = row(format!("Phase {}\u{2192}{}", fig.x_label, fig.y_label), format_value(Some(ph), "\u{b0}"), None);
+                fig.table.push(Row { item: of(MeasKind::Phase, Source::Ch1), ..r });
             }
         }
         (Kind::Histogram, d) => {
@@ -1607,7 +1642,16 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
             fig.equal_scales(&look);
         }
     }
-    Some(fig)
+    // the graph it is, whatever its panel shows later
+    let mut kept = cfg.clone();
+    match kept.kind {
+        Kind::Trend => kept.items = trend_items(cfg, &app.prefs.items, &|it| d.map_or_else(|| it.kind.unit("V"), |d| d.unit_of(it))),
+        Kind::Distribution => kept.item = distribution_item(cfg, &app.prefs.items),
+        _ => {}
+    }
+    let as_drawn = |zoom: fn(&PlotView) -> bool| view.is_none_or(|v| !zoom(v));
+    let from = Origin::Graph(ron::to_string(&kept).unwrap_or_default());
+    Some(fig.made_from(from).following(as_drawn(|v| v.x.is_some()), as_drawn(|v| v.y.is_some())))
 }
 
 /// The points of a graph's trace as a figure keeps them: bars as the outline of their tops, with a
@@ -1945,7 +1989,6 @@ pub fn default_name(app: &HusbbApp, ext: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::super::analysis::MeasKind;
     use super::*;
 
     fn points(s: &Series) -> Vec<(f64, Option<f64>)> {
