@@ -8,11 +8,16 @@
 
 use std::cell::Cell;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use skrifa::instance::{LocationRef, Size};
-use skrifa::{FontRef, MetadataProvider};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::raw::TableProvider;
+use skrifa::raw::tables::gpos::{PairPos, PositionSubtables};
+use skrifa::raw::tables::layout::ClassDef;
+use skrifa::{FontRef, GlyphId16, MetadataProvider, Tag};
 
 pub static GEIST_REGULAR: &[u8] = include_bytes!("../assets/fonts/Geist-Regular.ttf");
 pub static GEIST_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Geist-Medium.ttf");
@@ -154,6 +159,8 @@ struct Metrics {
     cap: f32,
     /// Advance of the characters below U+0300 (0 where the font has none).
     advance: Vec<f32>,
+    /// How pairs of letters close up; none in a font where all are as wide.
+    kern: Option<Kern>,
 }
 
 /// Characters past the table are measured on demand.
@@ -161,14 +168,120 @@ const TABLE: u32 = 0x300;
 
 fn load(font: Font) -> Metrics {
     let Ok(f) = FontRef::new(font.data()) else {
-        return Metrics { ascent: 0.95, descent: 0.25, cap: 0.7, advance: Vec::new() };
+        return Metrics { ascent: 0.95, descent: 0.25, cap: 0.7, advance: Vec::new(), kern: None };
     };
     let m = f.metrics(Size::unscaled(), LocationRef::default());
     let em = f32::from(m.units_per_em.max(1));
     let map = f.charmap();
     let glyphs = f.glyph_metrics(Size::unscaled(), LocationRef::default());
     let advance = (0..TABLE).map(|c| map.map(c).and_then(|g| glyphs.advance_width(g)).unwrap_or(0.0) / em).collect();
-    Metrics { ascent: m.ascent / em, descent: -m.descent / em, cap: m.cap_height.unwrap_or(m.ascent * 0.7) / em, advance }
+    Metrics { ascent: m.ascent / em, descent: -m.descent / em, cap: m.cap_height.unwrap_or(m.ascent * 0.7) / em, advance, kern: Kern::of(&f) }
+}
+
+/// The kerning of a font: how much closer (or further apart) some pairs of letters stand than
+/// their widths have them, "To" or "V.", so that all gaps look alike.
+struct Kern {
+    /// The lookups of the font's `kern` feature for Latin text.
+    lookups: Vec<u16>,
+    /// The pairs of common characters met so far: 0 before, then the value in font units plus
+    /// [`Kern::ZERO`].
+    met: Vec<AtomicU16>,
+    em: f32,
+}
+
+impl Kern {
+    const ZERO: i32 = 0x4000;
+    /// Common characters: ASCII, Latin-1 and the letters of the European languages.
+    const COMMON: usize = 95 + 224;
+
+    fn slot(c: char) -> Option<usize> {
+        match c as usize {
+            c @ 0x20..0x7f => Some(c - 0x20),
+            c @ 0xa0..0x180 => Some(c - 0xa0 + 95),
+            _ => None,
+        }
+    }
+
+    fn of(f: &FontRef) -> Option<Kern> {
+        let gpos = f.gpos().ok()?;
+        let scripts = gpos.script_list().ok()?;
+        let latin = scripts.script_records().iter().find(|r| r.script_tag() == Tag::new(b"latn"))?.script(scripts.offset_data()).ok()?;
+        let features = gpos.feature_list().ok()?;
+        let mut lookups = Vec::new();
+        for i in latin.default_lang_sys()?.ok()?.feature_indices() {
+            let r = features.feature_records().get(usize::from(i.get()))?;
+            if r.feature_tag() == Tag::new(b"kern") {
+                lookups.extend(r.feature(features.offset_data()).ok()?.lookup_list_indices().iter().map(|i| i.get()));
+            }
+        }
+        lookups.sort_unstable();
+        lookups.dedup();
+        let em = f32::from(f.metrics(Size::unscaled(), LocationRef::default()).units_per_em.max(1));
+        let met = std::iter::repeat_with(|| AtomicU16::new(0)).take(Kern::COMMON * Kern::COMMON).collect();
+        (!lookups.is_empty()).then_some(Kern { lookups, met, em })
+    }
+
+    /// The kerning between `a` and `b` in ems.
+    fn between(&self, font: Font, a: char, b: char) -> f32 {
+        let units = match (Kern::slot(a), Kern::slot(b)) {
+            (Some(i), Some(j)) => {
+                let cell = &self.met[i * Kern::COMMON + j];
+                match cell.load(Ordering::Relaxed) {
+                    0 => {
+                        let v = self.read(font, a, b).clamp(1 - Kern::ZERO, Kern::ZERO);
+                        cell.store((v + Kern::ZERO) as u16, Ordering::Relaxed);
+                        v
+                    }
+                    v => i32::from(v) - Kern::ZERO,
+                }
+            }
+            _ => self.read(font, a, b),
+        };
+        units as f32 / self.em
+    }
+
+    /// The same from the font's tables, in font units.
+    fn read(&self, font: Font, a: char, b: char) -> i32 {
+        let read = || {
+            let f = FontRef::new(font.data()).ok()?;
+            let map = f.charmap();
+            let glyph = |c| GlyphId16::try_from(map.map(c)?).ok();
+            let (a, b) = (glyph(a)?, glyph(b)?);
+            let lookups = f.gpos().ok()?.lookup_list().ok()?;
+            let mut sum = 0;
+            for i in &self.lookups {
+                let Ok(PositionSubtables::Pair(tables)) = lookups.lookups().get(usize::from(*i)).ok()?.subtables() else { continue };
+                // the first of a lookup's tables that knows the pair counts
+                for t in tables.iter().flatten() {
+                    let found = match t {
+                        PairPos::Format1(t) => t.coverage().ok()?.get(a).and_then(|i| {
+                            let set = t.pair_sets().get(usize::from(i)).ok()?;
+                            let r = set.pair_value_records().iter().flatten().find(|r| r.second_glyph() == b)?;
+                            Some(r.value_record1().x_advance())
+                        }),
+                        PairPos::Format2(t) => t.coverage().ok()?.get(a).map(|_| {
+                            let class = |d: Result<ClassDef, _>, g: GlyphId16| d.map_or(0, |d| usize::from(d.get(g)));
+                            let row = t.class1_records().get(class(t.class_def1(), a)).ok()?;
+                            let r = row.class2_records().get(class(t.class_def2(), b)).ok()?;
+                            r.value_record1().x_advance()
+                        }),
+                    };
+                    if let Some(v) = found {
+                        sum += i32::from(v.unwrap_or(0));
+                        break;
+                    }
+                }
+            }
+            Some(sum)
+        };
+        read().unwrap_or(0)
+    }
+}
+
+/// How much further apart `a` and `b` stand in `font` than their widths have them, in ems
+/// (closer: negative).
+fn kerning(font: Font, a: char, b: char) -> f32 {
+    METRICS[font as usize].kern.as_ref().map_or(0.0, |k| k.between(font, a, b))
 }
 
 static METRICS: LazyLock<Vec<Metrics>> = LazyLock::new(|| Font::ALL.into_iter().map(load).collect());
@@ -189,6 +302,11 @@ fn own_advance(font: Font, c: char) -> Option<f32> {
 /// The font has a glyph for `c`.
 pub fn covers(font: Font, c: char) -> bool {
     own_advance(font, c).is_some()
+}
+
+/// The font that draws `c` in a text set in `font`.
+fn drawn_in(font: Font, c: char) -> Font {
+    if c.is_whitespace() || covers(font, c) || !covers(font.fallback(), c) { font } else { font.fallback() }
 }
 
 fn advance_of(font: Font, c: char) -> f32 {
@@ -299,12 +417,22 @@ fn each(text: &str, mut f: impl FnMut(char, Level)) {
     }
 }
 
-/// Width of one line of `text` at `size` pixels (kerning aside; characters the font lacks as
-/// its fallback draws them, scripts as [`runs`] sets them).
+/// Width of one line of `text` at `size` pixels, as [`runs`] sets it.
 pub fn width(text: &str, size: f32, font: Font) -> f32 {
     let font = font.in_face();
     let mut w = 0.0;
-    each(text, |c, level| w += if c == NARROW { NARROW_EM } else { advance_of(font, c) } * level.scale());
+    let mut before: Option<(char, Font, Level)> = None;
+    each(text, |c, level| {
+        if c == NARROW {
+            w += NARROW_EM * level.scale();
+            before = None;
+            return;
+        }
+        let f = drawn_in(font, c);
+        let kern = before.filter(|b| (b.1, b.2) == (f, level)).map_or(0.0, |b| kerning(f, b.0, c));
+        w += (kern + advance_of(font, c)) * level.scale();
+        before = Some((c, f, level));
+    });
     w * size
 }
 
@@ -320,6 +448,66 @@ pub struct Run {
     pub x: f32,
     pub width: f32,
     pub rise: f32,
+}
+
+impl Run {
+    /// Its characters, each with the kerning before it in ems of its size.
+    pub fn kerned(&self) -> impl Iterator<Item = (char, f32)> {
+        let mut before = None;
+        self.text.chars().map(move |c| (c, before.replace(c).map_or(0.0, |b| kerning(self.font, b, c))))
+    }
+
+    /// Its characters, each with where it starts on the line, in ems of the line.
+    pub fn places(&self) -> impl Iterator<Item = (char, f32)> {
+        let mut x = self.x;
+        self.kerned().map(move |(c, kern)| {
+            let at = x + kern * self.scale;
+            x = at + advance_of(self.font, c) * self.scale;
+            (c, at)
+        })
+    }
+}
+
+/// A step of a letter's outline: points in ems from the start of its baseline, y up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Move([f32; 2]),
+    Line([f32; 2]),
+    Quad([[f32; 2]; 2]),
+    Cubic([[f32; 2]; 3]),
+    Close,
+}
+
+/// The outline of `c` as `font` draws it.
+pub fn outline(font: Font, c: char) -> Vec<Step> {
+    struct Pen(Vec<Step>, f32);
+    impl OutlinePen for Pen {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push(Step::Move([x / self.1, y / self.1]));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.push(Step::Line([x / self.1, y / self.1]));
+        }
+        fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+            self.0.push(Step::Quad([[cx / self.1, cy / self.1], [x / self.1, y / self.1]]));
+        }
+        fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+            self.0.push(Step::Cubic([[ax / self.1, ay / self.1], [bx / self.1, by / self.1], [x / self.1, y / self.1]]));
+        }
+        fn close(&mut self) {
+            self.0.push(Step::Close);
+        }
+    }
+    let Ok(f) = FontRef::new(font.data()) else { return Vec::new() };
+    let em = f32::from(f.metrics(Size::unscaled(), LocationRef::default()).units_per_em.max(1));
+    let mut pen = Pen(Vec::new(), em);
+    if let Some(g) = f.charmap().map(c).and_then(|g| f.outline_glyphs().get(g)) {
+        // what a damaged glyph drew before its fault is of no use
+        if g.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen).is_err() {
+            pen.0.clear();
+        }
+    }
+    pen.0
 }
 
 /// `text` cut into runs: of the font and of its fallback, for the characters the font lacks, and
@@ -340,10 +528,11 @@ pub fn runs(text: &str, font: Font) -> Vec<Run> {
             cut = true;
             return;
         }
-        let f = if c.is_whitespace() || covers(font, c) || !covers(font.fallback(), c) { font } else { font.fallback() };
-        let w = advance_of(font, c) * level.scale();
+        let f = drawn_in(font, c);
+        let mut w = advance_of(font, c) * level.scale();
         match out.last_mut() {
             Some((r, l)) if r.font == f && *l == level && !cut => {
+                w += r.text.chars().next_back().map_or(0.0, |b| kerning(f, b, c)) * level.scale();
                 r.text.push(c);
                 r.width += w;
             }
@@ -412,6 +601,63 @@ mod tests {
         // the runs lie end to end, over the width of the line
         assert!((r[1].x - r[0].width).abs() < 1e-6);
         assert!((r[r.len() - 1].x + r[r.len() - 1].width - width("τ = 160 µs", 1.0, Font::Regular)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn letters_are_kerned_as_a_shaper_does() {
+        // the widths HarfBuzz gives, in ems
+        for (font, text, ems) in [
+            (Font::Regular, "Voltage (V)", 4.949),
+            (Font::Regular, "RC low-pass: response to a 1 kHz square wave", 21.242),
+            (Font::Regular, "AVATAR To. Ty", 6.268),
+            (Font::Regular, "İğne şçö Ğ", 4.803),
+            (Font::Bold, "Frekans yanıtı: Çıkış / Giriş", 12.768),
+            (Font::Serif, "Voltage (V)", 4.6748),
+            (Font::Serif, "AVATAR To. Ty", 6.5137),
+            (Font::Mono, "AVATAR To. Ty", 7.8),
+        ] {
+            for _ in 0..2 {
+                // read from the font, then remembered
+                assert!((width(text, 1.0, font) - ems).abs() < 1e-3, "{text} in {font:?}: {}", width(text, 1.0, font));
+            }
+            // the runs are as long, and each letter starts where the one before ends
+            let r = runs(text, font);
+            let [run] = &r[..] else { panic!("{r:?}") };
+            assert!((run.width - ems).abs() < 1e-3);
+            let places: Vec<(char, f32)> = run.places().collect();
+            assert_eq!(places.len(), text.chars().count());
+            assert!(places.windows(2).all(|p| p[1].1 > p[0].1), "{places:?}");
+        }
+        // T and o close up, scripts and other fonts start afresh
+        let close = |t: &str| width(t, 1.0, Font::Regular) - t.chars().map(|c| width(&c.to_string(), 1.0, Font::Regular)).sum::<f32>();
+        assert!(close("To") < -0.02, "{}", close("To"));
+        assert!((width("T_o", 1.0, Font::Regular) - width("T", 1.0, Font::Regular) - 0.72 * width("o", 1.0, Font::Regular)).abs() < 1e-6);
+        assert_eq!(close("Tτ"), 0.0);
+    }
+
+    #[test]
+    fn outlines_are_the_letters() {
+        let bounds = |font: Font, c: char| {
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            let mut add = |p: [f32; 2]| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+            for s in outline(font, c) {
+                match s {
+                    Step::Move(p) | Step::Line(p) => add(p),
+                    Step::Quad(q) => q.into_iter().for_each(&mut add),
+                    Step::Cubic(q) => q.into_iter().for_each(&mut add),
+                    Step::Close => {}
+                }
+            }
+            b
+        };
+        for f in Font::ALL {
+            // a capital H stands on the line, as high as capitals are, within its width
+            let [x0, y0, x1, y1] = bounds(f, 'H');
+            assert!(y0.abs() < 1e-3 && (y1 - cap_height(1.0, f)).abs() < 0.02, "{f:?} {y0} {y1}");
+            assert!(x0 >= 0.0 && x1 <= width("H", 1.0, f), "{f:?} {x0} {x1}");
+            assert!(bounds(f, 'g')[1] < -0.1);
+            assert!(outline(f, ' ').is_empty());
+        }
     }
 
     #[test]

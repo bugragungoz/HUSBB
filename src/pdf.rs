@@ -9,11 +9,8 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use subsetter::GlyphRemapper;
 
-use crate::figure::{Anchor, Bx, Marker, Pen, Prim, Rgba, Scene, Text, area_corners};
-use crate::fonts::{self, Face, Font};
-
-/// tan 12°: the slant of italic text, as the SVG draws it.
-const SLANT: f32 = 0.212_556_56;
+use crate::figure::{Bx, Marker, Pen, Prim, Rgba, Scene, Text, area_corners};
+use crate::fonts::{self, Face, Font, Run};
 
 /// Length of the Bézier handles of a quarter circle, per unit of radius.
 const KAPPA: f32 = 0.552_284_8;
@@ -199,43 +196,30 @@ impl Page {
         }
         let runs = fonts::runs(&t.text, t.font);
         let total = runs.last().map_or(0.0, |r| (r.x + r.width) * t.size);
-        let back = match t.anchor {
-            Anchor::Start => 0.0,
-            Anchor::Middle => total / 2.0,
-            Anchor::End => total,
-        };
-        // the way the line runs on the canvas and the way up from it, and the text matrix that
-        // turns the letters upright again under the page's flip
-        let (dir, up, matrix) = if t.vertical {
-            ([0.0, -1.0], [-1.0, 0.0], "0 -1 -1 0".to_string())
-        } else if t.italic {
-            ([1.0, 0.0], [SLANT, -1.0], format!("1 0 {} -1", num(SLANT)))
-        } else {
-            ([1.0, 0.0], [0.0, -1.0], "1 0 0 -1".to_string())
-        };
-        let start = [t.at[0] - back * dir[0], t.at[1] - back * dir[1]];
+        // the text matrix turns the letters upright again under the page's flip
+        let line = t.baseline(total);
+        let matrix = [line.dir, line.up].as_flattened().iter().map(|v| num(*v)).collect::<Vec<_>>().join(" ");
         self.ops.push_str("q ");
         self.alpha(t.color.3, 255);
         let _ = write!(self.ops, "BT {} ", ink(t.color, false));
         for r in &runs {
-            let (i, hex) = self.encode(r.font, &r.text);
-            let (x, y) = (r.x * t.size, r.rise * t.size);
-            let at = [start[0] + x * dir[0] + y * up[0], start[1] + x * dir[1] + y * up[1]];
-            let _ = write!(self.ops, "/F{i} {} Tf {matrix} {} {} Tm <{hex}> Tj ", num(r.scale * t.size), num(at[0]), num(at[1]));
+            let (i, glyphs) = self.encode(r);
+            let at = line.at(r.x * t.size, r.rise * t.size);
+            let _ = write!(self.ops, "/F{i} {} Tf {matrix} {} {} Tm [{glyphs}] TJ ", num(r.scale * t.size), num(at[0]), num(at[1]));
         }
         self.ops.push_str("ET Q\n");
         if let Some(url) = &t.link {
-            let (asc, desc) = (fonts::ascent(t.size, t.font), fonts::descent(t.size, t.font));
-            let (x0, y0, x1, y1) =
-                if t.vertical { (start[0] - asc, start[1] - total, start[0] + desc, start[1]) } else { (start[0], start[1] - asc, start[0] + total, start[1] + desc) };
+            let (a, b) = (line.at(0.0, fonts::ascent(t.size, t.font)), line.at(total, -fonts::descent(t.size, t.font)));
             let k = self.scale;
+            let (x0, y0, x1, y1) = (a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1]));
             self.links.push(([x0 * k, (self.height - y1) * k, x1 * k, (self.height - y0) * k], url.clone()));
         }
     }
 
-    /// The glyphs of `s` in `font` as the subset numbers them (hex, two bytes each), and the
-    /// font's resource number.
-    fn encode(&mut self, font: Font, s: &str) -> (usize, String) {
+    /// The font's resource number, and the glyphs of `run` as the subset numbers them (hex, two
+    /// bytes each), with the steps back and forth of the kerning between them.
+    fn encode(&mut self, run: &Run) -> (usize, String) {
+        let font = run.font;
         let i = match self.fonts.iter().position(|u| u.font == font) {
             Some(i) => i,
             None => {
@@ -244,20 +228,26 @@ impl Page {
             }
         };
         let used = &mut self.fonts[i];
-        let mut hex = String::with_capacity(s.len() * 4);
+        let mut out = String::with_capacity(run.text.len() * 4 + 2);
         let Ok(f) = FontRef::new(font.data()) else {
-            return (i, hex);
+            return (i, out);
         };
         let map = f.charmap();
-        for c in s.chars() {
+        out.push('<');
+        for (c, kern) in run.kerned() {
             let old = map.map(c).map_or(0, |g| u16::try_from(g.to_u32()).unwrap_or(0));
             let new = used.remap.remap(old);
             if old != 0 {
                 used.glyphs.entry(new).or_insert((old, c));
             }
-            let _ = write!(hex, "{new:04X}");
+            if kern != 0.0 {
+                // in thousandths of the size, back
+                let _ = write!(out, ">{}<", num(-1000.0 * kern));
+            }
+            let _ = write!(out, "{new:04X}");
         }
-        (i, hex)
+        out.push('>');
+        (i, out)
     }
 
     fn finish(self, pw: f32, ph: f32, title: &str) -> Vec<u8> {

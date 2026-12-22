@@ -2882,6 +2882,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         ("figunits", v) => p.figure.units = if v == "labels" { husbb::figure::Units::Labels } else { husbb::figure::Units::Title },
         ("figmono", v) => p.figure.mono = v != "0",
+        ("svgtext", v) => p.figure.letters = if v == "text" { husbb::figure::Letters::Text } else { husbb::figure::Letters::Shapes },
         ("figface", v) => p.figure.face = if v == "serif" { husbb::figure::Face::Serif } else { husbb::figure::Face::Sans },
         // "1000x750": a page offered with its print width, or any other size
         ("figsize", v) => {

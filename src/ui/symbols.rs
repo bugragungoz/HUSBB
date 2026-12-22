@@ -160,7 +160,7 @@ fn palette(ui: &mut Ui) -> Option<&'static str> {
         let (r, clicked) = cell(ui, vec2(width, 24.0), what);
         let y = r.center().y;
         ui.painter().text(pos2(r.left() + 7.0, y), Align2::LEFT_CENTER, typed, theme::mono(12.0), t.muted);
-        figure_view::paint_words(ui.painter(), pos2(r.left() + 0.62 * width, y + 5.0), typed, 15.0, t.ink);
+        figure_view::paint_words(ui.painter(), pos2(r.left() + 0.62 * width, y + 5.0), typed, 15.0, husbb::fonts::Font::Regular, t.ink);
         if clicked {
             put = Some(typed);
         }

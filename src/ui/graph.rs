@@ -149,7 +149,9 @@ impl Format {
     }
 }
 
-const SIZES: [(u32, u32, &str); 6] = [
+/// The sizes offered for an image of graphs; a height of 0 is as much as the graphs need.
+const SIZES: [(u32, u32, &str); 7] = [
+    (1920, 0, "1920 wide, as high as needed"),
     (1280, 720, "1280 × 720 (HD)"),
     (1920, 1080, "1920 × 1080 (Full HD)"),
     (2560, 1440, "2560 × 1440 (QHD)"),
@@ -162,6 +164,7 @@ const SIZES: [(u32, u32, &str); 6] = [
 #[serde(default)]
 pub struct ExportCfg {
     pub format: Format,
+    /// Pixels; a height of 0 is as much as the graphs need.
     pub size: (u32, u32),
     /// White background for print.
     pub light: bool,
@@ -173,7 +176,7 @@ pub struct ExportCfg {
 
 impl Default for ExportCfg {
     fn default() -> Self {
-        Self { format: Format::Png, size: (1920, 1080), light: false, all: false, title: true, stats: true }
+        Self { format: Format::Png, size: (1920, 0), light: false, all: false, title: true, stats: true }
     }
 }
 
@@ -584,7 +587,7 @@ fn digits(mean: f64, spread: f64) -> usize {
 /// A colour for each of `items`: its channel's for the first of a channel, for the others those
 /// the theme has for more traces.
 fn item_colours(items: &[MeasItem]) -> Vec<Rgb> {
-    let mut others = theme::p().others().into_iter().cycle();
+    let mut others = theme::p().more.into_iter().cycle();
     let first = |i: usize| !items[i].kind.is_pair() && items[..i].iter().all(|it| it.kind.is_pair() || it.source != items[i].source);
     (0..items.len()).filter_map(|i| if first(i) { Some(items[i].source.color()) } else { others.next() }).map(rgb).collect()
 }
@@ -653,17 +656,19 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
         }
     };
     let spectrum = kind == Kind::Spectrum;
-    let cols: Vec<String> = if spectrum {
-        ["", "At A", "At B", "B − A", "Peak", "Peak at", "Lowest"].map(String::from).to_vec()
-    } else {
-        ["", "At A", "At B", "B − A", "Min", "Max", "Mean", "RMS", "Pk-pk", "σ"].map(String::from).to_vec()
+    // the effective value of a run of readings says nothing
+    let trend = kind == Kind::Trend;
+    let cols: Vec<String> = match kind {
+        Kind::Spectrum => ["", "At A", "At B", "B − A", "Peak", "Peak at", "Lowest"].map(String::from).to_vec(),
+        Kind::Trend => ["", "At A", "At B", "B − A", "Min", "Max", "Mean", "Pk-pk", "σ"].map(String::from).to_vec(),
+        _ => ["", "At A", "At B", "B − A", "Min", "Max", "Mean", "RMS", "Pk-pk", "σ"].map(String::from).to_vec(),
     };
     let mut rows = Vec::new();
     for s in &c.series {
         let u = s.unit.as_str();
         let r = chart::region(s, x0, x1);
         // a trend is about the small differences
-        let n = r.as_ref().filter(|_| kind == Kind::Trend).map_or(4, |r| digits(r.mean, r.pp()));
+        let n = r.as_ref().filter(|_| trend).map_or(4, |r| digits(r.mean, r.pp()));
         let f = |v: Option<f64>| v.map_or("--".into(), |v| chart::fmt_value(v, u, 4));
         let fine = |v: Option<f64>| v.map_or("--".into(), |v| chart::fmt_value(v, u, n));
         let va = a.and_then(|x| s.value_at(x));
@@ -675,7 +680,9 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
             row.push(r.map_or("--".into(), |r| chart::fmt_value(r.x_at_max, xu, 5)));
             row.push(f(r.map(|r| r.min)));
         } else {
-            row.extend([fine(r.map(|r| r.min)), fine(r.map(|r| r.max)), fine(r.map(|r| r.mean)), fine(r.map(|r| r.rms)), f(r.map(|r| r.pp())), f(r.map(|r| r.std))]);
+            row.extend([fine(r.map(|r| r.min)), fine(r.map(|r| r.max)), fine(r.map(|r| r.mean))]);
+            row.extend((!trend).then(|| fine(r.map(|r| r.rms))));
+            row.extend([f(r.map(|r| r.pp())), f(r.map(|r| r.std))]);
         }
         rows.push((s.color, row));
     }
@@ -1680,13 +1687,24 @@ fn exported(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>
     (charts, cols)
 }
 
+/// The pixels of an image of `charts`: those chosen, or as high as the graphs need with their
+/// labels at the size set for figures.
+fn image_size(app: &HusbbApp, cfg: &ExportCfg, charts: &[Chart], cols: usize) -> (u32, u32) {
+    let (w, h) = cfg.size;
+    if h > 0 {
+        return cfg.size;
+    }
+    let set = app.prefs.figure.page();
+    (w, (w as f32 * graph_page::fitting(charts, cols, set.print_cm, set.points().0)).round() as u32)
+}
+
 /// `charts` laid out for a file of `size` pixels between the title band and the signature (as
 /// switched in Settings), in the colours and the font of the app's figures, or on white paper.
 pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u32, u32), paper: bool) -> Scene {
     let look = if paper { brand::paper(app.prefs.theme) } else { figure_view::look(app.prefs.theme) };
     // the theme's colours in this look's: on paper, those of a light theme
     let t = theme::p();
-    let theirs = [t.ch1, t.ch2, t.math].into_iter().chain(t.others()).chain([t.ink]).map(rgb);
+    let theirs = [t.ch1, t.ch2, t.math].into_iter().chain(t.more).chain([t.ink]).map(rgb);
     let ours = look.traces.into_iter().chain(look.extra).chain([look.ink]).map(|c| Rgb(c.0, c.1, c.2));
     let pairs: Vec<(Rgb, Rgb)> = theirs.zip(ours).collect();
     let own = |c: &mut Rgb| {
@@ -1700,30 +1718,28 @@ pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u
         c.table.iter_mut().flat_map(|t| &mut t.rows).for_each(|r| own(&mut r.0));
     }
     let aspect = size.1.max(200) as f32 / size.0.max(320) as f32;
-    let w = graph_page::width(&charts, cols, aspect);
+    let set = app.prefs.figure.page();
+    // in whole units, as the bands and the files are: the page is painted up to its edges
+    let w = graph_page::width(&charts, cols, aspect, set.print_cm, set.points().0).round();
     fonts::with_face(app.prefs.figure.face, || {
         let bands = Branding::with_look(app, look.clone()).bands(w);
         let (top, bottom) = bands.heights();
-        let h = (w * aspect - top - bottom).max(160.0);
+        let h = ((w * aspect).round() - top - bottom).max(160.0);
         bands.around(graph_page::page(&charts, cols, w, h, &look), w, h)
     })
 }
 
-/// A laid out page as an image `width` pixels wide: its pixels (RGBA), width and height.
-fn pixels(page: &Scene, width: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    figure::png(&figure::svg(page), width as f32 / page.frame.canvas.w())
-}
-
-/// Writes a laid out page as PNG `width` pixels wide, as SVG or as PDF, by the extension of
-/// `path`. The file carries how wide figures print (Settings), so Word and LaTeX place it so.
-pub(super) fn write_page(app: &HusbbApp, page: &Scene, path: &Path, width: u32, title: &str) -> Result<(), String> {
+/// Writes a page laid out for `size` as PNG of that many pixels, as SVG or as PDF, by the
+/// extension of `path`. The file carries how wide figures print (Settings), so Word and LaTeX
+/// place it so.
+pub(super) fn write_page(app: &HusbbApp, page: &Scene, path: &Path, size: (u32, u32), title: &str) -> Result<(), String> {
     let cm = app.prefs.figure.page().print_cm;
     match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("svg") => std::fs::write(path, figure::svg_printed(page, cm)).map_err(|e| e.to_string()),
+        Some("svg") => std::fs::write(path, figure::svg_printed(page, cm, app.prefs.figure.letters)).map_err(|e| e.to_string()),
         Some("pdf") => std::fs::write(path, husbb::pdf::write(page, title, cm)).map_err(|e| e.to_string()),
         _ => {
-            let (rgba, w, h) = pixels(page, width)?;
-            chart::save_png_printed(path, &rgba, w, h, cm).map_err(|e| e.to_string())
+            let rgba = figure::png_sized(page, size.0, size.1)?;
+            chart::save_png_printed(path, &rgba, size.0, size.1, cm).map_err(|e| e.to_string())
         }
     }
 }
@@ -1733,7 +1749,8 @@ fn copy_graph(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> Result<()
     if charts.is_empty() {
         return Err("nothing to copy".into());
     }
-    let (rgba, w, h) = pixels(&page(app, charts, cols, cfg.size, cfg.light), cfg.size.0)?;
+    let (w, h) = image_size(app, cfg, &charts, cols);
+    let rgba = figure::png_sized(&page(app, charts, cols, (w, h), cfg.light), w, h)?;
     super::clipboard_image(w as usize, h as usize, rgba)
 }
 
@@ -1746,7 +1763,8 @@ fn save_graph(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>, path: &Path)
         return chart::write_csv(&charts[0], path, &app.prefs.csv).map_err(|e| e.to_string());
     }
     let title = format!("{APP_NAME} - Hantek {MODEL} - {}", charts.iter().map(|c| c.title.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
-    write_page(app, &page(app, charts, cols, cfg.size, cfg.light), path, cfg.size.0, &title)
+    let size = image_size(app, cfg, &charts, cols);
+    write_page(app, &page(app, charts, cols, size, cfg.light), path, size, &title)
 }
 
 fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, snack: &mut Option<String>) {
@@ -1930,11 +1948,11 @@ mod tests {
         let it = |kind, source| MeasItem { kind, source };
         let t = theme::p();
         let items = [it(MeasKind::Freq, Source::Ch2), it(MeasKind::Vpp, Source::Ch2), it(MeasKind::Freq, Source::Ch1), it(MeasKind::Phase, Source::Ch1)];
-        assert_eq!(item_colours(&items), [t.ch2, t.others()[0], t.ch1, t.others()[1]].map(rgb));
+        assert_eq!(item_colours(&items), [t.ch2, t.more[0], t.ch1, t.more[1]].map(rgb));
         // the light themes' own colours stay on white paper
         for id in theme::ThemeId::ALL {
             let p = theme::palette(id);
-            for c in [p.ch1, p.ch2, p.math].into_iter().chain(p.others()).filter(|_| !p.dark).map(rgb) {
+            for c in [p.ch1, p.ch2, p.math].into_iter().chain(p.more).filter(|_| !p.dark).map(rgb) {
                 assert_eq!(c.on_light(), c, "{id:?}");
             }
         }

@@ -526,5 +526,5 @@ fn write_image(app: &HusbbApp, path: &std::path::Path) -> Result<(), String> {
     phase.table = Some(chart::Table { header: footer(&s).join("   ·   "), ..Default::default() });
     let size = (1920, 1500);
     let page = super::graph::page(app, vec![gain, phase], 1, size, true);
-    super::graph::write_page(app, &page, path, size.0, &format!("{APP_NAME} - Hantek {MODEL} - frequency response"))
+    super::graph::write_page(app, &page, path, size, &format!("{APP_NAME} - Hantek {MODEL} - frequency response"))
 }

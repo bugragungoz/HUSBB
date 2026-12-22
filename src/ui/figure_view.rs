@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use husbb::chart;
 use husbb::figure::{
-    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, LineStyle, Look, Marker, Note, NoteKind, Page, Place, Prim, Rgba, Role,
-    Row, Samples, Scene, Style, Trace, Units, View,
+    self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Letters, LineStyle, Look, Marker, Note, NoteKind, Page, Place, Prim,
+    Rgba, Role, Row, Samples, Scene, Style, Trace, Units, View,
 };
 use husbb::measure::{parse_si, si, step_125, typeset};
 use husbb::scope::Slope;
@@ -47,6 +47,8 @@ pub struct FigurePrefs {
     pub print_cm: f32,
     /// PNG export: image pixels per figure pixel.
     pub scale: f32,
+    /// SVG export: text as shapes, or as text.
+    pub letters: Letters,
     pub table: bool,
     pub table_stats: bool,
     pub info: bool,
@@ -81,6 +83,7 @@ impl Default for FigurePrefs {
             text: page.text,
             print_cm: page.print_cm,
             scale: 2.0,
+            letters: Letters::Shapes,
             table: true,
             table_stats: true,
             info: true,
@@ -120,9 +123,15 @@ impl Preset {
     fn title(&self) -> String {
         format!("{}, {} cm", self.label, self.cm)
     }
+
+    fn is_slide(&self) -> bool {
+        self.cm > 30.0
+    }
 }
 
-/// Axis labels in a report: about the size of a footnote's figures.
+/// Axis labels in a report: on a figure across the page, a good half of its text of 11 or 12 pt;
+/// on a smaller one, the least that reads well.
+const PAGE_PT: f32 = 7.0;
 const PRINT_PT: f32 = 6.0;
 /// Below this, labels are hard to read on paper.
 const SMALL_PT: f32 = 5.0;
@@ -130,10 +139,10 @@ const SMALL_PT: f32 = 5.0;
 /// The pages offered: across the text of an A4 page, a smaller figure, a column of a paper (or
 /// two figures side by side), and a slide, which is read from afar.
 pub const PRESETS: [Preset; 8] = [
-    Preset::new(1600, 900, 16.0, PRINT_PT, "Page width 16:9"),
-    Preset::new(1500, 1000, 16.0, PRINT_PT, "Page width 3:2"),
-    Preset::new(1600, 1200, 16.0, PRINT_PT, "Page width 4:3"),
-    Preset::new(1800, 900, 16.0, PRINT_PT, "Page width 2:1"),
+    Preset::new(1600, 900, 16.0, PAGE_PT, "Page width 16:9"),
+    Preset::new(1500, 1000, 16.0, PAGE_PT, "Page width 3:2"),
+    Preset::new(1600, 1200, 16.0, PAGE_PT, "Page width 4:3"),
+    Preset::new(1800, 900, 16.0, PAGE_PT, "Page width 2:1"),
     Preset::new(1200, 900, 12.0, PRINT_PT, "Medium 4:3"),
     Preset::new(1200, 1200, 12.0, PRINT_PT, "Medium 1:1"),
     Preset::new(1000, 750, 8.5, PRINT_PT, "Column 4:3"),
@@ -145,12 +154,14 @@ fn preset_of(width: u32, height: u32) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.width == width && p.height == height)
 }
 
-/// `page` on another preset: its labels keep their size in points, unless one of the two is a
-/// slide, which has a size of its own.
+/// `page` on another preset: labels set to a size by hand keep it in points, unless one of the two
+/// is a slide, which is read from afar.
 pub fn on_preset(page: Page, to: &Preset) -> Page {
-    let here = preset_of(page.width, page.height).map_or(PRINT_PT, |p| p.points);
-    let points = if here == to.points { page.points().0 } else { to.points };
-    to.page().with_points(points)
+    let here = preset_of(page.width, page.height);
+    let points = page.points().0;
+    let by_hand = here.is_none_or(|p| (points - p.points).abs() > 0.05);
+    let alike = here.is_some_and(Preset::is_slide) == to.is_slide();
+    if by_hand && alike { to.page().with_points(points) } else { to.page() }
 }
 
 /// The pages offered, in a list; the page itself when it is none of them.
@@ -159,7 +170,7 @@ pub fn page_combo(ui: &mut Ui, id: &str, page: &mut Page, width: f32) -> bool {
     let mut sel = PRESETS.iter().position(is).unwrap_or(usize::MAX);
     let mut items: Vec<(usize, String)> = PRESETS.iter().enumerate().map(|(i, p)| (i, p.title())).collect();
     if sel == usize::MAX {
-        items.push((usize::MAX, format!("{} x {}, {:.1} cm", page.width, page.height, page.print_cm)));
+        items.push((usize::MAX, format!("{} × {}, {:.1} cm", page.width, page.height, page.print_cm)));
     }
     let picked = widgets::combo(ui, id, &mut sel, width, &items) && sel < PRESETS.len();
     if picked {
@@ -189,7 +200,7 @@ fn keep_points(ui: &mut Ui, page: &mut Page, salt: &str, edit: impl FnOnce(&mut 
 pub fn page_pixels(ui: &mut Ui, page: &mut Page) -> bool {
     keep_points(ui, page, "page-pixels", |ui, page| {
         let a = ui.add(egui::DragValue::new(&mut page.width).range(400..=8000).speed(4.0).suffix(" px"));
-        ui.label(RichText::new("x").color(theme::p().muted));
+        ui.label(RichText::new("×").color(theme::p().muted));
         let b = ui.add(egui::DragValue::new(&mut page.height).range(300..=8000).speed(4.0).suffix(" px"));
         a.union(b)
     })
@@ -316,7 +327,7 @@ pub fn look(id: ThemeId) -> Look {
             panel: rgba(p.overlay),
             panel_line: Rgba::rgb(0x606461),
             traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
-            extra: p.others().map(rgba),
+            extra: p.more.map(rgba),
             cursor: rgba(p.cursor),
             note: cyan,
             highlight: cyan,
@@ -343,7 +354,7 @@ pub fn look(id: ThemeId) -> Look {
         panel: rgba(p.overlay),
         panel_line: rgba(p.line_strong),
         traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
-        extra: p.others().map(rgba),
+        extra: p.more.map(rgba),
         cursor: rgba(p.cursor),
         note: rgba(p.markers[1]),
         highlight: rgba(p.info),
@@ -362,8 +373,10 @@ pub fn look_of(fig: &Figure, app: ThemeId) -> Look {
 fn swatches(look: &Look) -> Vec<Rgba> {
     let fixed = [Rgba::rgb(0xe5484d), Rgba::rgb(0x3e63dd), Rgba::rgb(0x30a46c)];
     let mut v: Vec<Rgba> = Vec::new();
+    // two that look about the same are one too many
+    let alike = |a: &Rgba, b: &Rgba| a.0.abs_diff(b.0) as u32 + a.1.abs_diff(b.1) as u32 + (a.2.abs_diff(b.2) as u32) / 2 < 60;
     for c in look.traces.iter().chain(&look.extra).chain([&look.cursor, &look.note]).chain(&fixed).chain([&look.ink]) {
-        if !v.contains(c) {
+        if !v.iter().any(|o| alike(o, c)) {
             v.push(*c);
         }
     }
@@ -413,7 +426,7 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
         fig.traces.push(Trace {
             name: r.label.clone(),
             unit: r.unit.to_string(),
-            role: Role::Other(4 - i as u8),
+            role: Role::Other(theme::Palette::reference_slot(i) as u8),
             per_div: r.vdiv,
             offset: r.offset_div,
             data: Arc::new(Samples { x: r.wave.time.clone(), y: r.wave.values.clone() }),
@@ -1256,18 +1269,9 @@ fn paint_prims(base: &egui::Painter, prims: &[Prim], xf: Xf) {
 }
 
 /// Words as a figure sets them, scripts and all, with their baseline at `at`.
-pub(super) fn paint_words(p: &egui::Painter, at: Pos2, text: &str, size: f32, color: Color32) {
-    let words = figure::Text {
-        at: [at.x, at.y],
-        text: text.to_string(),
-        size,
-        font: husbb::fonts::Font::Regular,
-        color: rgba(color),
-        anchor: Anchor::Start,
-        vertical: false,
-        italic: false,
-        link: None,
-    };
+pub(super) fn paint_words(p: &egui::Painter, at: Pos2, text: &str, size: f32, font: husbb::fonts::Font, color: Color32) {
+    let words =
+        figure::Text { at: [at.x, at.y], text: text.to_string(), size, font, color: rgba(color), anchor: Anchor::Start, vertical: false, italic: false, link: None };
     paint_text(p, &words, Xf { origin: Pos2::ZERO, k: 1.0 });
 }
 
@@ -1450,7 +1454,7 @@ pub enum Act {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Out {
     Png(f32),
-    Svg,
+    Svg(Letters),
     Pdf,
 }
 
@@ -1458,7 +1462,7 @@ impl Out {
     fn ext(self) -> &'static str {
         match self {
             Out::Png(_) => "png",
-            Out::Svg => "svg",
+            Out::Svg(_) => "svg",
             Out::Pdf => "pdf",
         }
     }
@@ -1554,7 +1558,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                     ("PNG for reports (2x)...", Out::Png(2.0)),
                     ("PNG (1x)...", Out::Png(1.0)),
                     ("PNG for print and posters (4x)...", Out::Png(4.0)),
-                    ("SVG, vector...", Out::Svg),
+                    ("SVG, vector...", Out::Svg(app.prefs.figure.letters)),
                     ("PDF, vector (LaTeX, print)...", Out::Pdf),
                 ] {
                     let mut button = egui::Button::new(label);
@@ -2200,29 +2204,40 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
     let y = (page.bottom() + r.bottom()) / 2.0 + 2.0;
     let pa = ui.painter();
     let Some(fig) = ed.fig.as_ref() else { return };
-    let text = match at {
-        Some(c) => {
-            let x = f.x_at(c[0]);
-            let mut s = format!("{} {}", fig.x_label, chart::fmt_value(x, &fig.x_unit, 4));
-            for (_, tr) in fig.visible() {
-                if let Some(v) = tr.value_on(x, fig.log_x()) {
-                    s += &format!("     {} {}", tr.name, chart::fmt_value(v, &tr.unit, 4));
-                }
-            }
-            if fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path) {
-                s += &format!("     {} {}", fig.y_label, chart::fmt_value(f.y_at(c[1]), &fig.y_unit, 4));
-            }
-            s
-        }
-        None => {
-            let cm = [fig.print_cm, fig.print_cm * fig.height as f32 / fig.width.max(1) as f32];
-            format!(
-                "{} x {} px   ·   prints {:.1} x {:.1} cm   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu",
-                fig.width, fig.height, cm[0], cm[1]
-            )
-        }
+    let Some(c) = at else {
+        let cm = [fig.print_cm, fig.print_cm * fig.height as f32 / fig.width.max(1) as f32];
+        let text = format!(
+            "{} × {} px   ·   prints {:.1} × {:.1} cm   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu",
+            fig.width, fig.height, cm[0], cm[1]
+        );
+        pa.text(pos2(page.left(), y), egui::Align2::LEFT_CENTER, text, theme::mono(11.5), t.muted);
+        return;
     };
-    pa.text(pos2(page.left(), y), egui::Align2::LEFT_CENTER, text, theme::mono(11.5), t.muted);
+    // an axis's title without the unit, which the value has
+    let title = |label: &str, or: &str| {
+        let label = if chart::names_unit(label) { label.rsplit_once([' ', '\t']).map_or(label, |l| l.0) } else { label }.trim();
+        if label.is_empty() { or.to_string() } else { label.to_string() }
+    };
+    let x = f.x_at(c[0]);
+    let mut values = vec![(title(&fig.x_label, if fig.x_unit == "s" { "Time" } else { "x" }), x, fig.x_unit.as_str())];
+    values.extend(fig.visible().filter_map(|(_, tr)| Some((tr.name.clone(), tr.value_on(x, fig.log_x())?, tr.unit.as_str()))));
+    if fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path) {
+        values.push((title(&fig.y_label, "y"), f.y_at(c[1]), &fig.y_unit));
+    }
+    // set as in the figure: names with their subscripts, a space before the unit
+    let (size, font) = (11.5, husbb::fonts::Font::Mono);
+    let mut left = page.left();
+    for (name, v, unit) in values {
+        let value = husbb::measure::typeset(&chart::fmt_value(v, unit, 4));
+        let w = [&name, &value].map(|s| husbb::fonts::width(s, size, font));
+        if left + w[0] + w[1] + 30.0 > r.right() {
+            paint_words(pa, pos2(left, y + 4.0), "…", size, font, t.muted);
+            break;
+        }
+        paint_words(pa, pos2(left, y + 4.0), &name, size, font, t.muted);
+        paint_words(pa, pos2(left + w[0] + 8.0, y + 4.0), &value, size, font, t.ink);
+        left += w[0] + w[1] + 30.0;
+    }
 }
 
 // --- the inspector -----------------------------------------------------------------------------
@@ -3110,8 +3125,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         },
         Act::Copy => {
             let r = app.figure.fig.as_ref().ok_or_else(|| "no figure".to_string()).and_then(|fig| {
-                let svg = figure::svg(&figure::render(fig, &look_of(fig, app.prefs.theme)));
-                let (px, w, h) = figure::png(&svg, 2.0)?;
+                let (px, w, h) = figure::png(&figure::render(fig, &look_of(fig, app.prefs.theme)), 2.0)?;
                 super::clipboard_image(w as usize, h as usize, px)
             });
             match r {
@@ -3172,9 +3186,9 @@ pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
 pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
     let scene = figure::render(fig, look);
     match out {
-        Out::Svg => std::fs::write(path, figure::svg_printed(&scene, fig.print_cm)).map_err(|e| e.to_string()),
+        Out::Svg(letters) => std::fs::write(path, figure::svg_printed(&scene, fig.print_cm, letters)).map_err(|e| e.to_string()),
         Out::Png(scale) => {
-            let (px, w, h) = figure::png(&figure::svg(&scene), scale.clamp(0.25, 8.0))?;
+            let (px, w, h) = figure::png(&scene, scale.clamp(0.25, 8.0))?;
             chart::save_png_printed(path, &px, w, h, fig.print_cm).map_err(|e| e.to_string())
         }
         // vector: sharp at any zoom, its text searchable, the fonts embedded
@@ -3375,7 +3389,7 @@ pub fn style_auto(ed: &mut FigureEditor, v: &str) {
 pub fn export_auto(app: &HusbbApp, path: &Path) -> Result<(), String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let out = match ext.as_str() {
-        "svg" => Out::Svg,
+        "svg" => Out::Svg(app.prefs.figure.letters),
         "pdf" => Out::Pdf,
         _ => Out::Png(app.prefs.figure.scale),
     };
@@ -3397,6 +3411,9 @@ mod tests {
         let page = on_preset(Page { print_cm: 14.0, ..PRESETS[0].page() }.with_points(5.5), to("Column"));
         assert_eq!((page.width, page.height, page.print_cm), (1000, 750, 8.5));
         assert!((page.points().0 - 5.5).abs() < 1e-3, "{:?}", page.points());
+        // one that came with the page gives way to the next page's
+        assert!((on_preset(PRESETS[0].page(), to("Column")).points().0 - PRINT_PT).abs() < 1e-3);
+        assert!((on_preset(to("Column").page(), &PRESETS[1]).points().0 - PAGE_PT).abs() < 1e-3);
         // a slide is read from afar: its own size, and the report's on the way back
         let slide = on_preset(page, to("Slide"));
         assert!((slide.points().0 - 12.0).abs() < 1e-3);

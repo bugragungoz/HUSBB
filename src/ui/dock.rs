@@ -603,7 +603,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         for k in 0..2 {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, 2, theme::p().refs[k]);
+                ui.painter().rect_filled(r, 2, theme::p().reference(k));
                 ui.label(RichText::new(format!("R{}", k + 1)).font(theme::mono(12.5)));
                 let mut clear = false;
                 match &mut app.refs[k] {

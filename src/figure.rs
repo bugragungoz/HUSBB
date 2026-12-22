@@ -9,7 +9,7 @@
 //! as the figure did on screen.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -987,10 +987,18 @@ impl Figure {
             } else {
                 x0 + 1.0
             };
-            // a path has a margin all around it
             if !log && self.traces.iter().any(|t| t.visible && t.path) {
+                // a path has a margin all around it
                 let m = (self.view.x1 - x0) * 0.08;
                 (self.view.x0, self.view.x1) = (x0 - m, self.view.x1 + m);
+            } else if !log && self.style == Style::Plot {
+                // a record ends a sample short of a round time: the axis goes on to it, for its
+                // label
+                let (a, b) = (self.view.x0, self.view.x1);
+                let (step, near) = (ceil_125((b - a) / 8.0), (b - a) * 0.004);
+                let (down, up) = ((a / step).floor() * step, (b / step).ceil() * step);
+                self.view.x0 = if a - down <= near { down } else { a };
+                self.view.x1 = if up - b <= near { up } else { b };
             }
         } else if log {
             (self.view.x0, self.view.x1) = (1.0, 1e6);
@@ -1162,23 +1170,23 @@ impl Figure {
         for axis in [CursorAxis::X, CursorAxis::Y] {
             let list: Vec<(usize, &Cursor)> = self.cursors.iter().enumerate().filter(|(_, c)| c.axis == axis).collect();
             let a = if axis == CursorAxis::X { "X" } else { "Y" };
-            for (i, c) in &list {
-                let name = self.cursor_name(*i);
-                match axis {
-                    CursorAxis::X => {
-                        let mut line = format!("{name}{a} = {}", fmt(c.at, &self.x_unit));
-                        for (_, t) in self.visible() {
-                            if let Some(v) = t.value_on(c.at, self.log_x()) {
-                                let _ = write!(line, "   {} {}", t.name, fmt(v, &t.unit));
-                            }
-                        }
-                        out.push(line);
-                    }
-                    CursorAxis::Y => {
-                        let (v, unit) = self.cursor_value(c);
-                        out.push(format!("{name}{a} = {}", fmt(v, &unit)));
-                    }
+            let at = |i: usize, value: String| format!("{}{a} = {value}", self.cursor_name(i));
+            match axis {
+                CursorAxis::X => {
+                    // the traces' values in columns, one right under the other
+                    let rows: Vec<Vec<[String; 2]>> = list
+                        .iter()
+                        .map(|(i, c)| {
+                            let value = |t: &Trace| t.value_on(c.at, self.log_x()).map_or([String::new(), String::new()], |v| [t.name.clone(), fmt(v, &t.unit)]);
+                            std::iter::once([at(*i, fmt(c.at, &self.x_unit)), String::new()]).chain(self.visible().map(|(_, t)| value(t))).collect()
+                        })
+                        .collect();
+                    out.extend(columns(&rows));
                 }
+                CursorAxis::Y => out.extend(list.iter().map(|(i, c)| {
+                    let (v, unit) = self.cursor_value(c);
+                    at(*i, fmt(v, &unit))
+                })),
             }
             for pair in list.chunks(2) {
                 let [(i, c), (j, d)] = pair else { continue };
@@ -1355,6 +1363,35 @@ pub struct Text {
     /// Slanted, as the scope's logo.
     pub italic: bool,
     pub link: Option<String>,
+}
+
+/// The line a text stands on: where it starts, the way it runs and the way up from it.
+pub(crate) struct Baseline {
+    pub start: [f32; 2],
+    pub dir: [f32; 2],
+    pub up: [f32; 2],
+}
+
+impl Baseline {
+    /// The point `x` along the line and `y` above it.
+    pub fn at(&self, x: f32, y: f32) -> [f32; 2] {
+        [0, 1].map(|i| self.start[i] + x * self.dir[i] + y * self.up[i])
+    }
+}
+
+impl Text {
+    /// The line under the text, which is `width` long.
+    pub(crate) fn baseline(&self, width: f32) -> Baseline {
+        /// tan 12°
+        const SLANT: f32 = 0.212_556_56;
+        let (dir, up) = if self.vertical { ([0.0, -1.0], [-1.0, 0.0]) } else { ([1.0, 0.0], [if self.italic { SLANT } else { 0.0 }, -1.0]) };
+        let back = match self.anchor {
+            Anchor::Start => 0.0,
+            Anchor::Middle => width / 2.0,
+            Anchor::End => width,
+        };
+        Baseline { start: [self.at[0] - back * dir[0], self.at[1] - back * dir[1]], dir, up }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1666,9 +1703,43 @@ impl<'a> Painter<'a> {
 impl AxisTicks {
     /// The labels as `look` sets them.
     pub(crate) fn labels(self, look: &Look) -> impl Iterator<Item = (f64, String)> {
-        self.major.into_iter().map(move |(v, s)| (v, if self.plain { look.plain_number(s) } else { look.number(s) }))
+        self.major.into_iter().map(move |(v, s)| (v, if self.plain { look.plain_number(power_of_ten(s)) } else { look.number(s) }))
     }
 }
+
+/// "1e-9" as reports have it, "10^{-9}"; "2e-9" as "2·10^{-9}". Other text stays as it is.
+fn power_of_ten(text: String) -> String {
+    let Some((m, e)) = text.split_once('e').filter(|(m, e)| m.parse::<f64>().is_ok() && e.parse::<i32>().is_ok()) else { return text };
+    match m {
+        "1" => format!("10^{{{e}}}"),
+        "-1" => format!("-10^{{{e}}}"),
+        _ => format!("{m}\u{b7}10^{{{e}}}"),
+    }
+}
+
+/// Rows of names and values as lines of text: a column's names start at one place and its values
+/// end at one, with [`FILL`] between them (three plain spaces between columns).
+fn columns(rows: &[Vec<[String; 2]>]) -> Vec<String> {
+    let wide = |s: &str| fonts::width(s, 1.0, Font::Mono);
+    let most = |k: usize, of: usize| rows.iter().filter_map(|r| r.get(k)).map(|c| wide(&c[of])).fold(0.0, f32::max);
+    let fill = |s: &str, most: f32| FILL.repeat(((most - wide(s)) / wide(FILL)).round().max(0.0) as usize);
+    let cell = |k: usize, [name, value]: &[String; 2]| {
+        let (names, values) = (most(k, 0), most(k, 1));
+        let gap = if values > 0.0 { FILL } else { "" };
+        format!("{name}{}{gap}{}{value}", fill(name, names), fill(value, values))
+    };
+    let line = |r: &Vec<[String; 2]>| r.iter().enumerate().filter(|(k, _)| most(*k, 0) > 0.0).map(|(k, c)| cell(k, c)).collect::<Vec<_>>().join("   ");
+    rows.iter().map(|r| line(r).trim_end().to_string()).collect()
+}
+
+/// What a line of [`columns`] says, cell by cell, without the spaces that line it up. (The narrow
+/// gap between a number and its unit stays.)
+fn cells(line: &str) -> Vec<String> {
+    line.split("   ").map(|c| c.split(FILL).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")).filter(|c| !c.trim().is_empty()).collect()
+}
+
+/// The space that lines the read-out's columns up.
+const FILL: &str = "\u{a0}";
 
 /// About how many horizontal grid lines suit a plot `height` pixels high on a page of scale `k`.
 fn grid_lines(height: f32, k: f32) -> f64 {
@@ -1804,6 +1875,50 @@ fn scope_x_grid(fig: &Figure) -> (f64, f64) {
         }
     }
     (ceil_125((span / 12.0).max(1e-15)), 0.0)
+}
+
+/// The step of its lines across: a division, or more while many show.
+fn scope_y_grid(v: &View) -> f64 {
+    let span = v.y1 - v.y0;
+    if span <= 16.0 { 1.0 } else { ceil_125(span / 8.0) }
+}
+
+/// The scope's settings as they go with the figure's grid: in the scope style a division is as
+/// the grid has it, also when the figure is zoomed in or a trace has another scale than on the
+/// scope.
+fn drawn_info(fig: &Figure) -> Vec<Info> {
+    let mut items = fig.info.clone();
+    if fig.style != Style::Scope {
+        return items;
+    }
+    let (x, y) = (scope_x_grid(fig).0, scope_y_grid(&fig.view));
+    for it in &mut items {
+        let per = match it.role {
+            Some(r) => fig.traces.iter().find(|t| t.role == r).map(|t| si(t.per_div * y, &t.unit)),
+            None => (it.tag == "H").then(|| si(x, &fig.x_unit)),
+        };
+        if let Some(per) = per {
+            let words: Vec<String> = it.text.split("  ").map(|w| if w.ends_with("/div") { format!("{per}/div") } else { w.to_string() }).collect();
+            it.text = words.join("  ");
+        }
+    }
+    items
+}
+
+/// The scope's settings with the names of the traces shown, so that they tell which is which as
+/// a legend does; none where a trace has no item there.
+fn named_info(fig: &Figure) -> Option<Vec<Info>> {
+    if fig.style != Style::Scope || !fig.visible().all(|(_, t)| fig.info.iter().any(|it| it.role == Some(t.role))) {
+        return None;
+    }
+    let name = |it: &Info| fig.visible().find(|(_, t)| Some(t.role) == it.role).map(|(_, t)| t.name.trim().to_string());
+    let named = |it: &Info| match name(it).filter(|n| !n.is_empty()) {
+        // "CH1" is what the 1 stands for
+        Some(n) if n == format!("CH{}", it.tag) => Info { tag: n, ..it.clone() },
+        Some(n) if !it.text.starts_with(&n) => Info { text: format!("{n}  {}", it.text), ..it.clone() },
+        _ => it.clone(),
+    };
+    Some(fig.info.iter().map(named).collect())
 }
 
 /// The points to draw for the visible part of a trace: all of them when few, otherwise the
@@ -2227,6 +2342,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             *v = look.number(std::mem::take(v));
         }
     }
+    set.info = drawn_info(fig);
     for it in &mut set.info {
         it.text = look.number(std::mem::take(&mut it.text));
     }
@@ -2298,19 +2414,18 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let (has_left, has_right) = (fig.has_left(), fig.has_right());
     let axis_colours = axis_colours(fig, look);
 
-    // the cursor read-out: in a box wider than two fifths of the page, each value on a line of
-    // its own
-    let mut lines = fig.readout_lines(look);
-    if readout_size(&lines, k, look.hantek, false)[0] > 0.4 * content_w {
-        lines = lines
-            .iter()
-            .flat_map(|l| {
-                let mut parts = l.split("   ").filter(|s| !s.trim().is_empty());
-                let first = parts.next().unwrap_or_default().to_string();
-                std::iter::once(first).chain(parts.map(|s| format!("  {}", s.trim())).collect::<Vec<_>>())
-            })
-            .collect();
+    // the cursor read-out: its values in columns, or closed up where that leaves the plot more
+    // room; in a box wider than two fifths of the page, each value on a line of its own
+    let too_wide = |lines: &[String]| readout_size(lines, k, look.hantek, false)[0] > 0.4 * content_w;
+    let lined_up = fig.readout_lines(look);
+    let rows: Vec<Vec<String>> = lined_up.iter().map(|l| cells(l)).collect();
+    let mut closed_up: Vec<String> = rows.iter().map(|r| r.join("   ")).collect();
+    if too_wide(&closed_up) {
+        closed_up = rows.iter().flat_map(|r| r.iter().enumerate().map(|(k, c)| if k == 0 { c.clone() } else { format!("  {c}") })).collect();
     }
+    let lined_up = if too_wide(&lined_up) { closed_up.clone() } else { lined_up };
+    let readouts = [closed_up, lined_up];
+    let has_readout = !readouts[0].is_empty();
     let legend_wh = legend_size(fig, look, k);
     let legend = fig.legend_at();
     let legend_side = has_traces && legend == Place::Right;
@@ -2355,7 +2470,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         if fit.table == Place::Below {
             yb -= table_wh[1] + 10.0 * k;
         }
-        if fit.legend_below {
+        if fit.legend == LegendAt::Below {
             yb -= 30.0 * k;
         }
         yb -= tick_size * 1.9;
@@ -2376,9 +2491,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         }
         let right_room = if has_right { r_label_w + 12.0 * k + if fig.right_label.is_empty() { 0.0 } else { axis_size * 1.6 } } else { 0.0 };
         // beside the plot, one under the other: the table, the cursor read-out, the legend
-        let readout_side = !lines.is_empty() && fit.readout_beside;
+        let readout_side = has_readout && fit.readout_beside;
         let side_k = k * fit.side;
-        let readout_wh = readout_size(&lines, side_k, look.hantek, readout_side);
+        let readout_wh = readout_size(&readouts[usize::from(fit.lined_up)], side_k, look.hantek, readout_side);
         let legend_wh = legend_size(fig, look, side_k);
         let side: Vec<[f32; 2]> =
             [(fit.table == Place::Right, table_wh), (readout_side, readout_wh), (legend_side, legend_wh)].into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect();
@@ -2396,8 +2511,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // The ways to fit the boxes, each weighed by what is left of the plot and how large the
     // boxes stay; the first of two that weigh about the same wins. The table goes beside the
     // plot or under it (in groups side by side), with its statistics or without; a read-out or
-    // legend placed "Auto" goes in a corner of the plot, or beside or under it. A box gets
-    // smaller than at 80 % text, or than half the figure's text, only where nothing else fits.
+    // legend placed "Auto" goes in a corner of the plot, or beside or under it, the legend also
+    // into the line of settings. A box gets smaller than at 80 % text, or than half the figure's
+    // text, only where nothing else fits.
     let floor = (0.8 / text).clamp(0.5, 1.0);
     let mut start = Fit {
         table: Place::Off,
@@ -2405,18 +2521,20 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         groups: 1,
         shrink: 1.0,
         side: 1.0,
-        legend_below: has_traces && legend == Place::Below,
-        readout_beside: !lines.is_empty() && fig.readout == Place::Right,
+        legend: if has_traces && legend == Place::Below { LegendAt::Below } else { LegendAt::Corner },
+        readout_beside: has_readout && fig.readout == Place::Right,
+        lined_up: true,
         info: true,
         info_rows: 1,
         info_scale: 1.0,
     };
-    // the line of settings spans the page: one row, a little smaller where that does it, or more
-    if show_info {
-        (start.info_rows, start.info_scale) = info_fit(fig, look, k, geometry(&start, false).plot.x0, w - pad);
-    }
-    let rows = start.info_rows as f32;
-    let info_room = if show_info { (info_h * rows + INFO_ROW_GAP * k * (rows - 1.0)) * start.info_scale + 14.0 * k } else { 0.0 };
+    // the line of settings spans the page: one row, a little smaller where that does it, or more;
+    // the same with the traces' names in it, for a legend
+    let info_x0 = geometry(&start, false).plot.x0;
+    let fit_info = |items: &[Info]| if show_info { info_fit(items, look, k, info_x0, w - pad) } else { (1, 1.0) };
+    (start.info_rows, start.info_scale) = fit_info(&fig.info);
+    let named = named_info(fig).filter(|_| show_info);
+    let named_fit = named.as_deref().map(fit_info);
     let want = if fig.table_place == Place::Auto { Place::Right } else { fig.table_place };
     let mut tables: Vec<(Place, bool, usize)> = Vec::new();
     if show_table {
@@ -2442,10 +2560,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     } else {
         tables.push((Place::Off, !has_stats, 1));
     }
-    let readout_auto = !lines.is_empty() && fig.readout == Place::Auto;
+    let readout_auto = has_readout && fig.readout == Place::Auto;
     let legend_auto = has_traces && legend == Place::Auto;
-    let readout_titled = readout_size(&lines, k, look.hantek, true);
-    let readout_plain = readout_size(&lines, k, look.hantek, false);
+    let readout_titled = readouts.each_ref().map(|lines| readout_size(lines, k, look.hantek, true));
+    let readout_plain = readouts.each_ref().map(|lines| readout_size(lines, k, look.hantek, false));
+    let line_ups: &[bool] = if readout_plain[1][0] > readout_plain[0][0] { &[true, false] } else { &[true] };
     let occupancy = Occupancy::new(fig, view, [log_x, log_y, log_r]);
     let paths = fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path);
     // a box in its corner, or in the one of the free corners where it hides the least
@@ -2463,7 +2582,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         if hides == f32::MAX { 0.0 } else { hides }
     };
     let weigh = |mut fit: Fit| -> Weighed {
-        let column_h = avail_h - if fit.info { info_room } else { 0.0 };
+        let rows = fit.info_rows as f32;
+        let column_h = avail_h - if show_info && fit.info { (info_h * rows + INFO_ROW_GAP * k * (rows - 1.0)) * fit.info_scale + 14.0 * k } else { 0.0 };
         // the column beside the plot: two fifths of the page's width, down to the line of settings
         let mut column: Vec<[f32; 2]> = Vec::new();
         if fit.table == Place::Right {
@@ -2471,7 +2591,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             column.push([t.width(), t.height()]);
         }
         if fit.readout_beside {
-            column.push(readout_titled);
+            column.push(readout_titled[usize::from(fit.lined_up)]);
         }
         if legend_side {
             column.push(legend_wh);
@@ -2518,26 +2638,33 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             hides += corner_hides([t.width() * fit.shrink, t.height() * fit.shrink], plot, fit.table, &mut used);
         }
         if has_traces && !legend_side && legend != Place::Off {
-            if fit.legend_below {
-                if legend_row_width(fig, look, k) > plot.w() {
-                    return Weighed { score: 0.0, fit, whole: false, high: 0.0, least: 0.0 };
+            match fit.legend {
+                LegendAt::Settings => {}
+                LegendAt::Below => {
+                    if legend_row_width(fig, look, k) > plot.w() {
+                        return Weighed { score: 0.0, fit, whole: false, high: 0.0, least: 0.0 };
+                    }
                 }
-            } else {
-                let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, 0.0);
-                boxes_s = boxes_s.min(s);
-                crowded *= s;
-                let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, floor);
-                hidden += legend_wh[0] * legend_wh[1] * s.powi(2);
-                hides += corner_hides([legend_wh[0] * s, legend_wh[1] * s], plot, legend, &mut used);
+                LegendAt::Corner => {
+                    let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, 0.0);
+                    boxes_s = boxes_s.min(s);
+                    crowded *= s;
+                    let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, floor);
+                    hidden += legend_wh[0] * legend_wh[1] * s.powi(2);
+                    let over = corner_hides([legend_wh[0] * s, legend_wh[1] * s], plot, legend, &mut used);
+                    // there is room for it under the plot, so it need not lie on a trace
+                    hides += if legend_auto && over > 0.01 { over + 0.06 } else { over };
+                }
             }
         }
-        if !lines.is_empty() && fig.readout != Place::Off && !fit.readout_beside {
-            let s = corner_scale(readout_plain, plot, k, READOUT_SHARE, 0.0);
+        if has_readout && fig.readout != Place::Off && !fit.readout_beside {
+            let wh = readout_plain[usize::from(fit.lined_up)];
+            let s = corner_scale(wh, plot, k, READOUT_SHARE, 0.0);
             boxes_s = boxes_s.min(s);
             crowded *= s;
-            let s = corner_scale(readout_plain, plot, k, READOUT_SHARE, floor);
-            hidden += readout_plain[0] * readout_plain[1] * s.powi(2);
-            hides += corner_hides([readout_plain[0] * s, readout_plain[1] * s], plot, fig.readout, &mut used);
+            let s = corner_scale(wh, plot, k, READOUT_SHARE, floor);
+            hidden += wh[0] * wh[1] * s.powi(2);
+            hides += corner_hides([wh[0] * s, wh[1] * s], plot, fig.readout, &mut used);
         }
         let small = |s: f32| if s < floor { (s / floor).powi(3) } else { 1.0 };
         // one channel against another needs no more width than height
@@ -2561,19 +2688,26 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         let mut best: Option<Weighed> = None;
         for &(table, stats, groups) in &tables {
             // the read-out beside the table first, as before; in a corner first without one
-            let readouts: &[bool] = match (readout_auto, table == Place::Right) {
+            let besides: &[bool] = match (readout_auto, table == Place::Right) {
                 (false, _) => &[start.readout_beside],
                 (true, true) => &[true, false],
                 (true, false) => &[false, true],
             };
-            let legends: &[bool] = if legend_auto { &[false, true] } else { &[start.legend_below] };
-            for (&readout_beside, &legend_below) in readouts.iter().flat_map(|r| legends.iter().map(move |l| (r, l))) {
-                let w = weigh(Fit { table, lean: !stats, groups, readout_beside, legend_below, info, ..start });
-                if w.whole {
-                    return Some(w);
-                }
-                if best.as_ref().is_none_or(|b| w.score > b.score * 1.01) {
-                    best = Some(w);
+            let legends: &[LegendAt] = match legend_auto {
+                true if info && named.is_some() => &[LegendAt::Corner, LegendAt::Settings, LegendAt::Below],
+                true => &[LegendAt::Corner, LegendAt::Below],
+                false => &[start.legend],
+            };
+            for (&readout_beside, &legend) in besides.iter().flat_map(|r| legends.iter().map(move |l| (r, l))) {
+                let (info_rows, info_scale) = named_fit.filter(|_| legend == LegendAt::Settings).unwrap_or((start.info_rows, start.info_scale));
+                for &lined_up in line_ups {
+                    let w = weigh(Fit { table, lean: !stats, groups, readout_beside, lined_up, legend, info, info_rows, info_scale, ..start });
+                    if w.whole {
+                        return Some(w);
+                    }
+                    if best.as_ref().is_none_or(|b| w.score > b.score * 1.01) {
+                        best = Some(w);
+                    }
                 }
             }
         }
@@ -2593,8 +2727,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let mut g = geometry(&fit, true);
     // the labels for the plot's own height can move its left edge: the line of settings again
     let mut fit = fit;
+    let info_items = named.as_deref().filter(|_| fit.legend == LegendAt::Settings).unwrap_or(&fig.info);
     if show_info && fit.info {
-        let (rows, scale) = info_fit(fig, look, k, g.plot.x0, w - pad);
+        let (rows, scale) = info_fit(info_items, look, k, g.plot.x0, w - pad);
         if rows > fit.info_rows || rows == fit.info_rows && scale < fit.info_scale {
             (fit.info_rows, fit.info_scale) = (rows, scale);
             g = geometry(&fit, true);
@@ -2606,6 +2741,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     }
     let plot = g.plot;
     let frame = Frame { canvas, plot, view, k, note_k: page_k * note_text_scale(text), x_log: log_x, y_log: log_y, r_log: log_r };
+    let (readout_lines, readout_plain) = (&readouts[usize::from(fit.lined_up)], readout_plain[usize::from(fit.lined_up)]);
 
     // the plot
     p.rect(plot, Some(look.plot), None, 0.0);
@@ -2706,12 +2842,12 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     if fit.table.inside() {
         put(Item::Table, fit.table, g.table_wh, 1.0, [fit.table; 4]);
     }
-    if has_traces && legend != Place::Off && !legend_side && !fit.legend_below {
+    if has_traces && legend != Place::Off && !legend_side && fit.legend == LegendAt::Corner {
         let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, floor);
         let corners = [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft];
         put(Item::Legend, legend, legend_wh.map(|v| v * s), s, corners);
     }
-    if !lines.is_empty() && fig.readout != Place::Off && !g.readout_side {
+    if has_readout && fig.readout != Place::Off && !g.readout_side {
         let s = corner_scale(readout_plain, plot, k, READOUT_SHARE, floor);
         let corners = [Place::TopLeft, Place::TopRight, Place::BottomLeft, Place::BottomRight];
         put(Item::Readout, fig.readout, readout_plain.map(|v| v * s), s, corners);
@@ -2764,7 +2900,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         side_y += g.table_wh[1] + 16.0 * p.k;
     }
     if g.readout_side {
-        readout(&mut p, Bx::new(side_x, side_y, side_x + g.side_w, side_y + g.readout_wh[1]), &lines, true);
+        readout(&mut p, Bx::new(side_x, side_y, side_x + g.side_w, side_y + g.readout_wh[1]), readout_lines, true);
         side_y += g.readout_wh[1] + 16.0 * p.k;
     }
     if legend_side {
@@ -2777,22 +2913,22 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         p.k = k * s;
         match item {
             Item::Legend => legend_box(&mut p, fig, b),
-            Item::Readout => readout(&mut p, b, &lines, false),
+            Item::Readout => readout(&mut p, b, readout_lines, false),
             _ => table(&mut p, fig, b, &g.table),
         }
     }
     p.k = k;
-    if fit.legend_below {
+    if fit.legend == LegendAt::Below {
         legend_row(&mut p, fig, &frame, g.below_x_labels);
     }
     if fit.table == Place::Below {
-        let y = g.below_x_labels + if fit.legend_below { 30.0 * k } else { 0.0 } + 10.0 * k;
+        let y = g.below_x_labels + if fit.legend == LegendAt::Below { 30.0 * k } else { 0.0 } + 10.0 * k;
         table(&mut p, fig, Bx::new(plot.x0, y, plot.x0 + g.table_wh[0], y + g.table_wh[1]), &g.table);
     }
     if let Some(iy) = g.info_y {
-        let rows = info_layout(fig, look, k * fit.info_scale, plot.x0, w - pad);
+        let rows = info_layout(info_items, look, k * fit.info_scale, plot.x0, w - pad);
         p.k = k * fit.info_scale;
-        info_line(&mut p, fig, &rows, iy, info_h * fit.info_scale);
+        info_line(&mut p, info_items, &rows, iy, info_h * fit.info_scale, fit.legend == LegendAt::Settings);
         p.k = k;
     }
     let column = fit.table == Place::Right || g.readout_side || legend_side;
@@ -2817,16 +2953,28 @@ struct Fit {
     shrink: f32,
     /// The boxes beside the plot at this share of the figure's size.
     side: f32,
-    /// The legend on a row under the plot.
-    legend_below: bool,
+    legend: LegendAt,
     /// The cursor read-out beside the plot.
     readout_beside: bool,
+    /// Its values in columns, one right under the other.
+    lined_up: bool,
     /// The line of settings under the plot, unless there is no room for it.
     info: bool,
     /// Its rows.
     info_rows: usize,
     /// The line of settings at this share of the figure's size.
     info_scale: f32,
+}
+
+/// Where a legend goes that is not beside the plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LegendAt {
+    /// In a box in a corner of the plot.
+    Corner,
+    /// In the line of settings, whose items for the traces then carry their names.
+    Settings,
+    /// On a row of its own under the plot.
+    Below,
 }
 
 /// One way of fitting the boxes, weighed.
@@ -2888,13 +3036,13 @@ fn corner_scale(wh: [f32; 2], plot: Bx, k: f32, share: [f32; 2], floor: f32) -> 
 
 /// The rows and the scale of the line of settings from `x0` to `x1`: on one row, down to 85 %
 /// of its size where that keeps it on one, else on as many as it takes.
-fn info_fit(fig: &Figure, look: &Look, k: f32, x0: f32, x1: f32) -> (usize, f32) {
-    let rows = info_layout(fig, look, k, x0, x1).len();
+fn info_fit(items: &[Info], look: &Look, k: f32, x0: f32, x1: f32) -> (usize, f32) {
+    let rows = info_layout(items, look, k, x0, x1).len();
     if rows <= 1 {
         return (1, 1.0);
     }
     let gap = if look.hantek { 8.0 } else { 22.0 };
-    let one = fig.info.iter().map(|it| info_width(it, look, k)).sum::<f32>() + gap * k * fig.info.len().saturating_sub(1) as f32;
+    let one = items.iter().map(|it| info_width(it, look, k)).sum::<f32>() + gap * k * items.len().saturating_sub(1) as f32;
     let scale = (x1 - x0) / one;
     if scale >= 0.85 { (1, scale * 0.999) } else { (rows, 1.0) }
 }
@@ -3164,8 +3312,7 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
         }
         Style::Scope => {
             let (step, anchor) = scope_x_grid(fig);
-            let span_y = f.view.y1 - f.view.y0;
-            let ystep = if span_y <= 16.0 { 1.0 } else { ceil_125(span_y / 8.0) };
+            let ystep = scope_y_grid(&f.view);
             let xs: Vec<f64> = {
                 let a = ((f.view.x0 - anchor) / step).ceil() as i64;
                 let b = ((f.view.x1 - anchor) / step).floor() as i64;
@@ -4458,11 +4605,11 @@ fn info_width(it: &Info, look: &Look, k: f32) -> f32 {
 
 /// The items of the line of settings on rows from `x0` to `x1`: each row's items, with where
 /// each starts and how wide it is.
-fn info_layout(fig: &Figure, look: &Look, k: f32, x0: f32, x1: f32) -> Vec<Vec<(usize, f32, f32)>> {
+fn info_layout(items: &[Info], look: &Look, k: f32, x0: f32, x1: f32) -> Vec<Vec<(usize, f32, f32)>> {
     let gap = if look.hantek { 8.0 * k } else { 22.0 * k };
     let mut rows: Vec<Vec<(usize, f32, f32)>> = Vec::new();
     let mut x = x0;
-    for (i, it) in fig.info.iter().enumerate() {
+    for (i, it) in items.iter().enumerate() {
         let w = info_width(it, look, k);
         if rows.is_empty() || (x > x0 && x + w > x1) {
             rows.push(Vec::new());
@@ -4476,15 +4623,21 @@ fn info_layout(fig: &Figure, look: &Look, k: f32, x0: f32, x1: f32) -> Vec<Vec<(
     rows
 }
 
-/// The line of settings under the plot, on the rows `info_layout` gave, from `y` down.
-fn info_line(p: &mut Painter, fig: &Figure, rows: &[Vec<(usize, f32, f32)>], y: f32, h: f32) {
+/// The line of settings under the plot, on the rows `info_layout` gave, from `y` down; `legend`
+/// when it is the legend too.
+fn info_line(p: &mut Painter, items: &[Info], rows: &[Vec<(usize, f32, f32)>], y: f32, h: f32, legend: bool) {
     let (k, look) = (p.k, p.look);
     let size = 14.0 * k;
+    let mut named: Option<Bx> = None;
     for (n, row) in rows.iter().enumerate() {
         let y = y + n as f32 * (h + INFO_ROW_GAP * k);
         for &(i, x, w) in row {
-            let it = &fig.info[i];
+            let it = &items[i];
             let c = it.role.map_or(look.ink, |r| look.role(r));
+            if legend && it.role.is_some() {
+                let b = Bx::new(x, y, x + w, y + h);
+                named = Some(named.map_or(b, |a| a.union(b)));
+            }
             if look.hantek {
                 // a solid box: the tag on the left, the text on the right
                 let b = Bx::new(x, y, x + w, y + h);
@@ -4501,6 +4654,9 @@ fn info_line(p: &mut Painter, fig: &Figure, rows: &[Vec<(usize, f32, f32)>], y: 
                 p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() && !look.mono { c } else { look.ink }, Anchor::Start);
             }
         }
+    }
+    if let Some(bx) = named {
+        p.hits.push(Hit { item: Item::Legend, bx, seg: None });
     }
 }
 
@@ -4531,17 +4687,105 @@ fn stroke_attr(p: &Pen) -> String {
     s
 }
 
-/// The figure as an SVG document, a unit to a pixel.
+/// How an SVG file has its text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Letters {
+    /// The outlines of the letters: every program and computer shows them alike.
+    #[default]
+    Shapes,
+    /// Text to search and edit. A computer without the fonts takes others, of other widths.
+    Text,
+}
+
+impl Letters {
+    pub const ALL: [Letters; 2] = [Letters::Shapes, Letters::Text];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Letters::Shapes => "As shapes",
+            Letters::Text => "As text",
+        }
+    }
+}
+
+/// The figure as an SVG document, a unit to a pixel, its text as shapes.
 pub fn svg(scene: &Scene) -> String {
-    svg_sized(scene, None)
+    svg_sized(scene, None, Letters::Shapes)
 }
 
 /// The figure as an SVG file that prints `width_cm` wide.
-pub fn svg_printed(scene: &Scene, width_cm: f32) -> String {
-    svg_sized(scene, Some(width_cm))
+pub fn svg_printed(scene: &Scene, width_cm: f32, letters: Letters) -> String {
+    svg_sized(scene, Some(width_cm), letters)
 }
 
-fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
+/// Path data in relative steps of a hundredth of a unit: a page of letters stays small, and no
+/// rounding adds up.
+#[derive(Default)]
+struct PathData {
+    d: String,
+    /// The current point and the start of the subpath, in hundredths.
+    at: [i32; 2],
+    from: [i32; 2],
+}
+
+impl PathData {
+    fn step(&mut self, op: char, pts: &[[f32; 2]]) {
+        self.d.push(op);
+        let here = self.at;
+        for q in pts {
+            self.at = q.map(|v| (v * 100.0).round() as i32);
+            self.number(self.at[0] - here[0]);
+            self.number(self.at[1] - here[1]);
+        }
+        if op == 'm' {
+            self.from = self.at;
+        }
+    }
+
+    fn close(&mut self) {
+        self.d.push('z');
+        self.at = self.from;
+    }
+
+    /// Writes `v` hundredths, as short as it goes: 3, -.5, 1.25.
+    fn number(&mut self, v: i32) {
+        let (whole, part) = (v.unsigned_abs() / 100, v.unsigned_abs() % 100);
+        if v < 0 {
+            self.d.push('-');
+        } else if self.d.ends_with(|c: char| c.is_ascii_digit()) {
+            self.d.push(' ');
+        }
+        if whole > 0 || part == 0 {
+            let _ = write!(self.d, "{whole}");
+        }
+        if part > 0 {
+            let _ = if part % 10 == 0 { write!(self.d, ".{}", part / 10) } else { write!(self.d, ".{part:02}") };
+        }
+    }
+}
+
+/// The letters of `t`, set in `runs`, as one outline.
+fn text_path(t: &Text, runs: &[fonts::Run]) -> String {
+    let line = t.baseline(runs.last().map_or(0.0, |r| (r.x + r.width) * t.size));
+    let mut path = PathData::default();
+    for r in runs {
+        for (c, x) in r.places() {
+            let at = |q: [f32; 2]| line.at((x + q[0] * r.scale) * t.size, (r.rise + q[1] * r.scale) * t.size);
+            for step in fonts::outline(r.font, c) {
+                match step {
+                    fonts::Step::Move(a) => path.step('m', &[at(a)]),
+                    fonts::Step::Line(a) => path.step('l', &[at(a)]),
+                    fonts::Step::Quad(q) => path.step('q', &q.map(at)),
+                    fonts::Step::Cubic(q) => path.step('c', &q.map(at)),
+                    fonts::Step::Close => path.close(),
+                }
+            }
+        }
+    }
+    path.d
+}
+
+fn svg_sized(scene: &Scene, width_cm: Option<f32>, letters: Letters) -> String {
     let c = scene.frame.canvas;
     let (w, h) = (c.w().round(), c.h().round());
     let size = match width_cm {
@@ -4611,6 +4855,34 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                 }
                 let _ = writeln!(s, r#"<path d="{d}" {}/>"#, fill_attr(*color));
             }
+            Prim::Text(t) if letters == Letters::Shapes => {
+                let runs = fonts::runs(&t.text, t.font);
+                let d = text_path(t, &runs);
+                if d.is_empty() {
+                    continue;
+                }
+                let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+                let path = format!(r#"<path aria-label="{}" d="{d}" {}/>"#, esc(text.trim()), fill_attr(t.color));
+                match &t.link {
+                    Some(url) => {
+                        // the whole line can be clicked, not the letters alone
+                        let line = t.baseline(fonts::width(&t.text, t.size, t.font));
+                        let (a, b) = (line.at(0.0, fonts::ascent(t.size, t.font)), line.at(fonts::width(&t.text, t.size, t.font), -fonts::descent(t.size, t.font)));
+                        let _ = writeln!(
+                            s,
+                            r#"<a xlink:href="{url}" href="{url}"><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="none" pointer-events="all"/>{path}</a>"#,
+                            a[0].min(b[0]),
+                            a[1].min(b[1]),
+                            (b[0] - a[0]).abs(),
+                            (b[1] - a[1]).abs(),
+                            url = esc(url),
+                        );
+                    }
+                    None => {
+                        let _ = writeln!(s, "{path}");
+                    }
+                }
+            }
             Prim::Text(t) => {
                 let anchor = match t.anchor {
                     Anchor::Start => "start",
@@ -4626,10 +4898,8 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                         format!(r#" transform="translate({x:.2} {y:.2}) skewX(-12) translate({nx:.2} {ny:.2})""#, x = t.at[0], y = t.at[1], nx = -t.at[0], ny = -t.at[1]);
                 }
                 // characters the font lacks, scripts and what follows a narrow gap go in runs of
-                // their own, each placed by hand (a run with its own x is shaped alone; otherwise
-                // resvg would draw the whole line in the font that has them all)
+                // their own, each placed by hand
                 let runs = fonts::runs(&t.text, t.font);
-                let mut style = "";
                 let (anchor, body) = match &runs[..] {
                     [] => (anchor, String::new()),
                     [one] => (anchor, esc(&one.text)),
@@ -4640,8 +4910,6 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                             Anchor::Middle => t.at[0] - total / 2.0,
                             Anchor::End => t.at[0] - total,
                         };
-                        // kerning would leave gaps between the runs: they were measured without
-                        style = r#" style="font-kerning:none""#;
                         let mut body = String::new();
                         for r in &runs {
                             let _ = write!(body, r#"<tspan x="{:.2}""#, x0 + r.x * t.size);
@@ -4656,7 +4924,7 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                     }
                 };
                 let text = format!(
-                    r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{style}{transform} xml:space="preserve">{body}</text>"#,
+                    r#"<text x="{:.2}" y="{:.2}" font-family="{}" font-size="{:.2}" font-weight="{}" {} text-anchor="{anchor}"{transform} xml:space="preserve">{body}</text>"#,
                     t.at[0],
                     t.at[1],
                     t.font.css_family(),
@@ -4703,33 +4971,23 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
     s
 }
 
-static FONTDB: LazyLock<resvg::usvg::FontdbResolver> = LazyLock::new(|| {
-    resvg::usvg::FontdbResolver::new(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        for f in Font::ALL {
-            db.load_font_data(f.data().to_vec());
-        }
-        db.set_sans_serif_family("Geist");
-        db.set_monospace_family("JetBrains Mono");
-        db
-    })
-});
+/// Renders the figure at `scale` x its size: RGBA pixels, width, height.
+pub fn png(scene: &Scene, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
+    let c = scene.frame.canvas;
+    let [w, h] = [c.w(), c.h()].map(|v| (v * scale).round().max(1.0) as u32);
+    Ok((png_sized(scene, w, h)?, w, h))
+}
 
-/// Renders the SVG of a figure at `scale` x its size with the bundled fonts: RGBA pixels, width,
-/// height.
-pub fn png(svg: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
-    let resolvers = resvg::usvg::Resolvers { font: &*FONTDB, ..Default::default() };
-    let opt = resvg::usvg::Options { font_family: "Geist".into(), ..Default::default() };
-    let tree = resvg::usvg::Tree::from_str(svg, &opt, &resolvers).map_err(|e| e.to_string())?;
-    let size = tree.size();
-    let w = (size.width() * scale).round().max(1.0) as u32;
-    let h = (size.height() * scale).round().max(1.0) as u32;
+/// Renders the figure on `w` x `h` pixels (RGBA), as large as it goes.
+pub fn png_sized(scene: &Scene, w: u32, h: u32) -> Result<Vec<u8>, String> {
     if (w as u64) * (h as u64) > 150_000_000 {
         return Err("the image would be too large".into());
     }
+    let tree = resvg::usvg::Tree::from_str(&svg(scene), &Default::default(), &Default::default()).map_err(|e| e.to_string())?;
     let mut pm = resvg::tiny_skia::Pixmap::new(w, h).ok_or("the image would be too large")?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
-    Ok((pm.data().to_vec(), w, h))
+    let (kx, ky) = (w as f32 / tree.size().width(), h as f32 / tree.size().height());
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(kx, ky), &mut pm.as_mut());
+    Ok(pm.data().to_vec())
 }
 
 // --- bands around other images -------------------------------------------------------------------
@@ -4739,6 +4997,8 @@ pub fn png(svg: &str, scale: f32) -> Result<(Vec<u8>, u32, u32), String> {
 pub struct Bands {
     pub top: Option<Scene>,
     pub bottom: Option<Scene>,
+    /// The colour of the page.
+    page: Rgba,
 }
 
 impl Bands {
@@ -4754,6 +5014,7 @@ impl Bands {
         };
         let fh = (FOOTER_H * k).round();
         Bands {
+            page: look.page,
             top: top.then(|| {
                 scene((HEADER_H * k).round(), &|p| {
                     header(p, source, w, 28.0 * k);
@@ -4781,7 +5042,11 @@ impl Bands {
     pub fn around(&self, prims: Vec<Prim>, w: f32, h: f32) -> Scene {
         let (top, bottom) = self.heights();
         let of = |band: &Option<Scene>| band.as_ref().map_or(Vec::new(), |b| b.prims.clone());
-        let mut all = of(&self.top);
+        // the whole page first, under the bands and what is between them: a pixel that two parts
+        // share would show through
+        let whole = Prim::Rect { r: Bx::new(0.0, 0.0, w, top + h + bottom), fill: Some(self.page), stroke: None, radius: 0.0 };
+        let mut all: Vec<Prim> = (self.top.is_some() || self.bottom.is_some()).then_some(whole).into_iter().collect();
+        all.extend(of(&self.top));
         all.extend(prims.into_iter().map(|p| p.down(top)));
         all.extend(of(&self.bottom).into_iter().map(|p| p.down(top + h)));
         Scene::plain(w, top + h + bottom, 1.0, all)
@@ -4792,7 +5057,7 @@ impl Bands {
         if self.is_empty() || w == 0 {
             return Ok((rgba.to_vec(), w, h));
         }
-        let band = |s: &Option<Scene>| s.as_ref().map(|s| png(&svg(s), scale)).transpose();
+        let band = |s: &Option<Scene>| s.as_ref().map(|s| png(s, scale)).transpose();
         let (top, bottom) = (band(&self.top)?, band(&self.bottom)?);
         let rows = |b: &Option<(Vec<u8>, u32, u32)>| b.as_ref().map_or(0, |b| b.2);
         let total = rows(&top) + h + rows(&bottom);
@@ -5287,7 +5552,9 @@ fn split_unit(name: &str) -> (String, String) {
 /// A name from a CSV header as a label: "gain" -> "Gain", "input_level" -> "Input level";
 /// names with capitals are kept as they are.
 fn label_case(name: &str) -> String {
-    if name.chars().any(char::is_uppercase) {
+    // a symbol keeps its case: t, x, v_out, i_c1, u1
+    let symbol = |s: &str| s.chars().next().is_some_and(char::is_alphabetic) && s.chars().skip(1).all(|c| c.is_ascii_digit());
+    if name.chars().any(char::is_uppercase) || name.matches('_').count() < 2 && name.split('_').next().is_some_and(symbol) {
         return name.to_string();
     }
     let spaced = name.replace('_', " ");
@@ -5358,6 +5625,18 @@ mod tests {
         assert_eq!(fig.cursor_name(3), "B");
         let lines: Vec<String> = fig.readout_lines(&Look::light()).iter().map(|l| spaced(l)).collect();
         assert!(lines[0].starts_with("AX = 0 s"), "{lines:?}");
+        // the values of a trace under each other, and a trace that ends before a cursor left blank
+        let rows = [
+            vec![["AX = 0 s".into(), String::new()], ["CH1".into(), "80.00 mV".into()], [String::new(), String::new()], ["V_out".into(), "1 V".into()]],
+            vec![["BX = 500.0 µs".into(), String::new()], ["CH1".into(), "2.120 V".into()], ["R1".into(), "5 V".into()], ["V_out".into(), "12 V".into()]],
+        ];
+        let text = columns(&rows).iter().map(|l| l.replace('\u{a0}', " ")).collect::<Vec<_>>();
+        assert_eq!(text[0], "AX = 0 s        CH1 80.00 mV            V_out  1 V");
+        assert_eq!(text[1], "BX = 500.0 µs   CH1  2.120 V   R1 5 V   V_out 12 V");
+        // and the cells by themselves, for a box with less room
+        let rows: Vec<Vec<String>> = columns(&rows).iter().map(|l| cells(l)).collect();
+        assert_eq!(rows[0], ["AX = 0 s", "CH1 80.00 mV", "V_out 1 V"]);
+        assert_eq!(rows[1], ["BX = 500.0 µs", "CH1 2.120 V", "R1 5 V", "V_out 12 V"]);
         assert!(lines.iter().any(|l| l == "BX-AX = 500.0 µs"), "{lines:?}");
         assert!(lines.iter().any(|l| l == "1/|dX| = 2.000 kHz"), "{lines:?}");
         assert!(lines.iter().any(|l| l == "AY = 2.000 V"), "{lines:?}");
@@ -5394,7 +5673,7 @@ mod tests {
                 assert!(s.contains(text), "{text} missing");
             }
             assert!(s.contains(URL));
-            let (px, w, h) = png(&s, 0.5).unwrap();
+            let (px, w, h) = png(&scene, 0.5).unwrap();
             assert_eq!((w, h), (800, 450));
             assert_eq!(px.len(), (w * h * 4) as usize);
         }
@@ -5422,11 +5701,11 @@ mod tests {
         assert_eq!(font_of(LINK).map(|f| f.family()), Some("Geist"));
         // tick labels too, and the SVG asks for Times New Roman where the font is missing
         assert!(scene.prims.iter().any(|p| matches!(p, Prim::Text(t) if t.font == Font::Serif && t.text.ends_with('V'))));
-        let s = svg(&scene);
+        let s = svg_printed(&scene, 16.0, Letters::Text);
         assert!(s.contains("'Liberation Serif', 'Times New Roman'") && s.contains("Geist, 'Segoe UI'"));
         // the face is measured in after rendering, too
         assert_eq!(Font::Bold.in_face(), Font::Bold);
-        assert!(png(&s, 0.25).is_ok());
+        assert!(png(&scene, 0.25).is_ok());
     }
 
     #[test]
@@ -5526,7 +5805,7 @@ mod tests {
         assert!(decade.color.3 > 2 * between.color.3 && decade.width > between.width, "{decade:?} {between:?}");
         // decade labels under a title with the unit
         for l in ["Frequency (Hz)", "10", "100", "1k", "10k"] {
-            assert!(out.contains(&format!(">{l}<")), "{l}");
+            assert!(out.contains(&format!("aria-label=\"{l}\"")), "{l}");
         }
         // or each with its unit, and then none in the title
         fig.units = Units::Labels;
@@ -5680,7 +5959,7 @@ mod tests {
             for hollow in [false, true] {
                 (fig.traces[0].marker, fig.traces[0].hollow) = (m, hollow);
                 let s = render(&fig, &look);
-                let (px, w, _) = png(&svg(&s), 1.0).unwrap();
+                let (px, w, _) = png(&s, 1.0).unwrap();
                 let at = |q: [f32; 2]| {
                     let i = (q[1] as usize * w as usize + q[0] as usize) * 4;
                     [px[i], px[i + 1], px[i + 2]]
@@ -5875,7 +6154,7 @@ mod tests {
         let colours: Vec<&str> = svg.match_indices('#').filter_map(|(i, _)| svg.get(i + 1..i + 7)).filter(|c| c.bytes().all(|b| b.is_ascii_hexdigit())).collect();
         assert!(colours.len() > 20);
         assert!(colours.iter().all(|c| c[..2] == c[2..4] && c[2..4] == c[4..]), "{colours:?}");
-        let (px, ..) = png(&svg, 0.5).unwrap();
+        let (px, ..) = png(&scene, 0.5).unwrap();
         assert!(px.as_chunks::<4>().0.iter().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
         // the figure itself keeps its colours, in its file too
         assert_eq!(fig.traces[0].color, Some(Rgba::rgb(0x12_34_56)));
@@ -6076,7 +6355,7 @@ mod tests {
         fig.set_log(false, false, true);
         assert!(fig.log_right() && fig.view.r0 > 0.0);
         let svg = svg(&render(&fig, &Look::light()));
-        assert!(svg.contains("Iin (mA)") && svg.contains(">10<") && !svg.contains("NaN"));
+        assert!(svg.contains("Iin (mA)") && svg.contains("aria-label=\"10\"") && !svg.contains("NaN"));
         // in the scope style there is no right axis
         fig.set_style(Style::Scope);
         assert!(!fig.has_right() && !fig.log_right());
@@ -6323,7 +6602,7 @@ mod tests {
         };
         // a page between the bands, drawn where it belongs at twice the size
         let page = vec![Prim::Rect { r: Bx::new(0.0, 0.0, 800.0, 300.0), fill: Some(Rgba::rgb(0xff0000)), stroke: None, radius: 0.0 }];
-        let (rgba, w, h) = png(&svg(&bands.around(page.clone(), 800.0, 300.0)), 2.0).unwrap();
+        let (rgba, w, h) = png(&bands.around(page.clone(), 800.0, 300.0), 2.0).unwrap();
         assert_eq!((w, h), (1600, ((top + 300.0 + bottom) * 2.0) as u32));
         let (first, last) = ((top * 2.0) as u32, ((top + 300.0) * 2.0) as u32 - 1);
         assert_eq!((px(&rgba, w, 800, first), px(&rgba, w, 800, last)), ([255, 0, 0], [255, 0, 0]));
@@ -6764,12 +7043,150 @@ mod tests {
         assert!(y.iter().all(|y| (0.02..0.95).contains(y)), "{y:?}");
     }
 
+    /// Two square waves that fill the screen from side to side, with the scope's settings.
+    fn full_screen() -> Figure {
+        let x: Vec<f64> = (0..4000).map(|i| -2e-3 + i as f64 * 1e-6).collect();
+        let square = |low: f64| -> Vec<f64> { x.iter().map(|t| if (t * 2e3).rem_euclid(1.0) < 0.5 { 3.8 + low } else { low }).collect() };
+        let mut fig = Figure { x_per_div: 500e-6, ..Figure::default() };
+        for (i, (role, offset)) in [(Role::Ch1, -3.9), (Role::Ch2, 0.1)].into_iter().enumerate() {
+            fig.traces.push(Trace {
+                name: format!("CH{}", i + 1),
+                role,
+                per_div: 1.0,
+                offset,
+                data: Arc::new(Samples { x: x.clone(), y: square(0.0) }),
+                ..Trace::default()
+            });
+            fig.info.push(Info { tag: format!("{}", i + 1), text: "1V/div  DC  10x".into(), role: Some(role) });
+        }
+        fig.info.push(Info { tag: "H".into(), text: "500µs/div  1MSa/s  4Kpt".into(), role: None });
+        fig.fit();
+        fig
+    }
+
+    #[test]
+    fn the_settings_line_tells_the_traces_apart_where_no_corner_is_free() {
+        let look = Look::light();
+        let legend = |s: &Scene| s.hits.iter().find(|h| h.item == Item::Legend).map(|h| h.bx);
+        let mut fig = full_screen();
+        let s = render(&fig, &look);
+        // no box over the traces, and no row that says it again
+        assert!(legend(&s).unwrap().y0 > s.frame.plot.y1);
+        let t = texts(&s);
+        // (the 1 and the 2 are on the flags beside the plot)
+        assert!(["CH1", "CH2", "1", "2"].iter().all(|w| t.iter().filter(|t| t == w).count() == 1), "{t:?}");
+        assert_eq!(t.iter().filter(|t| t.contains("1 V/div")).count(), 2, "{t:?}");
+        // with a name of its own the number stays, for the flag beside the plot
+        fig.traces[1].name = "V_out".into();
+        let t = texts(&render(&fig, &look));
+        assert!(t.iter().any(|t| t == "V_out  1 V/div  DC  10x"), "{t:?}");
+        // a trace the line does not have: a row under the plot
+        let mut third = fig.traces[0].clone();
+        (third.name, third.role) = ("Simulated".into(), Role::Other(0));
+        fig.traces.push(third);
+        let s = render(&fig, &look);
+        assert!(legend(&s).unwrap().y0 > s.frame.plot.y1);
+        assert!(texts(&s).iter().any(|t| t.starts_with("Simulated")) && texts(&s).contains(&"1".into()));
+        // put in a corner by hand, it stays there
+        fig.legend = Place::TopRight;
+        let s = render(&fig, &look);
+        assert!(s.frame.plot.contains(legend(&s).unwrap().center()));
+        // and in an empty corner it goes by itself
+        let mut fig = sine_figure();
+        fig.info = full_screen().info;
+        let s = render(&fig, &look);
+        assert!(s.frame.plot.contains(legend(&s).unwrap().center()));
+        assert!(texts(&s).contains(&"1".into()));
+    }
+
+    #[test]
+    fn a_readout_closes_up_rather_than_take_room_from_the_plot() {
+        let mut fig = sine_figure();
+        for at in [0.0, 0.5e-3] {
+            fig.cursors.push(Cursor { axis: CursorAxis::X, at, ..Cursor::default() });
+        }
+        let look = Look::light();
+        // in columns or closed up, and in the plot or beside it, for growing text
+        let mut seen: Vec<(bool, bool)> = Vec::new();
+        for t in 20..=53 {
+            fig.text = t as f32 * 0.05;
+            let s = render(&fig, &look);
+            let lines: Vec<String> = texts(&s).into_iter().filter(|t| t.starts_with("AX =") || t.starts_with("BX =")).collect();
+            let inside = s.frame.plot.contains(s.hits.iter().find(|h| h.item == Item::Readout).unwrap().bx.center());
+            let in_columns = lines.iter().all(|l| l.contains(FILL));
+            assert!(lines.len() == 2 && (in_columns || !lines.iter().any(|l| l.contains(FILL))), "{lines:?}");
+            seen.push((in_columns, inside));
+        }
+        seen.dedup();
+        // the columns close up before the box leaves its corner for a place that costs the plot width
+        assert_eq!(seen[..2], [(true, true), (false, true)], "{seen:?}");
+    }
+
+    #[test]
+    fn symbols_keep_their_case_and_words_begin_with_a_capital() {
+        let names = ["gain", "input_level", "v_out", "i_c1", "t", "u1", "x_per_div", "V_out", "Time"];
+        assert_eq!(names.map(label_case), ["Gain", "Input level", "v_out", "i_c1", "t", "u1", "X per div", "V_out", "Time"]);
+    }
+
+    #[test]
+    fn far_decades_are_powers_of_ten() {
+        assert_eq!(
+            ["1e-9", "2e6", "-1e-6", "-5e5", "0.01", "1e", "eel"].map(|t| power_of_ten(t.into())),
+            ["10^{-9}", "2\u{b7}10^{6}", "-10^{-6}", "-5\u{b7}10^{5}", "0.01", "1e", "eel"]
+        );
+        // a ratio over many decades, on an axis without a unit
+        let x: Vec<f64> = (1..200).map(|i| i as f64).collect();
+        let y = x.iter().map(|x| 10f64.powf(-x / 20.0)).collect();
+        let mut fig = Figure { style: Style::Plot, y_label: "Ratio".into(), y_unit: String::new(), ..Figure::default() };
+        fig.traces.push(Trace { data: Arc::new(Samples { x, y }), unit: String::new(), ..Trace::default() });
+        fig.set_log(false, true, false);
+        fig.fit();
+        let t = texts(&render(&fig, &Look::light()));
+        assert!(t.contains(&"10^{\u{2212}8}".into()) && !t.iter().any(|t| t.contains("1e")), "{t:?}");
+    }
+
+    #[test]
+    fn a_time_axis_ends_at_the_round_time_a_sample_away() {
+        let record = |x: Vec<f64>| {
+            let y = x.iter().map(|t| t * 1e3).collect();
+            let mut fig = Figure { style: Style::Plot, x_unit: "s".into(), ..Figure::default() };
+            fig.traces.push(Trace { data: Arc::new(Samples { x, y }), ..Trace::default() });
+            fig.fit();
+            fig
+        };
+        // 0 to 2.998 ms: up to 3 ms, with its label
+        let fig = record((0..1500).map(|i| i as f64 * 2e-6).collect());
+        assert!(fig.view.x0 == 0.0 && (fig.view.x1 - 3e-3).abs() < 1e-12, "{:?}", fig.view);
+        assert!(texts(&render(&fig, &Look::light())).iter().any(|t| t == "3" || t == "3.0"));
+        // one that ends elsewhere ends there
+        let fig = record((0..1450).map(|i| i as f64 * 2e-6).collect());
+        assert_eq!(fig.view.x1, 1449.0 * 2e-6);
+    }
+
+    #[test]
+    fn the_settings_line_goes_with_the_grid() {
+        let look = Look::light();
+        let mut fig = full_screen();
+        let has = |fig: &Figure, text: &str| texts(&render(fig, &look)).iter().any(|t| t.contains(text));
+        assert!(has(&fig, "500 µs/div  1 MSa/s"));
+        // zoomed in, a division is what the grid has it to be
+        (fig.view.x0, fig.view.x1) = (-0.6e-3, 0.6e-3);
+        assert!(has(&fig, "100 µs/div  1 MSa/s") && !has(&fig, "500 µs/div"));
+        fig.traces[1].per_div = 2.0;
+        assert!(has(&fig, "1 V/div  DC") && has(&fig, "2 V/div  DC"));
+        // a plot's axes have numbers of their own: the scope's settings as they were
+        fig.set_style(Style::Plot);
+        assert!(has(&fig, "500 µs/div  1 MSa/s") && !has(&fig, "2 V/div"));
+    }
+
     #[test]
     fn an_svg_file_carries_how_wide_it_prints() {
         let fig = Figure { width: 1000, height: 750, ..sine_figure() };
         let scene = render(&fig, &Look::light());
         let head = |s: &str| s.lines().next().unwrap_or_default().to_string();
-        assert!(head(&svg_printed(&scene, 8.5)).contains(r#"width="8.50cm" height="6.38cm" viewBox="0 0 1000 750""#));
+        for letters in Letters::ALL {
+            assert!(head(&svg_printed(&scene, 8.5, letters)).contains(r#"width="8.50cm" height="6.38cm" viewBox="0 0 1000 750""#));
+        }
         assert!(head(&svg(&scene)).contains(r#"width="1000" height="750" viewBox="0 0 1000 750""#));
     }
 

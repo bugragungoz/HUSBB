@@ -469,7 +469,7 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
             .map(|(&t, &v)| pos2(g.x(t), g.y((v / r.vdiv + r.offset_div).clamp(-4.6, 4.6))))
             .collect();
         if pts.len() >= 2 {
-            clip.line(pts, Stroke::new(1.2, theme::p().refs[k].gamma_multiply(0.85)));
+            clip.line(pts, Stroke::new(1.2, theme::p().reference(k).gamma_multiply(0.85)));
         }
     }
     // mask band, one vertical span per pixel column

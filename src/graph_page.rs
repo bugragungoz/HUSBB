@@ -6,12 +6,13 @@ use crate::chart::{self, Axis, Chart, Rgb, Series, Style, Table};
 use crate::figure::{Anchor, Bx, Look, Marker, Painter, Pen, Prim, Rgba};
 use crate::fonts::{self, Font};
 
-/// Sizes of the text, in units of a page about 800 across for a graph.
+/// Sizes of the text, in units of a page about 700 across for a graph.
 const TITLE: f32 = 15.0;
 const AXIS: f32 = 11.5;
 const TEXT: f32 = 11.0;
 const TICK: f32 = 10.5;
-/// From one line of a table to the next, and between two of its columns.
+/// From one line of a table to the next, and between two of its columns (half of it in a narrow
+/// graph).
 const ROW: f32 = 15.5;
 const COLUMN: f32 = 20.0;
 /// Left and right of the titles and the plots, and under a graph's time axis.
@@ -37,14 +38,31 @@ impl Scale {
     }
 }
 
-/// The width to lay `charts` out at for a page `aspect` times as high as wide, bands and all: 800
-/// for a graph across, at which the text prints at 6 pt across a page of a report, and wider
-/// where the plots would have less than half of the height.
-pub fn width(charts: &[Chart], cols: usize, aspect: f32) -> f32 {
+/// The width to lay `charts` out at for a page `aspect` times as high as wide, bands and all:
+/// one at which the labels of the axes print at `points` when the page prints `print_cm` wide,
+/// for a graph across; half as wide again for two; and wider where the plots would have less
+/// than half of the height.
+pub fn width(charts: &[Chart], cols: usize, aspect: f32, print_cm: f32, points: f32) -> f32 {
+    let around: f32 = charts.chunks(cols.max(1)).map(room).sum();
+    (around * 2.0 / (aspect - BANDS).max(0.1)).clamp(least_width(cols, print_cm, points), 1600.0)
+}
+
+/// The width at which the labels print at `points`; for graphs side by side, two thirds of that.
+fn least_width(cols: usize, print_cm: f32, points: f32) -> f32 {
+    let across = (TICK * print_cm / 2.54 * 72.0 / points.max(1.0)).clamp(560.0, 1000.0);
+    if cols > 1 { across * 1.5 } else { across }
+}
+
+/// How high a page of `charts` is, in parts of its width, for its labels to print at `points` and
+/// each plot to have a good shape: for a page as high as it needs to be.
+pub fn fitting(charts: &[Chart], cols: usize, print_cm: f32, points: f32) -> f32 {
     let cols = cols.max(1);
-    let around: f32 = charts.chunks(cols).map(room).sum();
-    let least = if cols > 1 { 1200.0 } else { 800.0 };
-    (around * 2.0 / (aspect - BANDS).max(0.1)).clamp(least, 1600.0)
+    let w = least_width(cols, print_cm, points);
+    // the plots of several rows are lower, so that the page stays one of a report
+    let shape = if charts.len() > cols { 0.32 } else { 0.42 };
+    // (and as high as all that is around them, as [`width`] has it)
+    let h: f32 = charts.chunks(cols).map(room).map(|around| around + (w / cols as f32 * shape).max(around)).sum();
+    (h / w + BANDS).clamp(0.4, 1.6)
 }
 
 /// What the title band and the signature take of a page's height, in parts of its width.
@@ -341,16 +359,17 @@ fn table(p: &mut Painter, t: &Table, at: [f32; 2], right: f32) {
         let head = fonts::width(&t.cols[k], size, Font::Medium);
         t.rows.iter().filter_map(|(_, row)| row.get(k)).map(|s| fonts::width(&cell(k, s), size, if k == 0 { Font::Regular } else { Font::Mono })).fold(head, f32::max)
     };
-    // smaller where the columns would not fit
-    let all = |size: f32| (0..t.cols.len()).map(|k| width(k, size)).sum::<f32>();
-    let gaps = COLUMN * (t.cols.len() - 1) as f32 + 10.0;
-    let size = TICK * ((right - x0 - gaps) / all(TICK).max(1.0)).clamp(0.6, 1.0);
+    // closer together, then smaller, where the columns would not fit
+    let all: f32 = (0..t.cols.len()).map(|k| width(k, TICK)).sum();
+    let (gaps, room) = ((t.cols.len() - 1).max(1) as f32, right - x0 - 10.0);
+    let gap = ((room - all) / gaps).clamp(COLUMN * 0.5, COLUMN);
+    let size = TICK * ((room - gaps * gap) / all.max(1.0)).clamp(0.6, 1.0);
     let mut ends = Vec::with_capacity(t.cols.len());
     let mut x = x0 + 10.0;
     for k in 0..t.cols.len() {
         x += width(k, size);
         ends.push(x);
-        x += COLUMN;
+        x += gap;
     }
     for (k, name) in t.cols.iter().enumerate().skip(1) {
         p.text_mid(ends[k], y + ROW / 2.0, name.as_str(), size, Font::Medium, look.muted, Anchor::End);
@@ -424,14 +443,27 @@ mod tests {
         });
         for (n, cols, aspect) in [(1, 1, 0.5625), (2, 1, 0.5625), (2, 2, 0.5625), (4, 2, 0.75), (2, 1, 0.7)] {
             let charts = vec![c.clone(); n];
-            let w = width(&charts, cols, aspect);
-            assert!((800.0..=1600.0).contains(&w));
+            let w = width(&charts, cols, aspect, 16.0, 7.0);
+            assert!((680.0..=1600.0).contains(&w));
             let h = w * (aspect - BANDS);
             let plots: f32 = plots(&page(&charts, cols, w, h, &Look::light())).iter().step_by(cols).map(Bx::h).sum();
             assert!(plots > 0.45 * h, "{n} graphs in {cols}: {plots} of {h}");
         }
-        // a graph alone has the text of a report's figure: 10.5 units of 800 across 16 cm
-        assert_eq!(width(&[c], 1, 0.5625), 800.0);
+        // a graph alone has the labels of a report's figure: 10.5 units print at 7 pt, or at 6
+        let one = [c];
+        for points in [7.0, 6.0] {
+            let w = width(&one, 1, 0.75, 16.0, points);
+            assert!((TICK / w * 16.0 / 2.54 * 72.0 - points).abs() < 1e-3, "{w}");
+        }
+        // a column of a paper is too narrow for that
+        assert_eq!(width(&one, 1, 0.75, 8.5, 7.0), 560.0);
+        // on a page as high as they need, the labels of several graphs print at that size too
+        for (n, cols, points) in [(1, 1, 7.0), (2, 1, 7.0), (2, 2, 7.0 / 1.5), (4, 2, 7.0 / 1.5)] {
+            let charts = vec![one[0].clone(); n];
+            let aspect = fitting(&charts, cols, 16.0, 7.0);
+            let w = width(&charts, cols, aspect, 16.0, 7.0);
+            assert!((TICK / w * 16.0 / 2.54 * 72.0 - points).abs() < 1e-3 && aspect < 1.5, "{n} in {cols}: {w}, {aspect}");
+        }
     }
 
     #[test]
@@ -463,8 +495,12 @@ mod tests {
         let scene = Bands::new(&look, 800.0, 0.5, "DSO2D15", true, true).around(prims, 800.0, 400.0);
         let s = svg(&scene);
         assert!(s.contains("peak &lt;1&gt;") && s.contains("stroke-dasharray"));
-        let (px, w, h) = crate::figure::png(&s, 1.5).unwrap();
+        let (px, w, h) = crate::figure::png(&scene, 1.5).unwrap();
         assert_eq!((w, h, px.len()), (1200, 677, 1200 * 677 * 4));
+        // no pixel of it shows what is behind, where the bands meet the page neither
+        assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        let px = crate::figure::png_sized(&scene, 1111, 627).unwrap();
+        assert!(px.len() == 1111 * 627 * 4 && px.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         assert!(crate::pdf::write(&scene, "Test", 16.0).starts_with(b"%PDF"));
     }
 

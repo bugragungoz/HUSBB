@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use husbb::figure::{Curve, Face, Grid, Place, Units};
+use husbb::figure::{Curve, Face, Grid, Letters, Place, Units};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
@@ -283,7 +283,12 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         if widgets::segmented(ui, &mut k, &[(1, "1x"), (2, "2x"), (3, "3x"), (4, "4x")]) {
             fp.scale = k as f32;
         }
-        widgets::caption(ui, format!("{} x {} px, {:.0} dpi in print", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale, fp.page().dpi() * fp.scale));
+        widgets::caption(ui, format!("{} × {} px, {:.0} dpi in print", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale, fp.page().dpi() * fp.scale));
+    });
+    setting(ui, "Text in SVG files", |ui| {
+        let items: Vec<(Letters, &str)> = Letters::ALL.iter().map(|l| (*l, l.label())).collect();
+        widgets::segmented(ui, &mut fp.letters, &items);
+        widgets::caption(ui, if fp.letters == Letters::Shapes { "Looks the same on every computer" } else { "Can be edited; without the fonts, others are used" });
     });
     setting(ui, "Font", |ui| {
         let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();

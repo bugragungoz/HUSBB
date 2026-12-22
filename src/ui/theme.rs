@@ -175,7 +175,10 @@ pub struct Palette {
     pub ch2: Color32,
     pub math: Color32,
     pub trigger: Color32,
-    pub refs: [Color32; 2],
+    /// The traces that are no channel's, in the order they are handed out: trends, imported and
+    /// added traces, references. As far from the channels' colours and from each other as the
+    /// theme allows, also for a reader who tells red and green apart badly.
+    pub more: [Color32; 6],
     pub markers: [Color32; 2],
     pub grid: Color32,
     pub grid_axis: Color32,
@@ -257,7 +260,7 @@ fn bugra() -> Palette {
         ch2: rgb(0x62dd95),
         math: rgb(0xe87ad8),
         trigger: rgb(0xf0a04b),
-        refs: [rgb(0xd8d2c8), rgb(0x9cc8ff)],
+        more: [rgb(0x74a8ff), rgb(0xfb7a60), rgb(0x0a9a9a), rgb(0x6adefe), rgb(0xeae7e0), rgb(0xb28408)],
         markers: [rgb(0x8ab8e8), rgb(0xf0b46a)],
         grid: rgba(0xf4f1ec, 0.07),
         grid_axis: rgba(0xf4f1ec, 0.2),
@@ -316,7 +319,7 @@ fn bugra_light() -> Palette {
         ch2: rgb(0x138a4a),
         math: rgb(0xb0289b),
         trigger: rgb(0xc45f00),
-        refs: [rgb(0x6b645b), rgb(0x1a5a94)],
+        more: [rgb(0x1a75ee), rgb(0xc63407), rgb(0x2c8b95), rgb(0x6437cb), rgb(0x55504a), rgb(0x873300)],
         markers: [rgb(0x1a5a94), rgb(0xb8661a)],
         grid: rgba(0x131110, 0.07),
         grid_axis: rgba(0x131110, 0.22),
@@ -375,7 +378,7 @@ fn lab() -> Palette {
         ch2: rgb(0x34c759),
         math: rgb(0xbf5af2),
         trigger: rgb(0xff9500),
-        refs: [rgb(0xd1d1d6), rgb(0x5ac8fa)],
+        more: [rgb(0x6fbbfe), rgb(0xfb4a26), rgb(0x329592), rgb(0xfe93be), rgb(0xe6e8ef), rgb(0xfc8f07)],
         markers: [rgb(0x64d2ff), rgb(0xff9f0a)],
         grid: rgba(0xffffff, 0.07),
         grid_axis: rgba(0xffffff, 0.2),
@@ -438,7 +441,7 @@ fn hantek() -> Palette {
         ch2: rgb(0x00f401),
         math: rgb(0xf800f8),
         trigger: rgb(0x00a0e1),
-        refs: [rgb(0xf8f6f1), rgb(0xf890c8)],
+        more: [rgb(0x00a0e1), rgb(0xf80200), rgb(0x18d0e0), rgb(0xf890c8), rgb(0xf8f6f1), rgb(0xf8a400)],
         markers: [rgb(0x18d0e0), rgb(0xf8a400)],
         grid: rgba(0x787471, 0.6),
         grid_axis: rgb(0x787471),
@@ -497,7 +500,7 @@ fn graphite() -> Palette {
         ch2: rgb(0x4fc1c9),
         math: rgb(0xc77dff),
         trigger: rgb(0xf0883e),
-        refs: [rgb(0xc9ccd1), rgb(0x82aaff)],
+        more: [rgb(0x6a8ad0), rgb(0xd9927a), rgb(0x66a60a), rgb(0xe14f97), rgb(0xdce2f2), rgb(0x56f5a6)],
         markers: [rgb(0x6ea0ff), rgb(0xf0883e)],
         grid: rgba(0xdfe1e5, 0.07),
         grid_axis: rgba(0xdfe1e5, 0.22),
@@ -556,7 +559,7 @@ fn midnight() -> Palette {
         ch2: rgb(0x22d3ee),
         math: rgb(0xf472b6),
         trigger: rgb(0xfb923c),
-        refs: [rgb(0xcbd5e1), rgb(0xa78bfa)],
+        more: [rgb(0x6173f9), rgb(0xc97e08), rgb(0x169c78), rgb(0x7fc829), rgb(0xe5ebfa), rgb(0xedae90)],
         markers: [rgb(0x60a5fa), rgb(0xfb923c)],
         grid: rgba(0xe6ecff, 0.07),
         grid_axis: rgba(0xe6ecff, 0.2),
@@ -615,7 +618,7 @@ fn paper() -> Palette {
         ch2: rgb(0x0f7b3e),
         math: rgb(0xa3207f),
         trigger: rgb(0xd35400),
-        refs: [rgb(0x5f6670), rgb(0x1f5fd1)],
+        more: [rgb(0x2b74f0), rgb(0xd62a0a), rgb(0x078ca6), rgb(0x3431b4), rgb(0x6d6d6d), rgb(0x7f2a00)],
         markers: [rgb(0x1f5fd1), rgb(0xc2570c)],
         grid: rgba(0x111317, 0.08),
         grid_axis: rgba(0x111317, 0.28),
@@ -635,13 +638,14 @@ fn paper() -> Palette {
 static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| vec![bugra(), bugra_light(), lab(), hantek(), graphite(), midnight(), paper()]);
 
 impl Palette {
-    /// The colours of the traces that are no channel's: trends, references, imported columns.
-    pub fn others(&self) -> [Color32; 6] {
-        let ([a, b, ..], [r0, r1, ..]) = ([self.info, self.markers[1]], self.refs);
-        match self.screen_style {
-            ScreenStyle::Hantek => [a, b, r1, r0, self.decode, self.stop],
-            _ => [a, b, self.decode, r1, r0, self.stop],
-        }
+    /// The place of reference `k` (R1, R2) in [`Palette::more`].
+    pub const fn reference_slot(k: usize) -> usize {
+        4 - k
+    }
+
+    /// The colour of reference `k`, on the screen and in figures.
+    pub fn reference(&self, k: usize) -> Color32 {
+        self.more[Self::reference_slot(k)]
     }
 }
 
@@ -915,4 +919,50 @@ pub fn dialog(margin: i8) -> egui::Frame {
 
 pub fn is_floating() -> bool {
     p().chrome == Chrome::Floating
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A colour in linear light.
+    fn linear(c: Color32) -> [f64; 3] {
+        [c.r(), c.g(), c.b()].map(|v| {
+            let v = v as f64 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        })
+    }
+
+    fn times(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+        m.map(|r| (0..3).map(|i| r[i] * v[i]).sum())
+    }
+
+    /// How far apart two colours look, in OKLab; about 0.02 is just seen side by side.
+    fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let lab = |v: [f64; 3]| {
+            let lms = times([[0.4122, 0.5363, 0.0514], [0.2119, 0.6807, 0.1074], [0.0883, 0.2817, 0.6300]], v.map(|v| v.clamp(0.0, 1.0)));
+            times([[0.2105, 0.7936, -0.0041], [1.9780, -2.4286, 0.4506], [0.0259, 0.7828, -0.8087]], lms.map(f64::cbrt))
+        };
+        let (a, b) = (lab(a), lab(b));
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn the_traces_of_a_theme_look_unlike_each_other() {
+        // as seen without the red, or the green, cones (Machado, Oliveira and Fernandes, 2009)
+        let without_red = [[0.1523, 1.0526, -0.2049], [0.1145, 0.7863, 0.0992], [-0.0039, -0.0481, 1.0520]];
+        let without_green = [[0.3673, 0.8606, -0.2280], [0.2801, 0.6725, 0.0474], [-0.0118, 0.0429, 0.9689]];
+        for id in ThemeId::ALL {
+            let p = palette(id);
+            let all: Vec<[f64; 3]> = [p.ch1, p.ch2, p.math].into_iter().chain(p.more).map(linear).collect();
+            for (i, &a) in all.iter().enumerate() {
+                for (j, &b) in all.iter().enumerate().skip(i + 1) {
+                    assert!(apart(a, b) > 0.11, "{id:?}: traces {i} and {j}: {:.3}", apart(a, b));
+                    let blind = [without_red, without_green].map(|m| apart(times(m, a), times(m, b)));
+                    let blind = blind[0].min(blind[1]);
+                    assert!(blind > 0.03, "{id:?}: traces {i} and {j} without a cone: {blind:.3}");
+                }
+            }
+        }
+    }
 }
