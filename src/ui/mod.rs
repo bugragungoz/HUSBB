@@ -467,39 +467,7 @@ impl HusbbApp {
             help_open: false,
             palette: None,
             last_zoom: 0.0,
-            graph_auto: opts
-                .setup
-                .iter()
-                .filter(|s| {
-                    [
-                        "snap=",
-                        "markers=",
-                        "note=",
-                        "gexport=",
-                        "gexportall=",
-                        "bodepng=",
-                        "bodecsv=",
-                        "savesetup=",
-                        "decodecsv=",
-                        "savesession=",
-                        "figure=",
-                        "figdemo=",
-                        "figstyle=",
-                        "figexport=",
-                        "figsel=",
-                        "figtrace=",
-                        "figfit=",
-                        "figadd=",
-                        "figaddscreen=",
-                        "screenpng=",
-                        "record=",
-                        "measlog=",
-                    ]
-                    .iter()
-                    .any(|k| s.starts_with(k))
-                })
-                .cloned()
-                .collect(),
+            graph_auto: opts.setup.iter().filter(|s| s.split_once('=').is_some_and(|(k, _)| WHILE_RUNNING.contains(&k))).cloned().collect(),
             session: None,
             session_job: None,
             title: window_title(),
@@ -2337,8 +2305,10 @@ impl HusbbApp {
                 "measlog" if records >= 2 => dock::start_log(self, Some(d)),
                 "figdemo" if self.figure.fig.is_some() => figure_view::demo(&mut self.figure),
                 "figstyle" if let Some(fig) = &mut self.figure.fig => fig.set_style(if v == "plot" { husbb::figure::Style::Plot } else { husbb::figure::Style::Scope }),
+                "figtitle" if self.figure.fig.is_some() => figure_view::title_auto(&mut self.figure, v),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "figtrace" if self.figure.fig.is_some() => figure_view::style_auto(&mut self.figure, v),
+                "figcursors" if self.figure.fig.is_some() => figure_view::cursors_auto(&mut self.figure, v),
                 "figfit" if self.figure.fig.is_some() => figure_view::curve_auto(self, v),
                 "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
                 "figaddscreen" if self.figure.fig.is_some() && records >= v.parse().unwrap_or(8) => {
@@ -2451,6 +2421,7 @@ impl HusbbApp {
                         ("V  Z", "Select and move; zoom box"),
                         ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
+                        ("C", "Curves: fit one to a trace, or draw a theory"),
                         ("Wheel, right drag", "Zoom at the pointer, pan"),
                         ("F", "The whole record again"),
                         ("B", "Black and white, for print"),
@@ -2881,13 +2852,8 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
                 _ => husbb::figure::Curve::Lines,
             }
         }
-        (
-            "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figstyle" | "figsel" | "figtrace" | "figfit" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
-            _,
-        ) => {
-            return false;
-        } // handled at run time
+        ("open" | "commands" | "link" | "tips" | "zoom" | "cursors", _) => return false, // handled where they belong
+        (k, _) if WHILE_RUNNING.contains(&k) => return false,
         _ => {
             eprintln!("ignoring --set {kv}");
             return false;
@@ -2895,6 +2861,34 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
     }
     true
 }
+
+/// The keys of `--set` that wait for a record or a figure, or for the picture at the end.
+const WHILE_RUNNING: [&str; 24] = [
+    "snap",
+    "markers",
+    "note",
+    "gexport",
+    "gexportall",
+    "bodepng",
+    "bodecsv",
+    "savesetup",
+    "decodecsv",
+    "savesession",
+    "figure",
+    "figdemo",
+    "figstyle",
+    "figtitle",
+    "figexport",
+    "figsel",
+    "figtrace",
+    "figcursors",
+    "figfit",
+    "figadd",
+    "figaddscreen",
+    "screenpng",
+    "record",
+    "measlog",
+];
 
 /// When the program started, for the time to the first frame in the log.
 pub static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();

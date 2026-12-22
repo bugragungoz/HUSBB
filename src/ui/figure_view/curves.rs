@@ -13,7 +13,7 @@ const QUALITY_TIP: &str = "How much of what the trace does the curve accounts fo
 const START_TIP: &str = "Where the curve begins; the time in its equation counts from here";
 const AGAIN_TIP: &str = "To what the two time cursors mark now; without them, to the span it has";
 const NOTE_TIP: &str = "The equation and the values as a note beside the curve";
-pub(super) const TOOL_TIP: &str = "Curves: fit one to a trace (a time constant, a corner frequency...) or draw the theory over it";
+pub(super) const TOOL_TIP: &str = "Curves (C): fit one to a trace (a time constant, a corner frequency...) or draw the theory over it";
 
 /// A symbol for a line of plain words: "V∞" for V_{∞}, "R²" for R^2.
 pub(super) fn in_words(text: &str) -> String {
@@ -82,6 +82,22 @@ pub(super) fn menu(ui: &mut Ui, fig: &Figure, first: Option<usize>, near: Option
     act
 }
 
+/// The fits and the theories for the command search.
+pub(super) fn commands(fig: &Figure) -> Vec<(String, &'static str, Act, bool)> {
+    let mut v = Vec::new();
+    for (i, t) in fig.visible().filter(|(_, t)| !t.is_calculated()).take(8) {
+        let name = if t.name.trim().is_empty() { format!("trace {}", i + 1) } else { in_words(&t.name) };
+        for &model in Model::suited(&fig.x_unit) {
+            v.push((format!("Fit to {name}: {}", model.label()), "", Act::Fit { of: i, model, near: None }, true));
+        }
+    }
+    for (k, t) in Theory::suited(fig).iter().enumerate() {
+        v.push((format!("Theory: {}", t.label), "", Act::Theory(Some(k)), true));
+    }
+    v.push(("Theory: a formula of my own".into(), "", Act::Theory(None), true));
+    v
+}
+
 /// `name = value` with the name set as a figure sets it.
 fn value_line(ui: &mut Ui, name: &str, value: &str, tip: Option<&str>) {
     let t = theme::p();
@@ -135,13 +151,16 @@ pub(super) fn props(ui: &mut Ui, tr: &mut Trace, i: usize, names: &str, x_unit: 
         for v in &fit.values {
             value_line(ui, &v.name, &v.with_error(), (v.error > 0.0).then_some(ERROR_TIP));
         }
-        // (where it starts and how well it fits)
-        for (name, value) in fit.told().split_off(fit.values.len()) {
+        for (name, value) in fit.about() {
             let tip = if name.starts_with('R') { QUALITY_TIP } else { START_TIP };
             value_line(ui, &name, &value, Some(tip));
         }
         if let Some(more) = fit.aside() {
-            widgets::caption(ui, in_words(&more));
+            const LINE: f32 = 15.0;
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE * more.lines().count() as f32), Sense::hover());
+            for (k, line) in more.lines().enumerate() {
+                paint_words(ui.painter(), pos2(r.left(), r.top() + LINE * k as f32 + 11.0), line, 11.5, Font::Regular, t.muted);
+            }
         }
         ui.horizontal(|ui| {
             if widgets::button(ui, Some(Icon::Text), "Put on the figure").on_hover_text(NOTE_TIP).clicked() {
@@ -209,8 +228,7 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
             Err(e) => return app.snack(format!("Error: {e}")),
         },
         Act::FitNote(i) => {
-            let Some(scene) = app.figure.scene(app.prefs.theme) else { return };
-            let Some(n) = fig.add_fit_note(i, &scene) else { return };
+            let Some(n) = fig.add_fit_note(i, &look_of(&fig, app.prefs.theme)) else { return };
             app.figure.sel = Some(Item::Note(n));
             (None, "The equation and the values are on the figure: drag the note to where it reads best".to_string())
         }

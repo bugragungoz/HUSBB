@@ -781,6 +781,14 @@ fn set_fonts(ctx: &egui::Context, set: FontSet) {
     ctx.set_fonts(fonts);
 }
 
+/// A context with the fonts in, for tests that lay out a part of the interface without a window.
+#[cfg(test)]
+pub fn without_a_window() -> egui::Context {
+    let ctx = egui::Context::default();
+    set_fonts(&ctx, FontSet::Geist);
+    ctx
+}
+
 /// Makes `id` the active theme: tokens, fonts and egui's own widget style.
 pub fn apply(ctx: &egui::Context, id: ThemeId) {
     CURRENT.store(id.index() as u8, Ordering::Relaxed);

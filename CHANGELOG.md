@@ -120,6 +120,27 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   looks most like; a simulation goes on dashed. When none of it is in sight (a simulation saved
   from 10 ms on), it moves in time to where it matches the measurement best; *Shift* moves a
   trace by hand and *Line up* finds that place again.
+- **Curves fitted to a figure's traces.** *Fit a curve* - in a trace's settings, in the menu of a
+  right-click on it, or under the curve button above the page (C) - reads the values of a circuit
+  out of its measurement: a time constant (with its corner frequency and rise time), a sine's
+  amplitude, frequency and phase, a ringing's frequency, damping ratio and Q, a slope and its
+  resistance, a corner frequency, the f_0, Q and bandwidth of a second-order filter, a slope in dB
+  per decade, the growth of a diode's current. It goes to what the figure shows, an exponential to
+  the one charge or discharge that was clicked on, or to what two time cursors mark. Each value has
+  its standard error (160.2 ± 0.3 µs) and the curve its R²; a fit to a gain draws the phase that
+  goes with it over the measured one. *Put on the figure* writes the equation and the values into a
+  note, set as a textbook has them, where it hides none of the traces; *Fit again* follows the
+  cursors, and Ctrl+Z takes any of it back.
+- **The theory over the measurement.** *Theory*, in the same menus and under *Add traces*, draws a
+  formula over the traces: RC charge and discharge, an RC low-pass with a square wave in, RL and RLC
+  steps, sines and rectified sines; over frequency RC and RLC filters and an op-amp stage, gain and
+  phase together; resistor and diode characteristics - or a formula of one's own. The values stand
+  on top, to be changed (`R = 1.6k; C = 100n`), the curve follows while typing, and a mistake is
+  named in words. A formula can use the traces too: `(ch2 - ch1)/R` is the current. A saved figure
+  keeps the formula, not the points.
+- **Formulas as they are written in a lab.** Numbers take prefixes and units (`1.6k`, `100n`,
+  `2pi`), and there are `db()` for a ratio in decibels and `step()` - in figures, the math channel
+  and the wave editor alike.
 - **A serif face for figures** (*Font*: Sans or Serif, in the figure's inspector and in Settings,
   Images and figures). Serif is Liberation Serif, with the widths of Times New Roman, so a figure
   sits in a report set in Times without a second typeface. Everything on the figure takes it,
@@ -189,7 +210,19 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Named points in figures.** A tracking dot takes a name ("Vmax", "-3 dB") that its label
   carries; the peaks of a spectrum come named after their harmonics.
 
+- **The command search (Ctrl+K) knows the open figure**: every fit and theory by its name ("vout
+  expo", "theory rc"), adding traces, black and white, PNG, SVG and PDF, and its undo.
+
 ### Changed
+- **A figure's cursor read-out in textbook form.** t_A, t_B, Δt and 1/Δt for the time cursors,
+  f_A, f_B and Δf over frequency (with their ratio on a log axis), V_A, V_B and ΔV for levels, each
+  trace's value beside its name and a fitted curve's beside *Fit*, all lined up at the "=". Where no
+  corner is free it stands under the plot as a flat strip of a line or two, so the plot keeps its
+  width; *Below the plot* asks for that. The Hantek look keeps the scope's AX, BX and 1/|dX|.
+- **Notes count when the boxes look for a place**: the legend, the read-out and the table keep off
+  a text, an arrow or a box as they do off the traces. *Coloured edge* in a text's settings chooses
+  between an edge in its colour and a thin grey one like the legend's.
+- **Scripts within scripts.** e^{-t/τ_1} has its τ₁ lowered inside the exponent.
 - **Trace colours that stay apart.** Every theme has six more colours for the traces that are no
   channel's - added and imported ones, references, trends - chosen by measuring how far they are
   from the channels' and from each other, also for readers who tell red and green apart badly.
@@ -260,6 +293,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope's yellow and green) instead of one dark palette.
 
 ### Fixed
+- **Undo in a figure stopped at a selected text.** The slider of its size rounded the size on every
+  frame, each time as a change to undo, so Ctrl+Z went no further back.
+- The command search kept its full height under a short list of hits.
 - **Zooming out no longer closes the program.** With the trigger point moved off the middle, the
   mouse wheel turned all the way out could end HUSBB at some time/div settings (1 µs/div with the
   trigger one division away, for one): rounding left the record a hair shorter than itself.

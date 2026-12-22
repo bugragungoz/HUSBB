@@ -321,25 +321,27 @@ pub const NARROW: char = '\u{202f}';
 const NARROW_EM: f32 = 0.26;
 
 /// How a character stands on its line.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Level {
-    Base,
-    Sub,
-    Sup,
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Level {
+    /// Its size as a part of the line's.
+    scale: f32,
+    /// How far its baseline is above the line's, in ems of the line.
+    rise: f32,
+    /// In how many scripts it is, one within the other, and whether the innermost is a power.
+    depth: u8,
+    power: bool,
 }
 
 impl Level {
-    /// Its size as a part of the line's.
-    fn scale(self) -> f32 {
-        if self == Level::Base { 1.0 } else { 0.72 }
-    }
+    const BASE: Level = Level { scale: 1.0, rise: 0.0, depth: 0, power: false };
 
-    /// How far its baseline is above the line's, in ems of the line.
-    fn rise(self) -> f32 {
-        match self {
-            Level::Base => 0.0,
-            Level::Sub => -0.17,
-            Level::Sup => 0.36,
+    /// What stands below this, or above it as a power. A third script within two gets no smaller.
+    fn script(self, power: bool) -> Level {
+        Level {
+            scale: if self.depth < 2 { 0.72 * self.scale } else { self.scale },
+            rise: self.rise + if power { 0.36 } else { -0.17 } * self.scale,
+            depth: self.depth.saturating_add(1),
+            power,
         }
     }
 }
@@ -355,41 +357,94 @@ fn letter(c: char) -> char {
     }
 }
 
+/// The character that a subscript or superscript of Unicode (`₀`, `⁻`) is a small one of, and
+/// whether it is a power. The fonts lack many of them, and Geist's `₀` has a stroke through it.
+fn small(c: char) -> Option<(char, bool)> {
+    const BELOW: &str = "\u{208a}+\u{208b}\u{2212}\u{208c}=\u{208d}(\u{208e})\u{2090}a\u{2091}e\u{2092}o\u{2093}x\u{2095}h\u{2096}k\u{2097}l\u{2098}m\u{2099}n\u{209a}p\u{209b}s\u{209c}t\u{1d62}i\u{2c7c}j\u{1d63}r\u{1d64}u\u{1d65}v";
+    const ABOVE: &str = "\u{b9}1\u{b2}2\u{b3}3\u{207a}+\u{207b}\u{2212}\u{207c}=\u{207d}(\u{207e})\u{207f}n\u{2071}i";
+    let digit = |from: u32| char::from_digit(c as u32 - from, 10);
+    let of = |pairs: &str| {
+        let mut it = pairs.chars();
+        std::iter::from_fn(|| Some((it.next()?, it.next()?))).find(|p| p.0 == c).map(|p| p.1)
+    };
+    match c {
+        ..'\u{b2}' => None,
+        '\u{2080}'..='\u{2089}' => digit(0x2080).map(|d| (d, false)),
+        '\u{2070}' | '\u{2074}'..='\u{2079}' => digit(0x2070).map(|d| (d, true)),
+        '\u{b2}'..='\u{b9}' | '\u{1d62}'..='\u{1d65}' | '\u{2071}'..='\u{209c}' | '\u{2c7c}' => of(BELOW).map(|d| (d, false)).or_else(|| of(ABOVE).map(|d| (d, true))),
+        _ => None,
+    }
+}
+
 /// Hands each character of `text` to `f` with its level. Formula symbols get their subscripts and
 /// powers their superscripts: `V_out`, `f_c`, `R_1C_1` (one letter, and letters or digits after
 /// it; before it may stand a number or a Greek letter, `2πf_c`), `10^-6`, `x^2`, `e^x`, and with
-/// braces anything at all, `V_{CE(sat)}`, `2^{n+1}`. Names with underscores (`ch1_V`, `my_file`,
+/// braces anything at all, also scripts within a script: `V_{CE(sat)}`, `e^{-t/τ_1}`. Those of
+/// Unicode (`t₀`, `10⁻⁶`) are set the same way. Names with underscores (`ch1_V`, `my_file`,
 /// `x_per_div`) stay as they are, and so does what follows a backslash (`V\_out`).
 fn each(text: &str, mut f: impl FnMut(char, Level)) {
-    let greek = |c: char| ('\u{370}'..='\u{3ff}').contains(&c);
-    let mut f = |c: char, level: Level| f(letter(c), level);
-    if !text.contains(['_', '^', '\\']) {
-        text.chars().for_each(|c| f(c, Level::Base));
+    if !text.contains(|c: char| matches!(c, '_' | '^' | '\\') || small(c).is_some()) {
+        text.chars().for_each(|c| f(letter(c), Level::BASE));
         return;
     }
-    let c: Vec<char> = text.chars().collect();
+    set(&text.chars().collect::<Vec<char>>(), Level::BASE, &mut f);
+}
+
+/// [`each`] for a piece of a text that stands at level `at`.
+fn set(c: &[char], at: Level, f: &mut dyn FnMut(char, Level)) {
+    let greek = |c: char| ('\u{370}'..='\u{3ff}').contains(&c);
     let word = |i: usize| c.get(i).is_some_and(|c| c.is_alphanumeric());
     let run = |from: usize, is: fn(&char) -> bool| from + c[from.min(c.len())..].iter().take_while(|c| is(c)).count();
+    // the brace that closes the one before `from`
+    let closing = |from: usize| {
+        let mut open = 0usize;
+        c[from..].iter().position(|c| match c {
+            '}' if open == 0 => true,
+            '}' => {
+                open -= 1;
+                false
+            }
+            _ => {
+                open += usize::from(*c == '{');
+                false
+            }
+        })
+    };
+    // a hyphen in a power is a minus sign
+    let own = |ch: char| if ch == '-' && at.power { '\u{2212}' } else { letter(ch) };
     // where the symbol at hand can start: at the text's start, after a script, after a sign
     let mut fresh = 0;
     let mut i = 0;
     while i < c.len() {
-        let level = match c[i] {
+        if let Some((_, power)) = small(c[i]) {
+            let end = i + c[i..].iter().take_while(|c| small(**c).is_some_and(|s| s.1 == power)).count();
+            // the fonts have ² and ³ to go with their letters
+            let plain = c[i..end].iter().all(|c| matches!(c, '\u{b9}' | '\u{b2}' | '\u{b3}'));
+            for ch in &c[i..end] {
+                match small(*ch).filter(|_| !plain) {
+                    Some((ch, _)) => f(ch, at.script(power)),
+                    None => f(*ch, at),
+                }
+            }
+            (i, fresh) = (end, end);
+            continue;
+        }
+        let power = match c[i] {
             '\\' if matches!(c.get(i + 1), Some('_' | '^' | '\\')) => {
-                f(c[i + 1], Level::Base);
+                f(c[i + 1], at);
                 i += 2;
                 continue;
             }
-            '_' if i > 0 => Level::Sub,
-            '^' if i > 0 && !c[i - 1].is_whitespace() => Level::Sup,
-            _ => Level::Base,
+            '_' if i > 0 => Some(false),
+            '^' if i > 0 && !c[i - 1].is_whitespace() => Some(true),
+            _ => None,
         };
         // what the script takes, and where the text goes on
-        let script: Option<(usize, usize, usize)> = if level == Level::Base {
+        let script: Option<(usize, usize, usize)> = if power.is_none() {
             None
         } else if c.get(i + 1) == Some(&'{') {
-            c[i + 2..].iter().position(|c| *c == '}').filter(|n| *n > 0).map(|n| (i + 2, i + 2 + n, i + 3 + n))
-        } else if level == Level::Sup {
+            closing(i + 2).filter(|n| *n > 0).map(|n| (i + 2, i + 2 + n, i + 3 + n))
+        } else if power == Some(true) {
             let signed = i + 1 + usize::from(matches!(c.get(i + 1), Some('-' | '+' | '\u{2212}')));
             let end = run(signed, char::is_ascii_digit);
             if end > signed { Some((i + 1, end, end)) } else { (word(i + 1) && !word(i + 2)).then_some((i + 1, i + 2, i + 2)) }
@@ -405,15 +460,11 @@ fn each(text: &str, mut f: impl FnMut(char, Level)) {
         };
         match script {
             Some((from, to, next)) => {
-                for &ch in &c[from..to] {
-                    // a hyphen in a power is a minus sign
-                    f(if ch == '-' && level == Level::Sup { '\u{2212}' } else { ch }, level);
-                }
-                i = next;
-                fresh = next;
+                set(&c[from..to], at.script(power == Some(true)), f);
+                (i, fresh) = (next, next);
             }
             None => {
-                f(c[i], Level::Base);
+                f(own(c[i]), at);
                 i += 1;
             }
         }
@@ -427,13 +478,13 @@ pub fn width(text: &str, size: f32, font: Font) -> f32 {
     let mut before: Option<(char, Font, Level)> = None;
     each(text, |c, level| {
         if c == NARROW {
-            w += NARROW_EM * level.scale();
+            w += NARROW_EM * level.scale;
             before = None;
             return;
         }
         let f = drawn_in(font, c);
         let kern = before.filter(|b| (b.1, b.2) == (f, level)).map_or(0.0, |b| kerning(f, b.0, c));
-        w += (kern + advance_of(font, c)) * level.scale();
+        w += (kern + advance_of(font, c)) * level.scale;
         before = Some((c, f, level));
     });
     w * size
@@ -527,19 +578,19 @@ pub fn runs(text: &str, font: Font) -> Vec<Run> {
             if let Some((r, _)) = out.last_mut() {
                 r.text.push(' ');
             }
-            x += NARROW_EM * level.scale();
+            x += NARROW_EM * level.scale;
             cut = true;
             return;
         }
         let f = drawn_in(font, c);
-        let mut w = advance_of(font, c) * level.scale();
+        let mut w = advance_of(font, c) * level.scale;
         match out.last_mut() {
             Some((r, l)) if r.font == f && *l == level && !cut => {
-                w += r.text.chars().next_back().map_or(0.0, |b| kerning(f, b, c)) * level.scale();
+                w += r.text.chars().next_back().map_or(0.0, |b| kerning(f, b, c)) * level.scale;
                 r.text.push(c);
                 r.width += w;
             }
-            _ => out.push((Run { font: f, text: c.to_string(), scale: level.scale(), x, width: w, rise: level.rise() }, level)),
+            _ => out.push((Run { font: f, text: c.to_string(), scale: level.scale, x, width: w, rise: level.rise }, level)),
         }
         x += w;
         cut = false;
@@ -698,24 +749,18 @@ mod tests {
     fn symbols_get_their_scripts() {
         // what stands on the line, then in brackets what is below and above it
         let set = |text: &str| {
-            let (mut out, mut last) = (String::new(), Level::Base);
+            let (mut out, mut open) = (String::new(), vec![Level::BASE]);
             each(text, |c, level| {
-                if level != last {
-                    out.push_str(match (last, level) {
-                        (_, Level::Sub) => "[",
-                        (_, Level::Sup) => "<",
-                        (Level::Sub, _) => "]",
-                        (_, _) => ">",
-                    });
+                while open.last() != Some(&level) && open.len() > usize::from(level.depth) {
+                    out.push(if open.pop().unwrap().power { '>' } else { ']' });
+                }
+                if open.last() != Some(&level) {
+                    out.push(if level.power { '<' } else { '[' });
+                    open.push(level);
                 }
                 out.push(c);
-                last = level;
             });
-            out + match last {
-                Level::Base => "",
-                Level::Sub => "]",
-                Level::Sup => ">",
-            }
+            out + &open[1..].iter().rev().map(|l| if l.power { '>' } else { ']' }).collect::<String>()
         };
         for (text, want) in [
             ("V_out", "V[out]"),
@@ -736,6 +781,16 @@ mod tests {
             ("e^x", "e<x>"),
             ("e^{-t/RC}", "e<\u{2212}t/RC>"),
             ("m/s^2", "m/s<2>"),
+            // one within the other
+            ("V_0·e^{-(t \u{2212} t_0)/τ}", "V[0]·e<\u{2212}(t \u{2212} t[0])/τ>"),
+            ("e^{-t/τ_{out}}, V_{C_1}", "e<\u{2212}t/τ[out]>, V[C[1]]"),
+            ("e^{x^2}", "e<x<2>>"),
+            ("a^{b{c}d}", "a<b{c}d>"),
+            // those of Unicode the same way; the fonts' own ² and ³ stay
+            ("t\u{2080}, V\u{2098}\u{2090}\u{2093}", "t[0], V[max]"),
+            ("10\u{207b}\u{2076} s\u{207b}\u{b9}", "10<\u{2212}6> s<\u{2212}1>"),
+            ("m/s\u{b2}, R\u{b2}", "m/s\u{b2}, R\u{b2}"),
+            ("e^{-t/t\u{2080}}", "e<\u{2212}t/t[0]>"),
             // names stay as they are
             ("ch1_V", "ch1_V"),
             ("my_file", "my_file"),
@@ -746,6 +801,7 @@ mod tests {
             ("a^bc", "a^bc"),
             ("V_{", "V_{"),
             ("V_{}", "V_{}"),
+            ("V_{a{b}", "V_{a{b}"),
             // and what follows a backslash
             ("V\\_out 10\\^6", "V_out 10^6"),
             ("C:\\data", "C:\\data"),
@@ -758,5 +814,13 @@ mod tests {
         assert!(r[1].scale < 0.8 && r[1].rise < 0.0 && r[2].rise > 0.0);
         assert!(width("V_out", 10.0, Font::Regular) < width("Vout", 10.0, Font::Regular));
         assert!((r[2].x + r[2].width - width("V_out^2", 1.0, Font::Regular)).abs() < 1e-6);
+        // the t\u{2080} of an exponent stands below the exponent, but still above the line
+        let r = runs("e^{-t/t_0}", Font::Regular);
+        assert_eq!(r.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["e", "\u{2212}t/t", "0"]);
+        assert!(r[2].scale < 0.8 * r[1].scale && r[2].rise < r[1].rise && r[2].rise > 0.0, "{r:?}");
+        assert!((r[2].x + r[2].width - width("e^{-t/t_0}", 1.0, Font::Regular)).abs() < 1e-6);
+        // of what stands beside them in Unicode, only the scripts are scripts
+        let all: String = (0..=0xffffu32).filter_map(char::from_u32).filter_map(|c| small(c).map(|s| s.0)).collect();
+        assert_eq!(all, "231iruv0i456789+\u{2212}=()n0123456789+\u{2212}=()aeoxhklmnpstj");
     }
 }

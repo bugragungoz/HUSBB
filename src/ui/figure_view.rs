@@ -225,7 +225,7 @@ pub fn label_points(ui: &mut Ui, page: &mut Page) -> bool {
     let (lo, hi) = page.point_range();
     // in tenths of a point
     let range = (lo * 10.0).ceil() / 10.0..=(hi * 10.0).floor() / 10.0;
-    let r = ui.add(egui::Slider::new(&mut pt, range).step_by(0.1).fixed_decimals(1).suffix(" pt")).on_hover_text(format!(
+    let r = ui.add(slider(&mut pt, range, 0.1).fixed_decimals(1).suffix(" pt")).on_hover_text(format!(
         "The axis labels as printed {:.1} cm wide; the other text goes with them (the title: {title:.1} pt).\n6 to 8 pt reads well in a report.",
         page.print_cm
     ));
@@ -233,6 +233,12 @@ pub fn label_points(ui: &mut Ui, page: &mut Page) -> bool {
         *page = page.with_points(pt);
     }
     r.changed()
+}
+
+/// A slider that moves by `step`. A value between two steps (pixels hardly ever come out in whole
+/// tenths of a point) stays as it is until the slider is moved: rounded, it would count as changed.
+fn slider(value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).step_by(step).clamping(egui::SliderClamping::Edits)
 }
 
 /// Says so when the labels print too small to read.
@@ -786,6 +792,8 @@ pub struct FigureEditor {
     focus_title: bool,
     /// The trace whose settings the inspector opens, and whether its formula gets the keyboard.
     show_trace: Option<(usize, bool)>,
+    /// The toolbar opens its menu of curves, or closes it: its key was pressed.
+    curves_key: bool,
     /// Where the context menu was opened, in canvas pixels.
     menu_at: Option<[f32; 2]>,
 }
@@ -862,6 +870,10 @@ impl FigureEditor {
         let before = fig.clone();
         f(fig);
         self.checkpoint(before, key);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
     }
 
     pub fn undo(&mut self) {
@@ -1049,6 +1061,7 @@ impl FigureEditor {
         if plain(Key::B) {
             self.toggle_mono();
         }
+        self.curves_key |= plain(Key::C);
         if plain(Key::E) {
             act = Some(Act::QuickExport);
         }
@@ -1411,9 +1424,9 @@ fn nearest_trace(fig: &Figure, f: &figure::Frame, c: [f32; 2]) -> Option<usize> 
 }
 
 /// Where a box dropped at `c` goes.
-fn place_at(item: Item, f: &figure::Frame, c: [f32; 2]) -> Place {
+fn place_at(f: &figure::Frame, c: [f32; 2]) -> Place {
     let p = f.plot;
-    if matches!(item, Item::Table | Item::Legend) && c[1] > p.y1 + 8.0 * f.k {
+    if c[1] > p.y1 + 8.0 * f.k {
         return Place::Below;
     }
     if c[0] > p.x1 {
@@ -1478,6 +1491,8 @@ pub enum Act {
     /// One of the theories that suit the figure; none: a formula still to be typed.
     Theory(Option<usize>),
     RemoveTrace(usize),
+    /// Black ink on white, or back to the theme's colours.
+    Ink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1556,6 +1571,9 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             }
         }
         let button = widgets::icon_button(ui, Icon::Curve, curves::TOOL_TIP, t.control_h);
+        if std::mem::take(&mut ed.curves_key) {
+            egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(&button));
+        }
         egui::Popup::menu(&button).width(236.0).show(|ui| {
             if let Some(fig) = &ed.fig {
                 act = act.or_else(|| curves::menu(ui, fig, None, None));
@@ -2020,10 +2038,10 @@ fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool
             if dist(from, at) < 4.0 {
                 return;
             }
-            let place = place_at(item, f, at);
+            let place = place_at(f, at);
             ed.edit(None, |fig| match item {
                 Item::Legend => fig.legend = place,
-                Item::Readout => fig.readout = if place == Place::Below { Place::BottomLeft } else { place },
+                Item::Readout => fig.readout = place,
                 Item::Table => fig.table_place = place,
                 _ => {}
             });
@@ -2230,7 +2248,7 @@ fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item
             if let Some(b) = item_box(scene, item) {
                 let r = xf.r(b).translate(xf.p(at) - xf.p(from));
                 pa.rect(r, CornerRadius::same(4), accent.gamma_multiply(0.10), Stroke::new(1.2, accent), StrokeKind::Inside);
-                let place = place_at(item, &f, at);
+                let place = place_at(&f, at);
                 widgets::chip(&pa, r.center(), egui::Align2::CENTER_CENTER, place.label(), t.on_accent, accent, None);
             }
         }
@@ -2522,7 +2540,7 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         let mut pt = page.note_points(n.size);
         let tenths = |v: f32| (v * 10.0).round() / 10.0;
         let range = tenths(page.note_points(10.0))..=tenths(page.note_points(48.0));
-        let r = ui.add(egui::Slider::new(&mut pt, range).step_by(0.1).fixed_decimals(1).suffix(" pt")).on_hover_text("As printed, like the size of the labels");
+        let r = ui.add(slider(&mut pt, range, 0.1).fixed_decimals(1).suffix(" pt")).on_hover_text("As printed, like the size of the labels");
         if r.changed() {
             n.size = page.note_size(pt);
         }
@@ -2533,12 +2551,14 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         _ => look.note,
     };
     if colour_field(ui, &mut n.color, auto, look) {
+        // a colour that was chosen is to be seen
+        n.plain_edge &= n.kind != NoteKind::Text;
         ch.run(true, "note-colour", i);
     }
     if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
         widgets::row(ui, "Line", |ui| {
             fit_slider(ui);
-            let r = ui.add(egui::Slider::new(&mut n.width, 0.5..=8.0).step_by(0.25).suffix(" px"));
+            let r = ui.add(slider(&mut n.width, 0.5..=8.0, 0.25).suffix(" px"));
             ch.run(r.changed(), "note-width", i);
         });
     }
@@ -2551,6 +2571,12 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         }
         if matches!(n.kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line) {
             ch.step_if(widgets::check(ui, &mut n.boxed, "Text on a box").changed());
+            if n.boxed {
+                let mut coloured = !n.plain_edge;
+                let r = widgets::check(ui, &mut coloured, "Coloured edge").on_hover_text("Off: a thin grey edge, like the legend's");
+                n.plain_edge = !coloured;
+                ch.step_if(r.changed());
+            }
         }
     });
 }
@@ -2940,6 +2966,28 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
                 ui.scroll_to_rect(Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), ui.cursor().top())), None);
             }
         }
+        if above {
+            ui.separator();
+        }
+        ui.add_space(2.0);
+        let add = widgets::button(ui, Some(Icon::Plus), "Add traces")
+            .on_hover_text("Measured against simulated, before against after: traces from a file or the screen, or a theory");
+        egui::Popup::menu(&add).width(270.0).show(|ui| {
+            if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
+                *ask = Some(Act::AddFile);
+                ui.close();
+            }
+            if ui.add_enabled(have_record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+                *ask = Some(Act::AddScreen);
+                ui.close();
+            }
+            ui.menu_button("Theory", |ui| {
+                ui.set_width(230.0);
+                if let Some(a) = curves::theories(ui, fig) {
+                    *ask = Some(a);
+                }
+            });
+        });
     });
     for (i, right) in to_right {
         fig.set_right(i, right);
@@ -2952,25 +3000,6 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
         figure::match_scales(fig, i..i + 1);
         ch.step();
     }
-    ui.add_space(2.0);
-    let add = widgets::button(ui, Some(Icon::Plus), "Add traces")
-        .on_hover_text("Measured against simulated, before against after: traces from a file or the screen, or a theory");
-    egui::Popup::menu(&add).width(270.0).show(|ui| {
-        if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
-            *ask = Some(Act::AddFile);
-            ui.close();
-        }
-        if ui.add_enabled(have_record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
-            *ask = Some(Act::AddScreen);
-            ui.close();
-        }
-        ui.menu_button("Theory", |ui| {
-            ui.set_width(230.0);
-            if let Some(a) = curves::theories(ui, fig) {
-                *ask = Some(a);
-            }
-        });
-    });
 }
 
 const FIT_TIP: &str = "A time constant, a frequency, a corner frequency or a slope out of the measurement: the curve goes over the trace, its values into its settings and, with a click, onto the figure";
@@ -3136,6 +3165,25 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
 
 // --- files -------------------------------------------------------------------------------------
 
+/// What can be done with the open figure, for the command search: its words, its key, and whether
+/// it can be done now.
+pub fn commands(fig: &Figure, letters: Letters, have_record: bool) -> Vec<(String, &'static str, Act, bool)> {
+    let mut v = curves::commands(fig);
+    v.extend([
+        ("Add traces from a file (CSV, TXT, LTspice)...".into(), "", Act::AddFile, true),
+        ("Add the screen's traces to the figure".into(), "", Act::AddScreen, have_record),
+        ("Figure: black and white, or in colour".into(), "B", Act::Ink, true),
+        ("Figure: save as PNG...".into(), "", Act::Export(Out::Png(2.0)), true),
+        ("Figure: save as SVG...".into(), "", Act::Export(Out::Svg(letters)), true),
+        ("Figure: save as PDF...".into(), "", Act::Export(Out::Pdf), true),
+        ("Figure: PNG into the export folder".into(), "E", Act::QuickExport, true),
+        ("Figure: copy the image".into(), "Ctrl+C", Act::Copy, true),
+        ("Figure: save (.husbbfig)".into(), "Ctrl+S", Act::Save, true),
+        ("Figure: save under another name...".into(), "", Act::SaveAs, true),
+    ]);
+    v
+}
+
 pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
     let act = match (act, app.prefs.view) {
         (Act::FromScreen, ViewMode::Fft) => Act::FromSpectrum,
@@ -3191,6 +3239,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             None => app.snack("Error: no record on the screen yet"),
         },
         Act::Save | Act::SaveAs => save(app, act == Act::SaveAs),
+        Act::Ink => app.figure.toggle_mono(),
         Act::Export(out) => {
             let ext = out.ext();
             if let Some(p) = rfd::FileDialog::new().set_file_name(default_name(app, ext)).add_filter(ext.to_uppercase(), &[ext]).save_file() {
@@ -3441,6 +3490,23 @@ pub fn demo(ed: &mut FigureEditor) {
     ed.dirty = false;
 }
 
+/// A title for screenshots, and after a "|" the line under it.
+pub fn title_auto(ed: &mut FigureEditor, v: &str) {
+    let (title, under) = v.split_once('|').unwrap_or((v, ""));
+    ed.edit(None, |fig| (fig.title, fig.subtitle) = (title.into(), under.into()));
+}
+
+/// Cursors for screenshots: the times "-500u,120u", and after a ":" the levels, "0,1m:1.2,3".
+pub fn cursors_auto(ed: &mut FigureEditor, v: &str) {
+    ed.edit(None, |fig| {
+        let unit = fig.x_unit.clone();
+        for (axis, list) in [CursorAxis::X, CursorAxis::Y].into_iter().zip(v.split(':')) {
+            let unit = if axis == CursorAxis::X { unit.as_str() } else { "" };
+            fig.cursors.extend(list.split(',').filter_map(|s| parse_si(s, unit)).map(|at| Cursor { axis, at, ..Cursor::default() }));
+        }
+    });
+}
+
 /// Selects an item, for screenshots of the inspector: "note:0", "cursor:1", "dot:0", "legend".
 pub fn select_auto(ed: &mut FigureEditor, v: &str) {
     let (kind, i) = v.split_once(':').unwrap_or((v, "0"));
@@ -3569,6 +3635,54 @@ mod tests {
         assert_eq!(ed.fig.as_ref().unwrap().title, "ABC");
     }
 
+    /// One frame of the settings beside the figure, without a window or a mouse.
+    fn look_at_settings(ctx: &egui::Context, ed: &mut FigureEditor) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(318.0, 4000.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = ui.max_rect();
+            assert!(inspector(ed, ui, r, ThemeId::Bugra, true).is_none());
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn settings_only_change_a_figure_when_they_are_used() {
+        let ctx = theme::without_a_window();
+        for section in ["fig-page", "fig-traces", "fig-boxes", "fig-table", "fig-axes", "fig-selection"] {
+            let mut ed = editor();
+            let fig = ed.fig.as_mut().unwrap();
+            let current = Trace { name: "I".into(), unit: "A".into(), role: Role::Ch2, right: true, ..fig.traces[0].clone() };
+            fig.traces.push(current);
+            fig.add_fit(0, husbb::fit::Model::Sine, None, &Look::light()).unwrap();
+            fig.add_theory(None, &Look::light());
+            for kind in [NoteKind::Text, NoteKind::Arrow, NoteKind::Line, NoteKind::Rect, NoteKind::Ellipse, NoteKind::Band] {
+                // sizes in pixels that come out between two tenths of a point
+                fig.notes.push(Note { kind, text: "V_max".into(), b: [5e-4, 0.5], size: 16.0, width: 1.3, ..Note::default() });
+            }
+            for (axis, at) in [(CursorAxis::X, 1e-4), (CursorAxis::X, 3e-4), (CursorAxis::Y, 0.2)] {
+                fig.cursors.push(Cursor { axis, at, ..Cursor::default() });
+            }
+            fig.dots.push(Dot { x: 2e-4, ..Dot::default() });
+            fig.table.push(figure::Row { name: "Vpp".into(), value: "2.0 V".into(), stats: Vec::new(), role: None });
+            let notes = fig.notes.len();
+            for (style, text, print_cm) in [(Style::Plot, 1.0, 16.0), (Style::Scope, 1.237, 8.5)] {
+                let fig = ed.fig.as_mut().unwrap();
+                (fig.style, fig.text, fig.print_cm) = (style, text, print_cm);
+                ed.undo.clear();
+                let items = (0..notes).map(Item::Note).chain((0..3).map(Item::Cursor)).chain([Item::Dot(0), Item::Title, Item::Legend, Item::Readout, Item::Table]);
+                for sel in std::iter::once(None).chain(items.map(Some)) {
+                    ed.sel = sel;
+                    let before = format!("{:?}", ed.fig);
+                    widgets::reveal_section(&ctx, section);
+                    for _ in 0..3 {
+                        look_at_settings(&ctx, &mut ed);
+                    }
+                    assert!(ed.undo.is_empty() && format!("{:?}", ed.fig) == before, "{section}, {sel:?}, {style:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_figure_is_named_after_its_title_or_its_data() {
         let mut ed = editor();
@@ -3660,7 +3774,8 @@ mod tests {
         let fig = ed.fig.as_ref().unwrap();
         assert_eq!(fig.cursors.len(), 2);
         assert_eq!(fig.cursor_name(1), "B");
-        assert!(fig.readout_lines(&look(ThemeId::Bugra)).iter().any(|l| l.starts_with("BX-AX")));
+        assert!(fig.readout_lines(&look(ThemeId::Bugra)).iter().any(|l| l.contains("1/\u{394}t =")));
+        assert!(fig.readout_lines(&look(ThemeId::Hantek)).iter().any(|l| l.starts_with("BX-AX")));
         // an arrow by a click points at the click
         ed.tool = Tool::Arrow;
         click(&mut ed, &scene, c, 7.0, false);
@@ -3675,14 +3790,43 @@ mod tests {
     }
 
     #[test]
+    fn the_command_search_knows_the_figure() {
+        let of = |x_unit: &str| {
+            let trace = |name: &str| Trace {
+                name: name.into(),
+                unit: "V".into(),
+                data: Arc::new(figure::Samples { x: vec![1.0, 2.0, 3.0], y: vec![0.0, 1.0, 0.5] }),
+                ..Trace::default()
+            };
+            let mut fig = Figure { traces: vec![trace("V_out"), trace(""), trace("V_in")], x_unit: x_unit.into(), y_unit: "V".into(), ..Figure::default() };
+            fig.traces[2].visible = false;
+            fig
+        };
+        let fig = of("s");
+        let all = commands(&fig, Letters::Text, true);
+        let act = |label: &str| all.iter().find(|c| c.0 == label).unwrap_or_else(|| panic!("no {label}")).2;
+        assert_eq!(act("Fit to Vout: Exponential"), Act::Fit { of: 0, model: Model::Exponential, near: None });
+        assert_eq!(act("Fit to trace 2: Sine"), Act::Fit { of: 1, model: Model::Sine, near: None });
+        assert_eq!((act("Theory: RC charge"), act("Theory: a formula of my own")), (Act::Theory(Some(0)), Act::Theory(None)));
+        assert_eq!(act("Figure: save as SVG..."), Act::Export(Out::Svg(Letters::Text)));
+        // nothing twice, and nothing for a trace that does not show
+        let labels: std::collections::HashSet<&str> = all.iter().map(|c| c.0.as_str()).collect();
+        assert!(labels.len() == all.len() && !labels.iter().any(|l| l.contains("Vin")), "{labels:?}");
+        // what suits a frequency response
+        let bode = commands(&of("Hz"), Letters::Shapes, false);
+        assert!(bode.iter().any(|c| c.0 == "Fit to Vout: Low-pass, first order") && !bode.iter().any(|c| c.0.contains("Exponential")));
+        assert!(bode.iter().all(|c| c.3 != (c.2 == Act::AddScreen)));
+    }
+
+    #[test]
     fn boxes_drop_into_corners() {
         let ed = editor();
         let f = ed.fig.as_ref().map(|fig| figure::render(fig, &look(ThemeId::Paper)).frame).unwrap();
         let p = f.plot;
-        assert_eq!(place_at(Item::Legend, &f, [p.x0 + 5.0, p.y0 + 5.0]), Place::TopLeft);
-        assert_eq!(place_at(Item::Readout, &f, [p.x1 - 5.0, p.y1 - 5.0]), Place::BottomRight);
-        assert_eq!(place_at(Item::Table, &f, [p.x1 + 40.0, p.y0 + 5.0]), Place::Right);
-        assert_eq!(place_at(Item::Table, &f, [p.x0 + 40.0, p.y1 + 40.0]), Place::Below);
+        assert_eq!(place_at(&f, [p.x0 + 5.0, p.y0 + 5.0]), Place::TopLeft);
+        assert_eq!(place_at(&f, [p.x1 - 5.0, p.y1 - 5.0]), Place::BottomRight);
+        assert_eq!(place_at(&f, [p.x1 + 40.0, p.y0 + 5.0]), Place::Right);
+        assert_eq!(place_at(&f, [p.x0 + 40.0, p.y1 + 40.0]), Place::Below);
     }
 
     #[test]

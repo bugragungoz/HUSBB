@@ -1113,14 +1113,15 @@ fn folder_row(app: &mut HusbbApp, ui: &mut Ui) {
 }
 
 /// Formulas offered as starting points: text, unit, what it shows.
-const FORMULA_EXAMPLES: [(&str, &str, &str); 7] = [
+const FORMULA_EXAMPLES: [(&str, &str, &str); 8] = [
     ("ch1 * ch2", "W", "Power, CH1 voltage times CH2 current"),
     ("ch2 / 0.1", "A", "Current through a 0.1 Ω shunt on CH2"),
+    ("(ch1 - ch2) / 1.6k", "A", "Current through a 1.6 kΩ resistor between CH1 and CH2"),
     ("ch1 - ch2", "V", "Differential voltage"),
     ("ch1 / ch2", "Ω", "Impedance, CH1 voltage over CH2 current"),
     ("sqrt(ch1^2 + ch2^2)", "V", "Magnitude of an I/Q pair"),
     ("atan2(ch2, ch1) * 180 / pi", "°", "Phase of an I/Q pair"),
-    ("20 * log10(abs(ch2 / ch1))", "dB", "Gain, sample by sample"),
+    ("db(ch2 / ch1)", "dB", "Gain in decibels, sample by sample"),
 ];
 
 /// The math formula: the text, what is wrong with it, its unit and a few examples.
@@ -1156,5 +1157,8 @@ fn formula_editor(ui: &mut Ui, p: &mut super::Prefs, parsed: Option<&Result<husb
             }
         });
     });
-    widgets::caption(ui, "ch1, ch2 in volts, t in seconds; + - * / ^, sin cos tan atan2 exp ln log10 sqrt abs sign min max pow hypot clamp floor round, pi and e.");
+    widgets::caption(
+        ui,
+        "ch1, ch2 in volts, t in seconds. Numbers take p n u m k M G: 1.6k. + - * / ^, sin cos tan atan2 exp ln log10 db sqrt abs sign min max pow hypot clamp step floor round, pi and e.",
+    );
 }

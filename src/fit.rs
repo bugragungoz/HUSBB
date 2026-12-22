@@ -5,9 +5,18 @@
 //! a quality factor. The search looks over their whole range before it closes in, so it needs no
 //! first guess.
 
-use crate::measure::{prefix_for, si_sig};
+use crate::measure::{prefix_for, si_sig, typeset};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
+
+/// Where a fitted rise or ringing begins.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Start {
+    At(f64),
+    /// At the corner it comes out of; one that runs already where its points begin, at this place
+    /// shortly before them.
+    Corner(Option<f64>),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Model {
@@ -608,11 +617,7 @@ fn response(model: Model, scale: Scale, r: f64, q: f64) -> f64 {
 
 /// `y` over `x`: V/s, with an axis without a unit just V.
 fn per(y: &str, x: &str) -> String {
-    match (y.is_empty(), x.is_empty()) {
-        (_, true) => y.to_string(),
-        (true, false) => format!("1/{x}"),
-        _ => format!("{y}/{x}"),
-    }
+    if x.is_empty() { y.to_string() } else { format!("{y}/{x}") }
 }
 
 /// The letter a quantity goes by, from its unit.
@@ -790,21 +795,26 @@ impl Fit {
         self.start = Some(t0);
     }
 
-    /// Lets a rise or a ringing fitted to the points from `a` to `b` begin at `t0`, or where none
-    /// is given at the corner it comes out of: the fit keeps clear of that, but the points before
-    /// `a` belong to the curve as far back as they lie on it. Returns where it begins.
-    pub fn begins(&mut self, x: &[f64], y: &[f64], (a, b): (usize, usize), t0: Option<f64>, y_unit: &str) -> f64 {
+    /// Lets a rise or a ringing fitted to the points from `a` to `b` begin at `start`. Returns
+    /// where that is.
+    pub fn begins(&mut self, x: &[f64], y: &[f64], (a, b): (usize, usize), start: Start, others: &[(&[f64], &[f64])], y_unit: &str) -> f64 {
         if self.start.is_none() || !matches!(self.model, Model::Exponential | Model::Damped) || a > b || b >= x.len() {
             return x.get(a).copied().unwrap_or(0.0);
         }
-        let t0 = t0.unwrap_or_else(|| self.corner(x, y, a, b));
+        let t0 = match start {
+            Start::At(t0) => t0,
+            Start::Corner(marked) => self.corner(x, y, (a, b), marked, others),
+        };
         self.begin(t0);
         self.weigh(&Points::thin(&x[a..=b], &y[a..=b], REFINED), y_unit);
         t0
     }
 
-    /// Where the curve leaves what was there before it, to a hundredth of its time constant.
-    fn corner(&self, x: &[f64], y: &[f64], a: usize, b: usize) -> f64 {
+    /// Where the curve leaves what was there before it, to a hundredth of its time constant: the
+    /// fit keeps clear of the corner, but the points before `a` belong to the curve as far back as
+    /// they lie on it. One of `others`, traces over the same time, that jumps there has set it off.
+    /// A curve that runs already at the first point begins at `marked`.
+    fn corner(&self, x: &[f64], y: &[f64], (a, b): (usize, usize), marked: Option<f64>, others: &[(&[f64], &[f64])]) -> f64 {
         let now = self.numbers();
         let at = |t: f64| self.height(t, &now);
         let (lo, hi) = y[a..=b].iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
@@ -844,6 +854,12 @@ impl Fit {
         }
         // no finer than it can be told; beside the trigger, at the trigger
         let sample = (x[b] - x[a]) / (b - a).max(1) as f64;
+        let near = (0.03 * quick).max(3.0 * sample);
+        match (others.iter().find_map(|(x, y)| jump(x, y, t0, near)), marked) {
+            (Some(edge), _) => t0 = edge,
+            (None, Some(marked)) if line.is_none() => return marked,
+            _ => {}
+        }
         if t0.abs() < (0.02 * quick).max(1.01 * sample) {
             return 0.0;
         }
@@ -924,6 +940,20 @@ impl Fit {
         }
     }
 
+    /// Whether the equation does without the value `key`: one that is added to the curve and comes
+    /// to nothing, by its digits or by its standard error.
+    fn leaves_out(&self, key: &str) -> bool {
+        let added = match self.model {
+            Model::Line | Model::Parabola => matches!(key, "b" | "c"),
+            Model::Exponential => matches!(key, "V0" | "V1" | "C"),
+            Model::Sine => matches!(key, "V0" | "phi"),
+            Model::Damped => matches!(key, "V1" | "phi"),
+            Model::Slope => false,
+            _ => key == "G0" && self.scale == Scale::Decibels,
+        };
+        added && self.values.iter().any(|v| v.key == key && (v.is_nothing() || v.value.abs() <= v.error))
+    }
+
     /// What a legend calls it: "Exponential fit, τ = 159.8 µs".
     pub fn title(&self) -> String {
         let kind = self.kind();
@@ -937,28 +967,39 @@ impl Fit {
         format!("{kind}, {}", values.join(", "))
     }
 
-    /// The curve as a report has it, for the quantity `y` over `x`.
+    /// The curve as a report has it, for the quantity `y` over `x`: without what comes to nothing,
+    /// a charge from 0 V as V_∞·(1 − e^(−t/τ)).
     pub fn equation(&self, y: &str, x: &str) -> String {
         let name = |key: &str| self.values.iter().find(|v| v.key == key).map_or("", |v| v.name.as_str());
         let since = self.since(x, "t_0", " \u{2212} ");
         let (minus, dot) = ('\u{2212}', '\u{b7}');
+        let none = |key: &str| self.leaves_out(key);
+        // "V_0 + " before a term, " + b" after one
+        let first = |key: &str| if none(key) { String::new() } else { format!("{} + ", name(key)) };
+        let then = |key: &str, term: &str| if none(key) { String::new() } else { format!(" + {term}") };
         let gain = |h: String| match self.scale {
             Scale::Plain => format!("{} / \u{221a}({h})", name("G0")),
+            _ if none("G0") => format!("{minus}10{dot}log_{{10}}({h})"),
             _ => format!("{} {minus} 10{dot}log_{{10}}({h})", name("G0")),
         };
         let phase = |h: &str| format!("{h}{}", if self.get("turn").is_some() { " + \u{3c6}_0" } else { "" });
         let degrees = self.scale == Scale::Degrees;
         let body = match self.model {
-            Model::Line => format!("a{dot}{x} + b"),
+            Model::Line => format!("a{dot}{x}{}", then("b", "b")),
             Model::Slope => format!("a{dot}log_{{10}}({x}) + b"),
-            Model::Parabola => format!("a{dot}{x}^2 + b{dot}{x} + c"),
-            Model::Exponential if self.start.is_none() => format!("A{dot}e^{{{x}/{}}} + C", script(name("k"))),
+            Model::Parabola => format!("a{dot}{x}^2{}{}", then("b", &format!("b{dot}{x}")), then("c", "c")),
+            Model::Exponential if self.start.is_none() => format!("A{dot}e^{{{x}/{}}}{}", name("k"), then("C", "C")),
             Model::Exponential => {
                 let (a, b) = (name("V0"), name("V1"));
-                format!("{b} + ({a} {minus} {b}){dot}e^{{{minus}{}/\u{3c4}}}", script(&since))
+                let e = format!("e^{{{minus}{since}/\u{3c4}}}");
+                match (none("V0"), none("V1")) {
+                    (true, _) => format!("{b}{dot}(1 {minus} {e})"),
+                    (_, true) => format!("{a}{dot}{e}"),
+                    _ => format!("{b} + ({a} {minus} {b}){dot}{e}"),
+                }
             }
-            Model::Sine => format!("{} + A{dot}sin(2\u{3c0}f{dot}{x} + \u{3c6})", name("V0")),
-            Model::Damped => format!("{} + A{dot}e^{{{minus}{}/\u{3c4}}}{dot}cos(2\u{3c0}f_d{dot}{since} + \u{3c6})", name("V1"), script(&since)),
+            Model::Sine => format!("{}A{dot}sin(2\u{3c0}f{dot}{x}{})", first("V0"), then("phi", "\u{3c6}")),
+            Model::Damped => format!("{}A{dot}e^{{{minus}{since}/\u{3c4}}}{dot}cos(2\u{3c0}f_d{dot}{since}{})", first("V1"), then("phi", "\u{3c6}")),
             Model::LowPass if degrees => phase(&format!("{minus}arctan(f/f_c)")),
             Model::HighPass if degrees => phase("arctan(f_c/f)"),
             Model::LowPass2 if degrees => phase(&format!("{minus}arctan(f/(Q{dot}f_0) / (1 {minus} (f/f_0)^2))")),
@@ -971,10 +1012,16 @@ impl Fit {
         format!("{y} = {body}")
     }
 
-    /// Its values, where it starts and how well it fits, each as a name and a number.
+    /// The values its equation has, where it starts and how well it fits, each as a name and a
+    /// number.
     pub fn told(&self) -> Vec<(String, String)> {
-        let start = self.late().map(|t0| ("t_0".to_string(), si_sig(t0, "s", 4, true)));
-        self.values.iter().map(|v| (v.name.clone(), v.number())).chain(start).chain([("R^2".to_string(), self.quality())]).collect()
+        self.values.iter().filter(|v| !self.leaves_out(&v.key)).map(|v| (v.name.clone(), v.number())).chain(self.about()).collect()
+    }
+
+    /// Where it starts and how well it fits.
+    pub fn about(&self) -> Vec<(String, String)> {
+        let start = self.late().map(|t0| ("t_0".to_string(), typeset(&si_sig(t0, "s", 4, true))));
+        start.into_iter().chain([("R^2".to_string(), self.quality())]).collect()
     }
 
     /// What else follows from it, for a line or two below its values.
@@ -983,7 +1030,7 @@ impl Fit {
         // as many digits as the value it follows from has
         let like = |v: &Value, value: f64, unit: &str| {
             let digits = if v.step > 0.0 { (decade(v.value) - decade(v.step) + 1).clamp(1, 4) as usize } else { 4 };
-            si_sig(value, unit, digits, false)
+            typeset(&si_sig(value, unit, digits, false))
         };
         match self.model {
             Model::Exponential => {
@@ -1012,11 +1059,6 @@ impl Fit {
     }
 }
 
-/// Text within a superscript, where another one or an underscore would end it.
-fn script(text: &str) -> String {
-    text.replace("t_0", "t\u{2080}").replace("V_0", "V\u{2080}").replace("y_0", "y\u{2080}")
-}
-
 /// The phase of a filter over `x`.
 fn phase_of(model: Model, x: &str) -> String {
     match model {
@@ -1033,24 +1075,34 @@ impl Value {
         format!("{} = {}", self.name, self.number())
     }
 
-    /// The value with the digits the points tell, four at most.
+    /// The value with the digits the points tell, four at most, as reports set it.
     pub fn number(&self) -> String {
         let places = |most: i32| {
             let n = if self.step > 0.0 { (-decade(self.step)).clamp(0, most) } else { most } as usize;
             fixed(self.value, n)
         };
-        match self.unit.as_str() {
+        // three digits of one below 1, but no fewer places than `least`
+        let small = |least: i32| (2 - decade(self.value)).clamp(least, 6);
+        typeset(&match self.unit.as_str() {
             "\u{b0}" => format!("{}\u{b0}", places(1)),
-            u if u.starts_with("dB") => format!("{}{u}", places(2)),
-            // a ratio takes no prefix
-            "" if (1e-3..1e4).contains(&self.value.abs()) => places((2 - decade(self.value)).clamp(0, 6)),
+            "dB" => format!("{}dB", places(2)),
+            // (per hertz it is far below 1)
+            u if u.starts_with("dB") => format!("{}{u}", places(small(2))),
+            // a ratio takes no prefix, and so many per second neither
+            "" if (1e-3..1e4).contains(&self.value.abs()) => places(small(0)),
+            u if u.starts_with('/') => format!("{} {u}", places(small(0))),
             u if self.step > 0.0 => {
                 let v = (self.value / self.step).round() * self.step;
                 let digits = if v == 0.0 { 1 } else { (decade(v) - decade(self.step) + 1).clamp(1, 4) };
                 si_sig(v, u, digits as usize, false)
             }
             u => si_sig(self.value, u, 4, false),
-        }
+        })
+    }
+
+    /// 0 as it is written: "0 V", "0.0°".
+    fn is_nothing(&self) -> bool {
+        self.number().chars().filter(char::is_ascii_digit).all(|c| c == '0')
     }
 
     /// The value and its standard error, both to the error's first digit: "160.2 ± 0.3 µs". To
@@ -1059,14 +1111,30 @@ impl Value {
         if !(self.error > 1e-7 * self.value.abs() && self.error.is_finite()) {
             return self.number();
         }
-        let bare = self.unit.is_empty() || self.unit == "\u{b0}" || self.unit.starts_with("dB");
+        let bare = self.unit.is_empty() || self.unit == "\u{b0}" || self.unit.starts_with("dB") || self.unit.starts_with('/');
         let (scale, prefix) = if bare { (1.0, "") } else { prefix_for(self.value.abs().max(self.error), 1.0, &self.unit) };
         let e = self.error / scale;
         let first = decade(e);
         let n = (if e / 10f64.powi(first) < 1.95 { 1 - first } else { -first }).clamp(0, 7) as usize;
         let gap = if self.unit.is_empty() || self.unit == "\u{b0}" { "" } else { " " };
-        format!("{} \u{b1} {}{gap}{prefix}{}", fixed(self.value / scale, n), fixed(e, n), self.unit)
+        typeset(&format!("{} \u{b1} {}{gap}{prefix}{}", fixed(self.value / scale, n), fixed(e, n), self.unit))
     }
+}
+
+/// Where `y` goes from one of its levels to the other, if it does within `near` of `at`.
+fn jump(x: &[f64], y: &[f64], at: f64, near: f64) -> Option<f64> {
+    let n = x.len().min(y.len());
+    let (lo, hi) = y[..n].iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+    // a sample more on both sides
+    let from = x[..n].partition_point(|v| *v < at - near).saturating_sub(1);
+    let to = (x[..n].partition_point(|v| *v <= at + near) + 1).min(n);
+    let (a, b) = (*y.get(from)?, *y[..to].last()?);
+    if to < from + 2 || (b - a).abs().is_nan() || (b - a).abs() < 0.6 * (hi - lo) {
+        return None;
+    }
+    let mid = (a + b) / 2.0;
+    let k = (from + 1..to).find(|&k| (y[k - 1] - mid) * (y[k] - mid) <= 0.0 && y[k] != y[k - 1])?;
+    Some(x[k - 1] + (x[k] - x[k - 1]) * (mid - y[k - 1]) / (y[k] - y[k - 1]))
 }
 
 /// `v` with `n` digits after the point, and no "-0.0".
@@ -1362,7 +1430,7 @@ mod tests {
         let y: Vec<f64> = x.iter().enumerate().map(|(k, x)| response(Model::LowPass2, Scale::Decibels, x / 1e3, 0.7) + noise(k, 0.1)).collect();
         let f = fit(Model::Slope, &x, &y, "Hz", "dB").unwrap();
         assert!((f.get("a").unwrap() + 40.0).abs() < 0.3, "{:?}", f.values);
-        assert!(f.title().starts_with("Slope -") && f.title().ends_with("dB/decade"), "{}", f.title());
+        assert!(f.title().starts_with("Slope \u{2212}") && f.title().ends_with(" dB/decade"), "{}", f.title());
         agrees(&f, "f", &x, &y, 0.3);
     }
 
@@ -1515,7 +1583,7 @@ mod tests {
         let begins = |model: Model, y: &[f64], near: f64| {
             let (a, b) = part(model, &x, y, near);
             let mut f = fit(model, &x[a..=b], &y[a..=b], "s", "V").unwrap();
-            let t0 = f.begins(&x, y, (a, b), None, "V");
+            let t0 = f.begins(&x, y, (a, b), Start::Corner(None), &[], "V");
             (t0, f)
         };
         // a square wave behind a filter: out of the rise before it, and at the trigger
@@ -1564,15 +1632,19 @@ mod tests {
             Value { key: "a".into(), name: "a".into(), value, unit: unit.into(), error, step: if error > 0.0 { four.max(10f64.powi(decade(error))) } else { four } }
         };
         for (value, error, unit, short, long) in [
-            (160.21e-6, 0.31e-6, "s", "160.2\u{b5}s", "160.2 \u{b1} 0.3 \u{b5}s"),
-            (160.21e-6, 0.012e-6, "s", "160.2\u{b5}s", "160.210 \u{b1} 0.012 \u{b5}s"),
-            (160.21e-6, 4.2e-6, "s", "160\u{b5}s", "160 \u{b1} 4 \u{b5}s"),
-            (4970.6, 3.4, "Hz", "4.971kHz", "4.971 \u{b1} 0.003 kHz"),
-            (-0.013, 0.02, "dB", "-0.01dB", "-0.01 \u{b1} 0.02 dB"),
-            (-20.03, 0.4, "dB", "-20.0dB", "-20.0 \u{b1} 0.4 dB"),
+            (160.21e-6, 0.31e-6, "s", "160.2 \u{b5}s", "160.2 \u{b1} 0.3 \u{b5}s"),
+            (160.21e-6, 0.012e-6, "s", "160.2 \u{b5}s", "160.210 \u{b1} 0.012 \u{b5}s"),
+            (160.21e-6, 4.2e-6, "s", "160 \u{b5}s", "160 \u{b1} 4 \u{b5}s"),
+            (4970.6, 3.4, "Hz", "4.971 kHz", "4.971 \u{b1} 0.003 kHz"),
+            (-0.013, 0.02, "dB", "\u{2212}0.01 dB", "\u{2212}0.01 \u{b1} 0.02 dB"),
+            (-20.03, 0.4, "dB", "\u{2212}20.0 dB", "\u{2212}20.0 \u{b1} 0.4 dB"),
+            (-39.914, 0.03, "dB/decade", "\u{2212}39.91 dB/decade", "\u{2212}39.91 \u{b1} 0.03 dB/decade"),
+            (-0.004_21, 2e-5, "dB/Hz", "\u{2212}0.00421 dB/Hz", "\u{2212}0.00421 \u{b1} 0.00002 dB/Hz"),
             (12.34, 0.3, "\u{b0}", "12.3\u{b0}", "12.3 \u{b1} 0.3\u{b0}"),
             (1.5812, 0.004, "", "1.58", "1.581 \u{b1} 0.004"),
-            (3.28, 0.0, "V", "3.280V", "3.280V"),
+            (0.5, 0.004, "/s", "0.500 /s", "0.500 \u{b1} 0.004 /s"),
+            (-206.27, 0.3, "V/s", "\u{2212}206.3 V/s", "\u{2212}206.3 \u{b1} 0.3 V/s"),
+            (3.28, 0.0, "V", "3.280 V", "3.280 V"),
         ] {
             let v = v(value, error, unit);
             assert_eq!((v.number().as_str(), v.with_error().as_str()), (short, long));
@@ -1581,8 +1653,8 @@ mod tests {
         let x = over(0.0, 1e-3, 2000);
         let y: Vec<f64> = x.iter().enumerate().map(|(k, t)| 3.3 * (-t / 160e-6).exp() + noise(k, 0.02) + 2e-4).collect();
         let f = fit(Model::Exponential, &x, &y, "s", "V").unwrap();
-        let end = &f.told()[2];
-        assert!(end.0 == "V_{\u{221e}}" && ["0V", "1mV", "-1mV"].contains(&end.1.as_str()), "{end:?}");
+        let end = &f.values[2];
+        assert!(end.name == "V_{\u{221e}}" && ["0 V", "1 mV", "\u{2212}1 mV"].contains(&end.number().as_str()), "{end:?}");
         assert!(f.aside().unwrap().starts_with("f_c = 1/(2\u{3c0}\u{3c4}) = 99") && f.aside().unwrap().contains("\nFall time (90-10 %) 35"), "{:?}", f.aside());
     }
 
@@ -1591,14 +1663,30 @@ mod tests {
         let x = over(0.0, 480e-6, 300);
         let y: Vec<f64> = x.iter().map(|t| 3.28 * (1.0 - (-t / 160e-6).exp())).collect();
         let f = fit(Model::Exponential, &x, &y, "s", "V").unwrap();
-        assert_eq!(f.title(), "Exponential fit, \u{3c4} = 160.0\u{b5}s");
-        assert_eq!(f.equation("CH1", "t"), "CH1 = V_{\u{221e}} + (V_0 \u{2212} V_{\u{221e}})\u{b7}e^{\u{2212}t/\u{3c4}}");
-        let told: Vec<String> = f.told().iter().map(|(n, v)| format!("{n} = {v}")).collect();
-        assert_eq!(told, ["\u{3c4} = 160.0\u{b5}s", "V_0 = 0V", "V_{\u{221e}} = 3.280V", "R^2 = 1"]);
+        assert_eq!(f.title(), "Exponential fit, \u{3c4} = 160.0 \u{b5}s");
+        // from 0 V as the books have it, and its values without that; the formula has them all
+        let told = |f: &Fit| f.told().iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>();
+        assert_eq!(f.equation("CH1", "t"), "CH1 = V_{\u{221e}}\u{b7}(1 \u{2212} e^{\u{2212}t/\u{3c4}})");
+        assert_eq!(told(&f), ["\u{3c4} = 160.0 \u{b5}s", "V_{\u{221e}} = 3.280 V", "R^2 = 1"]);
         assert_eq!(f.formula("t"), "tau=160u; V0=0; V1=3.28\nV1 + (V0 - V1)*exp(-t/tau)");
         let late: Vec<f64> = x.iter().map(|t| t + 2e-3).collect();
         let f = fit(Model::Exponential, &late, &y, "s", "V").unwrap();
+        assert_eq!(f.equation("CH1", "t"), "CH1 = V_{\u{221e}}\u{b7}(1 \u{2212} e^{\u{2212}(t \u{2212} t_0)/\u{3c4}})");
         assert_eq!(f.formula("t"), "tau=160u; V0=0; V1=3.28; t0=2m\nV1 + (V0 - V1)*exp(-(t - t0)/tau)");
+        // down to 0 V, and between two voltages
+        let down = fit(Model::Exponential, &x, &y.iter().map(|v| 3.28 - v).collect::<Vec<_>>(), "s", "V").unwrap();
+        assert_eq!(down.equation("V_C", "t"), "V_C = V_0\u{b7}e^{\u{2212}t/\u{3c4}}");
+        assert_eq!(told(&down), ["\u{3c4} = 160.0 \u{b5}s", "V_0 = 3.280 V", "R^2 = 1"]);
+        let raised = fit(Model::Exponential, &x, &y.iter().map(|v| v - 1.0).collect::<Vec<_>>(), "s", "V").unwrap();
+        assert_eq!(raised.equation("CH1", "t"), "CH1 = V_{\u{221e}} + (V_0 \u{2212} V_{\u{221e}})\u{b7}e^{\u{2212}t/\u{3c4}}");
+        assert_eq!(told(&raised), ["\u{3c4} = 160.0 \u{b5}s", "V_0 = \u{2212}1.000 V", "V_{\u{221e}} = 2.280 V", "R^2 = 1"]);
+        // a sine about 0 V from the trigger on, and a line through the origin
+        let wave = |a: f64, b: f64| fit(Model::Sine, &x, &x.iter().map(|t| b + 1.5 * (TAU * 5e3 * t + a).sin()).collect::<Vec<_>>(), "s", "V").unwrap();
+        assert_eq!(wave(0.0, 0.0).equation("V", "t"), "V = A\u{b7}sin(2\u{3c0}f\u{b7}t)");
+        assert_eq!(wave(0.7, 0.4).equation("V", "t"), "V = V_0 + A\u{b7}sin(2\u{3c0}f\u{b7}t + \u{3c6})");
+        let line = |b: f64| fit(Model::Line, &x, &x.iter().map(|t| b + 900.0 * t).collect::<Vec<_>>(), "s", "V").unwrap();
+        assert_eq!((line(0.0).equation("V", "t"), line(-0.2).equation("V", "t")), ("V = a\u{b7}t".into(), "V = a\u{b7}t + b".into()));
+        let f = fit(Model::Exponential, &late, &y, "s", "V").unwrap();
         // with noise, no more digits than it leaves, and one for good measure
         assert_eq!(
             (plain(160.192e-6, 1e-7), plain(3.168_95, 1e-3), plain(187e-6, 1e-3), plain(4971.01, 1.0)),

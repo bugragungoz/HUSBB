@@ -264,8 +264,9 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
   histogramı ve ölçümlerin ekranda bir kutu olarak gösterilmesi.
 - **Math**: CH1+CH2, CH1−CH2, CH2−CH1, CH1×CH2, CH1÷CH2, ters çevirme, mutlak değer, türev, integral,
   sıfır fazlı alçak geçiren filtre, AC kısmı veya kendi birimiyle `ch1`, `ch2` ve `t`'den oluşan bir
-  **formül** - W cinsinden `ch1 * ch2`, 0,1 Ω şönt üzerinden A cinsinden `ch2 / 0.1`, dB cinsinden
-  `20 * log10(abs(ch2 / ch1))`. Matematik izini kaydırmak için **M** işaretçisini sürükleyin;
+  **formül** - W cinsinden `ch1 * ch2`, aralarındaki bir dirençten geçen akım için A cinsinden
+  `(ch1 - ch2) / 1.6k`, dB cinsinden `db(ch2 / ch1)`; **Examples** başka örnekler verir, sayılar
+  `p n u m k M G` öneklerini alır. Matematik izini kaydırmak için **M** işaretçisini sürükleyin;
   **Auto** ölçeğini yeniden sığdırır.
 - **Spectrum (FFT)**: pencere (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen
   bir izin tepeleri, ortalama veya tepe tutma, doğrusal veya logaritmik frekans, bir
@@ -411,17 +412,64 @@ kaydedilmiş bir simülasyon - ölçümle en iyi örtüştüğü zamana kendili�
 ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), ok simgesi geri alır,
 **Line up** en iyi yeri yeniden bulur.
 
+**Eğri uydurma**: **Fit a curve** bir devrenin değerlerini ölçümünden okur. İzin ayarlarında, izin
+üstündeki sağ tık menüsünde ve sayfanın üstündeki eğri düğmesinin altında (**C**) bulunur.
+
+| Eğri | Verdiği |
+|---|---|
+| Exponential (üstel) | tek bir dolmanın ya da boşalmanın zaman sabiti τ, ilk ve son değeri; bunlardan köşe frekansı 1/(2πτ) ve yükselme ya da düşme süresi; gerilime karşı, bir diyot akımının artışı |
+| Sine (sinüs) | genlik, frekans, faz ve ofset |
+| Damped sine (sönümlü sinüs) | bir çınlama: frekansı, zaman sabiti, sönüm oranı ζ ve Q |
+| Line, Parabola (doğru, parabol) | eğim ve ofset; bir karakteristikte direnç |
+| Low-pass, High-pass, first order (birinci derece alçak, yüksek geçiren) | köşe frekansı ve kazanç |
+| Low-pass, second order; Band-pass (ikinci derece alçak geçiren, bant geçiren) | f_0, Q, kazanç ve bant genişliği |
+| Slope per decade (dekat başına eğim) | kazancın ne kadar dik düştüğü ya da yükseldiği, dB/dekat |
+
+Filtreler ve eğim bir frekans ekseni (Bode çizimi) içindir; kazanca uydurulan bir filtre ona ait fazı
+da çizer. Eğri, figürün gösterdiği kısma uydurulur; üstel eğri ise tek bir dolmaya ya da boşalmaya:
+sağ tıkladığınız yerdekine. İki **zaman imleci** (X) başka bir kısmı işaretler, **Fit again** eğriyi
+ona uydurur. Her değerin yanında standart hatası durur - 160.2 **±** 0.3 µs - yani noktaların
+saçılmasının o değeri ne kadar belirsiz bıraktığı; osiloskobun kendi doğruluğu bunun üstüne gelir.
+**R²**, eğrinin izdeki değişimin ne kadarını açıkladığını söyler; 1 hepsi demektir. **Put on the
+figure** denklemi ve değerleri, hiçbir izi örtmediği bir yere not olarak yazar; en iyi okunduğu yere
+sürükleyin.
+
+**Ölçümün üstünde kuram**: **Theory** (aynı menülerde ve **Add traces** altında) bir formül çizer: RC
+dolma ve boşalma, girişinde kare dalga olan RC alçak geçiren, RL ve RLC basamak yanıtı, sinüs ve
+doğrultulmuş sinüs; frekansa karşı RC ve RLC filtreler ve bir op-amp katı, kazanç ve faz birlikte;
+bir karakteristikte direnç ve diyot. Kendi devrenizin değerlerini ilk satıra yazın, eğri siz
+yazarken değişir:
+
+```
+R = 1.6k; C = 100n; V = 3.3
+V*(1 - exp(-t/(R*C)))
+```
+
+**A formula of my own** boş başlar. Sayılar, birimiyle ya da birimsiz, `p n u m k M G` öneklerini alır
+(`1.6k`, `100nF`, `2pi`); `+ - * / ^`, `sin cos tan atan exp ln log10 sqrt abs min max`, `pi`,
+`step(t)` (0'dan önce 0, sonra 1), kare dalga için `sq(f*t)` ve desibel cinsinden oran için `db(x)`
+vardır. Formülün altındaki satır, figürden neleri kullanabileceğini yazar: ekseni `t`, `f`, `v`, `i` ya da
+`x` olarak, izleri `ch1` ve `ch2`, dosyadan açılan bir figürde `y1`, `y2` olarak - `(ch2 - ch1)/1.6k`,
+ikisi arasındaki bir direncin akımıdır. **From, to** eğriyi bir kısımla sınırlar. Kaydedilen bir figür
+formülü saklar ve eğriyi yeniden hesaplar.
+
 **Sayfada** (araçlar üstte; tuşlar parantez içinde)
 
 - **Select** (V) seçer ve taşır; **Zoom** (Z) bir kutu çizer. Tekerlek imlecin olduğu yerde
   yakınlaştırır, sağ ya da orta tuş kaydırır, **F** bütün kaydı yeniden gösterir.
 - **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) ve **Highlighted span** (H)
-  dalga biçiminin üzerine yerleşir; zoom yapınca onunla birlikte kalırlar.
-- **Zaman imleci** (X) ve **seviye imleci** (Y), farkları okuma kutusunda; **takip noktası** (D) bir
-  izi takip eder ve değerini gösterir - **Peak** ve **Trough** onu yakındaki en yüksek ya da en
-  alçak noktaya taşır. Ona bir **ad** verin (Vmax, H3, -3 dB), etiketinde yazar. Etiket, izleri
-  örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label automatically**
-  seçimi yine ona bırakır. XY eğrisinde etiket bir nokta olarak yazılır: (0.50 V, 1.17 V).
+  dalga biçiminin üzerine yerleşir; zoom yapınca onunla birlikte kalırlar. Bir metin kendi kutusunda
+  durur (**Text on a box**); kenarı ince gri ya da metnin renginde olur (**Coloured edge**).
+- **Eğriler** (C): bir ize uydurulan eğri ya da bir kuram (yukarıda).
+- **Zaman imleci** (X) ve **seviye imleci** (Y). Okuma kutusu onları ders kitaplarındaki gibi
+  adlandırır: t_A, t_B, Δt ve 1/Δt, V_A, V_B ve ΔV, frekansta f_A, f_B ve Δf; her zamanın yanında bütün
+  izlerin oradaki değeri vardır (*Fit*, uydurulmuş eğridir). Hantek görünümünde osiloskobun AX, BX ve
+  1/|dX| yazımı kalır.
+- **Takip noktası** (D) bir izi takip eder ve değerini gösterir - **Peak** ve **Trough** onu yakındaki
+  en yüksek ya da en alçak noktaya taşır. Ona bir **ad** verin (Vmax, H3, -3 dB), etiketinde yazar.
+  Etiket, izleri örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label
+  automatically** seçimi yine ona bırakır. XY eğrisinde etiket bir nokta olarak yazılır:
+  (0.50 V, 1.17 V).
 - Ctrl+Z ve Ctrl+Y her değişikliği geri alır ve yineler; Delete seçileni siler, Ctrl+D çoğaltır, ok
   tuşları taşır (Shift: daha uzağa).
 
@@ -437,7 +485,9 @@ ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), o
   dolgu), Scope stilinde volt/bölme ve konum, Plot stilinde **eksen** (**Axis**: Left ya da Right).
 - **Legend and read-outs**: lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer, bir
   köşe, çizimin yanı ya da altı - ya da sürükleyin), tablonun ortalama, en küçük ve en büyük
-  sütunları ve osiloskobun ayar satırı. **Measurements** tablodan satır çıkarır.
+  sütunları ve osiloskobun ayar satırı. En uygun yer, hiçbir izi ve notu örtmeyen bir köşedir; öyle
+  bir köşe yoksa lejant çizimin altında bir satır, okuma da orada yassı bir şerit olur.
+  **Measurements** tablodan satır çıkarır.
 - **Axes** (Plot stili): adları, birimleri ve sınırları; logaritmik frekans ya da dikey eksen; başka
   birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise bir
   daireyi yuvarlak gösteren **Equal scales**.
@@ -448,8 +498,8 @@ gibi her sayının yanına koyar.
 
 **Alt ve üst simgeler**: figürün her metninde `_` kendinden sonrakini alta, `^` üste alır; birden çok
 karakter için süslü parantez kullanın: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V_{CE(sat)}`,
-`e^{-t/τ}`. Düz `_` ya da `^` için `\_` ya da `\^` yazın. Metin alanının sonundaki **Ω**,
-örnekleriyle birlikte bir simge paleti açar (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...).
+`e^{-t/τ}`; iç içe de olur: `e^{-t/τ_1}`. Düz `_` ya da `^` için `\_` ya da `\^` yazın. Metin alanının
+sonundaki **Ω**, örnekleriyle birlikte bir simge paleti açar (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...).
 
 **Çizgiler ve noktalar**: bir iz düz, kesikli, noktalı ya da nokta-çizgi olabilir ya da çizgisiz;
 üstüne içi dolu ya da boş, istenen boyda daire, kare, üçgen, baklava, çarpı ya da artı konabilir.

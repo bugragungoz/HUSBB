@@ -16,8 +16,9 @@ pub struct Calc {
     pub to: Option<f64>,
     /// The curve as it was fitted, until its formula is changed by hand.
     pub fit: Option<Fit>,
-    /// The trace it was fitted to; of a filter's phase, the curve fitted to its gain.
-    pub of: Option<Role>,
+    /// The trace it was fitted to, by its place in the list; of a filter's phase, the curve fitted
+    /// to its gain.
+    pub of: Option<usize>,
     /// What is wrong with the formula; the trace stays as it was.
     #[serde(skip)]
     pub error: Option<String>,
@@ -44,6 +45,7 @@ fn formula_name(role: Role) -> String {
         Role::Ch2 => "ch2".into(),
         Role::Math => "math".into(),
         Role::Other(k) => format!("y{}", k as u32 + 1),
+        Role::Ink => "ink".into(),
     }
 }
 
@@ -170,6 +172,9 @@ impl Figure {
             return;
         }
         self.traces.remove(i);
+        for of in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()).map(|c| &mut c.of) {
+            *of = of.filter(|k| *k != i).map(|k| k - usize::from(k > i));
+        }
         self.dots.retain(|d| d.trace != i);
         for k in self.dots.iter_mut().map(|d| &mut d.trace).chain(self.cursors.iter_mut().map(|c| &mut c.trace)) {
             match (*k).cmp(&i) {
@@ -186,15 +191,32 @@ impl Figure {
         (0..=u8::MAX).find(|k| self.traces.iter().all(|t| t.role != Role::Other(*k))).unwrap_or(0)
     }
 
-    /// The role for a curve that lies over trace `i`: of the colours no trace but `own` has yet, the
-    /// one that shows best on that trace's in `look`.
-    fn role_over(&self, i: usize, own: Option<usize>, look: &Look) -> Role {
-        let under = self.traces.get(i).map_or(look.ink, |t| look.trace(t));
-        let free = |r: &Role| self.traces.iter().enumerate().all(|(k, t)| t.role != *r || Some(k) == own);
-        // (of equals the first)
-        let shows = |r: &Role| -look.stands_out(look.role(*r), under);
-        let own = || own.and_then(|k| self.traces.get(k)).map_or_else(|| Role::Other(self.next_other()), |t| t.role);
-        (0..look.extra.len() as u8).map(Role::Other).filter(free).min_by(|a, b| shows(a).total_cmp(&shows(b))).unwrap_or_else(own)
+    /// The colour and the line of a curve over trace `over`, `own` being its place when it is in
+    /// the list already: the ink of the texts, as books draw a theory; where that is too much like
+    /// the trace (white on yellow), of the colours that no other trace looks like the one that
+    /// shows best. Those in ink are told by their lines.
+    fn dress(&self, over: usize, own: Option<usize>, look: &Look) -> (Role, LineStyle) {
+        let under = self.traces.get(over).map_or(look.plot, |t| look.trace(t));
+        let others = || self.traces.iter().enumerate().filter(|(k, _)| Some(*k) != own).map(|(_, t)| t);
+        let line = [LineStyle::Dashed, LineStyle::DashDot, LineStyle::Dotted].into_iter().find(|l| others().all(|t| t.role != Role::Ink || t.line != *l));
+        if let Some(line) = line.filter(|_| unlike_colours(look.ink, under) > 0.21) {
+            return (Role::Ink, line);
+        }
+        let free = |r: &Role| others().all(|t| t.role != *r && unlike_colours(look.trace(t), look.role(*r)) > 0.05);
+        let shows = |r: &Role| look.stands_out(look.role(*r), under);
+        let best = (0..look.extra.len() as u8).map(Role::Other).filter(free).max_by(|a, b| shows(a).total_cmp(&shows(b)));
+        (best.unwrap_or_else(|| Role::Other(self.next_other())), LineStyle::Dashed)
+    }
+
+    /// The measured trace that calculated trace `i` lies over: the one it was fitted to, or else
+    /// the one in its unit that it is most like.
+    pub(super) fn lies_over(&self, i: usize) -> Option<usize> {
+        let t = self.traces.get(i)?;
+        let of = t.calc.as_deref()?.of.filter(|k| self.traces.get(*k).is_some_and(|o| !o.is_calculated()));
+        of.or_else(|| {
+            let like = |(_, o): &(usize, &Trace)| !o.is_calculated() && !o.path && o.unit == t.unit;
+            self.visible().filter(like).map(|(k, o)| (k, unlike(o, t, t.shift))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+        })
     }
 
     // --- fits ---------------------------------------------------------------------------------
@@ -222,9 +244,16 @@ impl Figure {
         let (a, b) = if whole { (0, x.len().saturating_sub(1)) } else { fit::part(model, &x, &y, near.unwrap_or((x0 + x1) / 2.0)) };
         let end = (b + 1).min(x.len());
         let mut fit = fit::fit(model, &x[a.min(end)..end], &y[a.min(end)..end], &self.x_unit, &t.unit)?;
+        let others = self.traces.iter().enumerate().filter(|(k, o)| *k != i && !o.path && !o.is_calculated());
+        let others: Vec<(&[f64], &[f64])> = others.map(|(_, o)| (&o.data.x[..], &o.data.y[..])).collect();
         let drawn = match model {
-            // it begins at the corner it comes out of, or stays where it began
-            _ if single => Some((fit.begins(&x, &y, (a, b), if whole { over.map(|o| o.0) } else { None }, &t.unit), x[b])),
+            // it begins at the corner it comes out of, or stays where it began; and goes on to the
+            // end of its span, which is seldom right at a sample
+            _ if single => {
+                let start = over.filter(|_| whole).map_or(fit::Start::Corner(marked.map(|m| m.0)), |o| fit::Start::At(o.0));
+                let from = fit.begins(&x, &y, (a, b), start, &others, &t.unit);
+                Some((from, if marked.or(over).is_some() && b + 1 == x.len() { x1 } else { x[b] }))
+            }
             // a straight line goes on a little, to show where it leads
             Model::Line if marked.is_some() => {
                 let more = 0.15 * (x1 - x0);
@@ -239,19 +268,20 @@ impl Figure {
         Ok((fit, drawn))
     }
 
-    /// Fits a curve to trace `i` and adds it, dashed, in the colour of `look` that stands out most
-    /// from the trace's; to a filter's gain also its phase, where the figure has one. Returns where
-    /// in the list the curve is.
+    /// Fits a curve to trace `i` and adds it, dressed to show on that trace in `look`; to a
+    /// filter's gain also its phase, where the figure has one. Returns where in the list the curve
+    /// is.
     pub fn add_fit(&mut self, i: usize, model: Model, near: Option<f64>, look: &Look) -> Result<usize, String> {
         let (fit, drawn) = self.fitted(i, model, near, None)?;
         let along = axis_names(&self.x_unit)[0];
         let of = &self.traces[i];
-        let role = self.role_over(i, None, look);
-        let calc = Calc { formula: fit.formula(along), from: drawn.map(|d| d.0), to: drawn.map(|d| d.1), of: Some(of.role), ..Calc::default() };
+        let (role, line) = self.dress(i, None, look);
+        let at = self.traces.len();
+        let calc = Calc { formula: fit.formula(along), from: drawn.map(|d| d.0), to: drawn.map(|d| d.1), of: Some(i), ..Calc::default() };
         let curve = Trace {
             name: fit.title(),
             role,
-            line: LineStyle::Dashed,
+            line,
             marker: Marker::None,
             // over the noise of what it is fitted to
             width: of.width + 0.5,
@@ -267,15 +297,14 @@ impl Figure {
         };
         let phase = self.phase_like(&fit, i).map(|(p, formula)| {
             let t = &self.traces[p];
-            let calc = Some(Box::new(Calc { formula, of: Some(role), ..calc }));
+            let calc = Some(Box::new(Calc { formula, of: Some(at), ..calc }));
             let name = format!("{}, phase", fit.kind());
             (p, Trace { name, unit: t.unit.clone(), per_div: t.per_div, offset: t.offset, right: t.right, calc, ..curve.clone() })
         });
-        let at = self.traces.len();
         self.traces.push(curve);
         if let Some((p, t)) = phase {
-            let role = self.role_over(p, None, look);
-            self.traces.push(Trace { role, ..t });
+            let (role, line) = self.dress(p, None, look);
+            self.traces.push(Trace { role, line, ..t });
         }
         self.calculate();
         Ok(at)
@@ -302,15 +331,14 @@ impl Figure {
     pub fn fit_again(&mut self, i: usize) -> Result<(), String> {
         let t = self.traces.get(i).ok_or("no such trace")?;
         let calc = t.calc.as_deref().ok_or("not a fitted curve")?;
-        let (Some(old), Some(of)) = (&calc.fit, calc.of) else { return Err("not a fitted curve".into()) };
-        let source = self.traces.iter().position(|t| t.role == of && !t.is_calculated()).ok_or("the trace it was fitted to is gone")?;
+        let old = calc.fit.as_ref().ok_or("not a fitted curve")?;
+        let source = calc.of.filter(|k| self.traces.get(*k).is_some_and(|t| !t.is_calculated())).ok_or("the trace it was fitted to is gone")?;
         let whole = self.measured_x();
         let over = (calc.from.unwrap_or(whole.0), calc.to.unwrap_or(whole.1));
         let (fit, drawn) = self.fitted(source, old.model, None, Some(over))?;
-        let (named, before) = (t.name == old.title(), self.fit_text(i));
+        let (named, before) = (t.name == old.title(), COLUMNS.map(|n| self.fit_text(i, n)));
         let along = axis_names(&self.x_unit)[0];
         let phase = self.phase_like(&fit, source).map(|(_, f)| f);
-        let role = t.role;
         let t = &mut self.traces[i];
         if named {
             t.name = fit.title();
@@ -319,41 +347,58 @@ impl Figure {
             (c.formula, c.from, c.to) = (fit.formula(along), drawn.map(|d| d.0), drawn.map(|d| d.1));
             c.fit = Some(fit);
         }
-        for c in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()).filter(|c| c.of == Some(role)) {
+        for c in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()).filter(|c| c.of == Some(i)) {
             if let Some(f) = &phase {
                 (c.formula, c.from, c.to) = (f.clone(), drawn.map(|d| d.0), drawn.map(|d| d.1));
             }
         }
         self.calculate();
-        if let (Some(old), Some(new)) = (before, self.fit_text(i)) {
-            for n in self.notes.iter_mut().filter(|n| n.text == old) {
-                n.text = new.clone();
+        for (columns, old) in COLUMNS.into_iter().zip(before) {
+            let new = self.fit_text(i, columns);
+            for n in self.notes.iter_mut().filter(|n| Some(&n.text) == old.as_ref()) {
+                n.text = new.clone().unwrap_or_default();
             }
         }
         Ok(())
     }
 
-    /// The equation of fitted curve `i` and its values, for a note on the figure.
-    pub fn fit_text(&self, i: usize) -> Option<String> {
+    /// The equation of fitted curve `i` and below it its values, `columns` of them on a line, for a
+    /// note on the figure.
+    pub fn fit_text(&self, i: usize, columns: usize) -> Option<String> {
         let calc = self.traces.get(i)?.calc.as_deref()?;
         let fit = calc.fit.as_ref()?;
-        let name = self.traces.iter().find(|t| Some(t.role) == calc.of).map_or("y", |t| t.name.as_str());
+        let name = calc.of.and_then(|k| self.traces.get(k)).map(|t| t.name.trim()).filter(|n| !n.is_empty()).unwrap_or("y");
         let told: Vec<String> = fit.told().iter().map(|(n, v)| format!("{n} = {v}")).collect();
-        // two on a line where there are many
-        let per_line = if told.len() > 5 { 2 } else { 1 };
-        let values = told.chunks(per_line).map(|c| c.join(",  "));
+        let values = told.chunks(columns.max(1)).map(|c| c.join(",  "));
         Some([fit.equation(name, axis_names(&self.x_unit)[0])].into_iter().chain(values).collect::<Vec<_>>().join("\n"))
     }
 
-    /// Puts the equation and the values of fitted curve `i` on the figure, drawn as `scene`, where
-    /// they hide the least and near the curve. Returns the note.
-    pub fn add_fit_note(&mut self, i: usize, scene: &Scene) -> Option<usize> {
-        let text = self.fit_text(i)?;
-        let mut n = Note { text, size: 16.0, ..Note::default() };
-        n.a = free_place(self, scene, &n, i);
-        n.b = n.a;
-        self.notes.push(n);
-        Some(self.notes.len() - 1)
+    /// Puts the equation and the values of fitted curve `i` on the figure drawn in `look`, where
+    /// and in as many columns as they hide the least, and near the curve. Returns the note.
+    pub fn add_fit_note(&mut self, i: usize, look: &Look) -> Option<usize> {
+        let values = self.traces.get(i)?.calc.as_deref()?.fit.as_ref()?.told().len();
+        let usual = if values > 5 { 2 } else { 1 };
+        let own = self.notes.len();
+        // the other boxes make room for the note, and the plot may change with them: once more,
+        // until it stays
+        let mut plot = None;
+        for _ in 0..4 {
+            let scene = render(self, look);
+            if plot.replace(scene.frame.plot) == Some(scene.frame.plot) {
+                break;
+            }
+            self.notes.truncate(own);
+            let note = |columns: usize| {
+                let mut n = Note { text: self.fit_text(i, columns)?, size: 16.0, plain_edge: true, ..Note::default() };
+                // (as wide as in the figure's own typeface)
+                let (cost, at) = fonts::with_face(self.face, || free_place(self, &scene, &n, i));
+                (n.a, n.b) = (at, at);
+                Some((cost + if columns == usual { 0.0 } else { 0.3 }, n))
+            };
+            let best = COLUMNS.into_iter().filter_map(note).min_by(|a, b| a.0.total_cmp(&b.0))?;
+            self.notes.push(best.1);
+        }
+        Some(own)
     }
 
     // --- theory -------------------------------------------------------------------------------
@@ -379,7 +424,7 @@ impl Figure {
         for i in at..self.traces.len() {
             let unit = &self.traces[i].unit;
             if let Some(over) = self.traces[..at].iter().position(|t| t.visible && !t.is_calculated() && t.unit == *unit) {
-                self.traces[i].role = self.role_over(over, Some(i), look);
+                (self.traces[i].role, self.traces[i].line) = self.dress(over, Some(i), look);
             }
         }
         self.calculate();
@@ -387,14 +432,20 @@ impl Figure {
     }
 }
 
-/// Where note `n` hides the least of the figure, and there the nearest to the middle of trace
-/// `by`: its corner, in the units of the view.
-fn free_place(fig: &Figure, scene: &Scene, n: &Note, by: usize) -> [f64; 2] {
+/// In how many columns the values of a fit can stand in a note.
+const COLUMNS: [usize; 3] = [1, 2, 3];
+
+/// Where note `n`, not in `fig` yet, hides the least of the figure, and there the nearest to the
+/// middle of trace `by`: what it costs, and its corner in the units of the view.
+fn free_place(fig: &Figure, scene: &Scene, n: &Note, by: usize) -> (f32, [f64; 2]) {
     let f = &scene.frame;
     let size = note_text_box(n, f);
     let (w, h) = (size.w(), size.h());
-    let ink = Occupancy::new(fig, f.view, [f.x_log, f.y_log, f.r_log]);
+    let ink = Occupancy::new(fig, f);
+    let others: Vec<Bx> = scene.hits.iter().filter(|hit| hit.item != Item::Note(fig.notes.len())).map(|hit| hit.bx).collect();
     let area = f.plot.expand(-10.0 * f.k);
+    // a place that hides nothing is better than any that hides something, however near
+    let over = |share: f32, weight: f32| if share > 0.001 { 1.0 + weight * share } else { 0.0 };
     let middle = fig.traces.get(by).and_then(|t| {
         let (a, b) = t.x_span(f.x_log)?;
         let (a, b) = (f.px(a.max(f.view.x0)), f.px(b.min(f.view.x1)));
@@ -410,15 +461,15 @@ fn free_place(fig: &Figure, scene: &Scene, n: &Note, by: usize) -> [f64; 2] {
             let x = area.x0 + (area.w() - w).max(0.0) * col as f32 / ACROSS as f32;
             let y = area.y0 + (area.h() - h).max(0.0) * row as f32 / DOWN as f32;
             let b = Bx::new(x, y, x + w, y + h);
-            let boxes: f32 = scene.hits.iter().map(|hit| overlap(b.expand(4.0 * f.k), hit.bx)).sum::<f32>() / (w * h).max(1.0);
+            let boxes: f32 = others.iter().map(|o| overlap(b.expand(4.0 * f.k), *o)).sum::<f32>() / (w * h).max(1.0);
             let away = (b.center()[0] - near[0]).hypot(b.center()[1] - near[1]) / f.plot.w().hypot(f.plot.h());
-            let cost = 40.0 * ink.hidden(b.expand(4.0 * f.k), f.plot) + 8.0 * boxes + away;
+            let cost = over(ink.hidden(b.expand(4.0 * f.k), f.plot), 40.0) + over(boxes, 8.0) + away;
             if cost < best.0 {
                 best = (cost, [x, y]);
             }
         }
     }
-    [f.x_at(best.1[0]), f.y_at(best.1[1])]
+    (best.0, [f.x_at(best.1[0]), f.y_at(best.1[1])])
 }
 
 // --- theories to start from ---------------------------------------------------------------------
@@ -602,8 +653,8 @@ mod tests {
         assert_eq!((i, fig.traces.len()), (2, 3));
         let t = &fig.traces[i];
         assert_eq!((t.name.as_str(), t.line, calc(&fig, i).error.as_deref()), ("Theory", LineStyle::Dashed, None));
-        // in a colour of its own, dark on white paper
-        assert!(matches!(t.role, Role::Other(_)) && Look::light().trace(t).luma() < 0.5);
+        // in ink, as a book draws it
+        assert_eq!((t.role, Look::light().trace(t)), (Role::Ink, Look::light().ink));
         // on the scale of the trace it is like, and there from end to end
         assert_eq!((t.per_div, t.offset), (1.0, -2.0));
         assert_eq!(t.x_range(), fig.traces[0].x_range());
@@ -623,6 +674,19 @@ mod tests {
         // a charge begins with the trigger, or where it is moved to
         let j = fig.add_theory(Some(named("RC charge")), &Look::light());
         assert_eq!((fig.traces[j].name.as_str(), calc(&fig, j).from, fig.traces[j].x_range().unwrap().0), ("Theory 2", Some(0.0), 0.0));
+        // told from the first by its line, and the fourth by a colour that no trace looks like
+        assert_eq!((fig.traces[j].role, fig.traces[j].line), (Role::Ink, LineStyle::DashDot));
+        let more: Vec<usize> = (0..2).map(|_| fig.add_theory(None, &Look::light())).collect();
+        assert_eq!((fig.traces[more[0]].role, fig.traces[more[0]].line), (Role::Ink, LineStyle::Dotted));
+        let (last, before) = fig.traces.split_last().unwrap();
+        let look = Look::light();
+        assert!(last.line == LineStyle::Dashed && before.iter().all(|t| unlike_colours(look.trace(t), look.trace(last)) > 0.05), "{:?}", last.role);
+        assert_eq!((fig.lies_over(i), fig.lies_over(0)), (Some(0), None));
+        // where ink would not show on the trace, in the colour that does
+        let mut white = filtered_square();
+        white.traces[0].color = Some(look.ink);
+        let k = white.add_theory(Some(named("RC charge")), &look);
+        assert!(matches!(white.traces[k].role, Role::Other(_)), "{:?}", white.traces[k].role);
         fig.traces[j].shift_to(0.2e-3);
         fig.calculate();
         let (x, y) = (fig.traces[j].data.x[0], fig.traces[j].data.y[0]);
@@ -693,7 +757,8 @@ mod tests {
         for k in [i, i + 1] {
             assert_eq!((back.traces[k].data.x.len(), &back.traces[k].data.y), (fig.traces[k].data.x.len(), &fig.traces[k].data.y));
         }
-        assert_eq!(back.fit_text(i), fig.fit_text(i));
+        assert_eq!(back.fit_text(i, 1), fig.fit_text(i, 1));
+        assert!(back.fit_text(i, 1).unwrap().starts_with("Gain = "));
         // a figure from before has none
         assert!(read("(traces: [(name: \"CH1\")])").unwrap().traces[0].calc.is_none());
         // a file with a formula of a later version still opens
@@ -718,19 +783,26 @@ mod tests {
         assert_eq!(t.x_range(), Some((a, b)));
         // the view is not changed for it
         assert_eq!(fig.view, filtered_square().view);
+        // a fall begins with the edge of the input that sets it off, not a sample beside it
+        let mut before = filtered_square();
+        let j = before.add_fit(0, Model::Exponential, Some(-0.3e-3), &Look::light()).unwrap();
+        assert!((calc(&before, j).from.unwrap() + 0.5e-3).abs() < 1e-12 && (tau(&before, j) / TAU - 1.0).abs() < 0.03, "{:?}", calc(&before, j).from);
         // between two cursors, and once more after they moved; its values on the figure follow
         fig.cursors = vec![Cursor { at: -0.48e-3, ..Cursor::default() }, Cursor { at: -0.1e-3, ..Cursor::default() }];
-        let scene = render(&fig, &Look::light());
-        let n = fig.add_fit_note(i, &scene).unwrap();
+        let n = fig.add_fit_note(i, &Look::light()).unwrap();
         let first = fig.notes[n].text.clone();
         assert!(first.starts_with("CH1 = V_{\u{221e}} + ") && first.contains("\n\u{3c4} = ") && first.contains("\nR^2 = 0.99"), "{first}");
         fig.fit_again(i).unwrap();
-        assert!((calc(&fig, i).from.unwrap() + 0.48e-3).abs() < 15e-6 && (tau(&fig, i) / TAU - 1.0).abs() < 0.04, "{:?} {}", calc(&fig, i).from, tau(&fig, i));
-        assert!(fig.notes[n].text != first && fig.notes[n].text == fig.fit_text(i).unwrap() && fig.traces[i].name == calc(&fig, i).fit.as_ref().unwrap().title());
+        // (from the one cursor to the other, though neither is at a sample)
+        assert_eq!((calc(&fig, i).from, calc(&fig, i).to), (Some(-0.48e-3), Some(-0.1e-3)));
+        assert!((tau(&fig, i) / TAU - 1.0).abs() < 0.04, "{}", tau(&fig, i));
+        assert!(fig.notes[n].text != first && COLUMNS.iter().any(|c| fig.fit_text(i, *c).as_ref() == Some(&fig.notes[n].text)));
+        assert_eq!(fig.traces[i].name, calc(&fig, i).fit.as_ref().unwrap().title());
         // without them, over the span it had
-        let from = calc(&fig, i).from;
+        let (from, to) = (calc(&fig, i).from, calc(&fig, i).to);
         fig.cursors.clear();
         fig.fit_again(i).unwrap();
+        assert_eq!(calc(&fig, i).to, to);
         assert!((calc(&fig, i).from.unwrap() - from.unwrap()).abs() < 1e-9);
         // the wave itself is no exponential, and says so
         assert!(fig.add_fit(9, Model::Sine, None, &Look::light()).is_err());
@@ -747,7 +819,7 @@ mod tests {
             assert!((fc / 995.0 - 1.0).abs() < 0.02, "{fc}");
             let (gain, phase) = (&fig.traces[i], &fig.traces[i + 1]);
             assert!(!gain.right && phase.right && phase.unit == "\u{b0}" && phase.name == "Low-pass fit, phase");
-            assert_ne!(gain.role, phase.role);
+            assert_eq!([(gain.role, gain.line), (phase.role, phase.line)], [(Role::Ink, LineStyle::Dashed), (Role::Ink, LineStyle::DashDot)]);
             for (x, y) in fig.traces[1].data.x.iter().zip(&fig.traces[1].data.y) {
                 let v = phase.value_on(*x, true).unwrap();
                 assert!((v - y).abs() < 2.5, "{x} Hz: {v}, not {y}");
@@ -755,12 +827,18 @@ mod tests {
             // of one decade alone, marked with cursors: the slope, a straight line on a log axis
             fig.cursors = vec![Cursor { at: 1e4, ..Cursor::default() }, Cursor { at: 1e6, ..Cursor::default() }];
             let s = fig.add_fit(0, Model::Slope, None, &Look::light()).unwrap();
-            assert!(fig.traces[s].name.starts_with("Slope -19.9") || fig.traces[s].name.starts_with("Slope -20.0"), "{}", fig.traces[s].name);
+            assert!(["Slope \u{2212}19.9", "Slope \u{2212}20.0"].iter().any(|n| fig.traces[s].name.starts_with(n)), "{}", fig.traces[s].name);
             assert_eq!(fig.traces.len(), 5);
+            // a second filter has a phase of its own
+            fig.cursors.clear();
+            let j = fig.add_fit(0, Model::LowPass, None, &Look::light()).unwrap();
+            let second = calc(&fig, j + 1).clone();
+            assert_eq!((calc(&fig, i).of, calc(&fig, i + 1).of, calc(&fig, j).of, second.of), (Some(0), Some(i), Some(0), Some(j)));
             // the phase follows the gain
             fig.cursors = vec![Cursor { at: 100.0, ..Cursor::default() }, Cursor { at: 1e5, ..Cursor::default() }];
             fig.fit_again(i).unwrap();
             assert_eq!((calc(&fig, i + 1).from, calc(&fig, i + 1).to), (Some(100.0), Some(1e5)));
+            assert_eq!(calc(&fig, j + 1).formula, second.formula);
         }
         // from the phase itself there is one curve
         let mut fig = bode(995.0, false);
@@ -773,31 +851,42 @@ mod tests {
         let mut fig = filtered_square();
         fig.dots = vec![Dot { trace: 0, x: 0.0, ..Dot::default() }, Dot { trace: 1, x: 1e-4, ..Dot::default() }];
         fig.cursors = vec![Cursor { axis: CursorAxis::Y, trace: 1, ..Cursor::default() }, Cursor { axis: CursorAxis::Y, trace: 0, ..Cursor::default() }];
+        // curves fitted to both: one loses its trace, the other keeps it
+        let look = Look::light();
+        let i = fig.add_fit(0, Model::Exponential, Some(0.2e-3), &look).unwrap();
+        fig.add_fit(1, Model::Line, None, &look).unwrap();
         fig.remove_trace(0);
-        assert_eq!((fig.traces.len(), fig.traces[0].role), (1, Role::Ch2));
+        assert_eq!((fig.traces.len(), fig.traces[0].role), (3, Role::Ch2));
         assert_eq!((fig.dots.len(), fig.dots[0].trace, fig.cursors[0].trace, fig.cursors[1].trace), (1, 0, 0, 0));
+        assert_eq!((calc(&fig, i - 1).of, calc(&fig, i).of), (None, Some(0)));
+        assert_eq!((fig.fit_again(i - 1), fig.fit_again(i)), (Err("the trace it was fitted to is gone".into()), Ok(())));
         fig.remove_trace(5);
-        fig.remove_trace(0);
+        (0..3).for_each(|_| fig.remove_trace(0));
         assert!(fig.traces.is_empty() && fig.dots.is_empty() && !render(&fig, &Look::light()).prims.is_empty());
     }
 
     #[test]
     fn the_values_find_a_free_place() {
-        for mut fig in [filtered_square(), bode(995.0, false)] {
+        let cursors = |at: [f64; 2]| at.map(|at| Cursor { at, ..Cursor::default() }).to_vec();
+        // on a page with less room, in another typeface, there is no free place but one that is
+        // nearly free
+        let marked = Figure { style: Style::Plot, cursors: cursors([-0.5e-3, -0.35e-3]), text: 1.65, face: Face::Serif, ..filtered_square() };
+        for (mut fig, most) in [(filtered_square(), 0.0), (bode(995.0, false), 0.0), (marked, 0.01)] {
+            fig.fit();
             let model = if fig.x_unit == "s" { Model::Exponential } else { Model::LowPass };
-            let i = fig.add_fit(0, model, None, &Look::light()).unwrap();
             let look = Look::light();
-            let n = fig.add_fit_note(i, &render(&fig, &look)).unwrap();
+            let i = fig.add_fit(0, model, None, &look).unwrap();
+            let n = fig.add_fit_note(i, &look).unwrap();
+            assert_eq!((n, fig.notes.len()), (0, 1));
             let scene = render(&fig, &look);
-            let b = note_text_box(&fig.notes[n], &scene.frame);
+            let b = fonts::with_face(fig.face, || note_text_box(&fig.notes[n], &scene.frame));
             let plot = scene.frame.plot;
             assert!(b.x0 >= plot.x0 && b.x1 <= plot.x1 && b.y0 >= plot.y0 && b.y1 <= plot.y1);
             for h in scene.hits.iter().filter(|h| matches!(h.item, Item::Legend | Item::Readout | Item::Table)) {
                 assert!(overlap(b, h.bx) < 1.0, "over the {:?}", h.item);
             }
-            let ink = Occupancy::new(&fig, scene.frame.view, [scene.frame.x_log, scene.frame.y_log, scene.frame.r_log]);
-            // (the note's own corner counts as content: 25 marks)
-            assert!(ink.hidden(b, plot) * ink.total < 25.0 + 0.04 * ink.total, "{} of {}", ink.hidden(b, plot) * ink.total, ink.total);
+            let ink = Occupancy::new(&Figure { notes: Vec::new(), ..fig.clone() }, &scene.frame);
+            assert!(ink.hidden(b, plot) <= most, "{} of the traces under the note", ink.hidden(b, plot));
         }
     }
 
@@ -811,10 +900,30 @@ mod tests {
         other.traces[j].calc.as_mut().unwrap().formula = "sin(2*pi*1k*t)".into();
         other.calculate();
         let drop = other.traces[i].data.y.clone();
+        other.add_fit(1, Model::Line, None, &Look::light()).unwrap();
         let mut fig = filtered_square();
-        assert_eq!(add_traces(&mut fig, other, "before", false), Ok(4));
+        assert_eq!(add_traces(&mut fig, other, "before", false), Ok(5));
         fig.calculate();
         assert!(fig.traces[4].calc.is_none() && fig.traces[4].data.y == drop);
         assert!(fig.traces[5].is_calculated() && fig.traces[5].len() > 4000);
+        // and a fit knows its trace here
+        assert_eq!((calc(&fig, 6).of, fig.fit_again(6)), (Some(3), Ok(())));
+    }
+
+    #[test]
+    fn black_ink_shows_a_curve_on_its_trace() {
+        let mut fig = filtered_square();
+        let i = fig.add_fit(0, Model::Exponential, Some(0.2e-3), &Look::light()).unwrap();
+        let (black, _) = in_black(&fig, &Look::black());
+        let line = |k: usize| (black.traces[k].line, black.traces[k].color.unwrap());
+        // black dashes on a grey trace, and the other trace black as ever
+        assert_eq!([line(0), line(1), line(i)], [(LineStyle::Solid, INKS[1]), (LineStyle::Solid, INKS[0]), (LineStyle::Dashed, INKS[0])]);
+        // the measured phase below the phase of a filter as well
+        let mut fig = bode(995.0, false);
+        fig.add_fit(0, Model::LowPass, None, &Look::light()).unwrap();
+        let (black, _) = in_black(&fig, &Look::black());
+        let inks: Vec<(LineStyle, Rgba)> = black.traces.iter().map(|t| (t.line, t.color.unwrap())).collect();
+        assert!(inks[..2].iter().all(|(_, c)| *c != INKS[0]) && inks[2..].iter().all(|(_, c)| *c == INKS[0]), "{inks:?}");
+        assert!((0..4).all(|a| (0..a).all(|b| inks[a] != inks[b])), "{inks:?}");
     }
 }

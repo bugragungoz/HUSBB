@@ -140,8 +140,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   go there too. Open a CSV or TXT file (an export, a recording, a measurement log, another
   program's data) or a saved figure (`.husbbfig`) the same way.
 - **Annotate**: text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform
-  so they stay with it when zooming; **time and level cursors** with a read-out; **tracking dots**
-  that follow a trace and show its value (snapped to a peak or trough on request).
+  so they stay with it when zooming; **time and level cursors** with a read-out in textbook form
+  (t_A, Δt, 1/Δt, V_A, ΔV); **tracking dots** that follow a trace and show its value (snapped to a
+  peak or trough on request).
 - **Colours from the theme** by default, every colour, width, line (solid, dashed, dotted,
   dash-dot) and **data point** (circles, squares, triangles...) free to change; per-trace volts per
   division and position, one scale per trace in bands; **curves** as sampled, **sin(x)/x** or
@@ -159,6 +160,12 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Measured against simulated**: add an LTspice export (a transient, an AC sweep in dB and
   phase, `.step` runs) or another record to a figure. It lines itself up with the measurement,
   takes its scale, and goes on dashed in a colour of its own; *Shift* and *Line up* move it.
+- **Fit a curve** to a trace and read the circuit out of it: a time constant with its corner
+  frequency and rise time, a sine, a ringing (frequency, ζ, Q), a corner frequency, a second-order
+  filter, a slope or a resistance - each value with its standard error, the curve with its R², the
+  equation and the values on the figure with a click. Or draw the **theory** over the measurement:
+  RC, RL and RLC circuits, filters, an op-amp stage, a diode, or a formula of your own
+  (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`).
 - **Made for print**: pages in **centimetres** (across the page, medium, a paper's column, or any
   width) with the labels in **points**, carried by the PNG, SVG and PDF files, so a figure comes
   in at its size; a **serif face** with the widths of Times New Roman; log axes and a right axis

@@ -256,8 +256,9 @@ All in the **Analysis** tab; none of it changes the scope.
   measurements as a box on the screen.
 - **Math**: CH1+CH2, CH1−CH2, CH2−CH1, CH1×CH2, CH1÷CH2, invert, absolute value, derivative,
   integral, zero-phase low-pass filter, AC part, or a **formula** of `ch1`, `ch2` and `t` with its
-  own unit - `ch1 * ch2` in W, `ch2 / 0.1` in A over a 0.1 Ω shunt, `20 * log10(abs(ch2 / ch1))` in
-  dB. Drag the **M** marker to move the math trace; **Auto** fits its scale again.
+  own unit - `ch1 * ch2` in W, `(ch1 - ch2) / 1.6k` in A through a resistor between them,
+  `db(ch2 / ch1)` in dB; **Examples** has more, and numbers take `p n u m k M G`. Drag the **M**
+  marker to move the math trace; **Auto** fits its scale again.
 - **Spectrum (FFT)**: window (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces,
   peaks of a chosen trace, averaging or peak hold, linear or log frequency, a **spectrogram** and a
   **peak list** with THD and THD+N, and for sine waves SNR, SINAD and ENOB. **Span** is what the view
@@ -397,14 +398,61 @@ say - it moves in time to where it matches the measurement best. **Shift** in th
 moves it by hand (drag, or type 1.5m), the arrow puts it back and **Line up** finds the best place
 again.
 
+**Fitting a curve**: **Fit a curve** reads the values of a circuit out of its measurement. It is in
+a trace's settings, in the menu of a right-click on the trace, and under the curve button above the
+page (**C**).
+
+| Curve | What it gives |
+|---|---|
+| Exponential | the time constant τ of one charge or discharge with its first and final value, and from them the corner frequency 1/(2πτ) and the rise or fall time; over a voltage, the growth of a diode's current |
+| Sine | amplitude, frequency, phase and offset |
+| Damped sine | a ringing: its frequency, its time constant, the damping ratio ζ and Q |
+| Line, parabola | slope and offset; on a characteristic, the resistance |
+| Low-pass, high-pass (first order) | corner frequency and gain |
+| Low-pass (second order), band-pass | f_0, Q and gain, and the bandwidth |
+| Slope per decade | how steeply a gain falls or rises, in dB per decade |
+
+The filters and the slope are for a frequency axis (a Bode plot); a filter fitted to the gain draws
+the phase that goes with it as well. A curve goes to what the figure shows, and an exponential to one
+charge or discharge: the one you right-clicked. Two **time cursors** (X) mark another part;
+**Fit again** takes it. Each value stands with its standard error - 160.2 **±** 0.3 µs - which is how
+far the scatter of the points leaves it open; how exact the scope itself is comes on top of that.
+**R²** says how much of what the trace does the curve accounts for, 1 being all of it. **Put on the
+figure** writes the equation and the values into a note, where it hides none of the traces; drag it
+to where it reads best.
+
+**The theory over the measurement**: **Theory** (in the same menus, and under **Add traces**) draws a
+formula: RC charge and discharge, an RC low-pass with a square wave in, RL and RLC steps, sines and
+rectified sines; over frequency RC and RLC filters and an op-amp stage, gain and phase together;
+resistors and diodes on a characteristic. Put your circuit's values into the first line, and the
+curve follows as you type:
+
+```
+R = 1.6k; C = 100n; V = 3.3
+V*(1 - exp(-t/(R*C)))
+```
+
+**A formula of my own** starts empty. Numbers take `p n u m k M G`, with a unit or without (`1.6k`,
+`100nF`, `2pi`); there are `+ - * / ^`, `sin cos tan atan exp ln log10 sqrt abs min max`, `pi`,
+`step(t)` (0 before 0 and 1 from there on), `sq(f*t)` for a square wave and `db(x)` for a ratio in
+decibels. The line under the formula names what it can use of the figure: the axis as `t`, `f`, `v`, `i`
+or `x`, and the traces as `ch1` and `ch2`, or `y1`, `y2` in a figure made from a file - so
+`(ch2 - ch1)/1.6k` is the current through a resistor between the two. **From, to** limits a curve to a
+part. A saved figure keeps the formula and works the curve out again.
+
 **On the page** (the tools above it; keys in brackets)
 
 - **Select** (V) picks and moves things; **Zoom** (Z) draws a box. The wheel zooms at the pointer,
   the right or middle button pans, **F** shows the whole record again.
 - **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) and **Highlighted span**
-  (H) are placed on the waveform, so they stay with it when zooming.
-- **Time cursor** (X) and **level cursor** (Y), with their differences in the read-out; a
-  **tracking dot** (D) follows a trace and shows its value - **Peak** and **Trough** move it to the
+  (H) are placed on the waveform, so they stay with it when zooming. A text stands on a box of its
+  own (**Text on a box**), with a thin grey edge or one in the text's colour (**Coloured edge**).
+- **Curves** (C): a fit to a trace, or a theory (above).
+- **Time cursor** (X) and **level cursor** (Y). The read-out names them as a textbook does: t_A,
+  t_B, Δt and 1/Δt, V_A, V_B and ΔV, over frequency f_A, f_B and Δf; with each time comes the value
+  of every trace there (*Fit* is a fitted curve). In the Hantek look it has the scope's AX, BX and
+  1/|dX|.
+- **Tracking dot** (D): follows a trace and shows its value - **Peak** and **Trough** move it to the
   highest or lowest point nearby. Give it a **name** (Vmax, H3, -3 dB) and its label carries it. The
   label looks for the place where it hides none of the traces; drag it to put it elsewhere, and
   **Place the label automatically** lets it choose again. On an XY curve it reads as a point,
@@ -426,7 +474,9 @@ again.
   Plot style.
 - **Legend and read-outs**: where the legend, the cursor read-out and the measurement table go (the
   best place, a corner, beside or below the plot - or drag them), the table's mean, min and max and
-  the line with the scope's settings. **Measurements** leaves rows out of the table.
+  the line with the scope's settings. The best place is a corner that hides none of the traces and
+  notes; without one, the legend is a line under the plot and the read-out a flat strip there.
+  **Measurements** leaves rows out of the table.
 - **Axes** (Plot style): their names, units and limits; a logarithmic frequency or vertical axis; a
   right axis for traces in other units, on the grid lines of the left one; and on an XY curve
   **Equal scales**, which makes a circle round.
@@ -435,9 +485,9 @@ again.
 way journals and the SI ask for it; *On the labels* puts it at every number, as on a scope.
 
 **Sub- and superscripts**: in every text of a figure `_` lowers and `^` raises what follows, and
-braces take more than one sign: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V_{CE(sat)}`, `e^{-t/τ}`. For a
-plain `_` or `^` write `\_` or `\^`. The **Ω** at the end of a text field opens a palette of symbols
-(µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...) with examples.
+braces take more than one sign: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V_{CE(sat)}`, `e^{-t/τ}`, one
+inside the other too: `e^{-t/τ_1}`. For a plain `_` or `^` write `\_` or `\^`. The **Ω** at the end of
+a text field opens a palette of symbols (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...) with examples.
 
 **Lines and points**: a trace takes a solid, dashed, dotted or dash-dot line, or none, and circles,
 squares, triangles, diamonds, crosses or plus signs, filled or open, in any size. *Auto* draws a

@@ -1,10 +1,11 @@
 //! Arithmetic formulas over named variables: the arbitrary waveform's formula (`x`), the math
 //! channel's (`ch1`, `ch2`, `t`) and the curves of a figure ([`Formula`], with values of its own).
 //!
-//! Numbers (`1.5`, `2e-3`, `1.6k`, `100 nF`; `2pi` is `2*pi`), `+ - * / ^` (right-associative power), parentheses, the constants `pi`
-//! and `e`, and the functions sin cos tan asin acos atan atan2 sinh cosh tanh exp ln (log) log10
-//! sqrt abs sign floor ceil round frac min max pow hypot clamp step (0 before 0, 1 from it on) db
-//! (a ratio in decibels), plus the period-1 shapes sq (square), tri (triangle), saw and sinp (sine).
+//! Numbers (`1.5`, `2e-3`, `1.6k`, `100 nF`; `2pi` is `2*pi`), `+ - * / ^` (right-associative
+//! power), parentheses, the constants `pi` and `e`, and the functions sin cos tan asin acos atan
+//! atan2 sinh cosh tanh exp ln (log) log10 sqrt abs sign floor ceil round frac min max pow hypot
+//! clamp step (0 before 0, 1 from it on) db (a ratio in decibels), plus the period-1 shapes sq
+//! (square), tri (triangle), saw and sinp (sine).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Func {

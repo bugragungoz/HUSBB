@@ -1,7 +1,7 @@
 //! The command palette (Ctrl+K): every action of the toolbar, the menus and the side panel,
 //! found by typing a few letters of its name.
 
-use eframe::egui::{self, Align, Align2, FontId, Key, Layout, RichText, Sense, vec2};
+use eframe::egui::{self, Align2, FontId, Key, RichText, Sense, vec2};
 
 use husbb::acquire::Command;
 
@@ -59,6 +59,9 @@ pub enum Act {
     /// Open a session, setup, figure or data file.
     OpenAny,
     ToFigure,
+    /// Something of the figure in the Figure view.
+    Figure(super::figure_view::Act),
+    FigureUndo,
     Github,
     Help,
     Manual(bool),
@@ -90,7 +93,10 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     let edit = ready && live;
     let running = d.is_none_or(|d| d.frame.acq.header.running);
     let mut v = Vec::new();
-    if let Some(step) = app.undo.last() {
+    let figure = app.figure.fig.as_ref().filter(|_| app.prefs.view == ViewMode::Figure);
+    if figure.is_some() {
+        v.push(Entry::new("Undo the last change of the figure", "Ctrl+Z", Act::FigureUndo, app.figure.can_undo()));
+    } else if let Some(step) = app.undo.last() {
         v.push(Entry::new(format!("Undo {}", step.what), "Ctrl+Z", Act::Undo, true));
     }
     v.extend([
@@ -126,6 +132,13 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         (DockTab::Record, "Record (history, sessions, recording, log)"),
     ] {
         v.push(Entry::new(format!("Panel: {name}"), "", Act::Dock(tab), true));
+    }
+    if let Some(fig) = figure {
+        v.extend(
+            super::figure_view::commands(fig, app.prefs.figure.letters, d.is_some())
+                .into_iter()
+                .map(|(label, keys, act, enabled)| Entry::new(label, keys, Act::Figure(act), enabled)),
+        );
     }
     v.push(Entry::new(if app.prefs.dock_visible { "Hide the side panel" } else { "Show the side panel" }, "", Act::ToggleDock, true));
     v.push(Entry::new(if app.prefs.bottom_visible { "Hide the measurement table" } else { "Show the measurement table" }, "", Act::ToggleBottom, true));
@@ -267,9 +280,7 @@ pub fn show(ctx: &egui::Context, p: &mut Palette, all: &[Entry], open: &mut bool
             }
         });
         ui.add_space(4.0);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.label(RichText::new("↑ ↓ choose   Enter run   Esc close").size(11.5).color(t.faint));
-        });
+        ui.label(RichText::new("↑ ↓ choose   Enter run   Esc close").size(11.5).color(t.faint));
     });
     if enter && let Some(e) = hits.get(p.selected).filter(|e| e.enabled) {
         chosen = Some(e.act);
@@ -350,6 +361,8 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
                 super::figure_view::run(app, super::figure_view::Act::FromScreen, Some(d));
             }
         }
+        Act::Figure(act) => super::figure_view::run(app, act, d),
+        Act::FigureUndo => app.figure.undo(),
         Act::Github => ctx.open_url(egui::OpenUrl::new_tab(husbb::figure::URL)),
         Act::Help => app.help_open = true,
         Act::Manual(tr) => ctx.open_url(egui::OpenUrl::new_tab(if tr { super::MANUAL_TR_URL } else { super::MANUAL_URL })),
