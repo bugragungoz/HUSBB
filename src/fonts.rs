@@ -357,10 +357,11 @@ fn letter(c: char) -> char {
 
 /// Hands each character of `text` to `f` with its level. Formula symbols get their subscripts and
 /// powers their superscripts: `V_out`, `f_c`, `R_1C_1` (one letter, and letters or digits after
-/// it), `10^-6`, `x^2`, `e^x`, and with braces anything at all, `V_{CE(sat)}`, `2^{n+1}`. Names
-/// with underscores (`ch1_V`, `my_file`, `x_per_div`) stay as they are, and so does what follows
-/// a backslash (`V\_out`).
+/// it; before it may stand a number or a Greek letter, `2πf_c`), `10^-6`, `x^2`, `e^x`, and with
+/// braces anything at all, `V_{CE(sat)}`, `2^{n+1}`. Names with underscores (`ch1_V`, `my_file`,
+/// `x_per_div`) stay as they are, and so does what follows a backslash (`V\_out`).
 fn each(text: &str, mut f: impl FnMut(char, Level)) {
+    let greek = |c: char| ('\u{370}'..='\u{3ff}').contains(&c);
     let mut f = |c: char, level: Level| f(letter(c), level);
     if !text.contains(['_', '^', '\\']) {
         text.chars().for_each(|c| f(c, Level::Base));
@@ -393,8 +394,10 @@ fn each(text: &str, mut f: impl FnMut(char, Level)) {
             let end = run(signed, char::is_ascii_digit);
             if end > signed { Some((i + 1, end, end)) } else { (word(i + 1) && !word(i + 2)).then_some((i + 1, i + 2, i + 2)) }
         } else {
-            // one letter before it, that starts a symbol
-            let symbol = c[i - 1].is_alphabetic() && (i - 1 == fresh || c[i - 2] == '\u{394}' || !word(i - 2) && c[i - 2] != '_');
+            // one letter before it, that starts a symbol; a number may stand before that
+            let digits = c[fresh.min(i - 1)..i - 1].iter().rev().take_while(|c| c.is_ascii_digit()).count();
+            let from = i - 1 - digits;
+            let symbol = c[i - 1].is_alphabetic() && (from == fresh || from == 0 || greek(c[from - 1]) || !word(from - 1) && c[from - 1] != '_');
             let end = if c.get(i + 1).is_some_and(char::is_ascii_digit) { run(i + 1, char::is_ascii_digit) } else { run(i + 1, |c| c.is_alphanumeric()) };
             // not a name like x_per_div or a_b.csv
             let name = c.get(end) == Some(&'_') || c.get(end) == Some(&'.') && word(end + 1);
@@ -721,6 +724,11 @@ mod tests {
             ("τ = R_1C_1", "τ = R[1]C[1]"),
             ("ΔV_out", "ΔV[out]"),
             ("τ_r (ms)", "τ[r] (ms)"),
+            ("f = 1/(2πR_1C_1)", "f = 1/(2πR[1]C[1])"),
+            ("cos(2πf_d·(t − t_0))", "cos(2πf[d]·(t − t[0]))"),
+            ("2f_s, 0.7V_in, 3dB_m", "2f[s], 0.7V[in], 3dB_m"),
+            ("ωL_1", "ωL[1]"),
+            ("ab2c_3 x2y_1", "ab2c_3 x2y_1"),
             ("V_{CE(sat)}", "V[CE(sat)]"),
             ("10^-6", "10<\u{2212}6>"),
             ("5\u{d7}10^{-6} A", "5\u{d7}10<\u{2212}6> A"),

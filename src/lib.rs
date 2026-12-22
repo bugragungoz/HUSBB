@@ -11,6 +11,7 @@ pub mod dsp;
 pub mod export;
 pub mod expr;
 pub mod figure;
+pub mod fit;
 pub mod fonts;
 pub mod formats;
 pub mod graph_page;

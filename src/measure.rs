@@ -155,7 +155,7 @@ fn crossing_from(v: &[f64], from: f64, level: f64, rising: bool, step: isize, li
 
 /// Top and base levels from the histogram: the modes of the upper and lower half when they stand
 /// out (a pulse with flat levels), otherwise the extremes.
-fn top_base(v: &[f64], vmin: f64, vmax: f64, lsb: f64) -> (f64, f64, bool) {
+pub(crate) fn top_base(v: &[f64], vmin: f64, vmax: f64, lsb: f64) -> (f64, f64, bool) {
     let vpp = vmax - vmin;
     let bin = if lsb > 0.0 { lsb } else { vpp / 256.0 };
     if vpp <= 0.0 || bin <= 0.0 {
@@ -452,7 +452,7 @@ fn squared(unit: &str) -> bool {
 
 /// Prefix for a magnitude of `unit`; `round` (just under 1) moves values that would round up to
 /// 1000 into the next prefix.
-fn prefix_for(magnitude: f64, round: f64, unit: &str) -> (f64, &'static str) {
+pub(crate) fn prefix_for(magnitude: f64, round: f64, unit: &str) -> (f64, &'static str) {
     let last = PREFIXES[PREFIXES.len() - 1];
     if squared(unit) {
         // six decades to a prefix: 0.01 to 9999

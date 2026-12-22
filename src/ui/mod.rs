@@ -488,6 +488,7 @@ impl HusbbApp {
                         "figexport=",
                         "figsel=",
                         "figtrace=",
+                        "figfit=",
                         "figadd=",
                         "figaddscreen=",
                         "screenpng=",
@@ -2338,6 +2339,7 @@ impl HusbbApp {
                 "figstyle" if let Some(fig) = &mut self.figure.fig => fig.set_style(if v == "plot" { husbb::figure::Style::Plot } else { husbb::figure::Style::Scope }),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "figtrace" if self.figure.fig.is_some() => figure_view::style_auto(&mut self.figure, v),
+                "figfit" if self.figure.fig.is_some() => figure_view::curve_auto(self, v),
                 "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
                 "figaddscreen" if self.figure.fig.is_some() && records >= v.parse().unwrap_or(8) => {
                     figure_view::run(self, figure_view::Act::AddScreen, Some(d));
@@ -2881,7 +2883,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         (
             "snap" | "markers" | "note" | "gexport" | "gexportall" | "open" | "commands" | "link" | "tips" | "zoom" | "cursors" | "figure" | "figdemo" | "figexport"
-            | "figstyle" | "figsel" | "figtrace" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
+            | "figstyle" | "figsel" | "figtrace" | "figfit" | "figadd" | "figaddscreen" | "screenpng" | "record" | "measlog",
             _,
         ) => {
             return false;

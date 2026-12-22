@@ -26,6 +26,10 @@ use super::icons::{self, Icon};
 use super::screen::{CursorMode, points_label};
 use super::theme::{self, ThemeId};
 use super::{HusbbApp, MODEL, ViewMode, symbols, widgets};
+use husbb::fit::Model;
+
+mod curves;
+pub use curves::auto as curve_auto;
 
 // --- settings ----------------------------------------------------------------------------------
 
@@ -780,6 +784,8 @@ pub struct FigureEditor {
     /// The inspector puts the keyboard in the selected note's text (or the title).
     focus_text: bool,
     focus_title: bool,
+    /// The trace whose settings the inspector opens, and whether its formula gets the keyboard.
+    show_trace: Option<(usize, bool)>,
     /// Where the context menu was opened, in canvas pixels.
     menu_at: Option<[f32; 2]>,
 }
@@ -794,6 +800,7 @@ impl FigureEditor {
         self.fig = Some(fig);
         self.path = path;
         self.sel = None;
+        self.show_trace = None;
         self.drag = None;
         self.tool = Tool::Select;
         self.last_key = None;
@@ -835,6 +842,9 @@ impl FigureEditor {
     }
 
     fn touch(&mut self) {
+        if let Some(fig) = &mut self.fig {
+            fig.calculate();
+        }
         self.rev += 1;
         self.dirty = true;
     }
@@ -1455,6 +1465,19 @@ pub enum Act {
     /// PNG into the export folder (or Save as when there is none).
     QuickExport,
     Copy,
+    /// A curve fitted to trace `of`: to the part of it nearest to `near` along the axis.
+    Fit {
+        of: usize,
+        model: Model,
+        near: Option<f64>,
+    },
+    /// A fitted curve once more, to what the cursors mark now.
+    FitAgain(usize),
+    /// The equation and the values of a fitted curve as a note.
+    FitNote(usize),
+    /// One of the theories that suit the figure; none: a formula still to be typed.
+    Theory(Option<usize>),
+    RemoveTrace(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1532,6 +1555,12 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 ed.drag = None;
             }
         }
+        let button = widgets::icon_button(ui, Icon::Curve, curves::TOOL_TIP, t.control_h);
+        egui::Popup::menu(&button).width(236.0).show(|ui| {
+            if let Some(fig) = &ed.fig {
+                act = act.or_else(|| curves::menu(ui, fig, None, None));
+            }
+        });
         widgets::divider(ui, 24.0);
         if enabled_icon(ui, Icon::Undo, "Undo (Ctrl+Z)", !ed.undo.is_empty()) {
             ed.undo();
@@ -2145,7 +2174,12 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
         }
     });
     ui.separator();
-    if ui.add(egui::Button::new("Fit").shortcut_text("F")).clicked() {
+    if inside && let Some(fig) = &ed.fig {
+        let near = nearest_trace(fig, f, at).filter(|&i| !fig.traces[i].is_calculated());
+        act = act.or_else(|| curves::menu(ui, fig, near, Some(f.x_at(at[0]))));
+        ui.separator();
+    }
+    if ui.add(egui::Button::new("Fit the view").shortcut_text("F")).clicked() {
         ed.fit();
         ui.close();
     }
@@ -2285,6 +2319,10 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
     let mut ch = Changes::default();
     let mut sel = ed.sel;
     let (mut focus_text, mut focus_title) = (std::mem::take(&mut ed.focus_text), std::mem::take(&mut ed.focus_title));
+    let show = ed.show_trace.take();
+    if show.is_some() {
+        widgets::reveal_section(ui.ctx(), "fig-traces");
+    }
     let mut todo: Option<fn(&mut FigureEditor)> = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(1.0, 0.0))).layout(Layout::top_down(Align::Min)));
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
@@ -2296,7 +2334,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
                 sel = None;
             }
             page_section(ui, fig, app_theme, &mut ch, focus_title);
-            traces_section(ui, fig, &look, &inked, &mut ch, have_record, &mut ask);
+            traces_section(ui, fig, &look, &inked, &mut ch, have_record, show, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             if !fig.table.is_empty() {
                 table_section(ui, fig, &mut ch);
@@ -2366,7 +2404,6 @@ fn swatch(ui: &mut Ui, c: Rgba, on: bool, square: bool, tip: &str) -> egui::Resp
     resp.on_hover_text(tip)
 }
 
-/// The theme's colour (square), the offered colours and any colour; true when changed.
 /// The colour of a cursor, a dot or a note under its label; nothing where all is black.
 fn colour_field(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) -> bool {
     if look.mono {
@@ -2376,6 +2413,7 @@ fn colour_field(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) 
     colour_row(ui, value, auto, look)
 }
 
+/// The theme's colour (square), the offered colours and any colour; true when changed.
 fn colour_row(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) -> bool {
     let mut changed = false;
     // one row: the theme's colour, as many others as fit and the picker
@@ -2792,7 +2830,8 @@ const AREA_TIP: &str = "The area under the trace in a light tint of its colour, 
 
 const MARKS_TIP: &str = "Auto: a dot on each sample where they are few and far apart.\nA shape marks every sample while they stand apart, and places along the line where there are too many.\nMarks without a line show measured points beside a calculated curve.";
 
-fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], ch: &mut Changes, have_record: bool, ask: &mut Option<Act>) {
+#[allow(clippy::too_many_arguments)]
+fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], ch: &mut Changes, have_record: bool, show: Option<(usize, bool)>, ask: &mut Option<Act>) {
     let n = fig.traces.len();
     let style = fig.style;
     let mut to_right: Vec<(usize, bool)> = Vec::new();
@@ -2802,15 +2841,24 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
     let (x_unit, log_x) = (fig.x_unit.clone(), fig.log_x());
     let home = |t: &Trace| (t.data.x.first().map(|x| x - t.shift), t.data.x.last().map(|x| x - t.shift));
     let first = fig.traces.first().map(home);
+    // what the names in a formula stand for, and whether cursors mark what a curve is fitted to
+    let names = if fig.traces.iter().any(Trace::is_calculated) { curves::legend_of_names(fig) } else { String::new() };
+    let marked = fig.marked_span().is_some();
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
             // two traces show all there is to set; of more, the ones that are opened
             let id = ui.make_persistent_id(("fig-trace-open", i));
             let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(n <= 2 || i == 0);
+            let asked = show.filter(|(k, _)| *k == i);
+            if asked.is_some() {
+                open = true;
+                ui.data_mut(|d| d.insert_temp(id, true));
+            }
             if above {
                 ui.separator();
             }
+            let top = ui.cursor().top();
             if trace_header(ui, tr, inked.get(i), i, look, open, ch) {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));
@@ -2821,6 +2869,9 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
             }
             if !look.mono && colour_row(ui, &mut tr.color, look.role(tr.role), look) {
                 ch.run(true, "trace-colour", i);
+            }
+            if let Some(a) = curves::props(ui, tr, i, &names, &x_unit, asked.is_some_and(|a| a.1), ch) {
+                *ask = Some(a);
             }
             trace_line(ui, tr, inked.get(i), i, ch);
             if style == Style::Plot {
@@ -2844,7 +2895,9 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
                     ch.run(r.changed(), "trace-offset", i);
                 });
             }
-            if !log_x && !tr.path && (tr.shift != 0.0 || Some(home(tr)) != first) {
+            // (a fitted curve is where it was fitted)
+            let fitted = tr.calc.as_ref().is_some_and(|c| c.fit.is_some());
+            if !log_x && !tr.path && !fitted && (tr.shift != 0.0 || Some(home(tr)) != first) {
                 widgets::row(ui, "Shift", |ui| {
                     let mut s = tr.shift;
                     let unit = x_unit.clone();
@@ -2869,6 +2922,23 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
                     }
                 });
             }
+            ui.horizontal(|ui| {
+                if !tr.is_calculated() {
+                    let fit = widgets::button(ui, Some(Icon::Curve), "Fit a curve").on_hover_text(FIT_TIP);
+                    egui::Popup::menu(&fit).width(236.0).show(|ui| {
+                        if let Some(a) = curves::models(ui, &x_unit, marked, i, None) {
+                            *ask = Some(a);
+                        }
+                    });
+                }
+                if n > 1 && widgets::button(ui, Some(Icon::Trash), "Remove").on_hover_text("Takes the trace off the figure").clicked() {
+                    *ask = Some(Act::RemoveTrace(i));
+                }
+            });
+            if asked.is_some() {
+                let r = ui.max_rect();
+                ui.scroll_to_rect(Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), ui.cursor().top())), None);
+            }
         }
     });
     for (i, right) in to_right {
@@ -2883,7 +2953,8 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
         ch.step();
     }
     ui.add_space(2.0);
-    let add = widgets::button(ui, Some(Icon::Plus), "Add traces").on_hover_text("Measured against simulated, before against after: traces from a file or the screen");
+    let add = widgets::button(ui, Some(Icon::Plus), "Add traces")
+        .on_hover_text("Measured against simulated, before against after: traces from a file or the screen, or a theory");
     egui::Popup::menu(&add).width(270.0).show(|ui| {
         if ui.button("From a file... (CSV, TXT, LTspice)").on_hover_text(ADD_FILE_TIP).clicked() {
             *ask = Some(Act::AddFile);
@@ -2893,8 +2964,16 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
             *ask = Some(Act::AddScreen);
             ui.close();
         }
+        ui.menu_button("Theory", |ui| {
+            ui.set_width(230.0);
+            if let Some(a) = curves::theories(ui, fig) {
+                *ask = Some(a);
+            }
+        });
     });
 }
+
+const FIT_TIP: &str = "A time constant, a frequency, a corner frequency or a slope out of the measurement: the curve goes over the trace, its values into its settings and, with a click, onto the figure";
 
 const ADD_FILE_TIP: &str = "Adds the traces of a CSV or TXT file - an LTspice export (File > Export data as text), another program's data or another HUSBB record - to this figure, to compare: a simulation goes on dashed, each trace in a colour of its own";
 const ADD_SCREEN_TIP: &str = "Adds the record on the screen to this figure, beside the one it has: before and after a change, with and without a load";
@@ -3142,6 +3221,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
                 Err(e) => app.snack(format!("Error: {e}")),
             }
         }
+        Act::Fit { .. } | Act::FitAgain(_) | Act::FitNote(_) | Act::Theory(_) | Act::RemoveTrace(_) => curves::run(app, act),
     }
 }
 

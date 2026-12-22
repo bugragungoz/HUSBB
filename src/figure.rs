@@ -19,6 +19,9 @@ pub use crate::fonts::Face;
 use crate::fonts::{self, Font};
 use crate::measure::{ceil_125, si, si_step, typeset_with};
 
+mod curves;
+pub use curves::{Calc, Theory, axis_names};
+
 pub const BRAND: &str = "HUSBB";
 pub const BRAND_LONG: &str = "HantekUSBBridge";
 pub const AUTHOR: &str = "bugra";
@@ -204,6 +207,24 @@ impl Look {
             Role::Math => self.traces[2],
             Role::Other(k) => self.extra[k as usize % self.extra.len()],
         }
+    }
+
+    /// How well a dashed line of colour `c` shows on a line of colour `under`: how unlike the two
+    /// are (in OKLab, where 0.02 is just seen side by side), and half of what it is lighter or
+    /// darker than the plot behind them.
+    fn stands_out(&self, c: Rgba, under: Rgba) -> f32 {
+        let lab = |c: Rgba| {
+            let [r, g, b] = [c.0, c.1, c.2].map(|v| {
+                let v = v as f32 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            });
+            let l = (0.4122 * r + 0.5363 * g + 0.0514 * b).cbrt();
+            let m = (0.2119 * r + 0.6807 * g + 0.1074 * b).cbrt();
+            let s = (0.0883 * r + 0.2817 * g + 0.6300 * b).cbrt();
+            [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.9780 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s]
+        };
+        let (c, under, plot) = (lab(c), lab(under), lab(self.plot));
+        (0..3).map(|i| (c[i] - under[i]).powi(2)).sum::<f32>().sqrt() + 0.5 * (c[0] - plot[0]).abs()
     }
 
     /// Text on a fill of colour `c`.
@@ -487,6 +508,8 @@ pub struct Trace {
     /// and down - and not values over an ascending axis.
     pub path: bool,
     pub data: Arc<Samples>,
+    /// Not measured but worked out from a formula: a theory, a fitted curve.
+    pub calc: Option<Box<Calc>>,
 }
 
 /// The marks' size unless set.
@@ -515,6 +538,7 @@ impl Default for Trace {
             shade: Shade::Tint,
             path: false,
             data: Arc::default(),
+            calc: None,
         }
     }
 }
@@ -5168,6 +5192,7 @@ pub fn read(text: &str) -> Result<Figure, String> {
     let mut fig: Figure = ron::from_str(text).map_err(|e| e.to_string())?;
     // a file written by hand or damaged may hold a page or limits that cannot be drawn
     (fig.width, fig.height) = (fig.width.clamp(400, 8000), fig.height.clamp(300, 8000));
+    fig.calculate();
     let v = fig.view;
     if ![(v.x0, v.x1), (v.y0, v.y1), (v.r0, v.r1)].iter().all(|(a, b)| a.is_finite() && b.is_finite() && b > a) {
         fig.fit();
@@ -5177,7 +5202,12 @@ pub fn read(text: &str) -> Result<Figure, String> {
 
 /// A figure as the text of a `.husbbfig` file.
 pub fn write(fig: &Figure) -> Result<String, String> {
-    ron::ser::to_string_pretty(fig, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
+    let mut fig = fig.clone();
+    // a formula says it all
+    for t in fig.traces.iter_mut().filter(|t| t.calc.as_ref().is_some_and(|c| c.error.is_none())) {
+        t.data = Arc::default();
+    }
+    ron::ser::to_string_pretty(&fig, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
 }
 
 /// A column across that runs to and fro - a characteristic measured up and down, one channel
@@ -5323,11 +5353,17 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
         let (lo, hi) = t.data.y.iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
         lo.is_finite().then_some((lo, hi))
     };
-    let mut next = fig.traces.iter().filter_map(|t| if let Role::Other(k) = t.role { Some(k + 1) } else { None }).max().unwrap_or(0);
     let mut added = 0;
+    // what is calculated from the other figure's traces stays as it is: here the names are others'
+    let theirs: Vec<String> = other.formula_traces().into_iter().map(|(n, _)| n).collect();
+    let along = axis_names(&fig.x_unit);
+    let names: Vec<&str> = along.iter().copied().chain(theirs.iter().map(String::as_str)).collect();
     for mut t in other.traces {
-        t.role = Role::Other(next);
-        next = next.wrapping_add(1);
+        let own = |c: &Calc| crate::expr::Formula::parse(&c.formula, &names).is_ok_and(|f| (along.len()..names.len()).any(|k| f.uses(k)));
+        if t.calc.as_deref().is_some_and(own) {
+            t.calc = None;
+        }
+        t.role = Role::Other(fig.next_other());
         t.color = None;
         if dashed && matches!(t.line, LineStyle::Auto | LineStyle::Solid) {
             t.line = LineStyle::Dashed;
@@ -5565,6 +5601,8 @@ fn base_unit(unit: &str) -> (f64, String) {
     let plain = |u: &str| match u {
         "ohm" | "Ohm" | "ohms" | "Ohms" | "\u{2126}" => "\u{3a9}".to_string(),
         "V2" | "V^2" => "V\u{b2}".to_string(),
+        "deg" | "Deg" | "DEG" | "degree" | "degrees" | "Degrees" => "\u{b0}".to_string(),
+        "degC" | "deg C" => "\u{b0}C".to_string(),
         u => u.to_string(),
     };
     let whole = plain(unit);

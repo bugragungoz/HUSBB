@@ -67,6 +67,7 @@ pub enum Icon {
     Figure,
     Palette,
     Contrast,
+    Curve,
 }
 
 const FRAME: &str = r#"<rect x="3.5" y="5" width="17" height="14" rx="2.2"/>"#;
@@ -114,6 +115,9 @@ fn body(icon: Icon) -> String {
             r#"<path d="M4 8.5v-3A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/>"#
         }
         Icon::Contrast => r#"<circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="white" stroke="none"/>"#,
+        Icon::Curve => {
+            r#"<path d="M3.5 19.5c5.5 0 5.5-13.5 17-13.5"/><circle cx="4.6" cy="14.6" r="1.5" fill="white" stroke="none"/><circle cx="12.6" cy="14" r="1.5" fill="white" stroke="none"/><circle cx="12.2" cy="5.6" r="1.5" fill="white" stroke="none"/><circle cx="19" cy="10.4" r="1.5" fill="white" stroke="none"/>"#
+        }
         Icon::Undo => r#"<path d="M9 13.5L4.5 9 9 4.5"/><path d="M4.5 9h10a5 5 0 0 1 0 10H11"/>"#,
         Icon::Link => r#"<path d="M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1"/><path d="M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>"#,
         Icon::Camera => {

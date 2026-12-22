@@ -1,10 +1,10 @@
-//! Arithmetic formulas over named variables: the arbitrary waveform's formula (`x`) and the math
-//! channel's (`ch1`, `ch2`, `t`).
+//! Arithmetic formulas over named variables: the arbitrary waveform's formula (`x`), the math
+//! channel's (`ch1`, `ch2`, `t`) and the curves of a figure ([`Formula`], with values of its own).
 //!
-//! Numbers (`1.5`, `2e-3`), `+ - * / ^` (right-associative power), parentheses, the constants `pi`
+//! Numbers (`1.5`, `2e-3`, `1.6k`, `100 nF`; `2pi` is `2*pi`), `+ - * / ^` (right-associative power), parentheses, the constants `pi`
 //! and `e`, and the functions sin cos tan asin acos atan atan2 sinh cosh tanh exp ln (log) log10
-//! sqrt abs sign floor ceil round frac min max pow hypot clamp, plus the period-1 shapes sq (square),
-//! tri (triangle), saw and sinp (sine).
+//! sqrt abs sign floor ceil round frac min max pow hypot clamp step (0 before 0, 1 from it on) db
+//! (a ratio in decibels), plus the period-1 shapes sq (square), tri (triangle), saw and sinp (sine).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Func {
@@ -33,6 +33,8 @@ enum Func {
     Pow,
     Hypot,
     Clamp,
+    Step,
+    Db,
     Sq,
     Tri,
     Saw,
@@ -68,6 +70,8 @@ impl Func {
             "pow" => (Pow, 2),
             "hypot" => (Hypot, 2),
             "clamp" => (Clamp, 3),
+            "step" => (Step, 1),
+            "db" => (Db, 1),
             "sq" => (Sq, 1),
             "tri" => (Tri, 1),
             "saw" => (Saw, 1),
@@ -111,6 +115,14 @@ impl Func {
             Pow => x.powf(y),
             Hypot => x.hypot(y),
             Clamp => x.max(y).min(z),
+            Step => {
+                if x >= 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Db => 20.0 * x.abs().log10(),
             Sq => {
                 if x.rem_euclid(1.0) < 0.5 {
                     1.0
@@ -180,7 +192,13 @@ pub struct Expr {
 impl Expr {
     /// Parses `text`, which may use the names in `vars` (any case) as variables.
     pub fn parse(text: &str, vars: &[&str]) -> Result<Self, String> {
-        let mut p = Parser { s: text.as_bytes(), i: 0, vars };
+        Self::parse_with(text, vars, &[])
+    }
+
+    /// [`Expr::parse`] with names of the user's own, which are told apart by case and follow the
+    /// variables in [`Expr::eval`].
+    fn parse_with(text: &str, vars: &[&str], own: &[String]) -> Result<Self, String> {
+        let mut p = Parser { s: text.as_bytes(), i: 0, vars, own, under: false };
         let ast = p.expr()?;
         if let Some(c) = p.peek() {
             return Err(format!("unexpected '{}' at {}", c as char, p.i + 1));
@@ -199,10 +217,144 @@ impl Expr {
     }
 }
 
+/// A formula with named values in front of it: `tau = 1.6k*100n; 3.3*(1 - exp(-t/tau))`. A value
+/// may use the variables and the values before it.
+#[derive(Debug, Clone)]
+pub struct Formula {
+    /// The values in their order, then the formula itself.
+    steps: Vec<Expr>,
+    names: Vec<String>,
+    vars: usize,
+}
+
+impl Formula {
+    pub fn parse(text: &str, vars: &[&str]) -> Result<Self, String> {
+        let text = in_ascii(text)?;
+        let mut parts: Vec<&str> = text.split([';', '\n']).map(str::trim).filter(|p| !p.is_empty()).collect();
+        let last = parts.pop().ok_or("the formula is empty")?;
+        let mut out = Formula { steps: Vec::new(), names: Vec::new(), vars: vars.len() };
+        let hint = |e: String, part: &str| {
+            let comma = part.as_bytes().windows(3).any(|w| w[1] == b',' && w[0].is_ascii_digit() && w[2].is_ascii_digit());
+            if comma && e.starts_with("unexpected ','") { "numbers take a point: 3.3, not 3,3".to_string() } else { e }
+        };
+        for part in parts {
+            let (name, value) = part.split_once('=').ok_or_else(|| format!("'{part}' needs a name: tau = 100u"))?;
+            let name = name.trim();
+            if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                return Err(format!("'{name}' cannot be a name"));
+            }
+            // capitals make another name: T beside t
+            if vars.contains(&name) {
+                return Err(format!("'{name}' is taken: it runs along the axis or is a trace"));
+            }
+            if name == "e" || name == "pi" || Func::by_name(name).is_some() {
+                return Err(format!("'{name}' is taken: it is {}", if name == "e" || name == "pi" { "a constant" } else { "a function" }));
+            }
+            out.steps.push(Expr::parse_with(value, vars, &out.names).map_err(|e| format!("{name}: {}", hint(e, value)))?);
+            out.names.push(name.to_string());
+        }
+        if last.contains('=') {
+            return Err("after the values comes the formula itself: tau = 100u; exp(-t/tau)".into());
+        }
+        out.steps.push(Expr::parse_with(last, vars, &out.names).map_err(|e| hint(e, last))?);
+        Ok(out)
+    }
+
+    /// The value for the variables' values; `room` is working space, the same for many calls.
+    pub fn eval(&self, vars: &[f64], room: &mut Vec<f64>) -> f64 {
+        room.clear();
+        room.extend_from_slice(&vars[..self.vars.min(vars.len())]);
+        room.resize(self.vars, f64::NAN);
+        for step in &self.steps {
+            let v = step.eval(room);
+            room.push(v);
+        }
+        room.last().copied().unwrap_or(f64::NAN)
+    }
+
+    /// Whether variable number `var` is in it.
+    pub fn uses(&self, var: usize) -> bool {
+        self.steps.iter().any(|s| s.uses(var))
+    }
+
+    /// The named values that are the same everywhere.
+    pub fn constants(&self) -> Vec<(&str, f64)> {
+        let mut room = Vec::new();
+        self.eval(&vec![f64::NAN; self.vars], &mut room);
+        let fixed = |k: usize| !(0..self.vars).any(|v| self.steps[k].uses(v)) && room[self.vars + k].is_finite();
+        (0..self.names.len()).filter(|&k| fixed(k)).map(|k| (self.names[k].as_str(), room[self.vars + k])).collect()
+    }
+}
+
+/// A formula's text in plain letters: Greek ones by their names, `·` and `×` as `*`, a true minus
+/// sign as `-`, `x²` as `x^2`.
+fn in_ascii(text: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let number = out.ends_with(|b: char| b.is_ascii_digit() || b == '.');
+        out.push_str(match c {
+            '\u{b5}' | '\u{3bc}' if number => "u",
+            '\u{b5}' | '\u{3bc}' => "mu",
+            '\u{3a9}' | '\u{2126}' => "ohm",
+            '\u{3b1}' => "alpha",
+            '\u{3b2}' => "beta",
+            '\u{3b3}' => "gamma",
+            '\u{3b4}' | '\u{394}' => "delta",
+            '\u{3b5}' => "eps",
+            '\u{3b6}' => "zeta",
+            '\u{3b7}' => "eta",
+            '\u{3b8}' => "theta",
+            '\u{3bb}' => "lambda",
+            '\u{3c0}' => "pi",
+            '\u{3c1}' => "rho",
+            '\u{3c3}' => "sigma",
+            '\u{3c4}' => "tau",
+            '\u{3c6}' | '\u{3d5}' => "phi",
+            '\u{3c9}' => "omega",
+            '\u{b7}' | '\u{d7}' | '\u{22c5}' => "*",
+            '\u{f7}' => "/",
+            '\u{2212}' | '\u{2013}' => "-",
+            '\u{b2}' => "^2",
+            '\u{b3}' => "^3",
+            '\u{221a}' => "sqrt",
+            '\u{a0}' | '\u{202f}' => " ",
+            c if c.is_ascii() => {
+                out.push(c);
+                continue;
+            }
+            c => return Err(format!("'{c}' has no meaning in a formula")),
+        });
+    }
+    Ok(out)
+}
+
+/// What letters right after a number make of it: a prefix (`1.6k`), a unit (`3.3V`) or both
+/// (`100nF`).
+fn suffix(letters: &str) -> Option<f64> {
+    const UNITS: [&str; 10] = ["V", "A", "s", "Hz", "F", "H", "W", "ohm", "Ohm", "S"];
+    let prefix = |p: &str| {
+        Some(match p {
+            "p" => 1e-12,
+            "n" => 1e-9,
+            "u" => 1e-6,
+            "m" => 1e-3,
+            "k" | "K" => 1e3,
+            "M" => 1e6,
+            "G" => 1e9,
+            _ => return None,
+        })
+    };
+    let unit = UNITS.iter().find_map(|u| letters.strip_suffix(u));
+    prefix(letters).or(unit.and_then(|rest| if rest.is_empty() { Some(1.0) } else { prefix(rest) }))
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
     vars: &'a [&'a str],
+    own: &'a [String],
+    /// The next number stands right after a stroke or a `^`, where `2pi` could be meant two ways.
+    under: bool,
 }
 
 impl Parser<'_> {
@@ -226,6 +378,7 @@ impl Parser<'_> {
         let mut a = self.power()?;
         while let Some(c @ (b'*' | b'/')) = self.peek() {
             self.i += 1;
+            self.under = c == b'/';
             a = Ast::Bin(c, Box::new(a), Box::new(self.power()?));
         }
         Ok(a)
@@ -235,6 +388,7 @@ impl Parser<'_> {
         let a = self.unary()?;
         if self.peek() == Some(b'^') {
             self.i += 1;
+            self.under = true;
             // right-associative, and -x^2 is -(x^2) as in mathematics
             return Ok(Ast::Bin(b'^', Box::new(a), Box::new(self.unary_power()?)));
         }
@@ -271,6 +425,7 @@ impl Parser<'_> {
     }
 
     fn atom(&mut self) -> Result<Ast, String> {
+        let under = std::mem::take(&mut self.under);
         match self.peek() {
             Some(b'(') => {
                 self.i += 1;
@@ -281,7 +436,17 @@ impl Parser<'_> {
                 self.i += 1;
                 Ok(e)
             }
-            Some(c) if c.is_ascii_digit() || c == b'.' => self.number(),
+            Some(c) if c.is_ascii_digit() || c == b'.' => {
+                let n = self.number()?;
+                // 2pi, 3(1 - x): a product
+                if !self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'(') {
+                    return Ok(n);
+                }
+                if under {
+                    return Err("brackets make it clear: 1/(2*pi)".into());
+                }
+                Ok(Ast::Bin(b'*', Box::new(n), Box::new(self.power()?)))
+            }
             Some(c) if c.is_ascii_alphabetic() => self.name(),
             Some(c) => Err(format!("unexpected '{}' at {}", c as char, self.i + 1)),
             None => Err("the formula ends too early".into()),
@@ -309,7 +474,28 @@ impl Parser<'_> {
             }
         }
         let t = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
-        t.parse().map(Ast::Num).map_err(|_| format!("bad number '{t}'"))
+        // a prefix, a unit or both, a space before them or not
+        let from = self.i + self.s[self.i..].iter().take_while(|c| **c == b' ').count();
+        let end = from + self.s[from..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+        let bad = || format!("bad number '{t}'");
+        match std::str::from_utf8(&self.s[from..end]).ok().and_then(suffix) {
+            // read as one number, so 100n is exactly 1e-7
+            Some(k) if k != 1.0 && !t.contains(['e', 'E']) => {
+                self.i = end;
+                format!("{t}e{}", k.log10().round()).parse().map(Ast::Num).map_err(|_| bad())
+            }
+            Some(k) => {
+                self.i = end;
+                t.parse().map(|v: f64| Ast::Num(v * k)).map_err(|_| bad())
+            }
+            None => t.parse().map(Ast::Num).map_err(|_| bad()),
+        }
+    }
+
+    /// The names there are, for a message.
+    fn known(&self) -> String {
+        let all: Vec<&str> = self.vars.iter().copied().chain(self.own.iter().map(String::as_str)).collect();
+        all.join(", ")
     }
 
     fn name(&mut self) -> Result<Ast, String> {
@@ -317,7 +503,11 @@ impl Parser<'_> {
         while self.i < self.s.len() && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_') {
             self.i += 1;
         }
-        let name = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?.to_ascii_lowercase();
+        let word = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
+        if let Some(k) = self.own.iter().rposition(|n| n == word) {
+            return Ok(Ast::Var(self.vars.len() + k));
+        }
+        let name = word.to_ascii_lowercase();
         if let Some(k) = self.vars.iter().position(|v| v.eq_ignore_ascii_case(&name)) {
             return Ok(Ast::Var(k));
         }
@@ -327,7 +517,9 @@ impl Parser<'_> {
             _ => {}
         }
         let Some((f, arity)) = Func::by_name(&name) else {
-            return Err(if self.peek() == Some(b'(') { format!("unknown function '{name}'") } else { format!("unknown name '{name}' (use {})", self.vars.join(", ")) });
+            // a name of the user's own is told as it was written
+            let own = if self.own.is_empty() { name.as_str() } else { word };
+            return Err(if self.peek() == Some(b'(') { format!("unknown function '{name}'") } else { format!("unknown name '{own}' (use {})", self.known()) });
         };
         if self.peek() != Some(b'(') {
             return Err(format!("'{name}' needs its arguments in brackets"));
@@ -382,6 +574,62 @@ mod tests {
         assert_eq!(ev("sqrt(ch1^2 + ch2^2)", &vars, &[3.0, 4.0, 0.0]), 5.0);
         let e = Expr::parse("ch2 * 2 + t", &vars).unwrap();
         assert!(!e.uses(0) && e.uses(1) && e.uses(2));
+    }
+
+    #[test]
+    fn numbers_take_prefixes_and_units() {
+        assert_eq!(ev("1.6k*100n", &[], &[]), 1600.0 * 1e-7);
+        assert_eq!(ev("100nF", &[], &[]), 1e-7);
+        assert_eq!(ev("3.3V + 5s + 2kHz + 10uA + 1ohm + 4.7kohm", &[], &[]), 3.3 + 5.0 + 2000.0 + 1e-5 + 1.0 + 4700.0);
+        assert_eq!(ev("2M/1G", &[], &[]), 2e-3);
+        assert_eq!(ev("2e3*1m", &[], &[]), 2.0);
+        assert_eq!(ev("1.6 kohm * 100 nF", &[], &[]), 1600.0 * 1e-7);
+        assert_eq!((ev("db(10)", &[], &[]), ev("step(-1u) + step(0)", &[], &[])), (20.0, 1.0));
+    }
+
+    #[test]
+    fn a_number_before_a_name_multiplies_it() {
+        assert_eq!(ev("2pi", &[], &[]), std::f64::consts::TAU);
+        assert_eq!(ev("1 + 3x^2", &["x"], &[2.0]), 13.0);
+        assert_eq!(ev("-2x + 3(x - 1)", &["x"], &[5.0]), 2.0);
+        assert_eq!(ev("1/(2pi)", &[], &[]), 1.0 / std::f64::consts::TAU);
+        // what could be meant two ways has to be written out
+        for text in ["1/2pi", "2^2x", "1/2(x + 1)"] {
+            assert_eq!(Expr::parse(text, &["x"]).unwrap_err(), "brackets make it clear: 1/(2*pi)", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_formula_has_values_of_its_own() {
+        let at = |text: &str, t: f64| Formula::parse(text, &["t", "x"]).unwrap().eval(&[t, t], &mut Vec::new());
+        assert_eq!(at("2*t", 3.0), 6.0);
+        assert!((at("tau = 1.6k*100n; 3.3*(1 - exp(-t/tau))", 160e-6) - 3.3 * (1.0 - (-1.0f64).exp())).abs() < 1e-12);
+        // as in a book: Greek letters, a dot, a true minus sign, a unit
+        assert!((at("R = 1.6 kΩ; C = 100nF; τ = R·C; 3.3·(1 − exp(−t/τ))", 160e-6) - 3.3 * (1.0 - (-1.0f64).exp())).abs() < 1e-12);
+        // a period T beside the time t, a frequency f where the axis is not one
+        assert!((at("T = 1m; sin(2*pi*t/T)", 0.25e-3) - 1.0).abs() < 1e-12);
+        assert!((at("f = 1k; sin(2π·f·t)", 0.25e-3) - 1.0).abs() < 1e-12);
+        // on lines of their own, and one that varies
+        let f = Formula::parse("a = 2\nramp = a*t\nramp^2 + 1", &["t"]).unwrap();
+        assert_eq!(f.eval(&[3.0], &mut Vec::new()), 37.0);
+        assert_eq!(f.constants(), [("a", 2.0)]);
+        assert!(f.uses(0) && !Formula::parse("a = 2; a", &["t"]).unwrap().uses(0));
+    }
+
+    #[test]
+    fn a_formula_says_what_is_wrong() {
+        let err = |t: &str| Formula::parse(t, &["t", "ch1"]).unwrap_err();
+        assert_eq!(err("  "), "the formula is empty");
+        assert_eq!(err("3,3*t"), "numbers take a point: 3.3, not 3,3");
+        assert_eq!(err("tau = 2*; t"), "tau: the formula ends too early");
+        assert_eq!(err("t = 5; t"), "'t' is taken: it runs along the axis or is a trace");
+        assert_eq!(err("exp = 5; t"), "'exp' is taken: it is a function");
+        assert_eq!(err("pi = 3; t"), "'pi' is taken: it is a constant");
+        assert_eq!(err("5; t"), "'5' needs a name: tau = 100u");
+        assert_eq!(err("2x = 5; t"), "'2x' cannot be a name");
+        assert_eq!(err("tau = 5"), "after the values comes the formula itself: tau = 100u; exp(-t/tau)");
+        assert_eq!(err("V0 = 5; V1*t"), "unknown name 'V1' (use t, ch1, V0)");
+        assert_eq!(err("t ♥"), "'♥' has no meaning in a formula");
     }
 
     #[test]
