@@ -2428,8 +2428,8 @@ impl HusbbApp {
                         ("Wheel", "Zoom into the record at the pointer"),
                         ("Drag", "Pan the zoomed record"),
                         ("Strip at the top", "The whole record: drag the frame or its ends"),
-                        ("Drag 1, 2 or M", "Move the trace up or down (double-click: centre)"),
-                        ("Drag T", "Trigger level (double-click: middle of the signal)"),
+                        ("Drag 1, 2 or M", "Move the trace (double-click: centre)"),
+                        ("Drag T", "Trigger level (double-click: middle of signal)"),
                         ("Drag ▼ at the top", "Trigger position (double-click: centre)"),
                         ("Double-click", "Marker on the nearest trace"),
                         ("Right-click", "Menu: measure, cursors, hold, copy, export"),
@@ -2465,7 +2465,7 @@ impl HusbbApp {
                         ("Wheel", "Zoom the x axis at the pointer"),
                         ("Shift + wheel", "Zoom the y axis"),
                         ("Ctrl + wheel", "Zoom both axes"),
-                        ("Drag", "Pan (inspect tool), box (zoom tool), marker (marker tool)"),
+                        ("Drag", "Pan; a zoom box or a marker with their tools"),
                         ("Middle or right drag", "Pan with any tool"),
                         ("Double-click", "Fit to the data (inspect and zoom tools)"),
                         ("Right-click", "Menu: log axes, clear, export, copy, CSV"),
@@ -2495,17 +2495,7 @@ impl HusbbApp {
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 ui.columns(2, |cols| {
                     for (col, part) in cols.iter_mut().zip([left, right]) {
-                        for (title, rows) in part {
-                            col.label(widgets::small_label(title));
-                            egui::Grid::new(("help_grid", *title)).num_columns(2).min_row_height(18.0).spacing(vec2(14.0, 3.0)).show(col, |ui| {
-                                for (key, what) in rows.iter() {
-                                    ui.label(RichText::new(*key).font(theme::mono(11.5)).color(theme::p().ink));
-                                    ui.label(RichText::new(*what).size(12.0).color(theme::p().muted));
-                                    ui.end_row();
-                                }
-                            });
-                            col.add_space(10.0);
-                        }
+                        help_list(col, part);
                     }
                 });
             });
@@ -2634,6 +2624,32 @@ impl HusbbApp {
         if close {
             self.scope_shot = None;
         }
+    }
+}
+
+/// Groups of keys and what they do, one under the other: every row as wide as the column, so the
+/// stripes of all groups end at one edge.
+fn help_list(ui: &mut egui::Ui, groups: &[(&str, &[(&str, &str)])]) {
+    let t = theme::p();
+    for (title, rows) in groups {
+        ui.label(widgets::small_label(title));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let keys: Vec<_> = rows.iter().map(|(key, _)| ui.painter().layout_no_wrap(key.to_string(), theme::mono(11.5), t.ink)).collect();
+            let column = keys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 16.0;
+            for (k, (key, (name, what))) in keys.into_iter().zip(rows.iter()).enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 20.0), egui::Sense::hover());
+                if k % 2 == 1 {
+                    ui.painter().rect_filled(r, egui::CornerRadius::same(3), ui.visuals().faint_bg_color);
+                }
+                let at = |x: f32, g: &egui::Galley| pos2(r.left() + x, r.center().y - g.size().y / 2.0);
+                let what_it_does = ui.painter().layout_no_wrap(what.to_string(), egui::FontId::proportional(12.0), t.muted);
+                ui.painter().galley(at(6.0, &key), key, t.ink);
+                ui.painter().galley(at(6.0 + column, &what_it_does), what_it_does, t.muted);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name}: {what}")));
+            }
+        });
+        ui.add_space(10.0);
     }
 }
 

@@ -195,7 +195,7 @@ impl Look {
             band_style: BandStyle::Rule,
             panel: Rgba::rgb(0xffffff).alpha(0.92),
             panel_line: Rgba::rgb(0x111317).alpha(0.18),
-            traces: [Rgba::rgb(0xc88a00), Rgba::rgb(0x0f7b3e), Rgba::rgb(0xa3207f)],
+            traces: [Rgba::rgb(0xba7f00), Rgba::rgb(0x0f7b3e), Rgba::rgb(0xa3207f)],
             extra: [Rgba::rgb(0x1f5fd1), Rgba::rgb(0xd35400), Rgba::rgb(0x5f6670), Rgba::rgb(0x6b3fb0), Rgba::rgb(0x0e7490), Rgba::rgb(0xb91c1c)],
             cursor: Rgba::rgb(0x1f5fd1),
             note: Rgba::rgb(0xc0392b),

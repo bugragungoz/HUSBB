@@ -553,9 +553,25 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
         widgets::caption(ui, "Add a measurement to see its trend.");
         return;
     };
+    let unit = app.pipe.live.as_ref().map_or_else(|| item.kind.unit("V"), |d| d.unit_of(&item));
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
         ui.label(RichText::new(item.label()).font(FontId::new(12.5, theme::semibold())).color(item.color()));
-        widgets::caption(ui, "click a row in Measurements to choose; every new record adds a point");
+        // (over the plot they would hide its newest points)
+        if let Some(st) = app.pipe.stats.get(&item) {
+            let parts = [
+                ("mean", format_value(Some(st.mean), unit), theme::p().ink),
+                ("σ", super::analysis::format_sig(Some(st.std_dev()), unit, 3), theme::p().muted),
+                ("n", st.count.to_string(), theme::p().muted),
+            ];
+            for (name, value, colour) in parts {
+                ui.label(RichText::new(format!("{name} {value}")).font(theme::mono(12.0)).color(colour));
+            }
+        }
+        let hint = "Click a row in Measurements to choose; every new record adds a point";
+        if ui.available_width() > 420.0 {
+            widgets::caption(ui, hint);
+        }
     });
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
@@ -567,7 +583,6 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
         p.text(plot.center(), Align2::CENTER_CENTER, "Waiting for records...", FontId::proportional(12.5), theme::p().muted);
         return;
     }
-    let unit = app.pipe.live.as_ref().map_or_else(|| item.kind.unit("V"), |d| d.unit_of(&item));
     let (t0, t1) = (all[0][0], all[all.len() - 1][0].max(all[0][0] + 1e-3));
     let pts = thin(all, t0, t1, plot.width().max(1.0) as usize);
     let (mut lo, mut hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[1]), b.max(q[1])));
@@ -601,14 +616,6 @@ fn trend(app: &mut HusbbApp, ui: &mut Ui) {
     }
     let line: Vec<egui::Pos2> = pts.iter().map(|q| pos2(x(q[0]), y(q[1]))).collect();
     p.with_clip_rect(plot.expand(2.0)).line(line, Stroke::new(1.3, item.color()));
-    if let Some(st) = app.pipe.stats.get(&item) {
-        let lines = vec![
-            (format!("mean {}", format_value(Some(st.mean), unit)), theme::p().ink),
-            (format!("σ    {}", super::analysis::format_sig(Some(st.std_dev()), unit, 3)), theme::p().muted),
-            (format!("n    {}", st.count), theme::p().muted),
-        ];
-        text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &lines);
-    }
     if let Some(pos) = resp.hover_pos().filter(|q| plot.contains(*q)) {
         let tt = t0 + ((pos.x - plot.left()) / plot.width()) as f64 * (t1 - t0);
         if let Some(q) = pts.iter().min_by(|a, b| (a[0] - tt).abs().total_cmp(&(b[0] - tt).abs())) {

@@ -750,11 +750,15 @@ pub fn theme_picker(ui: &mut Ui, value: &mut theme::ThemeId) -> bool {
     let gap = 10.0;
     let cols = if ui.available_width() >= 600.0 { 4 } else { 3 };
     let w = ((ui.available_width() - (cols - 1) as f32 * gap) / cols as f32).floor();
-    for row in theme::ThemeId::ALL.chunks(cols) {
+    for (k, row) in theme::ThemeId::ALL.chunks(cols).enumerate() {
+        if k > 0 {
+            ui.add_space(gap);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &id in row {
-                let (rect, resp) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
+                // (the picture, the name and two lines about it)
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, 138.0), Sense::click());
                 if resp.clicked() && *value != id {
                     *value = id;
                     changed = true;

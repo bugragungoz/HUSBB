@@ -270,21 +270,38 @@ pub fn text_panel(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(Stri
     rect
 }
 
-/// The DSO2D15's read-out: each line in a box of its own, the boxes as wide as the widest.
+/// How many lines a `text_panel` of the height `h` takes.
+pub fn panel_room(h: f32) -> usize {
+    room_for(h, theme::hantek_screen())
+}
+
+fn room_for(h: f32, boxes: bool) -> usize {
+    // (a line of 12 px monospace and its gap; a box has its edges around each line)
+    let (line, edges) = if boxes { (25.0, -BOX_GAP) } else { (18.0, 8.0) };
+    ((h - edges) / line).floor().max(0.0) as usize
+}
+
+/// Between the boxes of the DSO2D15's read-out.
+const BOX_GAP: f32 = 3.0;
+
+/// The DSO2D15's read-out: each line in a box of its own, the boxes as wide as the widest. An
+/// empty line is a gap.
 fn line_boxes(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, Color32)]) -> Rect {
     let pal = theme::p();
     let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout_no_wrap(t.clone(), theme::mono(12.0), *c)).collect();
     let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 14.0;
     let row = galleys.iter().map(|g| g.size().y).fold(14.0, f32::max) + 6.0;
-    let gap = 3.0;
-    let h = galleys.len() as f32 * (row + gap) - gap;
+    let step = |text: &str| if text.is_empty() { 2.0 * BOX_GAP } else { row + BOX_GAP };
+    let h = lines.iter().map(|(t, _)| step(t)).sum::<f32>() - BOX_GAP;
     let rect = align.anchor_size(anchor, vec2(w, h.max(0.0)));
     let mut y = rect.top();
-    for g in galleys {
-        let r = Rect::from_min_size(pos2(rect.left(), y), vec2(w, row));
-        p.rect_filled(r, CornerRadius::same(4), pal.overlay);
-        p.galley(pos2(r.left() + 7.0, r.center().y - g.size().y / 2.0), g, pal.ink);
-        y += row + gap;
+    for (g, (text, _)) in galleys.into_iter().zip(lines) {
+        if !text.is_empty() {
+            let r = Rect::from_min_size(pos2(rect.left(), y), vec2(w, row));
+            p.rect_filled(r, CornerRadius::same(4), pal.overlay);
+            p.galley(pos2(r.left() + 7.0, r.center().y - g.size().y / 2.0), g, pal.ink);
+        }
+        y += step(text);
     }
     rect
 }
@@ -1113,9 +1130,10 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab
             tag(p, pos2(x + if x > r.center().x { -6.0 } else { 6.0 }, r.top() + 6.0), align, &text, pal.screen, pal.trigger);
         }
         if theme::hantek_screen() {
-            let top = r.top() - 10.0;
+            // hanging from the top line, as on the scope: the settings are right above it
+            let top = r.top();
             p.add(Shape::convex_polygon(
-                vec![pos2(x - 6.0, top), pos2(x + 6.0, top), pos2(x + 6.0, top + 6.0), pos2(x, top + 11.0), pos2(x - 6.0, top + 6.0)],
+                vec![pos2(x - 7.0, top), pos2(x + 7.0, top), pos2(x + 7.0, top + 6.0), pos2(x, top + 12.0), pos2(x - 7.0, top + 6.0)],
                 pal.trigger,
                 Stroke::NONE,
             ));
@@ -1429,6 +1447,8 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
         CursorMode::Off => {}
         CursorMode::Track => {
             let span = g.t1 - g.t0;
+            // where each cursor stands and meets the traces
+            let mut met: [(f32, Vec<(f32, Color32)>); 2] = Default::default();
             for i in 0..2 {
                 if !c.t[i].is_finite() || c.t[i] < g.t0 || c.t[i] > g.t1 {
                     c.t[i] = g.t0 + span * [0.3, 0.7][i];
@@ -1449,18 +1469,20 @@ fn cursors(ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, d: &Derived, show: [b
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
                 p.extend(Shape::dashed_line(&[pos2(x, r.top()), pos2(x, r.bottom())], stroke, 5.0, 3.0));
-                tag(p, pos2(x, r.top() + 1.0), Align2::CENTER_TOP, ["A", "B"][i], theme::p().screen, theme::p().cursor);
-                for t in &d.traces {
-                    if show[t.source.index()]
-                        && let Some(&v) = t.volts.get(idx as usize)
-                        && v.is_finite()
-                    {
-                        let at = pos2(x, g.y(t.y_div(v).clamp(-4.0, 4.0)));
-                        if theme::hantek_screen() {
-                            p.rect_stroke(Rect::from_center_size(at, vec2(8.0, 8.0)), 0.0, Stroke::new(1.0, theme::p().ink), StrokeKind::Middle);
-                        } else {
-                            p.circle(at, 3.5, t.source.color(), Stroke::new(1.5, theme::p().screen));
-                        }
+                let level = |t: &TraceData| t.volts.get(idx as usize).filter(|v| v.is_finite()).map(|&v| g.y(t.y_div(v).clamp(-4.0, 4.0)));
+                met[i] = (x, d.traces.iter().filter(|t| show[t.source.index()]).filter_map(|t| Some((level(t)?, t.source.color()))).collect());
+            }
+            // the letters at the top, or at the bottom where a trace runs along the top
+            let hidden = |y: f32| met.iter().flat_map(|(_, marks)| marks).filter(|(m, _)| (m - y).abs() < 16.0).count();
+            let below = hidden(r.bottom() - 8.0) < hidden(r.top() + 8.0);
+            for ((x, marks), letter) in met.iter().zip(["A", "B"]) {
+                let (at, align) = if below { (pos2(*x, r.bottom() - 1.0), Align2::CENTER_BOTTOM) } else { (pos2(*x, r.top() + 1.0), Align2::CENTER_TOP) };
+                tag(p, at, align, letter, theme::p().screen, theme::p().cursor);
+                for &(y, color) in marks {
+                    if theme::hantek_screen() {
+                        p.rect_stroke(Rect::from_center_size(pos2(*x, y), vec2(8.0, 8.0)), 0.0, Stroke::new(1.0, theme::p().ink), StrokeKind::Middle);
+                    } else {
+                        p.circle(pos2(*x, y), 3.5, color, Stroke::new(1.5, theme::p().screen));
                     }
                 }
             }
@@ -1716,7 +1738,8 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::hover());
     let outer = resp.rect;
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
-    let side = (outer.height() - TOP - 30.0).min(outer.width() - 120.0).max(50.0);
+    // (the volts and the names along two sides)
+    let side = (outer.height() - TOP - 46.0).min(outer.width() - 160.0).max(50.0);
     let plot = Rect::from_center_size(pos2(outer.center().x, outer.top() + TOP + side / 2.0 + 4.0), Vec2::splat(side));
     let g = Geom { plot, t0: 0.0, t1: 1.0 };
     for j in -4i32..=4 {
@@ -1744,21 +1767,43 @@ pub fn show_xy(ui: &mut egui::Ui, d: &Derived, tags_in: Tags, readout: &[(String
                 .collect();
             let c = theme::mix(theme::p().ch1, theme::p().ch2, 0.5);
             p.with_clip_rect(plot.expand(1.0)).line(pts, Stroke::new(1.1, c.gamma_multiply(0.85)));
-            p.text(
-                pos2(plot.right() + 8.0, plot.center().y),
-                Align2::LEFT_CENTER,
-                format!("X: {} {}/div", Source::Ch1.display(), si(a.vdiv, a.unit)),
-                theme::mono(11.0),
-                theme::p().ch1,
-            );
-            // y along the left edge, reading upwards: above the plot the status chips are in the way
-            let y_label = p.layout_no_wrap(format!("Y: {} {}/div", Source::Ch2.display(), si(b.vdiv, b.unit)), theme::mono(11.0), theme::p().ch2);
-            let size = y_label.size();
-            let at = pos2(plot.left() - 8.0 - size.y, plot.center().y + size.x / 2.0);
-            p.add(egui::epaint::TextShape::new(at, y_label, theme::p().ch2).with_angle(-std::f32::consts::FRAC_PI_2));
+            // round values of each channel, as many as there is room for
+            let labels = |t: &TraceData| -> Vec<(f32, String)> {
+                let scale = scope_scale(&[ScaleTrace { per_div: t.vdiv, offset: t.offset_div, span: None }], -4.0, 4.0);
+                let texts = scope_labels(&scale, |_| t.unit);
+                let every = if k < 18.0 {
+                    4
+                } else if k < 40.0 {
+                    2
+                } else {
+                    1
+                };
+                let nth = |v: f64| (v / t.vdiv).round() as i64;
+                scale.iter().zip(texts).filter(|((_, v, _), _)| nth(*v).rem_euclid(every) == 0).map(|((div, _, _), s)| (*div as f32 * k, s)).collect()
+            };
+            let font = theme::mono(11.0);
+            let (cx, cy) = (theme::dim(theme::p().ch1, 0.75), theme::dim(theme::p().ch2, 0.75));
+            for (at, s) in labels(a) {
+                let x = plot.center().x + at;
+                p.line_segment([pos2(x, plot.bottom()), pos2(x, plot.bottom() - 5.0)], Stroke::new(1.0, cx));
+                p.text(pos2(x, plot.bottom() + 4.0), Align2::CENTER_TOP, s, font.clone(), cx);
+            }
+            let mut left = plot.left();
+            for (at, s) in labels(b) {
+                let y = plot.center().y - at;
+                p.line_segment([pos2(plot.left(), y), pos2(plot.left() + 5.0, y)], Stroke::new(1.0, cy));
+                left = left.min(p.text(pos2(plot.left() - 7.0, y), Align2::RIGHT_CENTER, s, font.clone(), cy).left());
+            }
+            // the channels on the axes, that of the left one reading upwards
+            let name = |s: Source, t: &TraceData| format!("{}  {}/div", s.display(), si(t.vdiv, t.unit));
+            p.text(pos2(plot.center().x, plot.bottom() + 21.0), Align2::CENTER_TOP, name(Source::Ch1, a), font.clone(), theme::p().ch1);
+            let up = p.layout_no_wrap(name(Source::Ch2, b), font, theme::p().ch2);
+            let size = up.size();
+            let at = pos2(left - 8.0 - size.y, plot.center().y + size.x / 2.0);
+            p.add(egui::epaint::TextShape::new(at, up, theme::p().ch2).with_angle(-std::f32::consts::FRAC_PI_2));
             if !readout.is_empty() {
-                let anchor = if plot.left() - outer.left() > 230.0 {
-                    (plot.left_top() + vec2(-16.0, 0.0), Align2::RIGHT_TOP)
+                let anchor = if at.x - outer.left() > 200.0 {
+                    (pos2(at.x - 12.0, plot.top()), Align2::RIGHT_TOP)
                 } else {
                     (plot.left_bottom() + vec2(6.0, -6.0), Align2::LEFT_BOTTOM)
                 };
@@ -1788,6 +1833,24 @@ pub fn paint_idle(ui: &mut egui::Ui) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panel_with_as_many_lines_as_there_is_room_for_fits() {
+        let ctx = theme::without_a_window();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 900.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            for boxes in [false, true] {
+                let paint = if boxes { line_boxes } else { text_panel };
+                let height = |n: usize| paint(ui.painter(), Pos2::ZERO, Align2::LEFT_TOP, &vec![("THD    48.3%".to_string(), Color32::WHITE); n]).height();
+                for h in (40..600).step_by(7).map(|h| h as f32) {
+                    let n = room_for(h, boxes);
+                    assert!(height(n) <= h, "{n} lines in {h} px, boxes {boxes}: {}", height(n));
+                    assert!(height(n + 2) > h, "room for more than {n} lines in {h} px, boxes {boxes}");
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn points_as_the_scope_writes_them() {

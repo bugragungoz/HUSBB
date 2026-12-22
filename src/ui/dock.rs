@@ -692,11 +692,11 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                             ui.label(widgets::small_label(h));
                         }
                         ui.end_row();
-                        cell_row(ui, "Time", [si(ta, "s"), si(tb, "s"), si(dt, "s")], theme::p().cursor);
+                        cell_row(ui, "Time", [si(ta, "s"), si(tb, "s"), si(dt, "s")], theme::p().ink);
                         for (src, [va, vb], unit) in &vals {
                             cell_row(ui, &src.display(), [si(*va, unit), si(*vb, unit), si(vb - va, unit)], src.color());
                         }
-                        cell_row(ui, "1/Δt", [String::new(), String::new(), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }], theme::p().cursor);
+                        cell_row(ui, "1/Δt", [String::new(), String::new(), if dt != 0.0 { si(1.0 / dt.abs(), "Hz") } else { "--".into() }], theme::p().ink);
                     });
                 }
             }

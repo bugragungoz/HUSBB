@@ -359,7 +359,7 @@ fn lab() -> Palette {
         overlay: rgba(0x16161d, 0.92),
         ink: rgb(0xf5f5f7),
         muted: rgb(0xa0a0ab),
-        faint: rgb(0x72727e),
+        faint: rgb(0x7a7a87),
         disabled: rgb(0x5d5d68),
         title_ink: rgb(0xf5f5f7),
         brand: rgb(0xf5f5f7),
@@ -614,7 +614,7 @@ fn paper() -> Palette {
         stop: rgb(0xc0392b),
         warn: rgb(0xa35f00),
         info: rgb(0x1f5fd1),
-        ch1: rgb(0xc88a00),
+        ch1: rgb(0xba7f00),
         ch2: rgb(0x0f7b3e),
         math: rgb(0xa3207f),
         trigger: rgb(0xd35400),
@@ -955,6 +955,55 @@ mod tests {
         };
         let (a, b) = (lab(a), lab(b));
         (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+    }
+
+    /// How clearly `ink` stands out from `ground` (the ratio of the WCAG: 4.5 for text, 3 for
+    /// large text and lines), with what is behind a translucent ground.
+    fn contrast(ink: Color32, ground: Color32, behind: Color32) -> f64 {
+        // (its colours are premultiplied)
+        let over = |c: u8, under: u8| (c as f64 + under as f64 * (1.0 - ground.a() as f64 / 255.0)).round().min(255.0) as u8;
+        let ground = Color32::from_rgb(over(ground.r(), behind.r()), over(ground.g(), behind.g()), over(ground.b(), behind.b()));
+        let light = |c: Color32| {
+            let [r, g, b] = linear(c);
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(ink), light(ground));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_can_be_read_on_what_is_behind_it() {
+        for id in ThemeId::ALL {
+            let p = palette(id);
+            let pairs = [
+                ("ink on read-outs", p.ink, p.overlay, 7.0),
+                ("muted on read-outs", p.muted, p.overlay, 4.5),
+                ("faint on read-outs", p.faint, p.overlay, 3.0),
+                ("faint on the screen", p.faint, p.screen, 3.0),
+                ("CH1 on the screen", p.ch1, p.screen, 3.0),
+                ("CH2 on the screen", p.ch2, p.screen, 3.0),
+                ("MATH on the screen", p.math, p.screen, 3.0),
+                ("cursors on the screen", p.cursor, p.screen, 3.0),
+                ("letters of the cursors", p.screen, p.cursor, 3.0),
+                ("letters of the trigger", p.screen, p.trigger, 3.0),
+                ("ink on the panel", p.ink, p.panel, 7.0),
+                ("muted on the panel", p.muted, p.panel, 4.5),
+                ("faint on the panel", p.faint, p.panel, 3.0),
+                ("ink on a card", p.ink, p.card, 4.5),
+                ("muted on a card", p.muted, p.card, 3.0),
+                ("ink in a dialog", p.ink, p.surface, 7.0),
+                ("muted in a dialog", p.muted, p.surface, 4.5),
+                ("a value in its field", p.field_ink, p.field, 7.0),
+                ("ink in a text box", p.ink, p.edit_bg, 7.0),
+                ("the chosen segment", p.seg_on_ink, p.seg_on, 4.5),
+                ("on the main button", p.on_accent, p.accent, 3.0),
+                ("the selected row", p.ink, p.selected, 4.5),
+            ];
+            for (what, ink, ground, least) in pairs {
+                let c = contrast(ink, ground, p.screen);
+                assert!(c >= least, "{id:?}: {what}: {c:.2}, not {least}");
+            }
+        }
     }
 
     #[test]

@@ -78,6 +78,10 @@ const LEFT: f32 = 58.0;
 const RIGHT: f32 = 16.0;
 const TOP: f32 = 30.0;
 const BOTTOM: f32 = 24.0;
+/// Width of the list of peaks, and the least a plot keeps beside it: in a narrower window the
+/// list lies over the plot.
+const LIST: f32 = 226.0;
+const BESIDE_LIST: f32 = 440.0;
 const DB_DIVS: f64 = 10.0;
 const DB_PER_DIV: f64 = 10.0;
 
@@ -209,10 +213,10 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     p.rect_filled(outer, CornerRadius::ZERO, theme::p().screen);
     let waterfall = cfg.waterfall && !cfg.log_freq && st.waterfall.is_some();
     let wf_h = if waterfall { (outer.height() * 0.38).max(60.0) } else { 0.0 };
-    let body = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
+    let full = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM + wf_h));
     let spectra: Vec<&(super::analysis::Source, Spectrum)> = d.spectra.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
     let Some(nyq) = d.spectra.first().map(|(_, s)| s.nyquist()) else {
-        p.text(body.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
+        p.text(full.center(), Align2::CENTER_CENTER, "No spectrum: turn on a channel", FontId::new(14.0, theme::medium()), theme::p().muted);
         return (outer, None);
     };
     // the lines of a record lie no closer than this
@@ -220,6 +224,11 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let fmin_log = bin.max(1e-9);
     let whole = (if cfg.log_freq { fmin_log } else { 0.0 }, nyq);
     st.keep(d);
+    // the list of peaks has a column of its own where there is room, so it hides nothing
+    let main = d.spectra.iter().find(|(s, _)| *s == cfg.main);
+    let listed = main.is_some() && (cfg.peaks > 0 || st.follow.is_some());
+    let beside = listed && full.width() - LIST - RIGHT >= BESIDE_LIST;
+    let body = Rect::from_min_max(full.min, full.max - vec2(if beside { LIST + RIGHT } else { 0.0 }, 0.0));
     let (mut f0, mut f1) = st.shown(d, cfg).unwrap_or(whole);
     (f0, f1) = (f0.max(whole.0), f1.min(nyq));
     if f1.is_nan() || f1 <= f0 {
@@ -314,18 +323,19 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             clip.line(pts, Stroke::new(1.2, src.color()));
         }
     }
-    // peaks of the main source. A short plot keeps only the lines that matter most (the
-    // panel never covers more than about two thirds of it) and numbers that would overlap
-    // are left out; the markers themselves always stay.
-    let main = d.spectra.iter().find(|(s, _)| *s == cfg.main);
+    // peaks of the main source. A short plot keeps only the lines that matter most and numbers
+    // that would overlap are left out; the markers themselves always stay.
     // (priority, line): 0 is shown first, higher numbers are dropped first
     let mut lines: Vec<(u8, String, Color32)> = Vec::new();
     if let Some((src, s)) = main {
         let ink = theme::p().ink;
         let floor = cfg.ref_db - DB_DIVS * DB_PER_DIV;
         let peaks = s.peaks(cfg.peaks, floor + 10.0);
-        if !peaks.is_empty() {
+        if cfg.peaks > 0 && (beside || !peaks.is_empty()) {
             lines.push((0, format!("Peaks {}", src.display()), src.color()));
+            if peaks.is_empty() {
+                lines.push((1, "no line clear of the noise".to_string(), theme::p().faint));
+            }
         }
         let mut taken: Vec<Rect> = Vec::new();
         for (k, pk) in peaks.iter().enumerate() {
@@ -366,8 +376,12 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             lines.push((4, format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
             lines.push((2, format!("THD    {:.3}%  ({:.1}dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), ink));
             let dbc: Vec<String> = dist.harmonic_levels.iter().take(4).enumerate().map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental))).collect();
-            if !dbc.is_empty() {
-                lines.push((5, format!("dBc    {}", dbc.join("  ")), theme::p().muted));
+            for (k, two) in dbc.chunks(2).enumerate() {
+                lines.push((
+                    5,
+                    format!("{:<7}{}", if k == 0 { "dBc" } else { "" }, two.iter().map(|s| format!("{s:<8}")).collect::<String>().trim_end()),
+                    theme::p().muted,
+                ));
             }
             if dist.thd < 0.1 {
                 lines.push((4, format!("THD+N  {:.3}%", 100.0 * dist.thd_n), ink));
@@ -376,14 +390,16 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                 lines.push((5, format!("SINAD  {:.1}dB", dist.sinad_db), ink));
                 lines.push((5, format!("ENOB   {:.2} bit", dist.enob), ink));
             } else {
-                lines.push((5, "SNR, SINAD, ENOB: for sine waves".to_string(), theme::p().faint));
+                lines.push((5, "SNR, ENOB: for sine waves".to_string(), theme::p().faint));
             }
         }
     }
-    let room = ((plot.height() * 0.68 - 10.0) / PANEL_LINE).floor().max(0.0) as usize;
-    let shown = fit_lines(&lines, room);
+    // over the plot it covers no more than about two thirds of the height
+    let (at, room) =
+        if beside { (pos2(full.right() - LIST, body.top()), outer.bottom() - 6.0 - body.top()) } else { (plot.right_top() + vec2(-6.0, 6.0), plot.height() * 0.68) };
+    let shown = fit_lines(&lines, screen::panel_room(room));
     if shown.len() >= 2 {
-        text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &shown);
+        text_panel(&p, at, if beside { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, &shown);
     }
     // top line
     let y = outer.top() + TOP / 2.0;
@@ -391,7 +407,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let tag = |p: &egui::Painter, x: f32, text: &str, c: Color32| -> f32 {
         let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), c);
         let r = Align2::LEFT_CENTER.anchor_size(pos2(x, y), g.size() + vec2(12.0, 6.0));
-        p.rect_filled(r, CornerRadius::same(2), theme::p().field);
+        p.rect_filled(r, CornerRadius::same(2), theme::p().overlay);
         p.galley(r.min + vec2(6.0, 3.0), g, c);
         r.right() + 6.0
     };
@@ -403,7 +419,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let info = format!("{}  RBW {}  Δf {}", s0.window.label(), si(s0.rbw, "Hz"), si(s0.resolution(), "Hz"));
     let x = tag(&p, x, &info, theme::p().muted);
     // on the right: how many spectra are combined, and the part of the spectrum shown
-    let mut right = plot.right();
+    let mut right = full.right();
     let hz = |f: f64| if f == 0.0 { "0".to_string() } else { si(f, "Hz") };
     let part = ax.f1 - ax.f0 < 0.999 * (nyq - whole.0);
     let notes = [
@@ -518,9 +534,6 @@ fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spe
     };
     text_panel(p, anchor, align, &lines);
 }
-
-/// Height of one line of `text_panel` (12 px monospace and the gap).
-const PANEL_LINE: f32 = 17.0;
 
 /// The lines of a panel that fit in `room` lines: the lowest priorities first, in their
 /// original order. A blank separator never ends the panel.

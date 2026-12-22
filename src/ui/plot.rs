@@ -719,7 +719,7 @@ fn draw_note(p: &egui::Painter, at: Pos2, text: &str) {
     let r = note_rect(p, at, text);
     p.line_segment([at, pos2(r.left(), r.bottom())], Stroke::new(1.0, theme::p().muted));
     p.circle_filled(at, 3.0, theme::p().ink);
-    p.rect(r, CornerRadius::same(2), theme::p().field, Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
+    p.rect(r, CornerRadius::same(2), theme::p().overlay, Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(11.5), theme::p().ink);
 }
 
