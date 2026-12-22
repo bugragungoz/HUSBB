@@ -39,6 +39,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   stay on such a curve and are labelled as a point (0.50 V, 1.17 V); *Equal scales* in the Axes
   section makes a circle round.
 - **Filled traces**: *Filled to zero* tints the area under a trace.
+- **Figures in black and white**, for journals, theses and printers without colour: one click (B,
+  or *Ink* in the inspector; a default for new figures in Settings). Black ink on white paper,
+  and each trace told by its line - solid, dashed, dash-dot, dotted, then in grey; noisy or dense
+  ones solid in black and greys, few samples with marks of their own. The PNG is then a greyscale
+  image and the PDF has no colour in it. One more click brings the theme's colours back.
 - **A GitHub button** at the top right opens github.com/bugragungoz.
 - **Settings in sections.** Appearance, Images and figures, Export and files, Acquisition, Remote
   control and About HUSBB, each on a page of its own with a short description. Images and figures
@@ -181,6 +186,7 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   on screen, in files and in figures alike. A trend is named after what it shows (Trend of
   Frequency), its statistics have the digits to tell the values apart (999.60 Hz to 1.0008 kHz),
   and an axis of counts has no halves. A legend that would only repeat an axis is left out.
+- **Marks at the edge of a figure's plot are whole**: the frame no longer runs over them.
 - **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
   Bode view, instead of every 20 or 50.
 - **A figure goes by its title**, or by the file its data came from, in the toolbar and in the

@@ -906,16 +906,28 @@ pub fn histogram(values: &[f64], bins: usize) -> Option<(Vec<f64>, Vec<f64>, f64
 
 /// Saves rendered pixels as PNG.
 pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> io::Result<()> {
-    image::save_buffer(path, rgba, w, h, image::ExtendedColorType::Rgba8).map_err(io::Error::other)
+    std::fs::write(path, png_bytes(rgba, w, h)?)
+}
+
+/// Rendered pixels as a PNG file: greys alone (a figure in black and white) as a greyscale image,
+/// a third of the size and accepted where colour is not.
+fn png_bytes(rgba: &[u8], w: u32, h: u32) -> io::Result<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let grey: Option<Vec<u8>> = rgba.as_chunks::<4>().0.iter().map(|p| (p[0] == p[1] && p[1] == p[2] && p[3] == 255).then_some(p[0])).collect();
+    let mut png = Vec::new();
+    let to = image::codecs::png::PngEncoder::new(&mut png);
+    match grey {
+        Some(g) => to.write_image(&g, w, h, image::ExtendedColorType::L8),
+        None => to.write_image(rgba, w, h, image::ExtendedColorType::Rgba8),
+    }
+    .map_err(io::Error::other)?;
+    Ok(png)
 }
 
 /// Saves rendered pixels as PNG that prints `width_cm` wide: the file carries the resolution,
 /// so a program that reads it places the image at that size.
 pub fn save_png_printed(path: &Path, rgba: &[u8], w: u32, h: u32, width_cm: f32) -> io::Result<()> {
-    use image::ImageEncoder as _;
-    let mut png = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut png).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).map_err(io::Error::other)?;
-    std::fs::write(path, with_resolution(png, (w as f32 / width_cm.max(0.1) * 100.0).round() as u32))
+    std::fs::write(path, with_resolution(png_bytes(rgba, w, h)?, (w as f32 / width_cm.max(0.1) * 100.0).round() as u32))
 }
 
 /// A PNG file with its resolution in pixels per metre, in a `pHYs` chunk after the header's.
@@ -1235,6 +1247,14 @@ mod tests {
         let back = image::open(&path).unwrap().to_rgba8();
         assert_eq!((back.width(), back.height()), (320, 180));
         assert_eq!(back.into_raw(), px);
+        // greys alone are a greyscale image, unless something shows through
+        let grey: Vec<u8> = (0..320 * 180).flat_map(|i| [(i % 256) as u8, (i % 256) as u8, (i % 256) as u8, 255]).collect();
+        save_png_printed(&path, &grey, 320, 180, 16.0).unwrap();
+        let back = image::open(&path).unwrap();
+        assert_eq!((back.color(), back.to_rgba8().into_raw()), (image::ColorType::L8, grey.clone()));
+        let clear: Vec<u8> = grey.iter().enumerate().map(|(i, v)| if i % 4 == 3 { 128 } else { *v }).collect();
+        save_png(&path, &clear, 320, 180).unwrap();
+        assert_eq!(image::open(&path).unwrap().to_rgba8().into_raw(), clear);
         std::fs::remove_dir_all(&dir).unwrap();
         // the checksum of a known chunk: 2835 px per metre (72 dpi)
         let mut plain = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();

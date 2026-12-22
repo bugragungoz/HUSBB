@@ -251,6 +251,10 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     );
 
     heading(ui, "New figures");
+    setting(ui, "Ink", |ui| {
+        widgets::segmented(ui, &mut fp.mono, &figure_view::INKS);
+        widgets::caption(ui, if fp.mono { "Black on white, traces told apart by their lines" } else { "The theme's colours" });
+    });
     setting(ui, "Theme", |ui| {
         let mut th = ThemeId::from_key(&fp.theme);
         let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, "Like the app".to_string())];
@@ -329,9 +333,8 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         Some(d) => figure_view::from_record(app, d),
         None => figure_view::sample(&app.prefs.figure),
     };
-    let theme = figure_view::theme_of(&fig, app.prefs.theme);
     let w = ui.available_width().min(560.0);
-    figure_view::paint_page(ui, &fig, theme, w);
+    figure_view::paint_page(ui, &fig, app.prefs.theme, w);
     widgets::caption(ui, if d.is_some() { "The record on the screen, as Send to figure would make it." } else { "A sample; with a record on the screen, the record." });
 }
 

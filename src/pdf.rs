@@ -112,7 +112,7 @@ impl Page {
     }
 
     fn pen(&mut self, p: &Pen, round: bool) {
-        let _ = write!(self.ops, "{} w {} RG {} ", num(p.width), rgb(p.color), if round { "1 J 1 j" } else { "0 J 0 j" });
+        let _ = write!(self.ops, "{} w {} {} ", num(p.width), ink(p.color, true), if round { "1 J 1 j" } else { "0 J 0 j" });
         if let Some(dash) = p.dash {
             let _ = write!(self.ops, "[{}] 0 d ", dash.map(num).join(" "));
         }
@@ -131,7 +131,7 @@ impl Page {
         self.ops.push_str("q ");
         self.alpha(fill.map_or(255, |c| c.3), stroke.map_or(255, |p| p.color.3));
         if let Some(c) = fill {
-            let _ = write!(self.ops, "{} rg ", rgb(c));
+            let _ = write!(self.ops, "{} ", ink(c, false));
         }
         if let Some(p) = stroke {
             self.pen(p, round);
@@ -216,7 +216,7 @@ impl Page {
         let start = [t.at[0] - back * dir[0], t.at[1] - back * dir[1]];
         self.ops.push_str("q ");
         self.alpha(t.color.3, 255);
-        let _ = write!(self.ops, "BT {} rg ", rgb(t.color));
+        let _ = write!(self.ops, "BT {} ", ink(t.color, false));
         for r in &runs {
             let (i, hex) = self.encode(r.font, &r.text);
             let (x, y) = (r.x * t.size, r.rise * t.size);
@@ -424,8 +424,14 @@ fn trim(s: String) -> String {
     if t.is_empty() || t == "-0" { "0".into() } else { t.to_string() }
 }
 
-fn rgb(c: Rgba) -> String {
-    format!("{} {} {}", unit(c.0), unit(c.1), unit(c.2))
+/// The operator that sets the colour of what follows. A grey is written as one, so a figure in
+/// black and white has no colour in it and prints with black toner alone.
+fn ink(c: Rgba, stroke: bool) -> String {
+    if c.0 == c.1 && c.1 == c.2 {
+        format!("{} {}", unit(c.0), if stroke { "G" } else { "g" })
+    } else {
+        format!("{} {} {} {}", unit(c.0), unit(c.1), unit(c.2), if stroke { "RG" } else { "rg" })
+    }
 }
 
 /// UTF-16 (big-endian) in hex, with the byte order mark a text string starts with if `bom`.
@@ -502,6 +508,23 @@ mod tests {
             }
             assert!(objects >= 5 + 6 * 2, "{objects}");
         }
+    }
+
+    #[test]
+    fn a_figure_in_black_and_white_has_no_colour() {
+        let page = |look: &Look| -> String {
+            let pdf = write(&figure::render(&figure(), look), "", 16.0);
+            let find = |s: &[u8], from: usize| pdf[from..].windows(s.len()).position(|w| w == s).unwrap() + from;
+            // the page's content is object 4
+            let from = find(b"stream\n", find(b"\n4 0 obj", 0)) + 7;
+            String::from_utf8(miniz_oxide::inflate::decompress_to_vec_zlib(&pdf[from..find(b"\nendstream", from)]).unwrap()).unwrap()
+        };
+        let count = |s: &str, ops: [&str; 2]| s.split_whitespace().filter(|w| ops.contains(w)).count();
+        let black = page(&Look::black());
+        assert_eq!(count(&black, ["rg", "RG"]), 0);
+        assert!(count(&black, ["g", "G"]) > 20);
+        assert!(count(&page(&Look::light()), ["rg", "RG"]) > 5);
+        assert_eq!((ink(Rgba::rgb(0x000000), false), ink(Rgba::rgb(0xffffff), true)), ("0 g".into(), "1 G".into()));
     }
 
     #[test]

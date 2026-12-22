@@ -55,6 +55,8 @@ pub struct FigurePrefs {
     pub grid: Grid,
     /// Theme key; empty follows the app.
     pub theme: String,
+    /// Black ink on white in place of the theme's colours.
+    pub mono: bool,
     /// How traces are drawn between their samples, and the smoothing width in samples.
     pub curve: Curve,
     pub smooth: f32,
@@ -86,6 +88,7 @@ impl Default for FigurePrefs {
             readout: Place::Auto,
             grid: Grid::Dotted,
             theme: String::new(),
+            mono: false,
             curve: Curve::Lines,
             smooth: 6.0,
             face: Face::Sans,
@@ -260,6 +263,7 @@ impl FigurePrefs {
         fig.readout = self.readout;
         fig.grid = self.grid;
         fig.theme = self.theme.clone();
+        fig.mono = self.mono;
         (fig.face, fig.units) = (self.face, self.units);
         if !self.table {
             fig.table_place = Place::Off;
@@ -317,6 +321,7 @@ pub fn look(id: ThemeId) -> Look {
             note: cyan,
             highlight: cyan,
             hantek: true,
+            mono: false,
             radius: 3.0,
         };
     }
@@ -344,7 +349,13 @@ pub fn look(id: ThemeId) -> Look {
         highlight: rgba(p.info),
         hantek: false,
         radius: p.r_field as f32 * 0.6,
+        mono: false,
     }
+}
+
+/// The colours of `fig`: black ink, or those of its theme or the app's.
+pub fn look_of(fig: &Figure, app: ThemeId) -> Look {
+    if fig.mono { Look::black() } else { look(theme_of(fig, app)) }
 }
 
 /// Colours offered for traces and notes: the theme's own first.
@@ -870,9 +881,14 @@ impl FigureEditor {
         {
             return Some(s.clone());
         }
-        let s = Arc::new(figure::render(fig, &look(theme)));
+        let s = Arc::new(figure::render(fig, &look_of(fig, theme)));
         self.cache = Some((self.rev, theme, s.clone()));
         Some(s)
+    }
+
+    /// Between the theme's colours and black ink on white.
+    fn toggle_mono(&mut self) {
+        self.edit(None, |fig| fig.mono = !fig.mono);
     }
 
     fn delete_selected(&mut self) {
@@ -1002,6 +1018,9 @@ impl FigureEditor {
         if plain(Key::F) {
             self.fit();
         }
+        if plain(Key::B) {
+            self.toggle_mono();
+        }
         if plain(Key::E) {
             act = Some(Act::QuickExport);
         }
@@ -1054,8 +1073,8 @@ pub fn sample(prefs: &FigurePrefs) -> Figure {
 }
 
 /// Paints `fig` `width` points wide, as it will be exported; returns where.
-pub fn paint_page(ui: &mut Ui, fig: &Figure, theme: ThemeId, width: f32) -> Rect {
-    let scene = figure::render(fig, &look(theme));
+pub fn paint_page(ui: &mut Ui, fig: &Figure, app_theme: ThemeId, width: f32) -> Rect {
+    let scene = figure::render(fig, &look_of(fig, app_theme));
     let k = width / fig.width.max(1) as f32;
     let (r, _) = ui.allocate_exact_size(vec2(width, fig.height as f32 * k), Sense::hover());
     paint_scene(ui.painter(), &scene, Xf { origin: r.min, k });
@@ -1089,13 +1108,13 @@ fn stroke(pen: &figure::Pen, k: f32) -> Stroke {
 }
 
 /// A dashed line on the screen, the dashes counted along the whole line as the files have them.
-/// There the round ends of a pen (`round`) reach half its width past each dash; the pieces here
-/// end square, so they are as much longer.
+/// There the round ends of a pen (`round`) reach half its width past each dash. The pieces here
+/// end square: longer by what makes them as large, less the pixel their soft edges add.
 fn dashes(pts: &[Pos2], pen: &figure::Pen, [d, g, d2, g2]: [f32; 4], k: f32, round: bool) -> Vec<Shape> {
-    let ends = if round { pen.width } else { 0.0 };
-    let dash = |l: f32| ((l + ends) * k).max(1.0);
-    let gap = |l: f32| ((l - ends) * k).max(1.0);
-    let lengths = [dash(d), gap(g), dash(d2), gap(g2)];
+    let ends = if round { std::f32::consts::FRAC_PI_4 * pen.width * k - 1.0 } else { 0.0 };
+    let dash = |l: f32| (l * k + ends).max(1.0);
+    // the pattern repeats as in the files
+    let lengths = [dash(d), ((d + g) * k - dash(d)).max(1.0), dash(d2), ((d2 + g2) * k - dash(d2)).max(1.0)];
     let stroke = stroke(pen, k);
     let Some(&first) = pts.first() else { return Vec::new() };
     // noise from edge to edge has more dashes than anyone could tell apart
@@ -1211,9 +1230,11 @@ fn paint_prims(base: &egui::Painter, prims: &[Prim], xf: Xf) {
             }
             Prim::Marks { at, shape, r, fill, stroke: pen } => {
                 let (fill, line) = (fill.map_or(Color32::TRANSPARENT, c32), pen.as_ref().map_or(Stroke::NONE, |q| stroke(q, xf.k)));
+                // of one colour in one piece: a seam would show between the disc and its outline
+                let (radius, around) = if fill == line.color { (r * xf.k + line.width / 2.0, Stroke::NONE) } else { (r * xf.k, line) };
                 for c in at {
                     if *shape == Marker::Circle {
-                        p.add(egui::epaint::CircleShape { center: xf.p(*c), radius: r * xf.k, fill, stroke: line });
+                        p.add(egui::epaint::CircleShape { center: xf.p(*c), radius, fill, stroke: around });
                     }
                     for part in shape.corners(*c, *r) {
                         let pts: Vec<Pos2> = part.iter().map(|q| xf.p(*q)).collect();
@@ -1510,6 +1531,11 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         }
         if widgets::icon_button(ui, Icon::Fit, "Fit: the whole record (F, or double-click the plot)", t.control_h).clicked() {
             ed.fit();
+        }
+        let mono = ed.fig.as_ref().is_some_and(|f| f.mono);
+        let tip = if mono { "Back to the colours of the theme (B)" } else { "Black and white, for a print without colour (B)" };
+        if widgets::icon_toggle(ui, Icon::Contrast, mono, tip).clicked() {
+            ed.toggle_mono();
         }
     }
     // where the room runs out (a narrow window, a large interface) the buttons drop their words:
@@ -2228,7 +2254,9 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
     let fitted = ed.cache.as_ref().map(|c| c.2.fitted).unwrap_or_default();
     let fig = ed.fig.as_mut()?;
     let mut ask = None;
-    let look = look(theme_of(fig, app_theme));
+    let look = look_of(fig, app_theme);
+    // in black ink, the line and the marks each trace was given
+    let inked = ed.cache.as_ref().filter(|_| fig.mono).and_then(|c| c.2.inked.as_ref().map(|i| i.0.traces.clone())).unwrap_or_default();
     let before = fig.clone();
     let mut ch = Changes::default();
     let mut sel = ed.sel;
@@ -2244,7 +2272,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
                 sel = None;
             }
             page_section(ui, fig, app_theme, &mut ch, focus_title);
-            traces_section(ui, fig, &look, &mut ch, have_record, &mut ask);
+            traces_section(ui, fig, &look, &inked, &mut ch, have_record, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             if !fig.table.is_empty() {
                 table_section(ui, fig, &mut ch);
@@ -2315,6 +2343,15 @@ fn swatch(ui: &mut Ui, c: Rgba, on: bool, square: bool, tip: &str) -> egui::Resp
 }
 
 /// The theme's colour (square), the offered colours and any colour; true when changed.
+/// The colour of a cursor, a dot or a note under its label; nothing where all is black.
+fn colour_field(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) -> bool {
+    if look.mono {
+        return false;
+    }
+    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
+    colour_row(ui, value, auto, look)
+}
+
 fn colour_row(ui: &mut Ui, value: &mut Option<Rgba>, auto: Rgba, look: &Look) -> bool {
     let mut changed = false;
     // one row: the theme's colour, as many others as fit and the picker
@@ -2433,8 +2470,7 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         NoteKind::Band => look.highlight,
         _ => look.note,
     };
-    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
-    if colour_row(ui, &mut n.color, auto, look) {
+    if colour_field(ui, &mut n.color, auto, look) {
         ch.run(true, "note-colour", i);
     }
     if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
@@ -2493,8 +2529,7 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
             }
         });
     }
-    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
-    if colour_row(ui, &mut c.color, look.cursor, look) {
+    if colour_field(ui, &mut c.color, look.cursor, look) {
         ch.run(true, "cursor-colour", i);
     }
     widgets::caption(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
@@ -2567,8 +2602,7 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
     }
     let auto = fig.traces.get(trace).map_or(look.note, |t| look.trace(t));
     let dd = &mut fig.dots[i];
-    ui.label(RichText::new("Colour").size(12.5).color(theme::p().muted));
-    if colour_row(ui, &mut dd.color, auto, look) {
+    if colour_field(ui, &mut dd.color, auto, look) {
         ch.run(true, "dot-colour", i);
     }
 }
@@ -2598,15 +2632,18 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
                 ch.step();
             }
         });
-        widgets::row(ui, "Theme", |ui| {
-            let mut th = ThemeId::from_key(&fig.theme);
-            let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, format!("Like the app ({})", app_theme.label()))];
-            items.extend(ThemeId::ALL.iter().map(|t| (Some(*t), t.label().to_string())));
-            if widgets::combo(ui, "fig-theme", &mut th, 170.0, &items) {
-                fig.theme = th.map_or_else(String::new, |t| t.key().to_string());
-                ch.step();
-            }
-        });
+        tip_row(ui, "Ink", INK_TIP, |ui| ch.step_if(widgets::segmented(ui, &mut fig.mono, &INKS)));
+        if !fig.mono {
+            widgets::row(ui, "Theme", |ui| {
+                let mut th = ThemeId::from_key(&fig.theme);
+                let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, format!("Like the app ({})", app_theme.label()))];
+                items.extend(ThemeId::ALL.iter().map(|t| (Some(*t), t.label().to_string())));
+                if widgets::combo(ui, "fig-theme", &mut th, 170.0, &items) {
+                    fig.theme = th.map_or_else(String::new, |t| t.key().to_string());
+                    ch.step();
+                }
+            });
+        }
         let mut page = fig.page();
         widgets::row(ui, "Size", |ui| ch.step_if(page_combo(ui, "fig-size", &mut page, ui.available_width())));
         widgets::row(ui, "", |ui| ch.run(page_pixels(ui, &mut page), "size", 0));
@@ -2649,9 +2686,13 @@ fn tip_row(ui: &mut Ui, label: &str, tip: &str, body: impl FnOnce(&mut Ui)) {
     ui.scope(|ui| widgets::row(ui, label, body)).response.on_hover_text(tip);
 }
 
+/// What a figure is drawn with: the theme's colours, or black alone.
+pub const INKS: [(bool, &str); 2] = [(false, "Colour"), (true, "Black and white")];
+pub const INK_TIP: &str = "Black and white: black ink on white paper for journals, theses and printers without colour. Each trace gets a line of its own - solid, dashed, dash-dot, dotted or grey - and few samples get marks; the PNG is a greyscale image and the PDF has no colour in it.";
+
 /// A trace's line in the list: shown or not, its line and marks as in the legend, its name, and
 /// the button for the rest. True when that was clicked.
-fn trace_header(ui: &mut Ui, tr: &mut Trace, i: usize, look: &Look, open: bool, ch: &mut Changes) -> bool {
+fn trace_header(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, look: &Look, open: bool, ch: &mut Changes) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
@@ -2661,7 +2702,11 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, i: usize, look: &Look, open: bool, 
             ch.step();
         }
         let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-        paint_prims(ui.painter(), &figure::legend_sample(tr, look), Xf { origin: r.left_center(), k: 1.0 });
+        // in black ink on a slip of paper, whatever the panel's colour
+        if look.mono {
+            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 16.0)), CornerRadius::same(3), c32(look.page));
+        }
+        paint_prims(ui.painter(), &figure::legend_sample(inked.unwrap_or(tr), look), Xf { origin: r.left_center(), k: 1.0 });
         clicked |= resp.clicked();
         ui.scope(|ui| {
             ui.set_max_width(ui.available_width() - 27.0);
@@ -2675,10 +2720,11 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, i: usize, look: &Look, open: bool, 
 }
 
 /// How a trace is drawn: its line, the marks on its samples and what goes between them.
-fn trace_line(ui: &mut Ui, tr: &mut Trace, i: usize, ch: &mut Changes) {
+fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, ch: &mut Changes) {
     const COMBO: f32 = 124.0;
-    tip_row(ui, "Line", "Lines of different patterns stay apart in a black and white print", |ui| {
-        let items: Vec<(LineStyle, String)> = LineStyle::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
+    tip_row(ui, "Line", "Auto: solid; in black and white a pattern or a grey of its own, so the traces stay apart", |ui| {
+        let auto = |l: LineStyle| inked.filter(|_| l == LineStyle::Auto).map(|t| format!("Auto: {}", t.line.label().to_lowercase()));
+        let items: Vec<(LineStyle, String)> = LineStyle::ALL.iter().map(|l| (*l, auto(*l).unwrap_or_else(|| l.label().to_string()))).collect();
         ch.step_if(widgets::combo(ui, &format!("fig-line-{i}"), &mut tr.line, COMBO, &items));
         let r = ui.add(egui::DragValue::new(&mut tr.width).range(0.5..=8.0).speed(0.05).max_decimals(2).suffix(" px"));
         ch.run(r.changed(), "trace-width", i);
@@ -2722,7 +2768,7 @@ const AREA_TIP: &str = "The area under the trace in a light tint of its colour, 
 
 const MARKS_TIP: &str = "Auto: a dot on each sample where they are few and far apart.\nA shape marks every sample while they stand apart, and places along the line where there are too many.\nMarks without a line show measured points beside a calculated curve.";
 
-fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, have_record: bool, ask: &mut Option<Act>) {
+fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], ch: &mut Changes, have_record: bool, ask: &mut Option<Act>) {
     let n = fig.traces.len();
     let style = fig.style;
     let mut to_right: Vec<(usize, bool)> = Vec::new();
@@ -2741,7 +2787,7 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, 
             if above {
                 ui.separator();
             }
-            if trace_header(ui, tr, i, look, open, ch) {
+            if trace_header(ui, tr, inked.get(i), i, look, open, ch) {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));
             }
@@ -2749,10 +2795,10 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, 
             if !open {
                 continue;
             }
-            if colour_row(ui, &mut tr.color, look.role(tr.role), look) {
+            if !look.mono && colour_row(ui, &mut tr.color, look.role(tr.role), look) {
                 ch.run(true, "trace-colour", i);
             }
-            trace_line(ui, tr, i, ch);
+            trace_line(ui, tr, inked.get(i), i, ch);
             if style == Style::Plot {
                 tip_row(ui, "Axis", "A trace in other units (the phase beside the gain) reads best on an axis of its own at the right", |ui| {
                     let mut right = tr.right;
@@ -3064,7 +3110,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         },
         Act::Copy => {
             let r = app.figure.fig.as_ref().ok_or_else(|| "no figure".to_string()).and_then(|fig| {
-                let svg = figure::svg(&figure::render(fig, &look(theme_of(fig, app.prefs.theme))));
+                let svg = figure::svg(&figure::render(fig, &look_of(fig, app.prefs.theme)));
                 let (px, w, h) = figure::png(&svg, 2.0)?;
                 super::clipboard_image(w as usize, h as usize, px)
             });
@@ -3120,7 +3166,7 @@ fn as_file_name(title: &str) -> String {
 /// Writes the figure as PNG, SVG or PDF, each with how wide it prints.
 pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
     let fig = app.figure.fig.as_ref().ok_or("no figure to export")?;
-    write_figure(fig, &look(theme_of(fig, app.prefs.theme)), out, path)
+    write_figure(fig, &look_of(fig, app.prefs.theme), out, path)
 }
 
 pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
@@ -3174,7 +3220,7 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
     };
     let fp = &app.prefs.figure;
     fig.set_page(fp.page());
-    (fig.header, fig.footer, fig.theme, fig.face, fig.units) = (fp.header, fp.footer, fp.theme.clone(), fp.face, fp.units);
+    (fig.header, fig.footer, fig.theme, fig.mono, fig.face, fig.units) = (fp.header, fp.footer, fp.theme.clone(), fp.mono, fp.face, fp.units);
     // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
     if !sim {
         fp.shape(&mut fig);
@@ -3460,18 +3506,34 @@ mod tests {
             s => panic!("{s:?}"),
         };
         let d = dashes(&pts, &pen, pen.dash.unwrap(), 1.0, true);
-        // 10 px with the round ends and 3 px between them
+        // every 13 px as in the files, and as large as with round ends (2 px wide, 8 px between
+        // their centres) less the soft edge
+        let long = 8.0 + std::f32::consts::FRAC_PI_4 * 2.0 - 1.0;
         assert_eq!(d.len(), 77);
         for (i, s) in d.iter().enumerate().take(76) {
             let (a, b) = ends(s);
-            assert!((a - 13.0 * i as f32).abs() < 0.01 && (b - a - 10.0).abs() < 0.01, "{i}: {a} {b}");
+            assert!((a - 13.0 * i as f32).abs() < 0.01 && (b - a - long).abs() < 0.01, "{i}: {a} {b}");
         }
         // the same around a corner, and a line shorter than a dash
         let corner = [pos2(0.0, 0.0), pos2(6.0, 0.0), pos2(6.0, 20.0)];
         let d = dashes(&corner, &pen, pen.dash.unwrap(), 1.0, true);
-        assert!(matches!(&d[0], Shape::Path(p) if p.points == [pos2(0.0, 0.0), pos2(6.0, 0.0), pos2(6.0, 4.0)]), "{d:?}");
+        assert!(matches!(&d[0], Shape::Path(p) if p.points[..2] == corner[..2] && (p.points[2].y - (long - 6.0)).abs() < 1e-4), "{d:?}");
         assert_eq!(dashes(&corner[..2], &pen, pen.dash.unwrap(), 1.0, true).len(), 1);
         assert!(dashes(&[], &pen, pen.dash.unwrap(), 1.0, true).is_empty());
+    }
+
+    #[test]
+    fn black_and_white_is_one_step_there_and_back() {
+        let mut ed = editor();
+        let inked = |ed: &mut FigureEditor| ed.scene(ThemeId::Hantek).unwrap().inked.is_some();
+        assert!(!inked(&mut ed));
+        ed.toggle_mono();
+        assert!(inked(&mut ed) && look_of(ed.fig.as_ref().unwrap(), ThemeId::Hantek).mono);
+        ed.undo();
+        assert!(!inked(&mut ed));
+        ed.redo();
+        ed.toggle_mono();
+        assert!(!inked(&mut ed) && look_of(ed.fig.as_ref().unwrap(), ThemeId::Hantek).hantek);
     }
 
     #[test]

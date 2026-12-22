@@ -113,7 +113,12 @@ pub struct Look {
     pub hantek: bool,
     /// Corner radius of boxes.
     pub radius: f32,
+    /// Black ink: colours set by hand rest, and each trace is told by its line and its marks.
+    pub mono: bool,
 }
+
+/// The inks of [`Look::black`]: black, and the greys of traces that a pattern cannot tell apart.
+const INKS: [Rgba; 3] = [Rgba(0, 0, 0, 255), Rgba(0x84, 0x84, 0x84, 255), Rgba(0xb4, 0xb4, 0xb4, 255)];
 
 impl Look {
     /// A number HUSBB wrote, as this look sets it: by the rules for reports ("1.5 kHz", "−2 V"),
@@ -153,6 +158,37 @@ impl Look {
             highlight: Rgba::rgb(0x1f5fd1),
             hantek: false,
             radius: 6.0,
+            mono: false,
+        }
+    }
+
+    /// Black ink on white paper, for journals, theses and printers without colour.
+    pub fn black() -> Self {
+        let [ink, white] = [Rgba::rgb(0x000000), Rgba::rgb(0xffffff)];
+        let muted = Rgba::rgb(0x404040);
+        Look {
+            page: white,
+            plot: white,
+            grid: Rgba::rgb(0xd9d9d9),
+            axis: Rgba::rgb(0x6e6e6e),
+            ink,
+            muted,
+            accent: ink,
+            on_accent: white,
+            band: white,
+            band_ink: ink,
+            band_muted: muted,
+            brand: ink,
+            panel: white,
+            panel_line: Rgba::rgb(0x9a9a9a),
+            traces: [ink; 3],
+            extra: [ink; 6],
+            cursor: Rgba::rgb(0x404040),
+            note: ink,
+            highlight: Rgba::rgb(0x808080),
+            radius: 2.0,
+            mono: true,
+            ..Look::light()
         }
     }
 
@@ -291,7 +327,9 @@ impl Curve {
 /// How the line of a trace is drawn. Lines of different patterns stay apart in black and white.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum LineStyle {
+    /// Solid; in black and white a pattern of its own.
     #[default]
+    Auto,
     Solid,
     Dashed,
     Dotted,
@@ -301,10 +339,11 @@ pub enum LineStyle {
 }
 
 impl LineStyle {
-    pub const ALL: [LineStyle; 5] = [LineStyle::Solid, LineStyle::Dashed, LineStyle::DashDot, LineStyle::Dotted, LineStyle::Off];
+    pub const ALL: [LineStyle; 6] = [LineStyle::Auto, LineStyle::Solid, LineStyle::Dashed, LineStyle::DashDot, LineStyle::Dotted, LineStyle::Off];
 
     pub fn label(self) -> &'static str {
         match self {
+            LineStyle::Auto => "Auto",
             LineStyle::Solid => "Solid",
             LineStyle::Dashed => "Dashed",
             LineStyle::Dotted => "Dotted",
@@ -319,7 +358,7 @@ impl LineStyle {
         // the round ends make a dash longer by the width of the line and a point of nearly none
         let point = (0.01 * width).max(0.02);
         match self {
-            LineStyle::Solid | LineStyle::Off => pen,
+            LineStyle::Auto | LineStyle::Solid | LineStyle::Off => pen,
             LineStyle::Dashed => pen.dashed(4.0 * width, 2.5 * width),
             LineStyle::Dotted => pen.dashed(point, 2.2 * width),
             LineStyle::DashDot => Pen { dash: Some([4.5 * width, 2.4 * width, point, 2.4 * width]), ..pen },
@@ -336,7 +375,7 @@ impl LineStyle {
         }
         Ok(match Saved::deserialize(d)? {
             Saved::Dashed(true) => LineStyle::Dashed,
-            Saved::Dashed(false) => LineStyle::Solid,
+            Saved::Dashed(false) => LineStyle::Auto,
             Saved::Style(l) => l,
         })
     }
@@ -447,7 +486,7 @@ impl Default for Trace {
             role: Role::Other(0),
             color: None,
             width: 2.0,
-            line: LineStyle::Solid,
+            line: LineStyle::Auto,
             marker: Marker::Auto,
             mark_size: MARK_SIZE,
             hollow: false,
@@ -763,6 +802,8 @@ pub struct Figure {
     pub subtitle: String,
     /// The theme's key ("hantek", "paper"...); empty follows the app.
     pub theme: String,
+    /// Black ink on white paper in place of the theme's colours ([`Look::black`]).
+    pub mono: bool,
     pub style: Style,
     /// Canvas size in pixels (the size of a PNG at 1x).
     pub width: u32,
@@ -813,6 +854,7 @@ impl Default for Figure {
             title: String::new(),
             subtitle: String::new(),
             theme: String::new(),
+            mono: false,
             style: Style::Scope,
             width: 1600,
             height: 900,
@@ -1527,6 +1569,9 @@ pub struct Scene {
     /// Pickable items, last drawn last.
     pub hits: Vec<Hit>,
     pub fitted: Fitted,
+    /// In black ink: the figure with the line, the marks and the ink each trace was given, and
+    /// the look that goes with them.
+    pub inked: Option<Box<(Figure, Look)>>,
 }
 
 impl Scene {
@@ -1534,7 +1579,7 @@ impl Scene {
     fn plain(w: f32, h: f32, k: f32, prims: Vec<Prim>) -> Scene {
         let canvas = Bx::new(0.0, 0.0, w, h);
         let frame = Frame { canvas, plot: canvas, view: View::default(), k, note_k: k, x_log: false, y_log: false, r_log: false };
-        Scene { frame, prims, hits: Vec::new(), fitted: Fitted::default() }
+        Scene { frame, prims, hits: Vec::new(), fitted: Fitted::default(), inked: None }
     }
 }
 
@@ -1975,7 +2020,129 @@ const AREA_INK: f32 = 0.28;
 
 /// Lays the figure out on its canvas and draws it.
 pub fn render(fig: &Figure, look: &Look) -> Scene {
-    fonts::with_face(fig.face, || render_in_face(fig, look))
+    fonts::with_face(fig.face, || {
+        if !look.mono {
+            return render_in_face(fig, look);
+        }
+        let inked = in_black(fig, look);
+        let scene = render_in_face(&inked.0, &inked.1);
+        Scene { inked: Some(Box::new(inked)), ..scene }
+    })
+}
+
+/// `fig` as black ink draws it, and the look for it. Each trace shown gets a line of its own:
+/// solid, dashed, dash-dotted or dotted, then the same in grey; one too restless for a pattern to
+/// show is solid, in black or a grey of its own. Of several, those whose samples stand apart get
+/// marks of their own too. Traces each in a band of its own are all solid and black. Lines and
+/// marks set by hand stay; colours rest.
+fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
+    let (mut out, mut look) = (fig.clone(), look.clone());
+    out.cursors.iter_mut().for_each(|c| c.color = None);
+    out.dots.iter_mut().for_each(|d| d.color = None);
+    out.notes.iter_mut().for_each(|n| n.color = None);
+    const LINES: [LineStyle; 4] = [LineStyle::Solid, LineStyle::Dashed, LineStyle::DashDot, LineStyle::Dotted];
+    const MARKS: [(Marker, bool); 6] =
+        [(Marker::Circle, false), (Marker::Square, true), (Marker::Triangle, false), (Marker::Diamond, true), (Marker::Circle, true), (Marker::Square, false)];
+    let shown: Vec<usize> = fig.visible().map(|(i, _)| i).collect();
+    let bands = in_own_bands(fig);
+    let mut lines: Vec<(LineStyle, Rgba)> = Vec::new();
+    let mut marks: Vec<(Marker, bool)> = shown.iter().map(|&i| &fig.traces[i]).filter(|t| t.marker.is_shape()).map(|t| (t.marker, t.hollow)).collect();
+    // the lines set by hand first: the others keep clear of them
+    let by_hand = |i: &usize| !matches!(fig.traces[*i].line, LineStyle::Auto);
+    let (set, open): (Vec<usize>, Vec<usize>) = shown.iter().copied().partition(by_hand);
+    for i in set.into_iter().chain(open) {
+        let t = &fig.traces[i];
+        let (restless, apart) = drawn_like(fig, t);
+        let offered: Vec<(LineStyle, Rgba)> = match t.line {
+            LineStyle::Auto if bands => vec![(LineStyle::Solid, INKS[0])],
+            LineStyle::Auto if restless => INKS.iter().map(|c| (LineStyle::Solid, *c)).collect(),
+            LineStyle::Auto => INKS[..2].iter().flat_map(|c| LINES.map(|l| (l, *c))).collect(),
+            line => INKS.iter().map(|c| (line, *c)).collect(),
+        };
+        let pick = offered.iter().find(|o| !lines.contains(o)).or(offered.first()).copied().unwrap_or((LineStyle::Solid, INKS[0]));
+        lines.push(pick);
+        let o = &mut out.traces[i];
+        (o.line, o.color) = (pick.0, Some(pick.1));
+        if pick.1 != INKS[0] {
+            // a grey line looks thinner than a black one as wide
+            o.width *= 1.25;
+        }
+        if t.marker == Marker::Auto && shown.len() > 1 && !bands {
+            let free = MARKS.iter().find(|m| !marks.contains(m)).filter(|_| apart && !t.area);
+            if let Some(m) = free {
+                (o.marker, o.hollow) = *m;
+                marks.push(*m);
+            } else if t.line != LineStyle::Off {
+                o.marker = Marker::None;
+            }
+        }
+        match t.role {
+            Role::Ch1 => look.traces[0] = pick.1,
+            Role::Ch2 => look.traces[1] = pick.1,
+            Role::Math => look.traces[2] = pick.1,
+            Role::Other(k) => look.extra[k as usize % 6] = pick.1,
+        }
+    }
+    (out, look)
+}
+
+/// How a trace shows on the figure's plot: whether it runs up and down so tightly that a pattern of
+/// dashes would not show (noise, many periods, a path round and round), and whether its samples
+/// stand far enough apart for a mark on each.
+fn drawn_like(fig: &Figure, t: &Trace) -> (bool, bool) {
+    let v = fig.drawn_view();
+    let (k, _) = page_scale(fig.width, fig.height, 1.0);
+    // about the plot's size at k = 1
+    let (w, h) = (0.85 * f64::from(fig.width) / f64::from(k), 0.65 * f64::from(fig.height) / f64::from(k));
+    let (lo, hi, log) = if fig.on_right(t) { (v.r0, v.r1, fig.log_right()) } else { (v.y0, v.y1, fig.log_y()) };
+    let at = |(x, y): (f64, f64)| [axis_frac(x, v.x0, v.x1, fig.log_x()) * w, axis_frac(t.y_of(fig.style, y), lo, hi, log) * h];
+    let pts: Vec<[f64; 2]> = trace_points(t, v.x0, v.x1, w as usize, fig.log_x()).into_iter().map(at).filter(|q| q[1].is_finite() && q[1].abs() < 20.0 * h).collect();
+    let far = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let long: f64 = if t.path { pts.windows(2).map(|p| far(p[0], p[1])).sum() } else { pts.first().zip(pts.last()).map_or(0.0, |(a, b)| b[0] - a[0]) };
+    let apart = pts.len() >= 3 && t.curve != Curve::Sinc && long / pts.len() as f64 > 24.0;
+    if t.path {
+        return (!apart, apart);
+    }
+    // in stretches three dashes wide: one is a muddle where the line is far longer than from its
+    // lowest to its highest and back
+    const STRETCH: f64 = 40.0;
+    let (mut stretches, mut muddles) = (0usize, 0usize);
+    let mut end = |len: f64, b: [f64; 4]| {
+        stretches += 1;
+        muddles += usize::from(len > 2.0 * (b[1] - b[0] + 2.0 * (b[3] - b[2])).max(1.0));
+    };
+    let mut now: Option<(f64, f64, [f64; 4])> = None;
+    for p in pts.windows(2) {
+        let (a, b) = (p[0], p[1]);
+        let n = ((a[0] + b[0]) / 2.0 / STRETCH).floor();
+        let of = [a[0].min(b[0]), a[0].max(b[0]), a[1].min(b[1]), a[1].max(b[1])];
+        now = Some(match now.take() {
+            Some((m, len, e)) if m == n => (m, len + far(a, b), [e[0].min(of[0]), e[1].max(of[1]), e[2].min(of[2]), e[3].max(of[3])]),
+            before => {
+                if let Some((_, len, e)) = before {
+                    end(len, e);
+                }
+                (n, far(a, b), of)
+            }
+        });
+    }
+    if let Some((_, len, e)) = now {
+        end(len, e);
+    }
+    (muddles * 10 > stretches, apart)
+}
+
+/// Scope style: each of several traces lies in a band of its own, so its flag at the left is all
+/// it takes to tell it from the others.
+fn in_own_bands(fig: &Figure) -> bool {
+    let v = fig.drawn_view();
+    let mut bands: Vec<(f64, f64)> = Vec::new();
+    for (_, t) in fig.visible() {
+        let Some((lo, hi)) = t.extent(v.x0, v.x1).map(|(a, b)| (t.y_of(fig.style, a), t.y_of(fig.style, b))) else { return false };
+        bands.push((lo.min(hi), lo.max(hi)));
+    }
+    bands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fig.style == Style::Scope && bands.len() > 1 && bands.windows(2).all(|w| w[0].1 < w[1].0)
 }
 
 /// The page's scale (1 on a 1600-pixel-wide page), and the text size within it.
@@ -2455,7 +2622,12 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let mut marked: Vec<Prim> = Vec::new();
     // the lines over all that is filled
     let mut drawn = Painter::new(look, k);
-    for (nth, (_, t)) in fig.visible().enumerate() {
+    let mut order: Vec<(usize, &Trace)> = fig.visible().map(|(_, t)| t).enumerate().collect();
+    if look.mono {
+        // the black ones over the greys
+        order.sort_by(|a, b| look.trace(b.1).luma().total_cmp(&look.trace(a.1).luma()));
+    }
+    for (nth, t) in order {
         let c = look.trace(t);
         let right = fig.on_right(t);
         let log_v = if right { log_r } else { log_y };
@@ -2487,12 +2659,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         }
     }
     p.out.append(&mut drawn.out);
-    // the marks over the lines, and whole at the plot's edge
-    if !marked.is_empty() {
-        p.out.push(Prim::Clip(None));
-        p.out.append(&mut marked);
-        p.out.push(Prim::Clip(Some(plot)));
-    }
+    // the frame over the lines, and the marks over both: whole at the plot's edge
+    p.out.push(Prim::Clip(None));
+    p.rect(plot, None, Some(Pen::new((1.2 * k).max(0.8), look.axis)), 0.0);
+    p.out.append(&mut marked);
+    p.out.push(Prim::Clip(Some(plot)));
     // Where the boxes over the plot go: the table where it was put, then the legend and the
     // read-out where they were put or in the emptiest corners left, never on another box. What
     // can move out of their way, the cursors' flags and the dots' labels, is placed after them.
@@ -2577,9 +2748,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     }
     p.out.push(Prim::Clip(None));
 
-    // the frame, labels and flags
+    // the labels and flags
     let x_end = if g.side_w > 0.0 { w - pad - g.side_w - 6.0 * k } else { w - pad * 0.5 };
-    frame_and_labels(&mut p, fig, &frame, &g.y_ticks, axis_colours[0], [pad * 0.5, x_end]);
+    labels_and_flags(&mut p, fig, &frame, &g.y_ticks, axis_colours[0], [pad * 0.5, x_end]);
     if has_right {
         right_axis(&mut p, &frame, &g.r_ticks, tick_size, axis_size, axis_colours[1]);
     }
@@ -2629,7 +2800,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         [(show_table, fit.shrink), (column, fit.side), (show_info && fit.info, fit.info_scale)].into_iter().filter(|(on, _)| *on).map(|(_, s)| s).fold(1.0, f32::min);
     let fitted =
         Fitted { lean: show_table && has_stats && fit.lean, moved: (show_table && fit.table != want).then_some(fit.table), info_left_out: show_info && !fit.info, scale };
-    Scene { frame, prims: p.out, hits: p.hits, fitted }
+    Scene { frame, prims: p.out, hits: p.hits, fitted, inked: None }
 }
 
 /// What gives way, on a small page set in large type, for the boxes around the plot to fit:
@@ -2847,7 +3018,8 @@ fn scope_y_labels(fig: &Figure, look: &Look) -> Vec<(f64, String, Rgba)> {
         .collect();
     let scale = scope_scale(&scales, view.y0, view.y1);
     let texts = scope_labels(&scale, |i| &shown[i].unit);
-    scale.iter().zip(texts).map(|((y, _, i), s)| (*y, look.number(s), look.trace(shown[*i]).mix(look.page, 0.15))).collect()
+    let colour = |t: &Trace| if look.mono { look.muted } else { look.trace(t).mix(look.page, 0.15) };
+    scale.iter().zip(texts).map(|((y, _, i), s)| (*y, look.number(s), colour(shown[*i]))).collect()
 }
 
 /// The labels of a [`scope_scale`], those of a trace with one prefix and as many digits:
@@ -3080,7 +3252,7 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
 /// single trace takes its colour, as the axes of a Bode plot do.
 fn axis_colours(fig: &Figure, look: &Look) -> [Rgba; 2] {
     let one = |right: bool| -> Option<Rgba> {
-        if !fig.has_right() {
+        if !fig.has_right() || look.mono {
             return None;
         }
         let mut on = fig.visible().filter(|(_, t)| fig.on_right(t) == right);
@@ -3124,12 +3296,11 @@ fn label_step(gap: f32, need: f32) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_colour: Rgba, x_span: [f32; 2]) {
+fn labels_and_flags(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_colour: Rgba, x_span: [f32; 2]) {
     let (k, look) = (p.k, p.look);
     let y_ticks = &y.ticks;
     let (tick_size, axis_size) = (TICK_PX * k, AXIS_PX * k);
     let r = f.plot;
-    p.rect(r, None, Some(Pen::new((1.2 * k).max(0.8), look.axis)), 0.0);
     // time labels
     let mut x_title = String::new();
     let xt: Vec<(f64, String)> = match fig.style {
@@ -3235,21 +3406,25 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
     // channel flags at each trace's zero
     if fig.style == Style::Scope {
         for (_, t) in fig.visible().collect::<Vec<_>>().into_iter().rev() {
-            let y = f.py(t.offset.clamp(f.view.y0, f.view.y1));
-            let c = look.trace(t);
-            let tag = match t.role {
-                Role::Ch1 => "1".to_string(),
-                Role::Ch2 => "2".to_string(),
-                Role::Math => "M".to_string(),
-                Role::Other(_) => t.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(),
-            };
-            let (fw, fh) = (18.0 * k, 16.0 * k);
-            let tip = r.x0 - 2.0 * k;
-            let x0 = tip - fw - 6.0 * k;
-            p.out.push(Prim::Poly { pts: vec![[x0, y - fh / 2.0], [tip - 6.0 * k, y - fh / 2.0], [tip, y], [tip - 6.0 * k, y + fh / 2.0], [x0, y + fh / 2.0]], fill: c });
-            p.text_mid(x0 + fw / 2.0, y, tag, 12.0 * k, Font::MonoBold, look.ink_on(c), Anchor::Middle);
+            flag(p, r.x0 - 2.0 * k, f.py(t.offset.clamp(f.view.y0, f.view.y1)), t);
         }
     }
+}
+
+/// The flag that names a trace at its zero, its tip at `tip`: 1, 2, M or the name's first letter.
+fn flag(p: &mut Painter, tip: f32, y: f32, t: &Trace) {
+    let (k, look) = (p.k, p.look);
+    let c = look.trace(t);
+    let tag = match t.role {
+        Role::Ch1 => "1".to_string(),
+        Role::Ch2 => "2".to_string(),
+        Role::Math => "M".to_string(),
+        Role::Other(_) => t.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(),
+    };
+    let (fw, fh) = (18.0 * k, 16.0 * k);
+    let x0 = tip - fw - 6.0 * k;
+    p.out.push(Prim::Poly { pts: vec![[x0, y - fh / 2.0], [tip - 6.0 * k, y - fh / 2.0], [tip, y], [tip - 6.0 * k, y + fh / 2.0], [x0, y + fh / 2.0]], fill: c });
+    p.text_mid(x0 + fw / 2.0, y, tag, 12.0 * k, Font::MonoBold, look.ink_on(c), Anchor::Middle);
 }
 
 /// The labels of a vertical axis and its title.
@@ -3975,8 +4150,13 @@ fn legend_size(fig: &Figure, look: &Look, k: f32) -> [f32; 2] {
     [w, h]
 }
 
-fn legend_entry(p: &mut Painter, x: f32, cy: f32, (s, t): &(String, &Trace)) {
-    sample_line(p, x, cy, t);
+/// One entry of the legend: the trace's line, or its flag where all lines are alike.
+fn legend_entry(p: &mut Painter, x: f32, cy: f32, (s, t): &(String, &Trace), flags: bool) {
+    if flags {
+        flag(p, x + (LEGEND_SAMPLE - 1.0) * p.k, cy, t);
+    } else {
+        sample_line(p, x, cy, t);
+    }
     p.text_mid(x + (LEGEND_SAMPLE + LEGEND_GAP) * p.k, cy, s.clone(), 15.0 * p.k, Font::Medium, p.look.ink, Anchor::Start);
 }
 
@@ -4013,9 +4193,10 @@ fn legend_box(p: &mut Painter, fig: &Figure, b: Bx) {
     let (k, look) = (p.k, p.look);
     let entries = legend_entries(fig, look);
     let (size, row, pad) = (15.0 * k, 24.0 * k, 10.0 * k);
+    let flags = look.mono && in_own_bands(fig);
     p.rect(b, Some(look.panel), Some(Pen::new(1.0 * k, look.panel_line)), look.radius * k);
     for (i, e) in entries.iter().enumerate() {
-        legend_entry(p, b.x0 + pad, b.y0 + pad + size * 0.6 + row * i as f32, e);
+        legend_entry(p, b.x0 + pad, b.y0 + pad + size * 0.6 + row * i as f32, e, flags);
     }
     p.hits.push(Hit { item: Item::Legend, bx: b, seg: None });
 }
@@ -4036,8 +4217,9 @@ fn legend_row(p: &mut Painter, fig: &Figure, f: &Frame, y: f32) {
     let x0 = (f.plot.x0 + f.plot.x1) / 2.0 - total / 2.0;
     let mut x = x0;
     let cy = y + 15.0 * k;
+    let flags = p.look.mono && in_own_bands(fig);
     for (e, w) in entries.iter().zip(&widths) {
-        legend_entry(p, x, cy, e);
+        legend_entry(p, x, cy, e, flags);
         x += w + 28.0 * k;
     }
     p.hits.push(Hit { item: Item::Legend, bx: Bx::new(x0, y, x0 + total, y + 30.0 * k), seg: None });
@@ -4316,7 +4498,7 @@ fn info_line(p: &mut Painter, fig: &Figure, rows: &[Vec<(usize, f32, f32)>], y: 
                 let tb = Bx::new(x, y + h / 2.0 - 10.0 * k, x + tag_w, y + h / 2.0 + 10.0 * k);
                 p.rect(tb, Some(c), None, 4.0 * k);
                 p.text_mid(tb.center()[0], tb.center()[1], it.tag.clone(), size, Font::MonoBold, look.ink_on(c), Anchor::Middle);
-                p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() { c } else { look.ink }, Anchor::Start);
+                p.text_mid(tb.x1 + 8.0 * k, tb.center()[1], it.text.clone(), size, Font::Mono, if it.role.is_some() && !look.mono { c } else { look.ink }, Anchor::Start);
             }
         }
     }
@@ -4798,7 +4980,7 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
         t.role = Role::Other(next);
         next = next.wrapping_add(1);
         t.color = None;
-        if dashed && t.line == LineStyle::Solid {
+        if dashed && matches!(t.line, LineStyle::Auto | LineStyle::Solid) {
             t.line = LineStyle::Dashed;
         }
         // a name of its own
@@ -5385,10 +5567,12 @@ mod tests {
         (fig.traces[1].marker, fig.traces[1].hollow) = (Marker::Triangle, true);
         let text = write(&fig).unwrap();
         let back = read(&text).unwrap();
-        assert_eq!((back.traces[0].line, back.traces[1].line), (LineStyle::DashDot, LineStyle::Solid));
+        assert_eq!((back.traces[0].line, back.traces[1].line), (LineStyle::DashDot, LineStyle::Auto));
         assert_eq!((back.traces[1].marker, back.traces[1].hollow), (Marker::Triangle, true));
-        // before there were styles a trace was dashed or not
-        for (line, old, style) in [("line: DashDot", "dashed: true", LineStyle::Dashed), ("line: DashDot", "dashed: false", LineStyle::Solid)] {
+        // before there were styles a trace was dashed or not; solid was nobody's choice then
+        for (line, old, style) in
+            [("line: DashDot", "dashed: true", LineStyle::Dashed), ("line: DashDot", "dashed: false", LineStyle::Auto), ("DashDot", "Solid", LineStyle::Solid)]
+        {
             assert!(text.contains(line));
             assert_eq!(read(&text.replace(line, old)).unwrap().traces[0].line, style);
         }
@@ -5498,7 +5682,7 @@ mod tests {
         let calc: Vec<f64> = t.iter().map(|t| t * 0.5).collect();
         // two of nine: marks beside the line
         let fig = from_columns(&names, &[t.clone(), calc.clone(), vec![nan, 0.6, nan, nan, nan, 2.4, nan, nan, nan]], "t").unwrap();
-        assert_eq!((fig.traces[0].line, fig.traces[0].marker), (LineStyle::Solid, Marker::Auto));
+        assert_eq!((fig.traces[0].line, fig.traces[0].marker), (LineStyle::Auto, Marker::Auto));
         assert_eq!((fig.traces[1].line, fig.traces[1].marker, fig.traces[1].data.x.len()), (LineStyle::Off, Marker::Circle, 2));
         let fig = from_columns(&names, &[t.clone(), calc.clone(), vec![0.1, nan, nan, 1.4, nan, nan, 3.1, nan, nan]], "t").unwrap();
         // volts of no scope channel: on common axes
@@ -5577,6 +5761,95 @@ mod tests {
 
     fn extent(pts: &[[f32; 2]]) -> Bx {
         pts.iter().fold(Bx::new(pts[0][0], pts[0][1], pts[0][0], pts[0][1]), |b, q| Bx::new(b.x0.min(q[0]), b.y0.min(q[1]), b.x1.max(q[0]), b.y1.max(q[1])))
+    }
+
+    /// The lines the traces are drawn with in black ink, in their order: the pattern and the ink.
+    fn inks(fig: &Figure) -> Vec<(LineStyle, Rgba)> {
+        let s = render(fig, &Look::black());
+        let (drawn, _) = &**s.inked.as_ref().unwrap();
+        drawn.traces.iter().map(|t| (t.line, t.color.unwrap())).collect()
+    }
+
+    fn smooth(n: usize) -> Figure {
+        let x: Vec<f64> = (0..2000).map(|i| i as f64 * 1e-6).collect();
+        let one = |k: usize| {
+            let y = x.iter().map(|t| (k + 1) as f64 * (t * 6e3).sin()).collect();
+            Trace { name: format!("T{k}"), role: Role::Other(k as u8), data: Arc::new(Samples { x: x.clone(), y }), ..Trace::default() }
+        };
+        let mut fig = Figure { style: Style::Plot, mono: true, traces: (0..n).map(one).collect(), ..Figure::default() };
+        fig.fit();
+        fig
+    }
+
+    #[test]
+    fn black_ink_tells_traces_by_their_lines() {
+        use LineStyle::*;
+        let [black, grey, light] = INKS;
+        // smooth curves: a pattern each, then the same in grey
+        let mut fig = smooth(6);
+        let want = [(Solid, black), (Dashed, black), (DashDot, black), (Dotted, black), (Solid, grey), (Dashed, grey)];
+        assert_eq!(inks(&fig), want);
+        // colours rest, a line set by hand stays, and the others keep clear of it
+        fig.traces[0].color = Some(Rgba::rgb(0xff0000));
+        fig.traces[1].line = Solid;
+        assert_eq!(inks(&fig)[..3], [(Dashed, black), (Solid, black), (DashDot, black)]);
+        // many periods, and noise: no pattern would show
+        let mut fig = smooth(3);
+        for (t, periods) in fig.traces.iter_mut().zip([80.0, 90.0, 0.0]) {
+            let d = Arc::make_mut(&mut t.data);
+            d.y = d.x.iter().enumerate().map(|(i, x)| if periods > 0.0 { (x * 5e2 * periods * std::f64::consts::TAU).sin() } else { 0.1 * (i % 2) as f64 }).collect();
+        }
+        fig.fit();
+        assert_eq!(inks(&fig), [(Solid, black), (Solid, grey), (Solid, light)]);
+        // a trace hidden takes no line from the others
+        fig.traces[0].visible = false;
+        assert_eq!(render(&fig, &Look::black()).inked.unwrap().0.traces[1].color, Some(black));
+    }
+
+    #[test]
+    fn few_points_get_marks_in_black_ink() {
+        let mut fig = smooth(3);
+        for t in &mut fig.traces {
+            let d = Arc::make_mut(&mut t.data);
+            *d = Samples { x: d.x.iter().copied().step_by(200).collect(), y: d.y.iter().copied().step_by(200).collect() };
+        }
+        let marks = |fig: &Figure| -> Vec<(Marker, bool)> { render(fig, &Look::black()).inked.unwrap().0.traces.iter().map(|t| (t.marker, t.hollow)).collect() };
+        assert_eq!(marks(&fig), [(Marker::Circle, false), (Marker::Square, true), (Marker::Triangle, false)]);
+        fig.traces[2].marker = Marker::Circle;
+        assert_eq!(marks(&fig), [(Marker::Square, true), (Marker::Triangle, false), (Marker::Circle, false)]);
+        // one trace needs none, nor do two that lie in bands of their own on the scope screen
+        fig.traces.truncate(1);
+        assert_eq!(marks(&fig), [(Marker::Auto, false)]);
+        let mut fig = smooth(2);
+        fig.style = Style::Scope;
+        (fig.traces[0].offset, fig.traces[1].offset) = (2.0, -2.0);
+        assert_eq!(inks(&fig), [(LineStyle::Solid, INKS[0]); 2]);
+        // over each other they do
+        fig.traces[1].offset = 2.0;
+        assert_eq!(inks(&fig)[1], (LineStyle::Dashed, INKS[0]));
+    }
+
+    #[test]
+    fn black_ink_has_no_colour_in_it() {
+        let mut fig = smooth(2);
+        fig.traces[0].color = Some(Rgba::rgb(0x12_34_56));
+        let (red, x) = (Some(Rgba::rgb(0xff0000)), 1e-3);
+        fig.cursors.push(Cursor { at: x, color: red, ..Cursor::default() });
+        fig.dots.push(Dot { trace: 1, x, label: true, color: red, ..Dot::default() });
+        for kind in [NoteKind::Band, NoteKind::Arrow, NoteKind::Text] {
+            fig.notes.push(Note { kind, a: [x, 0.5], b: [1.5 * x, 1.0], text: "here".into(), color: red, ..Note::default() });
+        }
+        let scene = render(&fig, &Look::black());
+        let svg = svg(&scene);
+        let colours: Vec<&str> = svg.match_indices('#').filter_map(|(i, _)| svg.get(i + 1..i + 7)).filter(|c| c.bytes().all(|b| b.is_ascii_hexdigit())).collect();
+        assert!(colours.len() > 20);
+        assert!(colours.iter().all(|c| c[..2] == c[2..4] && c[2..4] == c[4..]), "{colours:?}");
+        let (px, ..) = png(&svg, 0.5).unwrap();
+        assert!(px.as_chunks::<4>().0.iter().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
+        // the figure itself keeps its colours, in its file too
+        assert_eq!(fig.traces[0].color, Some(Rgba::rgb(0x12_34_56)));
+        let back = read(&write(&fig).unwrap()).unwrap();
+        assert!(back.mono && back.traces[0].color.is_some());
     }
 
     #[test]
