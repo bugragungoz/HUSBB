@@ -145,7 +145,8 @@ fn native_options(backends: Backends) -> eframe::NativeOptions {
         .with_title(ui::window_title())
         .with_app_id(ui::APP_NAME)
         .with_inner_size([1440.0, 880.0])
-        .with_min_inner_size([1180.0, 760.0]);
+        // (a 15" laptop at 150 % has 1280 x 720 of these, less the taskbar)
+        .with_min_inner_size([960.0, 600.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(icon);
     }

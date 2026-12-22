@@ -473,7 +473,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::check(ui, &mut p.fft.waterfall, "under the spectrum (linear axis)");
         });
         widgets::row(ui, "Top", |ui| {
-            let r = widgets::spin(ui, "refdb", &format!("{:+.0} dBV", p.fft.ref_db), 120.0, None);
+            let r = widgets::spin(ui, "refdb", &format!("{:+.0}dBV", p.fft.ref_db), 120.0, None);
             if r.step != 0 {
                 p.fft.ref_db = (p.fft.ref_db + 10.0 * r.step as f64).clamp(-80.0, 60.0);
             }

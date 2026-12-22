@@ -160,7 +160,7 @@ const SIZES: [(u32, u32, &str); 7] = [
     (3508, 2480, "3508 × 2480 (A4, 300 dpi)"),
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportCfg {
     pub format: Format,
@@ -271,6 +271,11 @@ pub struct Workspace {
     pub snapshots: Vec<Snapshot>,
     captures: u32,
     export_open: bool,
+    /// What the export dialog says of the image: the pixels, and the points its labels print at;
+    /// for the choices made there and the graph selected.
+    outcome: Option<(ExportCfg, usize, (u32, u32), f32)>,
+    /// How much of the toolbar is shown in words.
+    bar: widgets::BarFit<5>,
     /// Charts and statistics of the last frame, for export.
     built: [Option<Built>; 4],
     /// What the trends and distributions among them were built from.
@@ -750,11 +755,15 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
 
 fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window, snack: &mut Option<String>) {
     ui.spacing_mut().item_spacing.x = 6.0;
-    // a docked side panel on a laptop leaves about 1000 px: fold the display switches into a menu first
+    // a docked side panel on a laptop leaves little room: words go first where the icon says it
+    let mut groups: Vec<u32> = app.graph.snapshots.iter().map(|s| s.group).collect();
+    groups.dedup();
     let w = ui.available_width();
-    let compact = w < 1180.0;
-    let tight = w < 960.0;
-    let tiny = w < 800.0;
+    let step = app.graph.bar.step(ui, w, groups.len() as u32);
+    let folded = step >= 1; // the display switches in a menu
+    let compact = step >= 2; // Undo and Snapshot as icons
+    let tight = step >= 3; // Fit, Link and To figure too
+    let tiny = step >= 4; // the menu and Export as icons, the layouts in a menu
     let gp = &mut app.prefs.graph;
     let tools: Vec<(Tool, Icon, &str)> = Tool::ALL.iter().map(|t| (*t, t.icon(), t.tip())).collect();
     widgets::segmented_icons(ui, &mut gp.tool, &tools);
@@ -783,7 +792,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         ("Dots", &mut gp.points, "A dot on every sample"),
         ("Statistics", &mut gp.stats, "Values at the markers and statistics of the region under each graph"),
     ];
-    if compact {
+    if folded {
         let on = switches.iter().filter(|(_, f, _)| **f).count();
         let (icon, label) = if tiny { (Icon::Eye, String::new()) } else { (Icon::Caret, format!("Show ({on})")) };
         let resp = widgets::button(ui, Some(icon), &label).on_hover_text("Show or hide: grid, legend, dots and statistics");
@@ -819,6 +828,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         widgets::divider(ui, 22.0);
         widgets::segmented_icons(ui, &mut gp.arrange, &layouts);
     }
+    let left_end = ui.min_rect().right();
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let label = match (tiny, compact) {
             (true, _) => "",
@@ -828,14 +838,12 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         if widgets::button(ui, Some(Icon::Export), label).on_hover_text("PNG, SVG, PDF or CSV of the selected graph or of all of them").clicked() {
             app.graph.export_open = true;
         }
-        if widgets::button(ui, Some(Icon::Figure), if compact { "" } else { "To figure" }).on_hover_text(TO_FIGURE_TIP).clicked() {
+        if widgets::button(ui, Some(Icon::Figure), if tight { "" } else { "To figure" }).on_hover_text(TO_FIGURE_TIP).clicked() {
             figure_view::run(app, figure_view::Act::FromGraph(app.graph.focus), d);
         }
         widgets::divider(ui, 22.0);
         let caret = widgets::button(ui, Some(Icon::Caret), "");
         egui::Popup::menu(&caret).width(300.0).show(|ui| snapshot_menu(app, ui, d, window, snack));
-        let mut groups: Vec<u32> = app.graph.snapshots.iter().map(|s| s.group).collect();
-        groups.dedup();
         let label = match (groups.len(), compact) {
             (0, false) => "Snapshot".to_string(),
             (0, true) => String::new(),
@@ -850,6 +858,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
             let k = app.graph.capture(d, window);
             *snack = Some(format!("Stored {k} trace(s) as snapshot S{}", app.graph.captures));
         }
+        app.graph.bar.measured(ui, step, w, left_end, ui.min_rect().left());
     });
 }
 
@@ -1698,6 +1707,17 @@ fn image_size(app: &HusbbApp, cfg: &ExportCfg, charts: &[Chart], cols: usize) ->
     (w, (w as f32 * graph_page::fitting(charts, cols, set.print_cm, set.points().0)).round() as u32)
 }
 
+fn aspect(size: (u32, u32)) -> f32 {
+    size.1.max(200) as f32 / size.0.max(320) as f32
+}
+
+/// The width `charts` are laid out at for an image of `size` pixels: in whole units, as the bands
+/// and the files are, since the page is painted up to its edges.
+fn page_width(app: &HusbbApp, charts: &[Chart], cols: usize, size: (u32, u32)) -> f32 {
+    let set = app.prefs.figure.page();
+    graph_page::width(charts, cols, aspect(size), set.print_cm, set.points().0).round()
+}
+
 /// `charts` laid out for a file of `size` pixels between the title band and the signature (as
 /// switched in Settings), in the colours and the font of the app's figures, or on white paper.
 pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u32, u32), paper: bool) -> Scene {
@@ -1717,10 +1737,8 @@ pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u
         c.vlines.iter_mut().for_each(|l| own(&mut l.color));
         c.table.iter_mut().flat_map(|t| &mut t.rows).for_each(|r| own(&mut r.0));
     }
-    let aspect = size.1.max(200) as f32 / size.0.max(320) as f32;
-    let set = app.prefs.figure.page();
-    // in whole units, as the bands and the files are: the page is painted up to its edges
-    let w = graph_page::width(&charts, cols, aspect, set.print_cm, set.points().0).round();
+    let aspect = aspect(size);
+    let w = page_width(app, &charts, cols, size);
     fonts::with_face(app.prefs.figure.face, || {
         let bands = Branding::with_look(app, look.clone()).bands(w);
         let (top, bottom) = bands.heights();
@@ -1775,7 +1793,9 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
     let mut close = false;
     let mut save = false;
     let mut copy = false;
+    let mut to_settings = false;
     let focus = app.graph.focus.min(3);
+    let outcome = outcome(app, d);
     let focus_name = app.graph.built[focus].as_ref().map_or_else(|| app.prefs.graph.panels[focus].kind.label().to_string(), |b| b.chart.title.clone());
     let many = app.prefs.graph.arrange.count() > 1;
     let resp = egui::Modal::new(egui::Id::unique("graph_export")).frame(frame).show(ctx, |ui| {
@@ -1810,11 +1830,31 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
                 widgets::check(ui, &mut cfg.title, "Title and date");
                 widgets::check(ui, &mut cfg.stats, "Statistics table");
             });
+            let set = app.prefs.figure.page();
+            if let Some((w, h, pt)) = outcome {
+                let shape = match cfg.format {
+                    Format::Png => format!("{w} × {h} px"),
+                    _ => format!("Vectors, {:.1} × {:.1} cm", set.print_cm, set.print_cm * h as f32 / w.max(1) as f32),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(5.0, 2.0);
+                    let small = figure_view::too_small(pt);
+                    let text = match (cfg.format, small) {
+                        (_, true) => format!("{shape}, with labels of {pt:.1} pt on paper: hard to read. Choose \"as high as needed\" or fewer graphs."),
+                        (Format::Png, _) => format!("{shape}, prints {:.1} cm wide with labels of {pt:.1} pt", set.print_cm),
+                        _ => format!("{shape}, with labels of {pt:.1} pt"),
+                    };
+                    ui.label(RichText::new(text).size(11.5).color(if small { theme::p().warn } else { theme::p().muted }));
+                    if ui.link(RichText::new("Change").size(11.5)).on_hover_text("Settings, Images and figures: the print width and the axis labels").clicked() {
+                        to_settings = true;
+                    }
+                });
+            }
             widgets::caption(
                 ui,
                 match cfg.format {
-                    Format::Svg => "Vector graphics in the shape chosen: sharp at any size, for Word, Inkscape or Illustrator.",
-                    Format::Pdf => "Vector graphics in the shape chosen, on a page of the graph's size: for LaTeX, or to print.",
+                    Format::Svg => "Sharp at any size, for Word, Inkscape or Illustrator.",
+                    Format::Pdf => "Sharp at any size, on a page of the image's own size, for LaTeX.",
                     _ => "Markers, notes, zoom and snapshots are exported as you see them.",
                 },
             );
@@ -1825,7 +1865,7 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
                 copy = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button_ex(ui, Some(Icon::Export), "Save...", true, true).clicked() {
+                if widgets::primary(ui, Some(Icon::Export), "Save...", true).clicked() {
                     save = true;
                 }
                 if widgets::button(ui, None, "Cancel").clicked() {
@@ -1835,6 +1875,10 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
         });
     });
     let cfg = app.prefs.graph.export.clone();
+    if to_settings {
+        app.open_settings(super::settings::Section::Images);
+        close = true;
+    }
     if copy {
         *snack = Some(match copy_graph(app, &cfg, d) {
             Ok(()) => "Graph copied to the clipboard".into(),
@@ -1859,7 +1903,26 @@ fn export_dialog(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, s
     }
     if close || resp.should_close() {
         app.graph.export_open = false;
+        app.graph.outcome = None;
     }
+}
+
+/// The pixels of the image the export dialog is set to, and the points its labels print at.
+fn outcome(app: &mut HusbbApp, d: Option<&Derived>) -> Option<(u32, u32, f32)> {
+    let (cfg, focus) = (app.prefs.graph.export.clone(), app.graph.focus);
+    if cfg.format == Format::Csv {
+        return None;
+    }
+    let known = app.graph.outcome.as_ref().filter(|(c, f, ..)| (c, f) == (&cfg, &focus)).map(|(.., size, pt)| (*size, *pt));
+    let (size, pt) = known.unwrap_or_else(|| {
+        let (charts, cols) = exported(app, &cfg, d);
+        let size = image_size(app, &cfg, &charts, cols);
+        let cm = app.prefs.figure.page().print_cm;
+        let pt = graph_page::points(page_width(app, &charts, cols, size), cm);
+        app.graph.outcome = Some((cfg, focus, size, pt));
+        (size, pt)
+    });
+    Some((size.0, size.1, pt))
 }
 
 /// Saves the selected graph without a dialog (automation and the E key in this view).

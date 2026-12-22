@@ -42,8 +42,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Figures in black and white**, for journals, theses and printers without colour: one click (B,
   or *Ink* in the inspector; a default for new figures in Settings). Black ink on white paper,
   and each trace told by its line - solid, dashed, dash-dot, dotted, then in grey; noisy or dense
-  ones solid in black and greys, few samples with marks of their own. The PNG is then a greyscale
-  image and the PDF has no colour in it. One more click brings the theme's colours back.
+  ones solid in black and greys, few samples with marks of their own, filled ones (the histograms
+  of two channels) by a grey tint or a hatching. The PNG is then a greyscale image and the PDF has
+  no colour in it. One more click brings the theme's colours back.
 - **The whole record over a zoomed screen.** While the time screen or the spectrum shows a part, a
   strip along the top has all of it in small, with that part framed, the trigger point and the time
   cursors: drag the frame to move along the record, its ends to show more or less, press beside it
@@ -163,8 +164,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   written the SI way under axis titles that name the unit once, the plots of a column on one line,
   the names of the traces over the plot instead of on it, and the statistics as a table without
   its empty columns. They print as wide as Settings says, with labels of the size set there; the
-  new size *1920 wide, as high as needed* keeps them readable with several graphs on one image. SVG
-  and PDF are vectors, and the Bode view saves both besides PNG.
+  new size *1920 wide, as high as needed* keeps them readable with several graphs on one image. The
+  export dialog says how large the image and its labels will be on paper, and warns when they are
+  too small to read. SVG and PDF are vectors, and the Bode view saves both besides PNG.
 - **SVG files that look the same on every computer.** The text of an SVG is drawn as shapes, so
   Word, LibreOffice and a browser show it as HUSBB does, without the fonts. *Text in SVG files* in
   Settings, Images and figures, keeps it as text instead, to edit in Inkscape or Illustrator.
@@ -243,10 +245,14 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
   the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
   figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
-- **The toolbar stays on one line** at any window width, theme and interface size: it measures
-  itself and, as the window narrows, drops the model name and the link's label, then shows
-  Single, Auto and Hold as icons, then puts the views in a drop-down. Before, fixed widths decided
-  this, and a large interface size could push the right half off the window.
+- **The toolbars stay on one line** at any window width, theme and interface size: they measure
+  themselves, and as the window narrows, the main one drops the model name and the link's label,
+  then shows Single, Auto and Hold as icons, then puts the views in a drop-down. Those of the
+  Graphs and the Bode view and the line over the measurement table do likewise. Before, fixed
+  widths decided this, and a large interface size could push the right half off the window.
+- **The window goes down to 960 x 600** (1180 x 760 before), so all of it fits a 1920 x 1080
+  laptop screen at 150 %. The measurement table then shows the columns that fit whole, the value
+  and its limit first, where it used to cut a number in half.
 - **Every CSV is written in the CSV format of Settings**: waveform recordings, the measurement
   log, graphs, Bode sweeps and spectra too, not only Export. Recordings, logs and Bode sweeps
   carry the `#` lines with the scope's settings when the format has them.

@@ -112,7 +112,8 @@ has run (click it for the Record tab).
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
 - **Remote control** (section 14) and **About HUSBB** (version, links, keys).
 
-On a small laptop screen the toolbar folds words into icons; hover over an icon for its name.
+On a small laptop screen (the window goes down to 960 x 600) the toolbars fold words into icons;
+hover over an icon for its name. The measurement table leaves out the columns that do not fit.
 
 ## 4. Working on the scope screen
 
@@ -348,7 +349,8 @@ waveform, spectrum, XY, histogram, measurement trend or distribution with its ow
   **SVG**, **PDF** or **CSV**, dark or light, with title, date and the statistics. The images are
   drawn like the figures of section 11, with the unit once in each axis title, and print with the
   width and the label size set in **Settings > Images and figures**. The size **1920 wide, as high
-  as needed** gives several graphs on one image the height they take at that label size.
+  as needed** gives several graphs on one image the height they take at that label size. The dialog
+  says how large the image and its labels will be on paper, and warns when they are too small.
 - **To figure** (or **Send to figure** in a graph's menu) opens the selected graph in the Figure
   view as it shows: its zoom, the markers as cursors, the notes as arrows, the statistics as the
   table.
@@ -446,9 +448,10 @@ of a short table and stands at even places along the line of a long record.
 a figure into black ink on white paper - for a journal, a thesis, a printer without colour - and
 back. The traces are then told by their lines: solid, dashed, dash-dot, dotted, and the same again
 in grey. A noisy or dense trace, where no pattern would show, is solid in black or a grey; traces
-with few samples get marks of their own; and on the scope's screen traces in bands of their own are
-all black, told by their numbers. The PNG is then a greyscale image and the PDF has no colour in it.
-The colours are not lost: one more click brings them back.
+with few samples get marks of their own; filled ones, such as the histograms of two channels, have a
+grey tint or a hatching; and on the scope's screen traces in bands of their own are all black, told
+by their numbers. The PNG is then a greyscale image and the PDF has no colour in it. The colours are
+not lost: one more click brings them back.
 
 **Curves** between the samples: **As sampled** draws straight lines. **Sin(x)/x** draws the
 band-limited curve through the samples, as the scope does on a fast record, so a sine with few

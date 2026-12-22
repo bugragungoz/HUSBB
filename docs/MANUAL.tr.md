@@ -115,8 +115,8 @@ logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
 - **Remote control** (bölüm 14) ve **About HUSBB** (sürüm, bağlantılar, tuşlar).
 
-Küçük dizüstü ekranlarında araç çubuğu yazıları simgelere dönüşür; adını görmek için simgenin
-üzerine gelin.
+Küçük dizüstü ekranlarında (pencere 960 x 600'e kadar küçülür) araç çubuklarının yazıları simgelere
+dönüşür; adını görmek için simgenin üzerine gelin. Ölçüm tablosu sığmayan sütunları göstermez.
 
 ## 4. Osiloskop ekranında çalışma
 
@@ -365,7 +365,8 @@ dağılım olabilir.
   **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle. Görüntüler bölüm
   11'deki figürler gibi, birim eksen başlığında bir kez yazılarak çizilir ve **Settings > Images and
   figures**'ta seçilen genişlik ve etiket boyutuyla basılır. **1920 wide, as high as needed** boyutu,
-  tek görüntüdeki birkaç grafiğe o etiket boyutunun gerektirdiği yüksekliği verir.
+  tek görüntüdeki birkaç grafiğe o etiket boyutunun gerektirdiği yüksekliği verir. Pencere,
+  görüntünün ve etiketlerinin kâğıtta ne kadar büyük olacağını yazar, çok küçükse uyarır.
 - **To figure** (ya da grafiğin menüsündeki **Send to figure**) seçili grafiği göründüğü gibi Figure
   görünümünde açar: zoom'u, imleç olarak işaretleri, ok olarak notları, tablo olarak istatistikleri.
 - Grafiğin menüsünde ayrıca logaritmik eksenler, temizleme ve **Copy as an image** vardır.
@@ -459,9 +460,10 @@ kısa bir tablonun her örneğini işaretler, uzun bir kayıtta çizgi boyunca e
 kâğıt üzerinde siyah mürekkebe çevirir - bir dergi, bir tez ya da renksiz bir yazıcı için - ve geri
 döndürür. İzler artık çizgileriyle ayrılır: düz, kesikli, nokta-çizgi, noktalı, sonra aynıları gri.
 Desenin seçilemeyeceği gürültülü ya da sık bir iz düz siyah ya da gri olur; az örnekli izlere kendi
-işaretleri konur; Scope stilinde kendi bantlarında duran izlerin hepsi siyahtır, numaralarıyla
-ayrılırlar. PNG bu durumda gri tonlu bir görüntüdür, PDF'te hiç renk yoktur. Renkler kaybolmaz: bir
-tık daha onları geri getirir.
+işaretleri konur; içi dolu izler (iki kanalın histogramı gibi) gri bir tonla ya da taramayla ayrılır;
+Scope stilinde kendi bantlarında duran izlerin hepsi siyahtır, numaralarıyla ayrılırlar. PNG bu
+durumda gri tonlu bir görüntüdür, PDF'te hiç renk yoktur. Renkler kaybolmaz: bir tık daha onları geri
+getirir.
 
 **Örnekler arasındaki eğriler**: **As sampled** düz çizgiler çizer. **Sin(x)/x** örneklerden geçen
 bant sınırlı eğriyi çizer, osiloskobun hızlı bir kayıtta yaptığı gibi; periyot başına az örneği olan

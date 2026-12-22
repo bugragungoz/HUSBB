@@ -234,10 +234,15 @@ pub fn label_points(ui: &mut Ui, page: &mut Page) -> bool {
 /// Says so when the labels print too small to read.
 pub fn small_print(ui: &mut Ui, page: &Page) {
     let (pt, _) = page.points();
-    if pt < SMALL_PT - 0.05 {
+    if too_small(pt) {
         let text = format!("{pt:.1} pt is hard to read on paper: 6 to 8 pt reads well");
         ui.add(egui::Label::new(RichText::new(text).size(11.5).color(theme::p().warn)).wrap());
     }
+}
+
+/// Labels of `pt` points are hard to read on paper.
+pub fn too_small(pt: f32) -> bool {
+    pt < SMALL_PT - 0.05
 }
 
 impl FigurePrefs {
@@ -1203,6 +1208,7 @@ fn paint_prims(base: &egui::Painter, prims: &[Prim], xf: Xf) {
                     Some(d) => p.extend(dashes(&pts, pen, d, xf.k, true)),
                 }
             }
+            Prim::Strokes { segs, pen } => p.extend(segs.iter().map(|s| Shape::line_segment(s.map(|q| xf.p(q)), stroke(pen, xf.k)))),
             Prim::Poly { pts, fill } => {
                 p.add(Shape::convex_polygon(pts.iter().map(|q| xf.p(*q)).collect(), c32(*fill), Stroke::NONE));
             }
@@ -2206,11 +2212,14 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
     let Some(fig) = ed.fig.as_ref() else { return };
     let Some(c) = at else {
         let cm = [fig.print_cm, fig.print_cm * fig.height as f32 / fig.width.max(1) as f32];
-        let text = format!(
-            "{} × {} px   ·   prints {:.1} × {:.1} cm   ·   wheel: zoom (Shift: height)   ·   drag: move   ·   right-click: menu",
-            fig.width, fig.height, cm[0], cm[1]
-        );
-        pa.text(pos2(page.left(), y), egui::Align2::LEFT_CENTER, text, theme::mono(11.5), t.muted);
+        let mut parts = vec![format!("{} × {} px", fig.width, fig.height), format!("prints {:.1} × {:.1} cm", cm[0], cm[1])];
+        parts.extend(["wheel: zoom (Shift: height)", "drag: move", "right-click: menu"].map(String::from));
+        // as many of them as there is room for
+        let line = |n: usize| pa.layout_no_wrap(parts[..n].join("   ·   "), FontId::proportional(12.0), t.muted);
+        let galley = (1..=parts.len()).rev().map(line).find(|g| page.left() + g.size().x < r.right() - 8.0);
+        if let Some(g) = galley {
+            pa.galley(pos2(page.left(), y - g.size().y / 2.0), g, t.muted);
+        }
         return;
     };
     // an axis's title without the unit, which the value has

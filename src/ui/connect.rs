@@ -379,7 +379,7 @@ fn mark(p: &egui::Painter, ctx: &egui::Context, c: egui::Pos2, m: Mark, color: C
 const TIPS: &[(&str, &str)] = &[
     ("Drag 1 2 M", "move a trace; drag T for the trigger level, ▼ for the trigger point"),
     ("Right-click", "measure the trace under the pointer, cursors, hold, copy"),
-    ("Point at a row", "of the measurements: the screen shows where it is taken"),
+    ("Figure view", "this screen as an image for a report: title, notes, cursors; PNG, SVG or PDF"),
     ("Wheel, drag", "zoom and pan time; Esc shows the whole record again"),
     ("Ctrl+K", "find any command by its name"),
     ("Space S H", "run/stop, single, hold - then ← → step through the history"),
@@ -387,15 +387,17 @@ const TIPS: &[(&str, &str)] = &[
 
 /// A card over the corner of the scope screen, shown until it is closed once.
 pub fn first_run_tips(app: &mut HusbbApp, ctx: &egui::Context, screen: Rect) {
-    if screen.width() < 460.0 || screen.height() < 280.0 {
+    // (a window too small for it goes without, rather than have it over the toolbar)
+    if screen.width() < 460.0 || screen.height() < 324.0 {
         return;
     }
+    let edge = if screen.height() < 380.0 { 8.0 } else { 58.0 };
     let t = theme::p();
     let mut close = false;
     egui::Area::new(egui::Id::unique("husbb_first_run_tips"))
         .order(egui::Order::Middle)
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(screen.right_bottom() - vec2(58.0, 58.0))
+        .fixed_pos(screen.right_bottom() - vec2(58.0, edge))
         .show(ctx, |ui| {
             theme::dialog(16).show(ui, |ui| {
                 ui.set_width(340.0);
@@ -408,10 +410,12 @@ pub fn first_run_tips(app: &mut HusbbApp, ctx: &egui::Context, screen: Rect) {
                         }
                     });
                 });
+                let wide = |s: &str| ui.painter().layout_no_wrap(s.to_string(), theme::mono(11.5), t.ink).size().x;
+                let keys_w = TIPS.iter().map(|(keys, _)| wide(keys)).fold(0.0, f32::max).ceil() + 6.0;
                 for (keys, what) in TIPS {
                     ui.horizontal_top(|ui| {
-                        ui.allocate_ui_with_layout(vec2(84.0, 16.0), Layout::left_to_right(Align::Min), |ui| {
-                            ui.set_min_width(84.0);
+                        ui.allocate_ui_with_layout(vec2(keys_w, 16.0), Layout::left_to_right(Align::Min), |ui| {
+                            ui.set_min_width(keys_w);
                             ui.label(RichText::new(*keys).font(theme::mono(11.5)).color(t.ink));
                         });
                         ui.add(egui::Label::new(RichText::new(*what).size(12.0).color(t.muted)).wrap());

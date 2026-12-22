@@ -32,6 +32,7 @@ pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
                 Prim::Rect { r, fill, stroke, radius } => page.shape(*fill, stroke.as_ref(), false, |p| p.rect(r, *radius)),
                 Prim::Line { pts, pen } if pts.len() >= 2 => page.shape(None, Some(pen), true, |p| p.polyline(pts, false)),
                 Prim::Poly { pts, fill } if pts.len() >= 3 => page.shape(Some(*fill), None, false, |p| p.polyline(pts, true)),
+                Prim::Strokes { segs, pen } if !segs.is_empty() => page.shape(None, Some(pen), false, |p| segs.iter().for_each(|s| p.polyline(s, false))),
                 Prim::Area { pts, base, fill } if pts.len() >= 2 => page.shape(Some(*fill), None, false, |p| p.polyline(&area_corners(pts, *base), true)),
                 Prim::Ellipse { c, r, fill, stroke } => page.shape(*fill, stroke.as_ref(), false, |p| p.ellipse(*c, *r)),
                 Prim::Marks { at, shape, r, fill, stroke } if !at.is_empty() => page.shape(*fill, stroke.as_ref(), true, |p| {

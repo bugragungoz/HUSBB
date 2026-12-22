@@ -154,42 +154,50 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
     {
         start(app, shared);
     }
-    match &app.bode.sweep {
-        Some(s) => {
-            if s.running() {
-                ui.add(egui::ProgressBar::new(s.progress() as f32).desired_width(150.0).desired_height(8.0));
-                ui.label(RichText::new(format!("{}/{}", s.points.len(), s.freqs.len())).font(theme::mono(12.0)).color(t.ink));
-            }
-            ui.label(RichText::new(&s.status).size(12.5).color(t.muted));
-        }
-        None if !ready => {
-            ui.label(RichText::new("Connect the scope (or start the demo) and turn the link on").size(12.5).color(t.muted));
-        }
-        None => {
-            ui.label(RichText::new("Frequency response with the built-in generator").size(12.5).color(t.muted));
-        }
-    }
+    let running = app.bode.running();
+    let status = match &app.bode.sweep {
+        Some(s) => s.status.clone(),
+        None if !ready => "Connect the scope (or start the demo) and turn the link on".to_string(),
+        None => "Frequency response with the built-in generator".to_string(),
+    };
+    // the buttons keep their words where the state of the sweep still has its room
+    let words = ["Clear", "Save image", "To figure", "Save CSV"];
+    let icons = [Icon::Trash, Icon::Export, Icon::Figure, Icon::SaveAs];
+    let gap = ui.spacing().item_spacing.x;
+    let need: f32 = words.iter().zip(icons).map(|(w, i)| widgets::width_of_button(ui, Some(i), w) + gap).sum();
+    let state = if running { PROGRESS_W + 170.0 } else { 200.0 };
+    let [clear, image, figure, csv] = if need + state <= ui.available_width() { words } else { [""; 4] };
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let has = !app.bode.points().is_empty();
-        let running = app.bode.running();
-        if widgets::button_ex(ui, Some(Icon::Trash), "Clear", has && !running, false).clicked() {
+        if widgets::button_ex(ui, Some(Icon::Trash), clear, has && !running, false).on_hover_text("Clear: remove this sweep from the graphs").clicked() {
             app.bode.sweep = None;
             app.bode.views = Default::default();
         }
-        if widgets::button_ex(ui, Some(Icon::Export), "Save image", has, false).on_hover_text("Both graphs as one picture: PNG, SVG or PDF").clicked() {
+        if widgets::button_ex(ui, Some(Icon::Export), image, has, false).on_hover_text("Save image: both graphs as one picture, PNG, SVG or PDF").clicked() {
             save_image(app);
         }
-        if widgets::button_ex(ui, Some(Icon::Figure), "To figure", has, false)
-            .on_hover_text("Gain and phase in one figure for a report: title, notes, cursors; PNG, SVG or PDF")
+        if widgets::button_ex(ui, Some(Icon::Figure), figure, has, false)
+            .on_hover_text("To figure: gain and phase in one figure for a report, with title, notes and cursors; PNG, SVG or PDF")
             .clicked()
         {
             super::figure_view::run(app, super::figure_view::Act::FromBode, None);
         }
-        if widgets::button_ex(ui, Some(Icon::SaveAs), "Save CSV", has, false).on_hover_text("Frequency, gain (dB), phase (°) and both amplitudes (V rms)").clicked() {
+        if widgets::button_ex(ui, Some(Icon::SaveAs), csv, has, false).on_hover_text("Save CSV: frequency, gain (dB), phase (°) and both amplitudes (V rms)").clicked() {
             save_csv(app);
         }
+        // the state of the sweep in what is left, cut short where it is longer
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            if let Some(s) = app.bode.sweep.as_ref().filter(|s| s.running()) {
+                ui.add(egui::ProgressBar::new(s.progress() as f32).desired_width(PROGRESS_W).desired_height(8.0).fill(t.accent));
+                ui.label(RichText::new(format!("{}/{}", s.points.len(), s.freqs.len())).font(theme::mono(12.0)).color(t.ink));
+            }
+            ui.add(egui::Label::new(RichText::new(status).size(12.5).color(t.muted)).truncate());
+        });
     });
 }
+
+/// How long the bar is that shows how far a sweep has come.
+const PROGRESS_W: f32 = 150.0;
 
 /// Rough length of a sweep: a record or two per frequency, more at low frequencies.
 fn estimate_secs(cfg: &Config) -> f64 {
@@ -262,7 +270,7 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
             widgets::caption(ui, format!("-3 dB below the {}, {}", shape.reference_name(), db(r)));
         }
         widgets::value_row(ui, "Phase margin", &text(s.phase_margin.map(|(f, m)| format!("{m:.1}° at {}", si(f, "Hz")))), t.ink);
-        widgets::value_row(ui, "Gain margin", &text(s.gain_margin.map(|(f, m)| format!("{m:.1} dB at {}", si(f, "Hz")))), t.ink);
+        widgets::value_row(ui, "Gain margin", &text(s.gain_margin.map(|(f, m)| format!("{m:.1}dB at {}", si(f, "Hz")))), t.ink);
         ui.add_space(6.0);
         let phase = bode::unwrapped_phase(points);
         egui::Grid::new("bode_table").num_columns(3).spacing([14.0, 2.0]).striped(true).show(ui, |ui| {
@@ -345,7 +353,7 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
     if let Some((f, m)) = s.gain_margin {
         gain.vlines.push(line(f, String::new(), t.warn));
         phase.vlines.push(line(f, String::new(), t.warn));
-        gain.spans.push(Span { x: f, from: -m, to: 0.0, label: format!("GM {m:.1} dB"), color: rgb(t.warn) });
+        gain.spans.push(Span { x: f, from: -m, to: 0.0, label: format!("GM {m:.1}dB"), color: rgb(t.warn) });
     }
     if let Some(f) = current {
         gain.vlines.push(VLine { x: f, label: String::new(), color: rgb(t.info), dashed: false });
@@ -355,7 +363,7 @@ fn charts(points: &[Point], s: &Summary, cfg: &Config, current: Option<f64>) -> 
 
 /// A gain in dB with its sign, without a "-0.00" for a gain that rounds to zero.
 fn db(v: f64) -> String {
-    format!("{:+.2} dB", unsigned_zero(v, 0.005))
+    format!("{:+.2}dB", unsigned_zero(v, 0.005))
 }
 
 /// `v`, or a positive zero when it rounds to zero at the shown precision.
@@ -377,7 +385,7 @@ fn footer(s: &Summary) -> Vec<String> {
         out.push(format!("Phase margin {m:.1}° at {}", si(f, "Hz")));
     }
     if let Some((f, m)) = s.gain_margin {
-        out.push(format!("Gain margin {m:.1} dB at {}", si(f, "Hz")));
+        out.push(format!("Gain margin {m:.1}dB at {}", si(f, "Hz")));
     }
     out
 }

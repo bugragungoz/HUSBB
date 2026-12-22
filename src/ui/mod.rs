@@ -298,7 +298,8 @@ pub struct HusbbApp {
     settings_open: bool,
     settings_tab: settings::Section,
     /// How much the toolbar drops to stay on one line, from the widths it measured.
-    toolbar_fit: ToolbarFit,
+    toolbar_fit: widgets::BarFit<5>,
+    bottom_fit: widgets::BarFit<3>,
     /// Automation: a toolbar menu to open for a screenshot ("app" or "export").
     open_menu: Option<&'static str>,
     snack: Option<Snack>,
@@ -429,7 +430,8 @@ impl HusbbApp {
             view_divs: (0.0, 0.0),
             settings_open: false,
             settings_tab: settings::Section::default(),
-            toolbar_fit: ToolbarFit::default(),
+            toolbar_fit: Default::default(),
+            bottom_fit: Default::default(),
             open_menu: None,
             snack: None,
             undo: undo::History::default(),
@@ -1467,43 +1469,6 @@ const FRESH: Duration = Duration::from_secs(10);
 
 // --- toolbar -------------------------------------------------------------------------------------
 
-/// The toolbar stays on one line by dropping words, then controls, step by step: 0 shows
-/// everything; 1 drops the model name and the link's word; 2 shows Single, Auto and Hold as
-/// icons; 3 puts the views in a drop-down; 4 shows Export as an icon. Each step's width is
-/// measured as it is drawn, so the widest step that fits is chosen whatever the theme, the
-/// interface size or the window.
-#[derive(Default)]
-struct ToolbarFit {
-    /// The width the bar needed at each step; 0 until that step has been drawn.
-    need: [f32; ToolbarFit::LAST + 1],
-    /// What the widths depend on: the theme, the interface size, a session and hold.
-    key: Option<(theme::ThemeId, u32, bool, bool)>,
-}
-
-impl ToolbarFit {
-    /// Room kept between the two halves of the bar.
-    const GAP: f32 = 12.0;
-    /// The narrowest step.
-    const LAST: usize = 4;
-
-    fn step(&mut self, width: f32, key: (theme::ThemeId, u32, bool, bool)) -> usize {
-        if self.key != Some(key) {
-            *self = ToolbarFit { key: Some(key), ..Default::default() };
-        }
-        // the first step not known to be too wide; one never drawn is tried
-        (0..Self::LAST).find(|&i| self.need[i] == 0.0 || self.need[i] + Self::GAP <= width).unwrap_or(Self::LAST)
-    }
-
-    /// After drawing: where the left half ended and the right one began. True when the step
-    /// turned out too wide and the bar should be drawn again at the next step.
-    fn measured(&mut self, step: usize, width: f32, left_end: f32, right_start: f32) -> bool {
-        let need = width - (right_start - left_end);
-        let first = self.need[step] == 0.0;
-        self.need[step] = need;
-        first && step < Self::LAST && need + Self::GAP > width
-    }
-}
-
 impl HusbbApp {
     /// Left: the app and the instrument, then acquisition (run / stop, single, auto) and what to
     /// look at (view, hold). Right: the link, export, panels, help and settings.
@@ -1511,11 +1476,11 @@ impl HusbbApp {
         let t = theme::p();
         // narrower windows (laptops, a docked side panel) drop words before anything overlaps
         let w = ui.available_width();
-        let key = (self.prefs.theme, (ctx.zoom_factor() * 100.0).round() as u32, self.session.is_some(), self.hold.is_some());
-        let step = self.toolbar_fit.step(w, key);
+        let step = self.toolbar_fit.step(ui, w, u32::from(self.session.is_some()) | u32::from(self.hold.is_some()) << 1);
         let compact = step >= 1; // no model name, no "Live link" text
         let tight = step >= 2; // Single, Auto and Hold as icons
         let narrow = step >= 3; // the views in a drop-down
+        let tiny = step >= 4; // Export as an icon
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             // files, layout, help and settings
@@ -1613,7 +1578,7 @@ impl HusbbApp {
                 }
                 widgets::divider(ui, 24.0);
                 // export: one click to the folder from Settings; the caret opens Save as
-                let (export, caret) = widgets::split_button(ui, Icon::Export, if step >= ToolbarFit::LAST { "" } else { "Export" });
+                let (export, caret) = widgets::split_button(ui, Icon::Export, if tiny { "" } else { "Export" });
                 if self.open_menu == Some("export") && d.is_some() {
                     self.open_menu = None;
                     egui::Popup::open_id(ctx, egui::Popup::default_response_id(&caret));
@@ -1650,10 +1615,7 @@ impl HusbbApp {
                 let (lr, resp) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
                 widgets::led(ui.painter(), lr.center(), dot, 3.5);
                 resp.on_hover_text(text);
-                if self.toolbar_fit.measured(step, w, left_end, ui.min_rect().left()) {
-                    ctx.request_discard("the toolbar is too wide for this step");
-                    ctx.request_repaint();
-                }
+                self.toolbar_fit.measured(ui, step, w, left_end, ui.min_rect().left());
             });
         });
     }
@@ -1858,7 +1820,8 @@ impl HusbbApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(small(format!("{}  v{}", t.id.label(), env!("CARGO_PKG_VERSION")), muted));
                 if let Some(e) = &shared.last_error {
-                    ui.label(small(e.clone(), t.warn));
+                    // in what is left of the line, cut short where it is longer
+                    ui.add(egui::Label::new(small(e.clone(), t.warn)).truncate());
                 }
             });
         });

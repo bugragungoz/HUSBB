@@ -722,7 +722,7 @@ pub fn fmt_value(v: f64, unit: &str, sig: usize) -> String {
         return "--".into();
     }
     match unit {
-        u if u.starts_with("dB") => format!("{v:.2} {u}"),
+        u if u.starts_with("dB") => format!("{v:.2}{u}"),
         "%" => format!("{v:.2}%"),
         "°" => format!("{v:.2}°"),
         "" => {

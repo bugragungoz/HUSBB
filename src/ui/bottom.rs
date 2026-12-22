@@ -17,15 +17,26 @@ use super::{BottomTab, HusbbApp, dock, theme, widgets};
 pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
+        // where the buttons would lie on the tabs they drop words: the longest first, then all but
+        // the span the measurements are taken over
+        let (span, span_off) = app.gate_chip();
+        let w = ui.available_width();
+        let step = app.bottom_fit.step(ui, w, app.prefs.bottom as u32 | (span.len() as u32) << 2);
         widgets::tab_bar(ui, &mut app.prefs.bottom, &[(BottomTab::Measurements, "Measurements"), (BottomTab::Trend, "Trend"), (BottomTab::Decode, "Decode")]);
+        let left_end = ui.min_rect().right();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // the statistics belong to the table, and the trend plots the measurements of the table
-            if app.prefs.bottom == BottomTab::Measurements && widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
+            if app.prefs.bottom == BottomTab::Measurements
+                && widgets::button(ui, Some(Icon::Reset), ["Reset statistics", "Reset", ""][step])
+                    .on_hover_text("Reset statistics: mean, minimum, maximum, σ and count start again")
+                    .clicked()
+            {
                 app.pipe.reset_stats();
                 super::session_file::reanalyse(app);
             }
+            let word = |w: &'static str| if step < 2 { w } else { "" };
             if app.prefs.bottom != BottomTab::Decode {
-                let add = widgets::button(ui, Some(Icon::Plus), "Add").on_hover_text("Add a measurement to the table");
+                let add = widgets::button(ui, Some(Icon::Plus), word("Add")).on_hover_text("Add a measurement to the table");
                 egui::Popup::menu(&add).width(300.0).show(|ui| {
                     egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                         if let Some(it) = dock::measurement_matrix(ui, &mut app.prefs.items) {
@@ -35,20 +46,19 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 });
             }
             if app.prefs.bottom == BottomTab::Measurements
-                && widgets::button_ex(ui, Some(Icon::Copy), "Copy", !app.prefs.items.is_empty(), false)
-                    .on_hover_text("The table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
+                && widgets::button_ex(ui, Some(Icon::Copy), word("Copy"), !app.prefs.items.is_empty(), false)
+                    .on_hover_text("Copy the table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
                     .clicked()
             {
                 copy_table(app, d, false);
             }
             if app.prefs.bottom == BottomTab::Measurements {
-                let (text, off) = app.gate_chip();
-                let tip = if off {
+                let tip = if span_off {
                     "The time cursors are off, so the whole record is measured: turn them on, or choose another span"
                 } else {
                     "The part of the record the measurements are taken over, and whether the statistics count records or cycles"
                 };
-                let b = widgets::button_ex(ui, Some(Icon::ZoomBox), &text, true, app.prefs.gate != Gate::Record || app.prefs.per_cycle).on_hover_text(tip);
+                let b = widgets::button_ex(ui, Some(Icon::ZoomBox), &span, true, app.prefs.gate != Gate::Record || app.prefs.per_cycle).on_hover_text(tip);
                 egui::Popup::menu(&b).width(210.0).show(|ui| app.gate_menu(ui));
             }
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
@@ -63,6 +73,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     save_decode_csv(app, d);
                 }
             }
+            app.bottom_fit.measured(ui, step, w, left_end, ui.min_rect().left());
         });
     });
     ui.add_space(4.0);
@@ -73,9 +84,35 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     }
 }
 
-const COLS: [(&str, f32); 8] = [("Measurement", 150.0), ("Source", 72.0), ("Value", 96.0), ("Mean", 96.0), ("Min", 96.0), ("Max", 96.0), ("σ", 90.0), ("Count", 64.0)];
-/// Shown while a measurement of the table has a limit.
-const LIMIT_COLS: [(&str, f32); 2] = [("Limit", 176.0), ("Failed", 64.0)];
+/// The columns of the table and their widths. The last two are there while a measurement has a
+/// limit.
+const COLS: [(&str, f32); 10] = [
+    ("Measurement", 150.0),
+    ("Source", 72.0),
+    ("Value", 96.0),
+    ("Mean", 96.0),
+    ("Min", 96.0),
+    ("Max", 96.0),
+    ("σ", 90.0),
+    ("Count", 64.0),
+    ("Limit", 176.0),
+    ("Failed", 64.0),
+];
+
+/// The columns a table this wide has whole, as half a number reads as another one: the statistics
+/// give way from the right, before what a limit says.
+fn columns_that_fit(width: f32, limits: bool) -> Vec<usize> {
+    let mut left = width;
+    let order = [0, 1, 2, 9, 8, 3, 4, 5, 6, 7].into_iter().filter(|k| limits || *k < 8);
+    let mut shown: Vec<usize> = order
+        .take_while(|&k| {
+            left -= COLS[k].1;
+            left >= 0.0
+        })
+        .collect();
+    shown.sort_unstable();
+    shown
+}
 
 fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let row_h = 20.0;
@@ -84,10 +121,11 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     let mut x = hr.left() + 8.0;
     let limits_on = app.prefs.limits.active(&app.prefs.items);
-    let extra: &[(&str, f32)] = if limits_on { &LIMIT_COLS } else { &[] };
-    for (i, (name, w)) in COLS.iter().chain(extra).enumerate() {
+    let shown = columns_that_fit(hr.width() - 8.0, limits_on);
+    for &i in &shown {
+        let (name, w) = COLS[i];
         let (pos, align) = if i < 2 { (pos2(x, hr.center().y), Align2::LEFT_CENTER) } else { (pos2(x + w - 10.0, hr.center().y), Align2::RIGHT_CENTER) };
-        ui.painter().text(pos, align, *name, FontId::new(11.5, theme::medium()), theme::p().muted);
+        ui.painter().text(pos, align, name, FontId::new(11.5, theme::medium()), theme::p().muted);
         x += w;
     }
     if app.prefs.items.is_empty() {
@@ -156,6 +194,11 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             let value = d.and_then(|d| d.value(item));
             let st = app.pipe.stats.get(item).copied().unwrap_or_default();
             let fmt = |v: f64| if st.count > 0 { format_value(Some(v), unit) } else { "--".into() };
+            let (limit, failed) = match app.prefs.limits.bounds(item).filter(|_| limits_on) {
+                Some(b) => (b.describe(unit), app.limits.per_item.get(item).copied().unwrap_or_default().failed.to_string()),
+                None => (String::new(), String::new()),
+            };
+            let failing = failed.parse::<u64>().is_ok_and(|n| n > 0);
             let cells = [
                 item.kind.name().to_string(),
                 item.source_label().to_string(),
@@ -165,10 +208,13 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 fmt(st.max),
                 if st.count > 1 { super::analysis::format_sig(Some(st.std_dev()), unit, 3) } else { "--".into() },
                 st.count.to_string(),
+                limit,
+                failed,
             ];
             let verdict = d.and_then(|d| app.prefs.limits.verdict(item, d));
             let mut x = rr.left() + 8.0;
-            for (i, ((_, w), text)) in COLS.iter().zip(cells).enumerate() {
+            for (i, text) in cells.into_iter().enumerate().filter(|(i, _)| shown.contains(i)) {
+                let w = COLS[i].1;
                 let color = match i {
                     0 => theme::p().ink,
                     1 => item.color(),
@@ -178,6 +224,8 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                         None => theme::p().ink,
                     },
                     7 => theme::p().faint,
+                    9 if failing => theme::p().stop,
+                    9 => theme::p().faint,
                     _ => theme::p().muted,
                 };
                 let f = if i == 0 {
@@ -193,20 +241,6 @@ fn table(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     p.text(pos2(x + w - 10.0, rr.center().y), Align2::RIGHT_CENTER, text, f, color);
                 }
                 x += w;
-            }
-            if limits_on {
-                let (text, failed) = match app.prefs.limits.bounds(item) {
-                    Some(b) => {
-                        let c = app.limits.per_item.get(item).copied().unwrap_or_default();
-                        (b.describe(unit), c.failed.to_string())
-                    }
-                    None => (String::new(), String::new()),
-                };
-                let failing = failed.parse::<u64>().is_ok_and(|n| n > 0);
-                for ((_, w), (text, color)) in LIMIT_COLS.iter().zip([(text, theme::p().muted), (failed, if failing { theme::p().stop } else { theme::p().faint })]) {
-                    p.text(pos2(x + w - 10.0, rr.center().y), Align2::RIGHT_CENTER, text, font.clone(), color);
-                    x += w;
-                }
             }
             // the last values as a sparkline
             let spark = Rect::from_min_max(pos2(x + 12.0, rr.top() + 4.0), pos2((x + 260.0).min(rr.right() - 34.0), rr.bottom() - 4.0));
@@ -633,6 +667,17 @@ fn elapsed(t: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_narrow_table_leaves_out_whole_columns() {
+        assert_eq!(super::columns_that_fit(1000.0, true), (0..10).collect::<Vec<_>>());
+        assert_eq!(super::columns_that_fit(1000.0, false), (0..8).collect::<Vec<_>>());
+        assert_eq!(super::columns_that_fit(620.0, false), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(super::columns_that_fit(605.0, false), [0, 1, 2, 3, 4]);
+        // what a limit says stays, and stands where it always does
+        assert_eq!(super::columns_that_fit(760.0, true), [0, 1, 2, 3, 4, 8, 9]);
+        assert_eq!(super::columns_that_fit(560.0, true), [0, 1, 2, 8, 9]);
+    }
+
     #[test]
     fn plain_numbers_drop_binary_noise() {
         assert_eq!(super::plain(3.2800000000000002), "3.28");

@@ -50,6 +50,60 @@ pub fn primary(ui: &mut Ui, icon: Option<Icon>, label: &str, enabled: bool) -> R
     draw_button(ui, icon, label, enabled, false, Kind::Primary)
 }
 
+/// A bar with two halves stays on one line by dropping words, then controls, step by step: at
+/// step 0 it shows everything. Each step's width is measured as it is drawn, so the widest step
+/// that fits is chosen whatever the theme, the interface size or the window.
+pub struct BarFit<const STEPS: usize> {
+    /// The width the bar needed at each step; 0 until that step has been drawn.
+    need: [f32; STEPS],
+    /// What the widths depend on: the theme, the interface size and what the bar has to show.
+    key: Option<(theme::ThemeId, u32, u32)>,
+}
+
+impl<const STEPS: usize> Default for BarFit<STEPS> {
+    fn default() -> Self {
+        BarFit { need: [0.0; STEPS], key: None }
+    }
+}
+
+impl<const STEPS: usize> BarFit<STEPS> {
+    /// Room kept between the two halves of the bar.
+    const GAP: f32 = 12.0;
+    /// The narrowest step.
+    const LAST: usize = STEPS - 1;
+
+    /// The step to draw a bar of this width at. `shows` stands for what else makes it wider: a
+    /// button that is not always there, a number in a label.
+    pub fn step(&mut self, ui: &Ui, width: f32, shows: u32) -> usize {
+        self.step_for(width, (theme::p().id, (ui.ctx().zoom_factor() * 100.0).round() as u32, shows))
+    }
+
+    fn step_for(&mut self, width: f32, key: (theme::ThemeId, u32, u32)) -> usize {
+        if self.key != Some(key) {
+            *self = BarFit { key: Some(key), ..Default::default() };
+        }
+        // the first step not known to be too wide; one never drawn is tried
+        (0..Self::LAST).find(|&i| self.need[i] == 0.0 || self.need[i] + Self::GAP <= width).unwrap_or(Self::LAST)
+    }
+
+    /// After drawing: where the left half ended and the right one began. A step that turned out
+    /// too wide is drawn again as the next one, before anyone sees it.
+    pub fn measured(&mut self, ui: &Ui, step: usize, width: f32, left_end: f32, right_start: f32) {
+        if self.too_wide(step, width, left_end, right_start) {
+            ui.ctx().request_discard("the bar is too wide for this step");
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Notes what `step` needed; true when that was news, and more than there is.
+    fn too_wide(&mut self, step: usize, width: f32, left_end: f32, right_start: f32) -> bool {
+        let need = width - (right_start - left_end);
+        let first = self.need[step] == 0.0;
+        self.need[step] = need;
+        first && step < Self::LAST && need + Self::GAP > width
+    }
+}
+
 /// How wide [`button`] is with this icon and label.
 pub fn width_of_button(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
     button_width(ui, icon, label).0
@@ -792,4 +846,37 @@ fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
         })
         .collect();
     pa.line(wave, Stroke::new(1.3, t.ch1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_shows_the_most_that_fits() {
+        const NEED: [f32; 4] = [1240.0, 980.0, 700.0, 420.0];
+        let mut bar = BarFit::<4>::default();
+        // draws the bar as the frame loop does, again as long as a step turns out too wide
+        let mut draw = |width: f32, shows: u32, need: [f32; 4]| -> (usize, usize) {
+            for passes in 1..=4 {
+                let step = bar.step_for(width, (theme::ThemeId::Bugra, 100, shows));
+                if !bar.too_wide(step, width, need[step] / 2.0, width - need[step] / 2.0) {
+                    return (step, passes);
+                }
+            }
+            unreachable!("a step is tried twice")
+        };
+        // everything at first, which is too wide here; from then on its width is known
+        assert_eq!(draw(1000.0, 0, NEED), (1, 2));
+        assert_eq!(draw(1000.0, 0, NEED), (1, 1));
+        assert_eq!(draw(1500.0, 0, NEED), (0, 1));
+        assert_eq!(draw(500.0, 0, NEED), (3, 2));
+        // a gap stays between the halves, and the last step is taken however narrow it gets
+        assert_eq!(draw(1240.0 + 11.0, 0, NEED), (1, 1));
+        assert_eq!(draw(1240.0 + 12.0, 0, NEED), (0, 1));
+        assert_eq!(draw(300.0, 0, NEED), (3, 1));
+        // a longer label: measured anew
+        assert_eq!(draw(1252.0, 1, NEED.map(|n| n + 30.0)), (1, 2));
+        assert_eq!(draw(1282.0, 1, NEED.map(|n| n + 30.0)), (0, 1));
+    }
 }

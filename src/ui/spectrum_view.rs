@@ -355,7 +355,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                 taken.push(room);
             }
             let order = d.tone.and_then(|f| harmonic(pk.freq, f, s.resolution())).map_or(String::new(), |h| format!("H{h}"));
-            lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1} dBV  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
+            lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1}dBV  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
         }
         if d.distortion.is_none() && !peaks.is_empty() {
             lines.push((4, String::new(), ink));
@@ -364,16 +364,16 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         if let Some(dist) = &d.distortion {
             lines.push((2, String::new(), ink));
             lines.push((4, format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
-            lines.push((2, format!("THD    {:.3}%  ({:.1} dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), ink));
+            lines.push((2, format!("THD    {:.3}%  ({:.1}dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), ink));
             let dbc: Vec<String> = dist.harmonic_levels.iter().take(4).enumerate().map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental))).collect();
             if !dbc.is_empty() {
                 lines.push((5, format!("dBc    {}", dbc.join("  ")), theme::p().muted));
             }
             if dist.thd < 0.1 {
                 lines.push((4, format!("THD+N  {:.3}%", 100.0 * dist.thd_n), ink));
-                lines.push((5, format!("SFDR   {:.1} dB", dist.sfdr_db), ink));
-                lines.push((5, format!("SNR    {:.1} dB", dist.snr_db), ink));
-                lines.push((5, format!("SINAD  {:.1} dB", dist.sinad_db), ink));
+                lines.push((5, format!("SFDR   {:.1}dB", dist.sfdr_db), ink));
+                lines.push((5, format!("SNR    {:.1}dB", dist.snr_db), ink));
+                lines.push((5, format!("SINAD  {:.1}dB", dist.sinad_db), ink));
                 lines.push((5, format!("ENOB   {:.2} bit", dist.enob), ink));
             } else {
                 lines.push((5, "SNR, SINAD, ENOB: for sine waves".to_string(), theme::p().faint));
@@ -503,7 +503,7 @@ fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spe
     for (src, s) in spectra {
         let i = (f / s.df).round() as usize;
         if let Some(&v) = s.vrms.get(i) {
-            lines.push((format!("{:<4} {:>7.1} dBV  {}", src.display(), db(v), si(v, "V")), src.color()));
+            lines.push((format!("{:<4} {:>7.1}dBV  {}", src.display(), db(v), si(v, "V")), src.color()));
         }
     }
     p.line_segment([pos2(pos.x, ax.plot.top()), pos2(pos.x, ax.plot.bottom())], Stroke::new(1.0, theme::p().border));

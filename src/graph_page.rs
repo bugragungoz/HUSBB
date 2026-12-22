@@ -47,6 +47,11 @@ pub fn width(charts: &[Chart], cols: usize, aspect: f32, print_cm: f32, points: 
     (around * 2.0 / (aspect - BANDS).max(0.1)).clamp(least_width(cols, print_cm, points), 1600.0)
 }
 
+/// How large, in points, the labels of the axes print on a page laid out at a width of `w`.
+pub fn points(w: f32, print_cm: f32) -> f32 {
+    TICK * print_cm / 2.54 * 72.0 / w
+}
+
 /// The width at which the labels print at `points`; for graphs side by side, two thirds of that.
 fn least_width(cols: usize, print_cm: f32, points: f32) -> f32 {
     let across = (TICK * print_cm / 2.54 * 72.0 / points.max(1.0)).clamp(560.0, 1000.0);
@@ -242,10 +247,12 @@ fn series(p: &mut Painter, s: &Series, c: &Chart, r: Bx, sx: &dyn Fn(f64) -> f32
 fn marks(p: &mut Painter, c: &Chart, r: Bx, sx: &dyn Fn(f64) -> f32, sy: &dyn Fn(f64) -> f32) {
     let look = p.look;
     let within = |x: f64| (0.0..=1.0).contains(&c.x.frac(x));
-    let wide = |s: &str| if s.is_empty() { 0.0 } else { fonts::width(s, TICK, Font::Bold) + 10.0 };
+    let wide = |s: &str| if s.is_empty() { 0.0 } else { fonts::width(s, TICK, Font::Medium) + 12.0 };
     let tag = |p: &mut Painter, x: f32, y: f32, text: String, col: Rgba| {
-        p.rect(Bx::new(x, y, x + wide(&text), y + 16.0), Some(col), None, 2.0);
-        p.text_mid(x + 5.0, y + 8.0, text, TICK, Font::Bold, look.ink_on(col), Anchor::Start);
+        // on paper in an outline: print reads best in black on white
+        let (fill, line) = if look.dark { (col, None) } else { (look.panel, Some(Pen::new(1.0, col))) };
+        p.rect(Bx::new(x, y, x + wide(&text), y + 16.0), Some(fill), line, 2.0);
+        p.text_mid(x + 6.0, y + 8.0, text, TICK, Font::Medium, look.ink_on(fill), Anchor::Start);
     };
     let set = |s: &str| look.number(s.to_string());
     let shown: Vec<_> = c.vlines.iter().filter(|v| within(v.x)).map(|v| (sx(v.x), set(&v.label), colour(look, v.color), v.dashed)).collect();

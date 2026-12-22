@@ -806,6 +806,8 @@ pub fn apply(ctx: &egui::Context, id: ThemeId) {
         sp.combo_height = 320.0;
         sp.slider_width = 160.0;
         sp.menu_margin = egui::Margin::same(6);
+        // a scroll bar under the pointer stays clear of what is beside it
+        sp.scroll.bar_width = 6.0;
 
         let v = &mut style.visuals;
         v.dark_mode = p.dark;

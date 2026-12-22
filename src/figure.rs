@@ -8,6 +8,7 @@
 //! [`svg`] writes them as SVG and [`png`] rasterises that with the bundled fonts, so a file looks
 //! as the figure did on screen.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -438,6 +439,16 @@ impl Marker {
     }
 }
 
+/// How the area under a filled trace is drawn: in a tint of its colour, or hatched, which tells one
+/// black trace from another.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Shade {
+    #[default]
+    Tint,
+    Rising,
+    Falling,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Trace {
@@ -469,6 +480,9 @@ pub struct Trace {
     pub shift: f64,
     /// Filled lightly down to zero, or to the bottom where there is none (decibels, a log axis).
     pub area: bool,
+    /// How; chosen as the figure is drawn.
+    #[serde(skip)]
+    pub shade: Shade,
     /// The samples in their order are a path - one channel against another, a characteristic up
     /// and down - and not values over an ascending axis.
     pub path: bool,
@@ -498,6 +512,7 @@ impl Default for Trace {
             right: false,
             shift: 0.0,
             area: false,
+            shade: Shade::Tint,
             path: false,
             data: Arc::default(),
         }
@@ -1406,6 +1421,11 @@ pub enum Prim {
         pts: Vec<[f32; 2]>,
         pen: Pen,
     },
+    /// Straight strokes of one pen: a hatching.
+    Strokes {
+        segs: Vec<[[f32; 2]; 2]>,
+        pen: Pen,
+    },
     /// The area between a line from left to right and the height `base`.
     Area {
         pts: Vec<[f32; 2]>,
@@ -1448,12 +1468,39 @@ pub fn area_corners(pts: &[[f32; 2]], base: f32) -> Vec<[f32; 2]> {
     pts.iter().copied().chain(ends).collect()
 }
 
+/// Slanted strokes across the area between a line and the height `base`, `step` apart: rising to
+/// the right, or falling. Those of areas side by side are in line.
+fn hatching(pts: &[[f32; 2]], base: f32, step: f32, rising: bool) -> Vec<[[f32; 2]; 2]> {
+    let corners = area_corners(pts, base);
+    // along a stroke this stays the same: a multiple of the spacing
+    let of = |q: [f32; 2]| if rising { q[0] + q[1] } else { q[0] - q[1] };
+    let step = step.max(0.5) * std::f32::consts::SQRT_2;
+    let mut cuts: BTreeMap<i32, Vec<f32>> = BTreeMap::new();
+    for (i, a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % corners.len()];
+        let (from, to) = (of(*a), of(b));
+        let (lo, hi) = (from.min(to), from.max(to));
+        // a corner two edges share belongs to one of them
+        for n in (lo / step).ceil() as i32..(hi / step).ceil() as i32 {
+            cuts.entry(n).or_default().push(a[0] + (b[0] - a[0]) * (n as f32 * step - from) / (to - from));
+        }
+    }
+    let ends = |(n, mut xs): (i32, Vec<f32>)| {
+        xs.sort_by(f32::total_cmp);
+        let at = move |x: f32| [x, if rising { n as f32 * step - x } else { x - n as f32 * step }];
+        // in at one edge, out at the next
+        xs.chunks(2).filter(|x| x.len() == 2).map(|x| [at(x[0]), at(x[1])]).collect::<Vec<_>>()
+    };
+    cuts.into_iter().flat_map(ends).collect()
+}
+
 impl Prim {
     /// Itself, `dy` further down.
     fn down(mut self, dy: f32) -> Prim {
         match &mut self {
             Prim::Rect { r, .. } | Prim::Clip(Some(r)) => (r.y0, r.y1) = (r.y0 + dy, r.y1 + dy),
             Prim::Line { pts, .. } | Prim::Poly { pts, .. } | Prim::Dots { pts, .. } | Prim::Marks { at: pts, .. } => pts.iter_mut().for_each(|q| q[1] += dy),
+            Prim::Strokes { segs, .. } => segs.iter_mut().flatten().for_each(|q| q[1] += dy),
             Prim::Area { pts, base, .. } => {
                 pts.iter_mut().for_each(|q| q[1] += dy);
                 *base += dy;
@@ -2132,6 +2179,16 @@ fn sinc_fill(x: &[f64], y: &[f64], up: usize) -> Option<(Vec<f64>, Vec<f64>)> {
 
 /// How strong the colour of a filled trace is under its line.
 const AREA_INK: f32 = 0.28;
+/// Between the strokes of a hatched one, at k = 1.
+const HATCH: f32 = 8.0;
+
+/// The area between the line of a filled trace and the height `base`, in the colour `c`.
+fn area_under(pts: &[[f32; 2]], base: f32, shade: Shade, c: Rgba, k: f32) -> Prim {
+    match shade {
+        Shade::Tint => Prim::Area { pts: pts.to_vec(), base, fill: c.alpha(AREA_INK) },
+        _ => Prim::Strokes { segs: hatching(pts, base, HATCH * k, shade == Shade::Rising), pen: Pen::new(1.2 * k, c) },
+    }
+}
 
 /// Lays the figure out on its canvas and draws it.
 pub fn render(fig: &Figure, look: &Look) -> Scene {
@@ -2161,6 +2218,7 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
     let shown: Vec<usize> = fig.visible().map(|(i, _)| i).collect();
     let bands = in_own_bands(fig);
     let mut lines: Vec<(LineStyle, Rgba)> = Vec::new();
+    let mut filled = 0;
     let mut marks: Vec<(Marker, bool)> = shown.iter().map(|&i| &fig.traces[i]).filter(|t| t.marker.is_shape()).map(|t| (t.marker, t.hollow)).collect();
     // the lines set by hand first: the others keep clear of them
     let by_hand = |i: &usize| !matches!(fig.traces[*i].line, LineStyle::Auto);
@@ -2169,7 +2227,8 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         let t = &fig.traces[i];
         let (restless, apart) = drawn_like(fig, t);
         let offered: Vec<(LineStyle, Rgba)> = match t.line {
-            LineStyle::Auto if bands => vec![(LineStyle::Solid, INKS[0])],
+            // (a filled one is told by its shade)
+            LineStyle::Auto if bands || t.area => vec![(LineStyle::Solid, INKS[0])],
             LineStyle::Auto if restless => INKS.iter().map(|c| (LineStyle::Solid, *c)).collect(),
             LineStyle::Auto => INKS[..2].iter().flat_map(|c| LINES.map(|l| (l, *c))).collect(),
             line => INKS.iter().map(|c| (line, *c)).collect(),
@@ -2178,6 +2237,10 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         lines.push(pick);
         let o = &mut out.traces[i];
         (o.line, o.color) = (pick.0, Some(pick.1));
+        if t.area && !t.path {
+            o.shade = [Shade::Tint, Shade::Rising, Shade::Falling][filled % 3];
+            filled += 1;
+        }
         if pick.1 != INKS[0] {
             // a grey line looks thinner than a black one as wide
             o.width *= 1.25;
@@ -2784,7 +2847,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         if t.area && !t.path {
             let zero = if log_v || t.unit.starts_with("dB") { None } else { Some(t.y_of(fig.style, 0.0)) };
             let base = zero.map_or(plot.y1, |z| if right { frame.py_r(z) } else { frame.py(z) }).clamp(plot.y0, plot.y1);
-            p.out.extend(runs.iter().filter(|r| r.len() > 1).map(|r| Prim::Area { pts: r.clone(), base, fill: c.alpha(AREA_INK) }));
+            p.out.extend(runs.iter().filter(|r| r.len() > 1).map(|r| area_under(r, base, t.shade, c, k)));
         }
         let pen = t.line.pen(t.width.max(0.3) * k, c);
         for run in runs {
@@ -4320,7 +4383,11 @@ fn sample_line(p: &mut Painter, x: f32, cy: f32, t: &Trace) {
     if t.area && !t.path {
         // a filled one as a small bar
         let r = Bx::new(x, cy - 6.0 * k, x + LEGEND_SAMPLE * k, cy + 6.0 * k);
-        p.rect(r, Some(c.alpha(AREA_INK)), (t.line != LineStyle::Off).then(|| Pen::new(2.0 * k, c)), 0.0);
+        let tint = (t.shade == Shade::Tint).then(|| c.alpha(AREA_INK));
+        if tint.is_none() {
+            p.out.push(area_under(&[[r.x0, r.y0], [r.x1, r.y0]], r.y1, t.shade, c, k));
+        }
+        p.rect(r, tint, (t.line != LineStyle::Off).then(|| t.line.pen(2.0 * k, c)), 0.0);
     } else if t.line != LineStyle::Off {
         // a little bolder than in the plot; a pattern is that of a thinner line, to show whole
         let pen = Pen { width: 3.0 * k, ..t.line.pen(if t.line == LineStyle::Dashed { 1.6 } else { 2.0 } * k, c) };
@@ -4809,6 +4876,16 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>, letters: Letters) -> String {
                     let _ = write!(d, "{}{:.2} {:.2}", if i == 0 { "M" } else { "L" }, q[0], q[1]);
                 }
                 let _ = writeln!(s, r#"<path d="{d}" fill="none" {} stroke-linejoin="round" stroke-linecap="round"/>"#, stroke_attr(pen));
+            }
+            Prim::Strokes { segs, pen } => {
+                if segs.is_empty() {
+                    continue;
+                }
+                let mut d = String::with_capacity(segs.len() * 28);
+                for [a, b] in segs {
+                    let _ = write!(d, "M{:.2} {:.2}L{:.2} {:.2}", a[0], a[1], b[0], b[1]);
+                }
+                let _ = writeln!(s, r#"<path d="{d}" fill="none" {}/>"#, stroke_attr(pen));
             }
             Prim::Poly { pts, fill } => {
                 let points: Vec<String> = pts.iter().map(|q| format!("{:.2},{:.2}", q[0], q[1])).collect();
@@ -6276,6 +6353,46 @@ mod tests {
         fig.traces[0].unit = "dBV".into();
         let (all, scene) = areas(&fig);
         assert!(all.iter().all(|(_, base)| *base == scene.frame.plot.y1));
+    }
+
+    #[test]
+    fn black_ink_hatches_the_second_of_two_filled_traces() {
+        let mut fig = Figure { style: Style::Plot, ..Figure::default() };
+        let bars = |a: f64, b: f64| Arc::new(Samples { x: vec![0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0], y: vec![0.0, a, a, 0.0, f64::NAN, 0.0, b, b, 0.0] });
+        for (name, role, data) in [("CH1", Role::Ch1, bars(5.0, 8.0)), ("CH2", Role::Ch2, bars(7.0, 3.0))] {
+            fig.traces.push(Trace { name: name.into(), role, area: true, data, ..Trace::default() });
+        }
+        fig.fit();
+        let strokes = |s: &Scene| s.prims.iter().filter_map(|p| if let Prim::Strokes { segs, .. } = p { Some(segs.clone()) } else { None }).collect::<Vec<_>>();
+        assert!(strokes(&render(&fig, &Look::light())).is_empty(), "colours tell them apart");
+        let scene = render(&fig, &Look::black());
+        let drawn = &scene.inked.as_ref().unwrap().0.traces;
+        assert!(drawn.iter().all(|t| t.line == LineStyle::Solid && t.color == Some(INKS[0])));
+        assert_eq!([drawn[0].shade, drawn[1].shade], [Shade::Tint, Shade::Rising]);
+        let strokes = strokes(&scene);
+        assert_eq!(strokes.len(), 3, "each of its bars, and its sample in the legend");
+        let f = &scene.frame;
+        for (segs, x0, x1, top) in [(&strokes[0], 0.0, 1.0, 7.0), (&strokes[1], 2.0, 3.0, 3.0)] {
+            let bar = Bx::new(f.px(x0), f.py(top), f.px(x1), f.py(0.0)).expand(0.1);
+            assert!(segs.len() > 10 && segs.iter().flatten().all(|q| bar.contains(*q)), "{segs:?} in {bar:?}");
+            // rising to the right, one as far from the next as all others
+            assert!(segs.iter().all(|[a, b]| (b[0] - a[0] - (a[1] - b[1])).abs() < 0.05));
+        }
+        assert!(svg(&scene).contains("<path"));
+    }
+
+    #[test]
+    fn a_hatching_fills_what_lies_between_a_line_and_its_base() {
+        // a square, and two lobes about the base
+        let square = hatching(&[[0.0, 0.0], [10.0, 0.0]], 10.0, 1.0, true);
+        let long: f32 = square.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        assert!((long - 100.0).abs() < 3.0, "strokes 1 apart are as long together as the area is large: {long}");
+        let lobes = hatching(&[[0.0, 5.0], [5.0, 0.0], [10.0, 5.0], [15.0, 10.0], [20.0, 5.0]], 5.0, 0.5, false);
+        let long: f32 = lobes.iter().map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        assert!((long * 0.5 - 50.0).abs() < 3.0, "{long}");
+        assert!(lobes.iter().all(|[a, b]| (a[0] <= 10.01 && b[0] <= 10.01 && a[1].max(b[1]) <= 5.01) || (a[0] >= 9.99 && b[0] >= 9.99 && a[1].min(b[1]) >= 4.99)));
+        // nothing to fill
+        assert!(hatching(&[[0.0, 5.0], [10.0, 5.0]], 5.0, 1.0, true).iter().all(|[a, b]| (a[0] - b[0]).abs() < 0.01));
     }
 
     #[test]
