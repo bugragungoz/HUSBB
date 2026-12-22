@@ -1013,9 +1013,15 @@ impl Fit {
     }
 
     /// The values its equation has, where it starts and how well it fits, each as a name and a
-    /// number.
-    pub fn told(&self) -> Vec<(String, String)> {
-        self.values.iter().filter(|v| !self.leaves_out(&v.key)).map(|v| (v.name.clone(), v.number())).chain(self.about()).collect()
+    /// number - with `errors`, and how far the points leave it open.
+    pub fn told(&self, errors: bool) -> Vec<(String, String)> {
+        self.values.iter().filter(|v| !self.leaves_out(&v.key)).map(|v| (v.name.clone(), v.told(errors))).chain(self.about()).collect()
+    }
+
+    /// The one of its values that is called `name`, in the equation or not.
+    pub fn value_called(&self, name: &str, errors: bool) -> Option<String> {
+        let value = self.values.iter().find(|v| v.name == name).map(|v| v.told(errors));
+        value.or_else(|| self.about().into_iter().find(|(n, _)| n == name).map(|(_, v)| v))
     }
 
     /// Where it starts and how well it fits.
@@ -1105,7 +1111,11 @@ impl Value {
         self.number().chars().filter(char::is_ascii_digit).all(|c| c == '0')
     }
 
-    /// The value and its standard error, both to the error's first digit: "160.2 ± 0.3 µs". To
+    fn told(&self, error: bool) -> String {
+        if error { self.with_error() } else { self.number() }
+    }
+
+    /// The value and its standard error, both to the error's first digit: "(160.2 ± 0.3) µs". To
     /// its second where the first is a 1.
     pub fn with_error(&self) -> String {
         if !(self.error > 1e-7 * self.value.abs() && self.error.is_finite()) {
@@ -1116,8 +1126,13 @@ impl Value {
         let e = self.error / scale;
         let first = decade(e);
         let n = (if e / 10f64.powi(first) < 1.95 { 1 - first } else { -first }).clamp(0, 7) as usize;
-        let gap = if self.unit.is_empty() || self.unit == "\u{b0}" { "" } else { " " };
-        typeset(&format!("{} \u{b1} {}{gap}{prefix}{}", fixed(self.value / scale, n), fixed(e, n), self.unit))
+        let both = format!("{} \u{b1} {}", fixed(self.value / scale, n), fixed(e, n));
+        // the unit is that of both
+        typeset(&match self.unit.as_str() {
+            "" => both,
+            "\u{b0}" => format!("({both})\u{b0}"),
+            u => format!("({both}) {prefix}{u}"),
+        })
     }
 }
 
@@ -1437,7 +1452,7 @@ mod tests {
     #[test]
     fn equations_are_in_the_fonts() {
         use crate::fonts::{Font, covers};
-        let lines = |f: &Fit| [f.equation("CH1", "t")].into_iter().chain(f.told().into_iter().map(|(n, v)| format!("{n} = {v}"))).collect::<Vec<_>>();
+        let lines = |f: &Fit| [f.equation("CH1", "t")].into_iter().chain(f.told(false).into_iter().map(|(n, v)| format!("{n} = {v}"))).collect::<Vec<_>>();
         let t = over(1e-3, 3e-3, 400);
         let ring: Vec<f64> = t.iter().map(|t| 1.0 + (-(t - 1e-3) / 5e-4).exp() * (TAU * 4e3 * t).cos()).collect();
         let rise: Vec<f64> = t.iter().map(|t| 1.0 - (-(t - 1e-3) / 5e-4).exp()).collect();
@@ -1632,18 +1647,18 @@ mod tests {
             Value { key: "a".into(), name: "a".into(), value, unit: unit.into(), error, step: if error > 0.0 { four.max(10f64.powi(decade(error))) } else { four } }
         };
         for (value, error, unit, short, long) in [
-            (160.21e-6, 0.31e-6, "s", "160.2 \u{b5}s", "160.2 \u{b1} 0.3 \u{b5}s"),
-            (160.21e-6, 0.012e-6, "s", "160.2 \u{b5}s", "160.210 \u{b1} 0.012 \u{b5}s"),
-            (160.21e-6, 4.2e-6, "s", "160 \u{b5}s", "160 \u{b1} 4 \u{b5}s"),
-            (4970.6, 3.4, "Hz", "4.971 kHz", "4.971 \u{b1} 0.003 kHz"),
-            (-0.013, 0.02, "dB", "\u{2212}0.01 dB", "\u{2212}0.01 \u{b1} 0.02 dB"),
-            (-20.03, 0.4, "dB", "\u{2212}20.0 dB", "\u{2212}20.0 \u{b1} 0.4 dB"),
-            (-39.914, 0.03, "dB/decade", "\u{2212}39.91 dB/decade", "\u{2212}39.91 \u{b1} 0.03 dB/decade"),
-            (-0.004_21, 2e-5, "dB/Hz", "\u{2212}0.00421 dB/Hz", "\u{2212}0.00421 \u{b1} 0.00002 dB/Hz"),
-            (12.34, 0.3, "\u{b0}", "12.3\u{b0}", "12.3 \u{b1} 0.3\u{b0}"),
+            (160.21e-6, 0.31e-6, "s", "160.2 \u{b5}s", "(160.2 \u{b1} 0.3) \u{b5}s"),
+            (160.21e-6, 0.012e-6, "s", "160.2 \u{b5}s", "(160.210 \u{b1} 0.012) \u{b5}s"),
+            (160.21e-6, 4.2e-6, "s", "160 \u{b5}s", "(160 \u{b1} 4) \u{b5}s"),
+            (4970.6, 3.4, "Hz", "4.971 kHz", "(4.971 \u{b1} 0.003) kHz"),
+            (-0.013, 0.02, "dB", "\u{2212}0.01 dB", "(\u{2212}0.01 \u{b1} 0.02) dB"),
+            (-20.03, 0.4, "dB", "\u{2212}20.0 dB", "(\u{2212}20.0 \u{b1} 0.4) dB"),
+            (-39.914, 0.03, "dB/decade", "\u{2212}39.91 dB/decade", "(\u{2212}39.91 \u{b1} 0.03) dB/decade"),
+            (-0.004_21, 2e-5, "dB/Hz", "\u{2212}0.00421 dB/Hz", "(\u{2212}0.00421 \u{b1} 0.00002) dB/Hz"),
+            (12.34, 0.3, "\u{b0}", "12.3\u{b0}", "(12.3 \u{b1} 0.3)\u{b0}"),
             (1.5812, 0.004, "", "1.58", "1.581 \u{b1} 0.004"),
-            (0.5, 0.004, "/s", "0.500 /s", "0.500 \u{b1} 0.004 /s"),
-            (-206.27, 0.3, "V/s", "\u{2212}206.3 V/s", "\u{2212}206.3 \u{b1} 0.3 V/s"),
+            (0.5, 0.004, "/s", "0.500 /s", "(0.500 \u{b1} 0.004) /s"),
+            (-206.27, 0.3, "V/s", "\u{2212}206.3 V/s", "(\u{2212}206.3 \u{b1} 0.3) V/s"),
             (3.28, 0.0, "V", "3.280 V", "3.280 V"),
         ] {
             let v = v(value, error, unit);
@@ -1665,8 +1680,14 @@ mod tests {
         let f = fit(Model::Exponential, &x, &y, "s", "V").unwrap();
         assert_eq!(f.title(), "Exponential fit, \u{3c4} = 160.0 \u{b5}s");
         // from 0 V as the books have it, and its values without that; the formula has them all
-        let told = |f: &Fit| f.told().iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>();
+        let told = |f: &Fit| f.told(false).iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>();
         assert_eq!(f.equation("CH1", "t"), "CH1 = V_{\u{221e}}\u{b7}(1 \u{2212} e^{\u{2212}t/\u{3c4}})");
+        // one by one, also what the equation does without
+        let called = |n: &str| f.value_called(n, false);
+        assert_eq!(
+            [called("\u{3c4}"), called("V_0"), called("R^2"), called("t_0"), called("f")],
+            ["160.0 \u{b5}s", "0 V", "1", "", ""].map(|v| Some(v.to_string()).filter(|v| !v.is_empty()))
+        );
         assert_eq!(told(&f), ["\u{3c4} = 160.0 \u{b5}s", "V_{\u{221e}} = 3.280 V", "R^2 = 1"]);
         assert_eq!(f.formula("t"), "tau=160u; V0=0; V1=3.28\nV1 + (V0 - V1)*exp(-t/tau)");
         let late: Vec<f64> = x.iter().map(|t| t + 2e-3).collect();

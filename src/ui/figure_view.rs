@@ -29,6 +29,7 @@ use super::{HusbbApp, MODEL, ViewMode, symbols, widgets};
 use husbb::fit::Model;
 
 mod curves;
+mod table;
 pub use curves::auto as curve_auto;
 
 // --- settings ----------------------------------------------------------------------------------
@@ -489,7 +490,7 @@ pub fn measurement_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
         let unit = d.unit_of(it);
         let st = app.pipe.stats.get(it).copied().unwrap_or_default();
         let stats = if st.count > 0 { [st.mean, st.min, st.max].map(|v| format_sig(Some(v), unit, 4)).to_vec() } else { Vec::new() };
-        Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)) }
+        Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)), ..Row::default() }
     };
     app.prefs.items.iter().map(row).collect()
 }
@@ -851,7 +852,12 @@ impl FigureEditor {
 
     fn touch(&mut self) {
         if let Some(fig) = &mut self.fig {
+            let notes = fig.notes.len();
             fig.calculate();
+            // those of a curve went with it: another note may have the place of the selected one
+            if fig.notes.len() < notes && matches!(self.sel, Some(Item::Note(_))) {
+                self.sel = None;
+            }
         }
         self.rev += 1;
         self.dirty = true;
@@ -1487,7 +1493,8 @@ pub enum Act {
     /// A fitted curve once more, to what the cursors mark now.
     FitAgain(usize),
     /// The equation and the values of a fitted curve as a note.
-    FitNote(usize),
+    FitNote(usize, bool),
+    FitRows(usize, bool),
     /// One of the theories that suit the figure; none: a formula still to be typed.
     Theory(Option<usize>),
     RemoveTrace(usize),
@@ -2354,8 +2361,10 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
             page_section(ui, fig, app_theme, &mut ch, focus_title);
             traces_section(ui, fig, &look, &inked, &mut ch, have_record, show, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
-            if !fig.table.is_empty() {
-                table_section(ui, fig, &mut ch);
+            // (of the one that is selected they are above)
+            if sel != Some(Item::Table) {
+                let shown = fig.table.iter().filter(|r| !r.hidden).count();
+                widgets::group(ui, "fig-table", "Table", Some(&shown.to_string()), None, false, |ui| table::rows(ui, fig, &look, &mut ch));
             }
             if fig.style == Style::Plot {
                 axes_section(ui, fig, &look, &mut ch);
@@ -2485,7 +2494,7 @@ fn selection(
         Item::Dot(_) | Item::DotLabel(_) => "Tracking dot".into(),
         Item::Legend => "Legend".into(),
         Item::Readout => "Cursor read-out".into(),
-        Item::Table => "Measurement table".into(),
+        Item::Table => "Table".into(),
         Item::Title => "Title".into(),
     };
     widgets::group(ui, "fig-selection", &title, Some("selected"), Some(look_accent()), true, |ui| {
@@ -2495,19 +2504,22 @@ fn selection(
             Item::Dot(i) | Item::DotLabel(i) => dot_props(ui, fig, i, look, ch, focus_text),
             Item::Legend => {
                 place_row(ui, "Place", &mut fig.legend, &Place::LEGEND, ch);
+                widgets::caption(ui, DRAG_HINT);
             }
             Item::Readout => {
                 place_row(ui, "Place", &mut fig.readout, &Place::READOUT, ch);
+                widgets::caption(ui, DRAG_HINT);
             }
             Item::Table => {
                 place_row(ui, "Place", &mut fig.table_place, &Place::TABLE, ch);
+                widgets::caption(ui, DRAG_HINT);
+                stats_check(ui, fig, ch);
+                ui.add_space(2.0);
+                table::rows(ui, fig, look, ch);
             }
             Item::Title => {
                 *focus_title = true;
             }
-        }
-        if matches!(item, Item::Legend | Item::Readout | Item::Table) {
-            widgets::caption(ui, "Drag it on the page to another corner.");
         }
         ui.horizontal(|ui| {
             if matches!(item, Item::Note(_)) {
@@ -2525,6 +2537,8 @@ fn selection(
     });
 }
 
+const DRAG_HINT: &str = "Drag it on the page to another corner.";
+
 fn look_accent() -> Color32 {
     let t = theme::p();
     if theme::is_floating() { t.accent } else { t.accent_ink }
@@ -2534,7 +2548,11 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
     let page = fig.page();
     let Some(n) = fig.notes.get_mut(i) else { return };
     let r = symbols::lines(ui, &mut n.text, "Text (a new line with Enter)", std::mem::take(focus));
-    ch.run(r.changed(), "note-text", i);
+    if r.changed() {
+        // one's own words now: they stay when the curve is fitted again
+        n.fit = None;
+        ch.run(true, "note-text", i);
+    }
     widgets::row(ui, "Text size", |ui| {
         fit_slider(ui);
         let mut pt = page.note_points(n.size);
@@ -2790,9 +2808,9 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, lo
             ch.step();
         }
         let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-        // in black ink on a slip of paper, whatever the panel's colour
-        if look.mono {
-            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 16.0)), CornerRadius::same(3), c32(look.page));
+        // black ink, and colours made for the other ground than the panel's, on a slip of paper
+        if look.mono || look.dark != theme::p().dark {
+            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 16.0)), CornerRadius::same(3), c32(look.plot));
         }
         paint_prims(ui.painter(), &figure::legend_sample(inked.unwrap_or(tr), look), Xf { origin: r.left_center(), k: 1.0 });
         clicked |= resp.clicked();
@@ -2870,6 +2888,7 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
     // what the names in a formula stand for, and whether cursors mark what a curve is fitted to
     let names = if fig.traces.iter().any(Trace::is_calculated) { curves::legend_of_names(fig) } else { String::new() };
     let marked = fig.marked_span().is_some();
+    let told: Vec<[bool; 2]> = (0..n).map(|i| fig.fit_told(i)).collect();
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
@@ -2896,7 +2915,7 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, inked: &[Trace], c
             if !look.mono && colour_row(ui, &mut tr.color, look.role(tr.role), look) {
                 ch.run(true, "trace-colour", i);
             }
-            if let Some(a) = curves::props(ui, tr, i, &names, &x_unit, asked.is_some_and(|a| a.1), ch) {
+            if let Some(a) = curves::props(ui, tr, i, told[i], &names, &x_unit, asked.is_some_and(|a| a.1), ch) {
                 *ask = Some(a);
             }
             trace_line(ui, tr, inked.get(i), i, ch);
@@ -3017,7 +3036,7 @@ fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut
         place_row(ui, "Read-out", &mut fig.readout, &Place::READOUT, ch);
         if !fig.table.is_empty() {
             place_row(ui, "Table", &mut fig.table_place, &Place::TABLE, ch);
-            ch.step_if(widgets::check(ui, &mut fig.table_stats, "Mean, min and max in the table").changed());
+            stats_check(ui, fig, ch);
         }
         // what the page's size and the text size left no room for
         let mut gave: Vec<String> = Vec::new();
@@ -3044,26 +3063,11 @@ fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut
     });
 }
 
-fn table_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
-    let n = fig.table.len();
-    widgets::group(ui, "fig-table", "Measurements", Some(&n.to_string()), None, false, |ui| {
-        let mut remove = None;
-        for (i, r) in fig.table.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&r.name).size(12.5).color(theme::p().ink));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(ui, Icon::Close, "Leave it out of the figure", 22.0).clicked() {
-                        remove = Some(i);
-                    }
-                    ui.label(RichText::new(&r.value).font(theme::mono(12.0)).color(theme::p().muted));
-                });
-            });
-        }
-        if let Some(i) = remove {
-            fig.table.remove(i);
-            ch.step();
-        }
-    });
+/// The statistics of what was measured, where the record had them.
+fn stats_check(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+    if fig.table.iter().any(|r| !r.stats.is_empty()) {
+        ch.step_if(widgets::check(ui, &mut fig.table_stats, "Mean, min and max in the table").changed());
+    }
 }
 
 fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
@@ -3270,7 +3274,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
                 Err(e) => app.snack(format!("Error: {e}")),
             }
         }
-        Act::Fit { .. } | Act::FitAgain(_) | Act::FitNote(_) | Act::Theory(_) | Act::RemoveTrace(_) => curves::run(app, act),
+        Act::Fit { .. } | Act::FitAgain(_) | Act::FitNote(..) | Act::FitRows(..) | Act::Theory(_) | Act::RemoveTrace(_) => curves::run(app, act),
     }
 }
 
@@ -3496,6 +3500,20 @@ pub fn title_auto(ed: &mut FigureEditor, v: &str) {
     ed.edit(None, |fig| (fig.title, fig.subtitle) = (title.into(), under.into()));
 }
 
+/// A row of the table for screenshots, "R|1.6 kΩ"; with nothing behind the "|", the one of that
+/// name is left out.
+pub fn row_auto(ed: &mut FigureEditor, v: &str) {
+    let (name, value) = v.split_once('|').unwrap_or((v, ""));
+    ed.edit(None, |fig| {
+        if value.is_empty() {
+            fig.table.iter_mut().filter(|r| r.name == name).for_each(|r| r.hidden = true);
+        } else {
+            fig.open_table();
+            fig.table.push(Row { name: name.into(), value: value.into(), source: figure::RowSource::Own, ..Row::default() });
+        }
+    });
+}
+
 /// Cursors for screenshots: the times "-500u,120u", and after a ":" the levels, "0,1m:1.2,3".
 pub fn cursors_auto(ed: &mut FigureEditor, v: &str) {
     ed.edit(None, |fig| {
@@ -3653,7 +3671,10 @@ mod tests {
             let fig = ed.fig.as_mut().unwrap();
             let current = Trace { name: "I".into(), unit: "A".into(), role: Role::Ch2, right: true, ..fig.traces[0].clone() };
             fig.traces.push(current);
-            fig.add_fit(0, husbb::fit::Model::Sine, None, &Look::light()).unwrap();
+            let fit = fig.add_fit(0, husbb::fit::Model::Sine, None, &Look::light()).unwrap();
+            fig.add_fit_note(fit, &Look::light());
+            fig.add_fit_rows(fit);
+            fig.table.push(Row { source: figure::RowSource::Own, ..Row::default() });
             fig.add_theory(None, &Look::light());
             for kind in [NoteKind::Text, NoteKind::Arrow, NoteKind::Line, NoteKind::Rect, NoteKind::Ellipse, NoteKind::Band] {
                 // sizes in pixels that come out between two tenths of a point
@@ -3663,7 +3684,7 @@ mod tests {
                 fig.cursors.push(Cursor { axis, at, ..Cursor::default() });
             }
             fig.dots.push(Dot { x: 2e-4, ..Dot::default() });
-            fig.table.push(figure::Row { name: "Vpp".into(), value: "2.0 V".into(), stats: Vec::new(), role: None });
+            fig.table.push(Row { name: "Vpp".into(), value: "2.0 V".into(), ..Row::default() });
             let notes = fig.notes.len();
             for (style, text, print_cm) in [(Style::Plot, 1.0, 16.0), (Style::Scope, 1.237, 8.5)] {
                 let fig = ed.fig.as_mut().unwrap();

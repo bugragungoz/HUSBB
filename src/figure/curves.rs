@@ -19,6 +19,10 @@ pub struct Calc {
     /// The trace it was fitted to, by its place in the list; of a filter's phase, the curve fitted
     /// to its gain.
     pub of: Option<usize>,
+    /// What that trace was called, once it is gone.
+    pub after: String,
+    /// The figure tells its values with their standard errors.
+    pub errors: bool,
     /// What is wrong with the formula; the trace stays as it was.
     #[serde(skip)]
     pub error: Option<String>,
@@ -68,6 +72,11 @@ impl Trace {
     pub fn is_calculated(&self) -> bool {
         self.calc.is_some()
     }
+
+    /// The curve as it was fitted, with how its values are told; none for any other trace.
+    fn fitted(&self) -> Option<(&Fit, &Calc)> {
+        self.calc.as_deref().and_then(|c| Some((c.fit.as_ref()?, c)))
+    }
 }
 
 impl Figure {
@@ -91,8 +100,9 @@ impl Figure {
 
     /// Works out the calculated traces again where something they depend on has changed: the
     /// formula, how far the others go, a trace that is in it. One whose formula has a mistake
-    /// stays as it was.
+    /// stays as it was. What the figure says of the fitted ones follows.
     pub fn calculate(&mut self) {
+        self.tell_fits();
         if self.traces.iter().all(|t| !t.is_calculated()) {
             return;
         }
@@ -166,15 +176,23 @@ impl Figure {
         Ok(Samples { x, y })
     }
 
-    /// Takes a trace out, with the dots on it; a cursor that read it reads the first one.
+    /// Takes a trace out, with the dots on it and what the figure says of it; a cursor that read
+    /// it reads the first one.
     pub fn remove_trace(&mut self, i: usize) {
         if i >= self.traces.len() {
             return;
         }
-        self.traces.remove(i);
-        for of in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()).map(|c| &mut c.of) {
-            *of = of.filter(|k| *k != i).map(|k| k - usize::from(k > i));
+        self.untell_fit(i);
+        let gone = self.traces.remove(i);
+        for c in self.traces.iter_mut().filter_map(|t| t.calc.as_mut()) {
+            if c.of == Some(i) {
+                c.after.clone_from(&gone.name);
+            }
+            c.of = c.of.filter(|k| *k != i).map(|k| k - usize::from(k > i));
         }
+        let told = self.notes.iter_mut().filter_map(|n| n.fit.as_mut()).map(|f| &mut f.curve);
+        let rows = self.table.iter_mut().filter_map(|r| if let RowSource::Fit { curve, .. } = &mut r.source { Some(curve) } else { None });
+        told.chain(rows).for_each(|k| *k -= usize::from(*k > i));
         self.dots.retain(|d| d.trace != i);
         for k in self.dots.iter_mut().map(|d| &mut d.trace).chain(self.cursors.iter_mut().map(|c| &mut c.trace)) {
             match (*k).cmp(&i) {
@@ -327,7 +345,7 @@ impl Figure {
     }
 
     /// Fits curve `i` once more, to where the cursors are now or to where it was; its phase, and
-    /// its values in a note, follow.
+    /// what the figure says of it, follow.
     pub fn fit_again(&mut self, i: usize) -> Result<(), String> {
         let t = self.traces.get(i).ok_or("no such trace")?;
         let calc = t.calc.as_deref().ok_or("not a fitted curve")?;
@@ -336,7 +354,7 @@ impl Figure {
         let whole = self.measured_x();
         let over = (calc.from.unwrap_or(whole.0), calc.to.unwrap_or(whole.1));
         let (fit, drawn) = self.fitted(source, old.model, None, Some(over))?;
-        let (named, before) = (t.name == old.title(), COLUMNS.map(|n| self.fit_text(i, n)));
+        let named = t.name == old.title();
         let along = axis_names(&self.x_unit)[0];
         let phase = self.phase_like(&fit, source).map(|(_, f)| f);
         let t = &mut self.traces[i];
@@ -353,31 +371,94 @@ impl Figure {
             }
         }
         self.calculate();
-        for (columns, old) in COLUMNS.into_iter().zip(before) {
-            let new = self.fit_text(i, columns);
-            for n in self.notes.iter_mut().filter(|n| Some(&n.text) == old.as_ref()) {
-                n.text = new.clone().unwrap_or_default();
-            }
-        }
         Ok(())
+    }
+
+    /// What the trace is called that `calc` was fitted to; nothing where it has no name.
+    fn fitted_to<'a>(&'a self, calc: &'a Calc) -> &'a str {
+        calc.of.and_then(|k| self.traces.get(k)).map_or(calc.after.as_str(), |t| t.name.as_str()).trim()
     }
 
     /// The equation of fitted curve `i` and below it its values, `columns` of them on a line, for a
     /// note on the figure.
     pub fn fit_text(&self, i: usize, columns: usize) -> Option<String> {
-        let calc = self.traces.get(i)?.calc.as_deref()?;
-        let fit = calc.fit.as_ref()?;
-        let name = calc.of.and_then(|k| self.traces.get(k)).map(|t| t.name.trim()).filter(|n| !n.is_empty()).unwrap_or("y");
-        let told: Vec<String> = fit.told().iter().map(|(n, v)| format!("{n} = {v}")).collect();
+        let (fit, calc) = self.traces.get(i)?.fitted()?;
+        let name = Some(self.fitted_to(calc)).filter(|n| !n.is_empty()).unwrap_or("y");
+        let told: Vec<String> = fit.told(calc.errors).iter().map(|(n, v)| format!("{n} = {v}")).collect();
         let values = told.chunks(columns.max(1)).map(|c| c.join(",  "));
         Some([fit.equation(name, axis_names(&self.x_unit)[0])].into_iter().chain(values).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// Whether a note tells the values of curve `i`, and whether the table does.
+    pub fn fit_told(&self, i: usize) -> [bool; 2] {
+        let row = |r: &Row| matches!(r.source, RowSource::Fit { curve, .. } if curve == i);
+        [self.notes.iter().any(|n| n.fit.is_some_and(|f| f.curve == i)), self.table.iter().any(row)]
+    }
+
+    /// Takes what the figure says of fitted curve `i` off it.
+    fn untell_fit(&mut self, i: usize) {
+        self.remove_fit_note(i);
+        self.remove_fit_rows(i);
+    }
+
+    pub fn remove_fit_note(&mut self, i: usize) {
+        self.notes.retain(|n| n.fit.is_none_or(|f| f.curve != i));
+    }
+
+    pub fn remove_fit_rows(&mut self, i: usize) {
+        self.table.retain(|r| !matches!(r.source, RowSource::Fit { curve, .. } if curve == i));
+    }
+
+    /// Writes what the notes and the table say of the fitted curves as it is now. Of a curve
+    /// whose formula was changed by hand nothing holds any more: it goes.
+    fn tell_fits(&mut self) {
+        let others: Vec<usize> = (0..self.traces.len()).filter(|i| self.traces[*i].fitted().is_none()).collect();
+        others.into_iter().for_each(|i| self.untell_fit(i));
+        // (of a curve that was never there, in a file changed by hand, the words stay as they are)
+        let there = self.traces.len();
+        self.notes.iter_mut().filter(|n| n.fit.is_some_and(|f| f.curve >= there)).for_each(|n| n.fit = None);
+        let lost = |r: &&mut Row| matches!(r.source, RowSource::Fit { curve, .. } if curve >= there);
+        self.table.iter_mut().filter(lost).for_each(|r| r.source = RowSource::Own);
+        for n in 0..self.notes.len() {
+            if let Some(text) = self.notes[n].fit.and_then(|f| self.fit_text(f.curve, f.columns)) {
+                self.notes[n].text = text;
+            }
+        }
+        for n in 0..self.table.len() {
+            let RowSource::Fit { curve, value } = &self.table[n].source else { continue };
+            let Some((fit, calc)) = self.traces.get(*curve).and_then(Trace::fitted) else { continue };
+            let of = [self.fitted_to(calc), "fit"].join(" ");
+            let (name, told) = (format!("{value} ({})", of.trim()), fit.value_called(value, calc.errors).unwrap_or_default());
+            let row = &mut self.table[n];
+            row.value = told;
+            *if row.was.is_some() { row.was.get_or_insert_default() } else { &mut row.name } = name;
+        }
+    }
+
+    /// Puts the values of fitted curve `i` into the table, each in a row of its own.
+    pub fn add_fit_rows(&mut self, i: usize) {
+        let Some((fit, _)) = self.traces.get(i).and_then(Trace::fitted) else { return };
+        // (where it starts says nothing without the equation)
+        let told: Vec<String> = fit.told(false).into_iter().map(|(n, _)| n).filter(|n| n != "t_0").collect();
+        self.open_table();
+        self.table.extend(told.into_iter().map(|value| Row { source: RowSource::Fit { curve: i, value }, ..Row::default() }));
+        self.tell_fits();
+    }
+
+    /// Shows the table for a row that is asked for. In a figure without one that is no wish for
+    /// what was measured: those rows wait in the list.
+    pub fn open_table(&mut self) {
+        if self.table_place == Place::Off {
+            self.table_place = Place::Right;
+            self.table.iter_mut().for_each(|r| r.hidden = true);
+        }
     }
 
     /// Puts the equation and the values of fitted curve `i` on the figure drawn in `look`, where
     /// and in as many columns as they hide the least, and near the curve. Returns the note.
     pub fn add_fit_note(&mut self, i: usize, look: &Look) -> Option<usize> {
-        let values = self.traces.get(i)?.calc.as_deref()?.fit.as_ref()?.told().len();
-        let usual = if values > 5 { 2 } else { 1 };
+        let (fit, calc) = self.traces.get(i)?.fitted()?;
+        let usual = if fit.told(calc.errors).len() > 5 { 2 } else { 1 };
         let own = self.notes.len();
         // the other boxes make room for the note, and the plot may change with them: once more,
         // until it stays
@@ -389,7 +470,7 @@ impl Figure {
             }
             self.notes.truncate(own);
             let note = |columns: usize| {
-                let mut n = Note { text: self.fit_text(i, columns)?, size: 16.0, plain_edge: true, ..Note::default() };
+                let mut n = Note { text: self.fit_text(i, columns)?, size: 16.0, plain_edge: true, fit: Some(FitNote { curve: i, columns }), ..Note::default() };
                 // (as wide as in the figure's own typeface)
                 let (cost, at) = fonts::with_face(self.face, || free_place(self, &scene, &n, i));
                 (n.a, n.b) = (at, at);
@@ -807,6 +888,76 @@ mod tests {
         // the wave itself is no exponential, and says so
         assert!(fig.add_fit(9, Model::Sine, None, &Look::light()).is_err());
         assert_eq!(fig.traces.len(), 3);
+    }
+
+    #[test]
+    fn what_the_figure_says_of_a_fit_stays_with_it() {
+        let rows = |fig: &Figure| fig.table.iter().filter(|r| !r.hidden).map(|r| format!("{}: {}", r.name, r.value)).collect::<Vec<_>>();
+        let mut fig = filtered_square();
+        fig.table = vec![Row { name: "Frequency CH1".into(), value: "1.000kHz".into(), role: Some(Role::Ch1), ..Row::default() }];
+        // (two curves, so that one has another number after the first is gone)
+        let first = fig.add_fit(1, Model::Line, None, &Look::light()).unwrap();
+        let i = fig.add_fit(0, Model::Exponential, Some(0.2e-3), &Look::light()).unwrap();
+        assert_eq!(fig.fit_told(i), [false, false]);
+        let n = fig.add_fit_note(i, &Look::light()).unwrap();
+        fig.add_fit_rows(i);
+        assert_eq!((fig.fit_told(i), fig.fit_told(first)), ([true, true], [false, false]));
+        let named: Vec<&str> = fig.table.iter().map(|r| r.name.as_str()).collect();
+        // not where it starts, which means nothing without the equation
+        assert_eq!(named, ["Frequency CH1", "\u{3c4} (CH1 fit)", "V_0 (CH1 fit)", "V_{\u{221e}} (CH1 fit)", "R^2 (CH1 fit)"]);
+        assert_eq!(fig.table[1].value, calc(&fig, i).fit.as_ref().unwrap().value_called("\u{3c4}", false).unwrap());
+        // a row with a name of one's own keeps it, a trace with a new name is called by it, and the
+        // errors come with all of them
+        (fig.table[3].name, fig.table[3].was) = ("End".into(), Some(fig.table[3].name.clone()));
+        fig.traces[0].name = "V_out".into();
+        fig.traces[i].calc.as_mut().unwrap().errors = true;
+        fig.calculate();
+        let told = rows(&fig);
+        assert!(told[1].starts_with("\u{3c4} (V_out fit): (1") && told[1].contains(" \u{b1} ") && told[1].ends_with(") \u{b5}s"), "{told:?}");
+        assert!(told[3].starts_with("End: (3.") && fig.table[3].was.as_deref() == Some("V_{\u{221e}} (V_out fit)"), "{told:?}");
+        assert!(fig.notes[n].text.starts_with("V_out = ") && fig.notes[n].text.contains("\n\u{3c4} = (1"), "{}", fig.notes[n].text);
+        // fitted again to another part, the other curve gone before it, and through a file
+        fig.cursors = vec![Cursor { at: -0.48e-3, ..Cursor::default() }, Cursor { at: -0.1e-3, ..Cursor::default() }];
+        fig.fit_again(i).unwrap();
+        assert!(rows(&fig)[1] != told[1]);
+        fig.remove_trace(first);
+        let i = i - 1;
+        assert_eq!((fig.fit_told(i), fig.table[1].source.clone()), ([true, true], RowSource::Fit { curve: i, value: "\u{3c4}".into() }));
+        let mut back = read(&write(&fig).unwrap()).unwrap();
+        back.calculate();
+        assert_eq!((rows(&back), &back.notes[n].text), (rows(&fig), &fig.notes[n].text));
+        // what it was fitted to is gone: it is still called by that name
+        let mut alone = fig.clone();
+        alone.remove_trace(0);
+        assert!(alone.notes[n].text.starts_with("V_out = ") && rows(&alone)[1] == rows(&fig)[1], "{:?}", rows(&alone));
+        // a file that tells of a curve it does not have keeps the words, and no more than those
+        let lost = write(&fig).unwrap().replace(&format!("curve: {i}"), "curve: 7");
+        let lost = read(&lost).unwrap();
+        assert_eq!((rows(&lost), &lost.notes[n].text, lost.notes[n].fit), (rows(&fig), &fig.notes[n].text, None));
+        assert!(lost.table[1..].iter().all(|r| r.source == RowSource::Own));
+        // with the formula changed by hand nothing of it holds, and it goes, as with the curve
+        let mut by_hand = fig.clone();
+        by_hand.traces[i].calc.as_mut().unwrap().fit = None;
+        by_hand.calculate();
+        fig.remove_trace(i);
+        for f in [&by_hand, &fig] {
+            assert_eq!((rows(f), f.notes.len()), (vec!["Frequency CH1: 1.000kHz".to_string()], 0));
+        }
+    }
+
+    #[test]
+    fn a_figure_without_a_table_gets_one_for_what_is_asked_for() {
+        let mut fig = filtered_square();
+        fig.table = vec![Row { name: "Frequency CH1".into(), value: "1.000kHz".into(), ..Row::default() }];
+        fig.table_place = Place::Off;
+        let i = fig.add_fit(0, Model::Exponential, Some(0.2e-3), &Look::light()).unwrap();
+        fig.add_fit_rows(i);
+        // (what was measured had been left out, and stays so)
+        assert_eq!((fig.table_place, fig.table.iter().filter(|r| !r.hidden).count()), (Place::Right, 4));
+        fig.remove_fit_rows(i);
+        fig.table[0].hidden = false;
+        fig.add_fit_rows(i);
+        assert_eq!(fig.table.iter().filter(|r| !r.hidden).count(), 5);
     }
 
     #[test]

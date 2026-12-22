@@ -4,7 +4,7 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{self, Align2, CornerRadius, FontId, IdSalt, Rect, Response, Sense, TextEdit, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, IdSalt, Margin, Rect, Response, Sense, Stroke, TextEdit, Ui, Vec2, pos2, vec2};
 
 use super::{figure_view, theme, widgets};
 use husbb::fonts::Font;
@@ -69,13 +69,42 @@ const SCRIPTS: [(&str, &str); 4] = [("V_out", "a word after _"), ("V_{CE(sat)}",
 
 /// A text box for one line of words.
 pub fn line(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
-    show(ui, text, hint, 1).0
+    show(ui, text, true, |text| TextEdit::singleline(text).hint_text(hint.to_string()).desired_width(f32::INFINITY)).0
+}
+
+/// A text box in a list of them: only the words `set` for it, as a figure has them, until it is
+/// typed in; its frame shows under the mouse.
+#[allow(clippy::too_many_arguments)]
+pub fn quiet(ui: &mut Ui, id: Id, text: &mut String, set: &str, hint: &str, width: f32, font: Font, align: Align2, ink: Color32) -> Response {
+    const SIZE: f32 = 12.5;
+    let t = theme::p();
+    let typed_in = ui.memory(|m| m.has_focus(id)) || ui.data(|d| d.get_temp(id.with("open"))).unwrap_or(false);
+    let lit = typed_in || ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+    let words = !typed_in && !set.is_empty();
+    let frame = egui::Frame::new()
+        .fill(if lit { t.edit_bg } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if lit { t.line_strong } else { Color32::TRANSPARENT }))
+        .corner_radius(t.r_row)
+        .inner_margin(Margin::symmetric(5, 4));
+    let resp = show(ui, text, typed_in, |text| {
+        let font = FontId::new(SIZE, theme::fig_family(font));
+        let edit = TextEdit::singleline(text).id(id).font(font).text_color(if words { Color32::TRANSPARENT } else { ink });
+        edit.hint_text(hint.to_string()).desired_width(width).min_size(vec2(width, 0.0)).align(align).frame(frame)
+    })
+    .0;
+    if words {
+        let r = resp.rect.shrink2(vec2(6.0, 0.0));
+        let w = husbb::fonts::width(set, SIZE, font);
+        let x = if align == Align2::RIGHT_CENTER { r.right() - w } else { r.left() };
+        figure_view::paint_words(&ui.painter().with_clip_rect(r.intersect(ui.clip_rect())), pos2(x, r.center().y + 0.36 * SIZE), set, SIZE, font, ink);
+    }
+    resp
 }
 
 /// A text box for words of several lines; with `select`, it takes the focus with all of its
 /// text selected.
 pub fn lines(ui: &mut Ui, text: &mut String, hint: &str, select: bool) -> Response {
-    let (resp, mut state) = show(ui, text, hint, 2);
+    let (resp, mut state) = show(ui, text, true, |text| TextEdit::multiline(text).desired_rows(2).hint_text(hint.to_string()).desired_width(f32::INFINITY));
     if select {
         resp.request_focus();
         state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
@@ -84,16 +113,19 @@ pub fn lines(ui: &mut Ui, text: &mut String, hint: &str, select: bool) -> Respon
     resp
 }
 
-fn show(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> (Response, TextEditState) {
+/// The text box `edit` makes, with the button for the symbols at its end unless there is none
+/// `offered`.
+fn show(ui: &mut Ui, text: &mut String, offered: bool, edit: impl FnOnce(&mut String) -> TextEdit<'_>) -> (Response, TextEditState) {
     let slot = IdSalt::new("symbols");
-    let edit = if rows > 1 { TextEdit::multiline(text).desired_rows(rows) } else { TextEdit::singleline(text) };
-    let out = edit.hint_text(hint.to_string()).desired_width(f32::INFINITY).suffix(egui::Atom::custom(slot, vec2(14.0, 14.0))).show(ui);
+    let edit = edit(text);
+    let out = if offered { edit.suffix(egui::Atom::custom(slot, vec2(14.0, 14.0))) } else { edit }.show(ui);
     let (mut resp, mut state) = (out.response.response.clone(), out.state);
     // no button in a box that is scrolled out of sight
     let Some(room) = out.response.rect(slot) else { return (resp, state) };
     let field = resp.rect;
     let at = Rect::from_min_max(pos2(room.left() - 5.0, field.top() + 1.0), pos2(field.right() - 1.0, field.bottom().min(field.top() + 28.0) - 1.0));
-    let button = ui.interact(at, resp.id.with("symbols"), Sense::click()).on_hover_text("Symbols, subscripts and superscripts");
+    // (Tab goes on to the next text box)
+    let button = ui.interact(at, resp.id.with("symbols"), Sense::CLICK).on_hover_text("Symbols, subscripts and superscripts");
     let t = theme::p();
     let popup = egui::Popup::default_response_id(&button);
     if resp.changed() {
@@ -101,6 +133,14 @@ fn show(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> (Response, T
         egui::Popup::close_id(ui.ctx(), popup);
     }
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
+    // the text box is not left for good: the press on the button took the keyboard from it
+    let busy = open || button.is_pointer_button_down_on() || button.clicked();
+    ui.data_mut(|d| {
+        d.remove::<bool>(resp.id.with("open"));
+        if busy {
+            d.insert_temp(resp.id.with("open"), true);
+        }
+    });
     let ink = if open || button.hovered() { t.ink } else { t.muted };
     ui.painter().text(at.center(), Align2::CENTER_CENTER, "\u{3a9}", FontId::new(13.5, theme::fig_family(Font::Regular)), ink);
     let mut put = None;

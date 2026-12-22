@@ -1577,7 +1577,7 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
             for (s, tr) in c.series.iter().zip(&fig.traces) {
                 if let (Some(r), Some(last)) = (chart::summary(&s.ys), s.ys.last()) {
                     let f = |v: f64| format_sig(Some(v), &s.unit, digits(r.mean, r.pp()));
-                    fig.table.push(Row { name: s.name.clone(), value: f(*last), stats: vec![f(r.mean), f(r.min), f(r.max)], role: Some(tr.role) });
+                    fig.table.push(Row { name: s.name.clone(), value: f(*last), stats: vec![f(r.mean), f(r.min), f(r.max)], role: Some(tr.role), ..Row::default() });
                 }
             }
             // the statistics are what it is for: under the plot there is room for them

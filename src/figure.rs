@@ -151,6 +151,23 @@ impl Look {
         if self.hantek { text } else { typeset_with(&text, fonts::NARROW) }
     }
 
+    /// A value of the table: a [`Look::number`] with narrow gaps, "(119.6 ± 0.2) µs", as the space
+    /// of the monospaced letters is as wide as a digit; in the Hantek look with none before the
+    /// unit.
+    pub fn value(&self, text: String) -> String {
+        let c: Vec<char> = self.number(text).chars().collect();
+        let set = |(i, ch): (usize, &char)| {
+            let (before, after) = (i.checked_sub(1).map(|k| c[k]), c.get(i + 1));
+            let at_number = before.is_some_and(|b| b.is_ascii_digit() || matches!(b, ')' | '\u{b1}')) || after == Some(&'\u{b1}');
+            match (*ch == ' ' && at_number, self.hantek && after.is_some_and(|a| a.is_alphabetic())) {
+                (false, _) => Some(*ch),
+                (true, false) => Some(fonts::NARROW),
+                (true, true) => None,
+            }
+        };
+        c.iter().enumerate().filter_map(set).collect()
+    }
+
     /// A number without a unit ("−2", "10k"): only its sign is set.
     fn plain_number(&self, text: String) -> String {
         if self.hantek { text } else { text.replace('-', "\u{2212}") }
@@ -791,6 +808,16 @@ pub struct Note {
     /// The box has a thin grey edge, like the legend's, in place of one in the note's colour.
     pub plain_edge: bool,
     pub dashed: bool,
+    /// Its text is the equation and the values of a fitted curve, until it is typed over.
+    pub fit: Option<FitNote>,
+}
+
+/// Whose values a note tells: the fitted curve's, by its place in the list of traces, so many of
+/// them on a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FitNote {
+    pub curve: usize,
+    pub columns: usize,
 }
 
 impl Default for Note {
@@ -807,6 +834,7 @@ impl Default for Note {
             boxed: true,
             plain_edge: false,
             dashed: false,
+            fit: None,
         }
     }
 }
@@ -840,7 +868,7 @@ impl Units {
     }
 }
 
-/// A measurement in the figure's table, already formatted.
+/// A row of the figure's table, already formatted.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
@@ -849,6 +877,30 @@ pub struct Row {
     /// Mean, minimum, maximum (when the record had statistics).
     pub stats: Vec<String>,
     pub role: Option<Role>,
+    pub source: RowSource,
+    /// What it was called before it got a name of one's own; its value goes on to follow.
+    pub was: Option<String>,
+    /// Kept for later, but not in the table.
+    pub hidden: bool,
+}
+
+/// Where a row of the table has its value from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum RowSource {
+    /// The record, when the figure was made.
+    #[default]
+    Measured,
+    /// A fitted curve: its place in the list of traces, and what the value is called.
+    Fit { curve: usize, value: String },
+    /// Typed in.
+    Own,
+}
+
+impl Row {
+    /// Has something to show, and is to show it.
+    fn shows(&self) -> bool {
+        !self.hidden && !(self.name.trim().is_empty() && self.value.trim().is_empty())
+    }
 }
 
 /// One item of the settings line under the plot: "1  1 V/div DC 10x", "H  200 µs/div".
@@ -958,6 +1010,21 @@ impl Default for Figure {
 }
 
 impl Figure {
+    /// The colour of what is said about the trace of `role`: the trace's, also where it was given
+    /// one of its own.
+    fn role_colour(&self, role: Role, look: &Look) -> Rgba {
+        self.traces.iter().find(|t| t.role == role).map_or_else(|| look.role(role), |t| look.trace(t))
+    }
+
+    /// The colour of the mark before a row of the table.
+    pub fn row_colour(&self, r: &Row, look: &Look) -> Rgba {
+        match (&r.source, r.role) {
+            (RowSource::Fit { curve, .. }, _) if *curve < self.traces.len() => look.trace(&self.traces[*curve]),
+            (_, Some(role)) => self.role_colour(role, look),
+            _ => look.muted,
+        }
+    }
+
     /// The horizontal axis is logarithmic (plot style only).
     pub fn log_x(&self) -> bool {
         self.style == Style::Plot && self.x_log
@@ -2386,9 +2453,10 @@ impl Figure {
 fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // the table and the settings line come with their numbers written (the traces are shared)
     let mut set = fig.clone();
+    set.table.retain(Row::shows);
     for r in &mut set.table {
         for v in std::iter::once(&mut r.value).chain(&mut r.stats) {
-            *v = look.number(std::mem::take(v));
+            *v = look.value(std::mem::take(v));
         }
     }
     set.info = drawn_info(fig);
@@ -3011,7 +3079,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     if let Some(iy) = g.info_y {
         let rows = info_layout(info_items, look, k * fit.info_scale, plot.x0, w - pad);
         p.k = k * fit.info_scale;
-        info_line(&mut p, info_items, &rows, iy, info_h * fit.info_scale, fit.legend == LegendAt::Settings);
+        info_line(&mut p, fig, info_items, &rows, iy, info_h * fit.info_scale, fit.legend == LegendAt::Settings);
         p.k = k;
     }
     let column = fit.table == Place::Right || g.readout_side || legend_side;
@@ -4587,8 +4655,14 @@ fn best_corner(fig: &Figure, f: &Frame, size: [f32; 2], order: [Place; 4], used:
 /// Height of a box's title row (the table's head, "Cursors").
 const HEAD_H: f32 = 33.0;
 
-/// The heads of the table's columns.
+/// The heads of the table's columns; the first where there is more in it than measurements.
 const TABLE_HEAD: [&str; 5] = ["Measurement", "Value", "Mean", "Min", "Max"];
+const MIXED_HEAD: &str = "Quantity";
+
+fn table_head(fig: &Figure, column: usize) -> &'static str {
+    let mixed = column == 0 && fig.table.iter().any(|r| r.source != RowSource::Measured);
+    if mixed { MIXED_HEAD } else { TABLE_HEAD[column] }
+}
 /// Between two groups of the table's rows, at k = 1.
 const TABLE_GAP: f32 = 16.0;
 
@@ -4616,7 +4690,7 @@ impl TableFit {
                 1 => fonts::width(&r.value, size, Font::MonoBold),
                 _ => r.stats.get(c - 2).map_or(0.0, |s| fonts::width(s, size, font)),
             });
-            *w = cells.fold(fonts::width(TABLE_HEAD[c], 12.5, Font::Medium), f32::max) + 18.0;
+            *w = cells.fold(fonts::width(table_head(fig, c), 12.5, Font::Medium), f32::max) + 18.0;
         }
         TableFit { k: 1.0, cols, n, rows: fig.table.len(), groups: 1 }
     }
@@ -4655,12 +4729,12 @@ fn table(p: &mut Painter, fig: &Figure, b: Bx, t: &TableFit) {
     let gw = if t.groups <= 1 { b.w() } else { t.width() };
     for (g, rows) in fig.table.chunks(t.group_rows()).enumerate() {
         let x0 = b.x0 + g as f32 * (gw + TABLE_GAP * t.k);
-        table_group(p, Bx::new(x0, b.y0, x0 + gw, b.y1), t, rows);
+        table_group(p, fig, Bx::new(x0, b.y0, x0 + gw, b.y1), t, rows);
     }
     p.hits.push(Hit { item: Item::Table, bx: b, seg: None });
 }
 
-fn table_group(p: &mut Painter, b: Bx, t: &TableFit, rows: &[Row]) {
+fn table_group(p: &mut Painter, fig: &Figure, b: Bx, t: &TableFit, rows: &[Row]) {
     let (k, look) = (t.k, p.look);
     let mut cols = t.columns();
     if let Some(c) = cols.first_mut() {
@@ -4673,15 +4747,14 @@ fn table_group(p: &mut Painter, b: Bx, t: &TableFit, rows: &[Row]) {
     let hy = b.y0 + 6.0 * k + row / 2.0;
     for (c, cw) in cols.iter().enumerate() {
         let (tx, anchor) = if c == 0 { (x + 9.0 * k, Anchor::Start) } else { (x + cw - 9.0 * k, Anchor::End) };
-        p.text_mid(tx, hy, TABLE_HEAD[c], 12.5 * k, Font::Medium, look.muted, anchor);
+        p.text_mid(tx, hy, table_head(fig, c), 12.5 * k, Font::Medium, look.muted, anchor);
         x += cw;
     }
     p.seg([b.x0 + 8.0 * k, b.y0 + 6.0 * k + row], [b.x1 - 8.0 * k, b.y0 + 6.0 * k + row], Pen::new(1.0 * k, look.panel_line));
     for (i, r) in rows.iter().enumerate() {
         let cy = b.y0 + 6.0 * k + row * (i + 1) as f32 + row / 2.0;
         let mut x = b.x0 + 8.0 * k;
-        let c = r.role.map_or(look.muted, |role| look.role(role));
-        p.rect(Bx::new(x + 2.0 * k, cy - 7.0 * k, x + 5.0 * k, cy + 7.0 * k), Some(c), None, 1.5 * k);
+        p.rect(Bx::new(x + 2.0 * k, cy - 7.0 * k, x + 5.0 * k, cy + 7.0 * k), Some(fig.row_colour(r, look)), None, 1.5 * k);
         for (j, cw) in cols.iter().enumerate() {
             match j {
                 0 => {
@@ -4731,7 +4804,7 @@ fn info_layout(items: &[Info], look: &Look, k: f32, x0: f32, x1: f32) -> Vec<Vec
 
 /// The line of settings under the plot, on the rows `info_layout` gave, from `y` down; `legend`
 /// when it is the legend too.
-fn info_line(p: &mut Painter, items: &[Info], rows: &[Vec<(usize, f32, f32)>], y: f32, h: f32, legend: bool) {
+fn info_line(p: &mut Painter, fig: &Figure, items: &[Info], rows: &[Vec<(usize, f32, f32)>], y: f32, h: f32, legend: bool) {
     let (k, look) = (p.k, p.look);
     let size = 14.0 * k;
     let mut named: Option<Bx> = None;
@@ -4739,7 +4812,7 @@ fn info_line(p: &mut Painter, items: &[Info], rows: &[Vec<(usize, f32, f32)>], y
         let y = y + n as f32 * (h + INFO_ROW_GAP * k);
         for &(i, x, w) in row {
             let it = &items[i];
-            let c = it.role.map_or(look.ink, |r| look.role(r));
+            let c = it.role.map_or(look.ink, |r| fig.role_colour(r, look));
             if legend && it.role.is_some() {
                 let b = Bx::new(x, y, x + w, y + h);
                 named = Some(named.map_or(b, |a| a.union(b)));
@@ -5812,7 +5885,13 @@ mod tests {
         fig.dots.push(Dot { trace: 0, x: 0.25e-3, label: true, ..Dot::default() });
         fig.notes.push(Note { kind: NoteKind::Arrow, a: [-0.5e-3, 3.0], b: [0.25e-3, 3.0], text: "peak".into(), ..Note::default() });
         fig.notes.push(Note { kind: NoteKind::Band, a: [0.6e-3, 0.0], b: [0.8e-3, 0.0], text: "fall".into(), ..Note::default() });
-        fig.table.push(Row { name: "Frequency".into(), value: "1.000kHz".into(), stats: vec!["1kHz".into(), "999Hz".into(), "1.001kHz".into()], role: Some(Role::Ch1) });
+        fig.table.push(Row {
+            name: "Frequency".into(),
+            value: "1.000kHz".into(),
+            stats: vec!["1kHz".into(), "999Hz".into(), "1.001kHz".into()],
+            role: Some(Role::Ch1),
+            ..Row::default()
+        });
         fig.info.push(Info { tag: "1".into(), text: "1V/div DC".into(), role: Some(Role::Ch1) });
         for look in [Look::light(), Look { hantek: true, band_style: BandStyle::Hantek, ..Look::light() }] {
             let scene = render(&fig, &look);
@@ -5839,6 +5918,41 @@ mod tests {
         fig.footer = false;
         let s = svg(&render(&fig, &Look::light()));
         assert!(!s.contains(BRAND_LONG) && !s.contains(LINK));
+    }
+
+    #[test]
+    fn a_table_has_rows_of_ones_own() {
+        let mut fig = sine_figure();
+        let row = |name: &str, value: &str| Row { name: name.into(), value: value.into(), ..Row::default() };
+        fig.table = vec![Row { role: Some(Role::Ch1), ..row("Frequency", "1.000kHz") }, Row { hidden: true, ..row("RMS", "1.0V") }];
+        let words = |fig: &Figure, look: &Look| -> Vec<String> {
+            render(fig, look).prims.iter().filter_map(|p| if let Prim::Text(t) = p { Some(t.text.replace(fonts::NARROW, "_")) } else { None }).collect()
+        };
+        let light = Look::light();
+        let has = |fig: &Figure, look: &Look, text: &str| words(fig, look).iter().any(|w| w == text);
+        assert!(has(&fig, &light, "Measurement") && has(&fig, &light, "1.000_kHz") && !has(&fig, &light, "RMS"));
+        // one typed in, and one still empty, which is not there yet
+        fig.table.extend([Row { source: RowSource::Own, ..row("R", "1.6 k\u{3a9}") }, Row { source: RowSource::Own, ..Row::default() }]);
+        assert!(has(&fig, &light, "Quantity") && has(&fig, &light, "R") && has(&fig, &light, "1.6_k\u{3a9}"));
+        let height = |fig: &Figure| render(fig, &light).hits.iter().find(|h| h.item == Item::Table).map(|h| h.bx.h()).unwrap();
+        let full = height(&fig);
+        fig.table.pop();
+        assert_eq!(height(&fig), full);
+        // the marks have the colours of the traces, whichever those are
+        fig.traces[0].color = Some(Rgba(1, 2, 3, 255));
+        assert_eq!([fig.row_colour(&fig.table[0], &light), fig.row_colour(&fig.table[2], &light)], [Rgba(1, 2, 3, 255), light.muted]);
+        // values with narrow gaps, as the scope has them in its own look
+        let scope = Look { hantek: true, ..light.clone() };
+        for (text, set, on_the_scope) in [
+            ("1.000kHz", "1.000_kHz", "1.000kHz"),
+            ("1.6 k\u{3a9}", "1.6_k\u{3a9}", "1.6k\u{3a9}"),
+            ("(119.6 \u{b1} 0.2) \u{b5}s", "(119.6_\u{b1}_0.2)_\u{b5}s", "(119.6_\u{b1}_0.2)\u{b5}s"),
+            ("as expected", "as expected", "as expected"),
+            ("-3.01 dB", "\u{2212}3.01_dB", "-3.01dB"),
+        ] {
+            let got = [&light, &scope].map(|l| l.value(text.into()).replace(fonts::NARROW, "_"));
+            assert_eq!(got, [set, on_the_scope]);
+        }
     }
 
     #[test]
@@ -7027,7 +7141,7 @@ mod tests {
                 .enumerate()
         {
             let stats = vec!["1.000kHz".to_string(), "0.999kHz".to_string(), "1.001kHz".to_string()];
-            full.table.push(Row { name: (*name).into(), value: format!("{}.000kHz", i + 1), stats, role: Some(Role::Ch1) });
+            full.table.push(Row { name: (*name).into(), value: format!("{}.000kHz", i + 1), stats, role: Some(Role::Ch1), ..Row::default() });
         }
         for at in [-0.5e-3, 0.2e-3] {
             full.cursors.push(Cursor { axis: CursorAxis::X, at, ..Cursor::default() });
@@ -7479,7 +7593,13 @@ mod tests {
         for (i, name) in ["Frequency CH1", "Peak-peak CH1", "RMS CH1", "Rise time CH1", "Frequency CH2", "Peak-peak CH2", "+Duty CH2", "Phase CH1→CH2"].iter().enumerate()
         {
             let stats = vec!["1.000kHz".to_string(), "0.999kHz".to_string(), "1.001kHz".to_string()];
-            fig.table.push(Row { name: (*name).into(), value: format!("{}.000kHz", i + 1), stats, role: Some(if i < 4 { Role::Ch1 } else { Role::Ch2 }) });
+            fig.table.push(Row {
+                name: (*name).into(),
+                value: format!("{}.000kHz", i + 1),
+                stats,
+                role: Some(if i < 4 { Role::Ch1 } else { Role::Ch2 }),
+                ..Row::default()
+            });
         }
         fig.cursors.push(Cursor { axis: CursorAxis::X, at: -0.5e-3, ..Cursor::default() });
         fig.cursors.push(Cursor { axis: CursorAxis::X, at: 0.2e-3, ..Cursor::default() });

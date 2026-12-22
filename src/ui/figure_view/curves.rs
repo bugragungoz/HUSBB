@@ -12,7 +12,9 @@ const ERROR_TIP: &str = "± is the standard error: how far the scatter of the po
 const QUALITY_TIP: &str = "How much of what the trace does the curve accounts for: 1 for all of it";
 const START_TIP: &str = "Where the curve begins; the time in its equation counts from here";
 const AGAIN_TIP: &str = "To what the two time cursors mark now; without them, to the span it has";
-const NOTE_TIP: &str = "The equation and the values as a note beside the curve";
+const NOTE_TIP: &str = "The equation and the values as a note beside the curve; they follow when it is fitted again";
+const ROWS_TIP: &str = "The values as rows of the figure's table: for a plot with no room for a note";
+const ERRORS_TIP: &str = "The values on the figure with their standard errors: (160.2 \u{b1} 0.3) \u{b5}s";
 pub(super) const TOOL_TIP: &str = "Curves (C): fit one to a trace (a time constant, a corner frequency...) or draw the theory over it";
 
 /// A symbol for a line of plain words: "V∞" for V_{∞}, "R²" for R^2.
@@ -141,9 +143,10 @@ pub(super) fn legend_of_names(fig: &Figure) -> String {
     out
 }
 
-/// What calculated trace `i` is worked out from: of a fitted curve its values, then its formula and
-/// how far it runs.
-pub(super) fn props(ui: &mut Ui, tr: &mut Trace, i: usize, names: &str, x_unit: &str, focus: bool, ch: &mut Changes) -> Option<Act> {
+/// What calculated trace `i` is worked out from: of a fitted curve its values and where the figure
+/// tells them - in a note, in the table -, then its formula and how far it runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn props(ui: &mut Ui, tr: &mut Trace, i: usize, told: [bool; 2], names: &str, x_unit: &str, focus: bool, ch: &mut Changes) -> Option<Act> {
     let t = theme::p();
     let calc = tr.calc.as_deref_mut()?;
     let mut act = None;
@@ -162,14 +165,19 @@ pub(super) fn props(ui: &mut Ui, tr: &mut Trace, i: usize, names: &str, x_unit: 
                 paint_words(ui.painter(), pos2(r.left(), r.top() + LINE * k as f32 + 11.0), line, 11.5, Font::Regular, t.muted);
             }
         }
-        ui.horizontal(|ui| {
-            if widgets::button(ui, Some(Icon::Text), "Put on the figure").on_hover_text(NOTE_TIP).clicked() {
-                act = Some(Act::FitNote(i));
+        let [mut note, mut rows] = told;
+        widgets::row(ui, "On the figure", |ui| {
+            if widgets::check(ui, &mut note, "Note").on_hover_text(NOTE_TIP).changed() {
+                act = Some(Act::FitNote(i, note));
             }
-            if widgets::button(ui, Some(Icon::Reset), "Fit again").on_hover_text(AGAIN_TIP).clicked() {
-                act = Some(Act::FitAgain(i));
+            if widgets::check(ui, &mut rows, "Table").on_hover_text(ROWS_TIP).changed() {
+                act = Some(Act::FitRows(i, rows));
             }
+            ch.step_if(widgets::check(ui, &mut calc.errors, "\u{b1}").on_hover_text(ERRORS_TIP).changed());
         });
+        if widgets::button(ui, Some(Icon::Reset), "Fit again").on_hover_text(AGAIN_TIP).clicked() {
+            act = Some(Act::FitAgain(i));
+        }
         ui.add_space(2.0);
     }
     ui.label(RichText::new("Formula").size(12.5).color(t.muted));
@@ -179,8 +187,11 @@ pub(super) fn props(ui: &mut Ui, tr: &mut Trace, i: usize, names: &str, x_unit: 
         r.request_focus();
     }
     if r.changed() {
-        // no longer the curve that was fitted
-        (calc.fit, calc.of) = (None, None);
+        // no longer the curve that was fitted, nor what it was called
+        if calc.fit.take().is_some_and(|f| f.title() == tr.name) {
+            tr.name = "Theory".into();
+        }
+        calc.of = None;
         ch.run(true, "formula", i);
     }
     match &calc.error {
@@ -227,10 +238,22 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
             Ok(()) => (Some((i, false)), outcome(&fig, i)),
             Err(e) => return app.snack(format!("Error: {e}")),
         },
-        Act::FitNote(i) => {
+        Act::FitNote(i, true) => {
             let Some(n) = fig.add_fit_note(i, &look_of(&fig, app.prefs.theme)) else { return };
             app.figure.sel = Some(Item::Note(n));
             (None, "The equation and the values are on the figure: drag the note to where it reads best".to_string())
+        }
+        Act::FitNote(i, false) => {
+            fig.remove_fit_note(i);
+            (None, "The note is off the figure".to_string())
+        }
+        Act::FitRows(i, true) => {
+            fig.add_fit_rows(i);
+            (None, "The values are in the figure's table".to_string())
+        }
+        Act::FitRows(i, false) => {
+            fig.remove_fit_rows(i);
+            (None, "The values are out of the table".to_string())
         }
         Act::Theory(k) => {
             let theory = k.and_then(|k| Theory::suited(&fig).get(k).copied());
@@ -252,7 +275,8 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
 }
 
 /// A curve for screenshots: `exponential:0` fitted to the first trace, with `:note` its values on
-/// the figure as well; `theory:0` the first theory there is, `=sin(2*pi*1k*t)` a formula.
+/// the figure as well, with `:rows` in its table, and with `:errors` how far off they may be;
+/// `theory:0` the first theory there is, `=sin(2*pi*1k*t)` a formula.
 pub fn auto(app: &mut HusbbApp, v: &str) {
     if let Some(formula) = v.strip_prefix('=') {
         run(app, Act::Theory(None));
@@ -269,9 +293,17 @@ pub fn auto(app: &mut HusbbApp, v: &str) {
         return run(app, Act::Theory(Some(of)));
     }
     let Some(model) = Model::ALL.into_iter().find(|m| m.key() == what) else { return };
-    let before = app.figure.fig.as_ref().map_or(0, |f| f.traces.len());
+    let i = app.figure.fig.as_ref().map_or(0, |f| f.traces.len());
     run(app, Act::Fit { of, model, near: None });
-    if it.next() == Some("note") && app.figure.fig.as_ref().is_some_and(|f| f.traces.len() > before) {
-        run(app, Act::FitNote(before));
+    if app.figure.fig.as_ref().is_none_or(|f| f.traces.len() <= i) {
+        return;
+    }
+    for what in it {
+        match what {
+            "note" => run(app, Act::FitNote(i, true)),
+            "rows" => run(app, Act::FitRows(i, true)),
+            "errors" => app.figure.edit(None, |fig| fig.traces[i].calc.iter_mut().for_each(|c| c.errors = true)),
+            _ => {}
+        }
     }
 }
