@@ -105,9 +105,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Pages in centimetres, labels in points.** A figure knows how wide it prints. The sizes name
   where it goes - across the page at 16 cm (16:9, 3:2, 4:3, 2:1), a medium figure at 12 cm, a
   paper's column at 8.5 cm, a slide - and *Printed* takes any other width. *Labels* sets the axis
-  labels in points on paper, 6 pt to start with, and they stay that size on another page; under
-  5 pt HUSBB says they will be hard to read. A note's text is set in points too. PNG, SVG and PDF
-  files carry the width, so the figure comes in at the size it was made for.
+  labels in points on paper: 7 pt to start with across a page and 6 pt on a smaller figure, and a
+  size chosen by hand stays on another page; under 5 pt HUSBB says they will be hard to read. A
+  note's text is set in points too. PNG, SVG and PDF files carry the width, so the figure comes in
+  at the size it was made for.
 - **Measured and simulated on one figure.** *Add traces* (in the figure's Traces section, under
   Open, or *Add the screen's traces* under From screen) lays the traces of a file or of the
   record on the screen over the figure: a simulation over its measurement, before against after.
@@ -161,8 +162,18 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   are drawn as figures are: in the app's typeface (or the serif one chosen for figures), numbers
   written the SI way under axis titles that name the unit once, the plots of a column on one line,
   the names of the traces over the plot instead of on it, and the statistics as a table without
-  its empty columns. They print as wide as Settings says, at 6 pt and more; SVG and PDF are
-  vectors with real text, and the Bode view saves both besides PNG.
+  its empty columns. They print as wide as Settings says, with labels of the size set there; the
+  new size *1920 wide, as high as needed* keeps them readable with several graphs on one image. SVG
+  and PDF are vectors, and the Bode view saves both besides PNG.
+- **SVG files that look the same on every computer.** The text of an SVG is drawn as shapes, so
+  Word, LibreOffice and a browser show it as HUSBB does, without the fonts. *Text in SVG files* in
+  Settings, Images and figures, keeps it as text instead, to edit in Inkscape or Illustrator.
+- **Letters set by the fonts' own kerning**, the same in PNG, SVG and PDF; the words of a PDF used
+  to run a little wider.
+- **The settings line names the channels.** Where no corner of a figure in the Scope style is free
+  of traces, CH1 and CH2 stand in the line of the scope's settings, in their colours, in place of a
+  legend over a trace. The V/div and time/div in that line go with the figure's grid when it is
+  zoomed or a trace gets another scale.
 - **Margins and corners on the Bode plot.** The phase margin is an arrow from -180° up to the
   curve and the gain margin one up to 0 dB, each with its value; the corner frequency is named on
   the gain plot and the phase there on the phase plot. The two plots start on one line, on screen
@@ -177,6 +188,18 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   carries; the peaks of a spectrum come named after their harmonics.
 
 ### Changed
+- **Trace colours that stay apart.** Every theme has six more colours for the traces that are no
+  channel's - added and imported ones, references, trends - chosen by measuring how far they are
+  from the channels' and from each other, also for readers who tell red and green apart badly.
+  Before, two of six were the same in three of the themes. A reference has the same colour on the
+  screen and in a figure.
+- **Axes that end on a number, and names as they were written.** A record that ends one sample
+  before 3 ms has its axis go on to 3 ms, with the label. A column named `v_out`, `i_c` or `t` keeps
+  its case, and far decades on an axis without a unit read 10^-9 with a raised exponent, not 1e-9.
+- **Tables that line up.** The cursor read-out of a figure has the values of a trace under each
+  other. The table under a narrow graph moves its columns closer before it takes smaller letters,
+  and a trend's no longer lists an RMS.
+- **Graph images have exactly the pixels chosen**, opaque up to their edges.
 - **A file from another program opens on common axes.** Volts against time from a simulator or a
   spreadsheet come up in the Plot style, all on one scale; the Scope style, each trace on a
   scale and position of its own, is for the scope's CH1, CH2 and MATH, and a click away.

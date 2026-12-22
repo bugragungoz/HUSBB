@@ -107,9 +107,9 @@ logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
   için beyaz) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
   üstündeki **genel bakış şeridi** (bölüm 4) ve kanalların adları.
 - **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, boyut, baskı
-  genişliği, eksen etiketleri, PNG çözünürlüğü, yazı tipi, birimler, ızgara, eğriler, lejantın,
-  imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan görüntülerdeki **başlık bandı ve
-  imza**; ekrandaki kaydın önizlemesiyle.
+  genişliği, eksen etiketleri, PNG çözünürlüğü, SVG dosyalarındaki metin, yazı tipi, birimler,
+  ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
+  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
 - **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
   önizlemeli **CSV biçimi**.
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
@@ -363,7 +363,9 @@ dağılım olabilir.
   (kesikli çizilir).
 - **Export** (ya da grafiğe sağ tık) seçili grafiği veya hepsini kaydeder: **PNG** (4K'ya kadar),
   **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle. Görüntüler bölüm
-  11'deki figürler gibi çizilir: birim eksen başlığında bir kez, sayılar yalın, metin gerçek metin.
+  11'deki figürler gibi, birim eksen başlığında bir kez yazılarak çizilir ve **Settings > Images and
+  figures**'ta seçilen genişlik ve etiket boyutuyla basılır. **1920 wide, as high as needed** boyutu,
+  tek görüntüdeki birkaç grafiğe o etiket boyutunun gerektirdiği yüksekliği verir.
 - **To figure** (ya da grafiğin menüsündeki **Send to figure**) seçili grafiği göründüğü gibi Figure
   görünümünde açar: zoom'u, imleç olarak işaretleri, ok olarak notları, tablo olarak istatistikleri.
 - Grafiğin menüsünde ayrıca logaritmik eksenler, temizleme ve **Copy as an image** vardır.
@@ -470,19 +472,23 @@ her zaman örneklerin kendisini okur.
 **Baskı için**: **Size** ayarını figürün gideceği yere göre seçin - **Page width** (16 cm, bir A4
 sayfasının yazı genişliği), **Medium** (12 cm), **Column** (8,5 cm, iki sütunlu makaleler için) ya da
 **Slide** - veya **Printed** ile başka bir genişlik verin. **Labels**, eksen etiketlerinin kâğıttaki
-boyutudur, punto cinsinden: başlangıçta 6 pt; rahat okunan bir rapor için 7 ya da 8 pt. Sayfa
-boyutunu değiştirseniz de aynı kalır. Notların yazısı da punto ile ayarlanır. Dışa aktarılan PNG, SVG
-ve PDF bu genişliği taşır; figürü geldiği boyutta bırakırsanız etiketler seçtiğiniz boyutta çıkar.
-(Yarı genişliğe küçültülürse 6 pt, 3 pt olur.)
+boyutudur, punto cinsinden: sayfa genişliğindeki bir figürde başlangıçta 7 pt, daha küçük bir
+figürde 6 pt; ikisi de 11-12 puntoluk bir metnin yanına yakışır, 8 pt daha uzaktan okunur. Sizin
+seçtiğiniz boyut, sayfayı değiştirince de aynı kalır. Notların yazısı da punto ile ayarlanır. Dışa
+aktarılan PNG, SVG ve PDF bu genişliği taşır; figürü geldiği boyutta bırakırsanız etiketler
+seçtiğiniz boyutta çıkar. (Yarı genişliğe küçültülürse 7 pt, 3,5 pt olur.)
 
 Etiketler sayfaya göre büyük olduğunda figür hiçbir şey üst üste binmesin diye adım adım yer açar:
 tablo önce ortalama, en küçük ve en büyük sütunlarını bırakır, sonra gruplar halinde çizimin altına
-geçer ya da küçülür; lejant çizimin altına iner; ayar satırı biraz küçülür, ikinci satıra geçer ya da
-hiç konmaz; eksen etiketleri seyrekleşir; uzun bir başlık alt satıra kayar. Denetçi neyin yer
-açtığını söyler - daha büyük bir sayfa ya da daha küçük etiketler ona yer bırakır.
+geçer ya da küçülür; lejant çizimin altına iner ya da ayar satırına geçer, o satır CH1 ve CH2'yi
+adlarıyla yazar; ayar satırı biraz küçülür, ikinci satıra geçer ya da hiç konmaz; eksen etiketleri
+seyrekleşir; uzun bir başlık alt satıra kayar. Denetçi neyin yer açtığını söyler - daha büyük bir
+sayfa ya da daha küçük etiketler ona yer bırakır.
 
-**Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar - PDF vektöreldir: yazı tipleri
-gömülü gerçek metin; baskıda keskindir, LaTeX (`\includegraphics`) ve Word onu olduğu gibi alır;
+**Kaydetme**: **Export** PNG (1x, 2x ya da 4x), SVG ya da PDF yazar. SVG de PDF de vektöreldir, baskıda
+keskindir: gerçek metni ve gömülü yazı tipleriyle PDF, LaTeX (`\includegraphics`) içindir; SVG ise
+Word için. SVG'deki metin şekil olarak çizilir, böylece her bilgisayarda aynı görünür; Settings'teki
+**Text in SVG files** onu Inkscape ya da Illustrator'da düzenlenebilecek metin olarak bırakır.
 **Copy** (Ctrl+C) görüntüyü panoya koyar; **E** tek tuşla dışa aktarma klasörüne bir PNG kaydeder;
 **Save** (Ctrl+S) figürü daha sonra değiştirmek üzere `.husbbfig` dosyası olarak saklar.
 

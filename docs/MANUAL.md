@@ -104,9 +104,9 @@ has run (click it for the Record tab).
   **Paper** (white, for print) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
   **overview strip** over a zoomed screen (section 4) and names for the channels.
 - **Images and figures**: what every new figure starts with (ink, theme, size, print width, axis
-  labels, PNG resolution, font, units, grid, curves, where the legend, the cursor read-out and the
-  measurement table go) and the **title band and signature** on exported images, with a preview of
-  the record on the screen.
+  labels, PNG resolution, text in SVG files, font, units, grid, curves, where the legend, the cursor
+  read-out and the measurement table go) and the **title band and signature** on exported images,
+  with a preview of the record on the screen.
 - **Export and files**: the export folder, what E saves, the start of file names and the **CSV
   format**, with a preview.
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
@@ -346,7 +346,9 @@ waveform, spectrum, XY, histogram, measurement trend or distribution with its ow
 - **C** stores the traces as a snapshot to compare later records against (dashed).
 - **Export** (or right-click a graph) saves the selected graph or all of them: **PNG** (up to 4K),
   **SVG**, **PDF** or **CSV**, dark or light, with title, date and the statistics. The images are
-  drawn like the figures of section 11: the unit once in each axis title, plain numbers, real text.
+  drawn like the figures of section 11, with the unit once in each axis title, and print with the
+  width and the label size set in **Settings > Images and figures**. The size **1920 wide, as high
+  as needed** gives several graphs on one image the height they take at that label size.
 - **To figure** (or **Send to figure** in a graph's menu) opens the selected graph in the Figure
   view as it shows: its zoom, the markers as cursors, the notes as arrows, the statistics as the
   table.
@@ -457,19 +459,22 @@ the samples themselves.
 **For print**: choose the **Size** for where the figure goes - **Page width** (16 cm, the text width
 of an A4 page), **Medium** (12 cm), **Column** (8.5 cm, for a paper in two columns) or **Slide** -
 or set another width with **Printed**. **Labels** is the size of the axis labels on paper, in
-points: 6 pt to start with, 7 or 8 pt for a report read at arm's length; they keep it when you
-change the size. A note's text is in points as well. The exported PNG, SVG and PDF carry the
-width; leave a figure at the size it comes in at, and its labels are the size you chose. (Scaled to
-half its width, 6 pt becomes 3 pt.)
+points: 7 pt to start with across a page and 6 pt on a smaller figure, a good match for text of 11
+or 12 pt; 8 pt reads from further away. A size you choose stays when you change the page. A note's
+text is in points as well. The exported PNG, SVG and PDF carry the width; leave a figure at the
+size it comes in at, and its labels are the size you chose. (Scaled to half its width, 7 pt becomes
+3.5 pt.)
 
 When the labels are large for the page, the figure gives way step by step so that nothing overlaps:
 the table drops its mean, min and max, then moves under the plot in groups or shrinks; the legend
-goes under the plot; the line of settings shrinks a little, takes a second row or is left out; axis
-labels thin out; a long title wraps. The inspector says what gave way - a larger page or smaller
-labels give it room.
+goes under the plot, or into the line of settings, which then names CH1 and CH2; that line shrinks a
+little, takes a second row or is left out; axis labels thin out; a long title wraps. The inspector
+says what gave way - a larger page or smaller labels give it room.
 
-**Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF - the PDF in vectors, with real text
-and its fonts embedded, sharp in print and ready for LaTeX (`\includegraphics`) or Word; **Copy**
+**Saving**: **Export** writes PNG (1x, 2x or 4x), SVG or PDF. Both SVG and PDF are vectors, sharp in
+print: PDF, with real text and its fonts embedded, is the one for LaTeX (`\includegraphics`), SVG
+the one for Word. The text of an SVG is drawn as shapes, so it looks the same on every computer;
+**Text in SVG files** in Settings keeps it as text, to edit in Inkscape or Illustrator. **Copy**
 (Ctrl+C) puts the image on the clipboard; **E** saves a PNG to the export folder in one key; **Save**
 (Ctrl+S) keeps the figure as a `.husbbfig` file to change later.
 
