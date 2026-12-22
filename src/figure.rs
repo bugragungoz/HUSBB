@@ -8,13 +8,14 @@
 //! [`svg`] writes them as SVG and [`png`] rasterises that with the bundled fonts, so a file looks
 //! as the figure did on screen.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::chart::{self, Axis, AxisTicks, axis_ticks, axis_title, label_ticks, names_unit};
+use crate::chart::{self, Axis, AxisTicks, Ticks, axis_ticks, axis_title, label_ticks, names_unit};
 pub use crate::fonts::Face;
 use crate::fonts::{self, Font};
 use crate::measure::{ceil_125, si, si_step, typeset_with};
@@ -997,6 +998,10 @@ pub struct Figure {
     pub right_label: String,
     pub right_unit: String,
     pub right_log: bool,
+    /// Plot style, both axes in one unit: a unit is as long across as it is up, so that a circle
+    /// is round. One of the ranges of `view` is drawn wider for that, as the plot's shape on the
+    /// page asks for it ([`Frame::even`]).
+    pub equal: bool,
     /// How wide the figure prints, in centimetres: the size its text comes out at in points, and
     /// the size exported files carry.
     pub print_cm: f32,
@@ -1043,6 +1048,7 @@ impl Default for Figure {
             right_label: String::new(),
             right_unit: String::new(),
             right_log: false,
+            equal: false,
             print_cm: 16.0,
             units: Units::Title,
             made: Made::default(),
@@ -1394,23 +1400,43 @@ impl Figure {
         (d.trace, d.x) = (trace, place);
     }
 
-    /// Widens one of the axes so that a unit is as long across as it is up, on the page as it is:
-    /// a circle is round. For axes in one unit, neither of them logarithmic.
-    pub fn equal_scales(&mut self, look: &Look) {
-        if self.style != Style::Plot || self.log_x() || self.log_y() || self.x_unit != self.y_unit {
-            return;
-        }
-        // the numbers beside the plot may change with the ranges, and the plot with them
-        for _ in 0..2 {
-            let r = render(self, look).frame.plot;
-            let v = self.drawn_view();
-            let (px, py) = (r.w() as f64 / (v.x1 - v.x0), r.h() as f64 / (v.y1 - v.y0));
-            let wider = |lo: f64, hi: f64, by: f64| ((lo + hi) / 2.0 - (hi - lo) * by / 2.0, (lo + hi) / 2.0 + (hi - lo) * by / 2.0);
-            if px > py {
-                (self.view.x0, self.view.x1) = wider(v.x0, v.x1, px / py);
-            } else {
-                (self.view.y0, self.view.y1) = wider(v.y0, v.y1, py / px);
-            }
+    /// The axes can have one scale: both are in the same unit, neither of them logarithmic.
+    pub fn may_be_equal(&self) -> bool {
+        self.style == Style::Plot && !self.x_log && !self.y_log && self.x_unit == self.y_unit && !self.x_unit.trim().is_empty()
+    }
+
+    /// A unit is as long across as it is up.
+    pub fn has_equal_scales(&self) -> bool {
+        self.equal && self.may_be_equal()
+    }
+
+    /// The channels of a scope over time, and nothing else.
+    pub fn is_record(&self) -> bool {
+        self.x_unit == "s" && self.y_unit == "V" && self.traces.iter().all(|t| !matches!(t.role, Role::Other(_)) && t.unit == "V")
+    }
+
+    /// One channel against another, both in the same unit.
+    pub fn is_xy(&self) -> bool {
+        self.may_be_equal() && self.traces.iter().any(|t| t.path)
+    }
+
+    /// Equal scales leave both of them readable: neither goes four times as far as the other.
+    pub fn suits_equal_scales(&self) -> bool {
+        let v = self.drawn_view();
+        let (w, h) = (v.x1 - v.x0, v.y1 - v.y0);
+        self.is_xy() && w.max(h) < 4.0 * w.min(h)
+    }
+
+    /// What shows on the page: for equal scales a wider range than that of `view`.
+    pub fn view_on_page(&self) -> View {
+        if self.has_equal_scales() { render(self, &Look::light()).frame.view } else { self.drawn_view() }
+    }
+
+    /// Whether a unit happens to be as long across as it is up, but for a pixel or two.
+    fn is_even(&self) -> bool {
+        self.may_be_equal() && {
+            let f = render(self, &Look::light()).frame;
+            (f.longer_up(&f.view) - 1.0).abs() < 0.02
         }
     }
 }
@@ -1755,6 +1781,32 @@ impl Frame {
     pub fn shift(&self, p: [f64; 2], d: [f32; 2]) -> [f64; 2] {
         [self.x_at(self.px(p[0]) + d[0]), self.y_at(self.py(p[1]) + d[1])]
     }
+
+    /// How many times as long a unit would be up as across, on this plot with the view `v`.
+    fn longer_up(&self, v: &View) -> f64 {
+        f64::from(self.plot.h()) / (v.y1 - v.y0) * (v.x1 - v.x0) / f64::from(self.plot.w())
+    }
+
+    /// `v` with equal scales: a unit as long across as it is up on this plot. The range along
+    /// `chosen` stays and the other one follows, about its middle; without one, the range that is
+    /// too small for that gets wider.
+    pub fn even(&self, v: View, chosen: Option<CursorAxis>) -> View {
+        let k = self.longer_up(&v);
+        if !(k > 0.0 && k.is_finite()) {
+            return v;
+        }
+        let about = |lo: f64, hi: f64, by: f64, log: bool| axis_zoom(lo, hi, axis_value(0.5, lo, hi, log), by, log);
+        let up = chosen.map_or(k > 1.0, |c| c == CursorAxis::X);
+        let mut v = v;
+        if up {
+            (v.y0, v.y1) = about(v.y0, v.y1, k, false);
+            // (what is on the right axis stays where it is among the rest)
+            (v.r0, v.r1) = about(v.r0, v.r1, k, self.r_log);
+        } else {
+            (v.x0, v.x1) = about(v.x0, v.x1, 1.0 / k, false);
+        }
+        v
+    }
 }
 
 /// A rendered figure.
@@ -1979,7 +2031,27 @@ fn y_axes(fig: &Figure, v: &View, lines: f64) -> (AxisTicks, AxisTicks) {
         let every = |axis: &Axis, step: f64, bare: bool| label_ticks(chart::ticks_every(axis, step), axis, bare);
         return (every(&left, l, bare_l), every(&right, r, bare_r));
     }
-    (axis_ticks(&left, lines, bare_l), axis_ticks(&right, lines, bare_r))
+    let left = if fig.has_equal_scales() { square_ticks(v, chart::ticks(&left, lines), &left, bare_l) } else { axis_ticks(&left, lines, bare_l) };
+    (left, axis_ticks(&right, lines, bare_r))
+}
+
+/// The ticks `t` of one of two axes with equal scales: both have the prefix that suits the larger
+/// numbers.
+fn square_ticks(v: &View, t: Ticks, axis: &Axis, bare: bool) -> AxisTicks {
+    let magnitude = [v.x0, v.x1, v.y0, v.y1].into_iter().map(f64::abs).fold(0.0, f64::max);
+    label_ticks(Ticks { magnitude, minor: Vec::new(), ..t }, axis, bare)
+}
+
+/// The ticks of the axis across, `bare`: without the unit. With equal scales they are as far
+/// apart as those of the left axis, so that the grid is one of squares.
+fn x_ticks(fig: &Figure, f: &Frame, k: f32, bare: bool) -> AxisTicks {
+    let axis = x_axis(fig, &f.view);
+    let left = || y_axes(fig, &f.view, grid_lines(f.plot.h(), k)).0.major;
+    let step = |t: Vec<(f64, String)>| t.get(1).zip(t.first()).and_then(|(b, a)| chart::round_step(b.0 - a.0, &fig.y_unit));
+    match fig.has_equal_scales().then(left).and_then(step) {
+        Some((step, _)) => square_ticks(&f.view, chart::ticks_every(&axis, step), &axis, bare),
+        None => axis_ticks(&axis, (f.plot.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, bare),
+    }
 }
 
 /// The axis across a plot.
@@ -2567,7 +2639,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let has_stats = fig.table_stats && fig.table.iter().any(|r| !r.stats.is_empty());
     let show_info = fig.show_info && !fig.info.is_empty();
     let x_title = fig.style == Style::Plot && !fig.x_label.is_empty();
-    let view = fig.drawn_view();
+    // (equal scales: one of the ranges wider, for the plot it comes to)
+    let asked = fig.drawn_view();
+    let view = Cell::new(asked);
     let (log_x, log_y, log_r) = (fig.log_x(), fig.log_y(), fig.log_right());
     let (has_left, has_right) = (fig.has_left(), fig.has_right());
     let axis_colours = axis_colours(fig, look);
@@ -2590,7 +2664,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let y_labels = |plot_h: f32| -> AxisLabels {
         match fig.style {
             Style::Plot if !has_left => AxisLabels::default(),
-            Style::Plot => AxisLabels::new(y_axes(fig, &view, grid_lines(plot_h, k)).0, &fig.y_label, look, axis_colours[0]),
+            Style::Plot => AxisLabels::new(y_axes(fig, &view.get(), grid_lines(plot_h, k)).0, &fig.y_label, look, axis_colours[0]),
             Style::Scope => AxisLabels { ticks: scope_labels.clone(), title: String::new() },
         }
     };
@@ -2598,7 +2672,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         if !has_right {
             return AxisLabels::default();
         }
-        AxisLabels::new(y_axes(fig, &view, grid_lines(plot_h, k)).1, &fig.right_label, look, axis_colours[1])
+        AxisLabels::new(y_axes(fig, &view.get(), grid_lines(plot_h, k)).1, &fig.right_label, look, axis_colours[1])
     };
     let widest = |labels: &AxisLabels| labels.ticks.iter().map(|(_, s, _)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     // while weighing the ways to fit the boxes: the labels of a plot about as high as it gets
@@ -2727,7 +2801,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let readout_titled = readouts.each_ref().map(|lines| readout_size(lines, k, look.hantek, true));
     let readout_plain = readouts.each_ref().map(|lines| readout_size(lines, k, look.hantek, false));
     let line_ups: &[bool] = if readout_plain[1][0] > readout_plain[0][0] { &[true, false] } else { &[true] };
-    let rough = Frame { canvas, plot: geometry(&start, false).plot, view, k, note_k: page_k * note_text_scale(text), x_log: log_x, y_log: log_y, r_log: log_r };
+    let mut rough =
+        Frame { canvas, plot: geometry(&start, false).plot, view: asked, k, note_k: page_k * note_text_scale(text), x_log: log_x, y_log: log_y, r_log: log_r };
+    if fig.has_equal_scales() {
+        rough.view = rough.even(asked, None);
+    }
     let occupancy = Occupancy::new(fig, &rough);
     let paths = fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path);
     // a box in its corner, or in the one of the free corners where it hides the least
@@ -2903,24 +2981,37 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     {
         best = Some(without);
     }
-    let fit = best.map_or(start, |b| b.fit);
-    let mut g = geometry(&fit, true);
+    let mut fit = best.map_or(start, |b| b.fit);
+    // to the point: with equal scales the ranges follow the plot's shape, and its left edge the
+    // labels that come with them
+    let settle = |fit: &Fit| -> Geo {
+        let mut g = geometry(fit, true);
+        if fig.has_equal_scales() {
+            for _ in 0..3 {
+                view.set(Frame { plot: g.plot, ..rough }.even(asked, None));
+                g = geometry(fit, true);
+            }
+            view.set(Frame { plot: g.plot, ..rough }.even(asked, None));
+            (g.y_ticks, g.r_ticks) = (y_labels(g.plot.h()), r_labels(g.plot.h()));
+        }
+        g
+    };
+    let mut g = settle(&fit);
     // the labels for the plot's own height can move its left edge: the line of settings again
-    let mut fit = fit;
     let info_items = named.as_deref().filter(|_| fit.legend == LegendAt::Settings).unwrap_or(&fig.info);
     if show_info && fit.info {
         let (rows, scale) = info_fit(info_items, look, k, g.plot.x0, w - pad);
         if rows > fit.info_rows || rows == fit.info_rows && scale < fit.info_scale {
             (fit.info_rows, fit.info_scale) = (rows, scale);
-            g = geometry(&fit, true);
+            g = settle(&fit);
             if g.short > 0.0 {
                 fit.info = false;
-                g = geometry(&fit, true);
+                g = settle(&fit);
             }
         }
     }
-    let plot = g.plot;
-    let frame = Frame { plot, ..rough };
+    let (plot, view) = (g.plot, view.get());
+    let frame = Frame { plot, view, ..rough };
     let (readout_lines, readout_plain) = (&readouts[usize::from(fit.lined_up)], readout_plain[usize::from(fit.lined_up)]);
 
     // the plot
@@ -3476,7 +3567,7 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
             if fig.grid == Grid::Off {
                 return;
             }
-            let xt = axis_ticks(&x_axis(fig, &f.view), (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, true);
+            let xt = x_ticks(fig, f, k, true);
             // the lines go with the left axis, or with the right one where it is alone
             let v = &f.view;
             let left = fig.has_left();
@@ -3652,8 +3743,7 @@ fn labels_and_flags(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
     let mut x_title = String::new();
     let xt: Vec<(f64, String)> = match fig.style {
         Style::Plot => {
-            let target = (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64;
-            let t = axis_ticks(&x_axis(fig, &f.view), target, fig.unit_in_title(&fig.x_label));
+            let t = x_ticks(fig, f, k, fig.unit_in_title(&fig.x_label));
             x_title = axis_title(&fig.x_label, &t.unit);
             t.labels(look).collect()
         }
@@ -3676,10 +3766,11 @@ fn labels_and_flags(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
             }
         }
     };
-    // fewer labels where they would touch: every other one, every fifth...
+    // fewer labels where they would touch: every other one, every fifth...; the lines of a square
+    // grid are often too close for a label on each
     let widest = xt.iter().map(|(_, s)| fonts::width(s, tick_size, Font::Mono)).fold(0.0, f32::max);
     let gap = xt.windows(2).map(|w| (f.px(w[1].0) - f.px(w[0].0)).abs()).fold(f32::MAX, f32::min);
-    let every = label_step(gap, widest + 10.0 * k) as i64;
+    let every = label_step(gap, widest + if fig.has_equal_scales() { 22.0 } else { 10.0 } * k) as i64;
     // the one at the trigger point (or zero) keeps its label; on a log axis the first one
     let (step, anchor) = match fig.style {
         Style::Scope => scope_x_grid(fig),
@@ -5321,13 +5412,18 @@ pub fn read(text: &str) -> Result<Figure, String> {
     let mut fig: Figure = ron::from_str(text).map_err(|e| e.to_string())?;
     // a file written by hand or damaged may hold a page or limits that cannot be drawn
     (fig.width, fig.height) = (fig.width.clamp(400, 8000), fig.height.clamp(300, 8000));
-    if fig.made.from == Origin::Unknown {
+    let before = fig.made.from == Origin::Unknown;
+    if before {
         fig.guess_origin();
     }
     fig.calculate();
     let v = fig.view;
     if ![(v.x0, v.x1), (v.y0, v.y1), (v.r0, v.r1)].iter().all(|(a, b)| a.is_finite() && b.is_finite() && b > a) {
         fig.fit();
+    }
+    // (a round circle stays round now)
+    if before && fig.made.from == Origin::Xy {
+        fig.equal = fig.is_even();
     }
     Ok(fig)
 }
@@ -5374,7 +5470,7 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
     }
     let x: Vec<f64> = order.iter().map(|&i| xs[i] * kx).collect();
-    let mut fig = Figure { title: title.to_string(), style: Style::Plot, x_label, x_unit: x_unit.clone(), x_per_div: 0.0, grid: Grid::Lines, ..Figure::default() };
+    let mut fig = Figure { title: title.to_string(), style: Style::Plot, x_label, x_unit: x_unit.clone(), x_per_div: 0.0, ..Figure::default() };
     let mut units = Vec::new();
     let mut others = 0u8;
     // a table of several sets of points, each row a point of one of them
@@ -5449,10 +5545,8 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
     }
     fig.y_unit = unit;
     // the channels of a scope read best as on the scope: one band per trace
-    let channels = fig.traces.iter().all(|t| !matches!(t.role, Role::Other(_)));
-    if channels && same && x_unit == "s" && fig.y_unit == "V" {
+    if fig.is_record() {
         fig.style = Style::Scope;
-        fig.grid = Grid::Dotted;
     }
     // any other shows as well there once the style is switched
     if x_unit == "s" {
@@ -5469,6 +5563,7 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
         fig.x_log = true;
     }
     fig.fit();
+    fig.equal = fig.suits_equal_scales();
     Some(fig)
 }
 
@@ -6500,7 +6595,7 @@ mod tests {
         let found = curves(&scene, 100);
         assert_eq!((found.len(), found[0].len()), (1, 401));
         // a unit is as long across as it is up
-        fig.equal_scales(&Look::light());
+        fig.equal = true;
         let scene = render(&fig, &Look::light());
         let b = extent(curves(&scene, 100)[0]);
         assert!((b.w() / b.h() - 1.0).abs() < 0.01, "{b:?}");
@@ -6523,6 +6618,68 @@ mod tests {
         // the highest sample near a dot, by the samples
         let (i, v) = fig.traces[0].extreme(80.0, 120.0, true).unwrap();
         assert_eq!((i, v), (100.0, 2.0));
+    }
+
+    #[test]
+    fn a_circle_stays_round_whatever_is_on_the_page() {
+        // all of it shows, as wide as it is high, and the frame says so
+        let shown = |fig: &Figure, look: &Look, what: &str| -> View {
+            let scene = render(fig, look);
+            let (b, f) = (extent(curves(&scene, 100)[0]), scene.frame);
+            assert!((b.w() / b.h() - 1.0).abs() < 0.005, "{what}: {b:?}");
+            assert!(b.x0 > f.plot.x0 && b.x1 < f.plot.x1 && b.y0 > f.plot.y0 && b.y1 < f.plot.y1, "{what}: {b:?} in {:?}", f.plot);
+            assert!((b.x0 - f.px(-2.0)).abs() < 1.0 && (b.y0 - f.py(2.0)).abs() < 1.0, "{what}");
+            // the grid is one of squares, its numbers with one prefix
+            let (x, y) = (x_ticks(fig, &f, f.k, true), y_axes(fig, &f.view, grid_lines(f.plot.h(), f.k)).0);
+            let step = |t: &AxisTicks| t.major[1].0 - t.major[0].0;
+            assert!((step(&x) - step(&y)).abs() < 1e-9 && x.unit == y.unit && x.major.len() > 2, "{what}: {:?} {:?}", x.major, y.major);
+            f.view
+        };
+        let light = Look::light();
+        let mut fig = circle(401);
+        fig.equal = true;
+        let plain = shown(&fig, &light, "plain");
+        fig.title = "CH2 against CH1".into();
+        fig.subtitle = "50 Hz on both".into();
+        let titled = shown(&fig, &light, "with a title");
+        assert!(titled.x1 > plain.x1 && titled.y1 == plain.y1, "{titled:?} {plain:?}");
+        fig.table = (0..6).map(|i| Row { name: format!("Row {i}"), value: "1.234 V".into(), ..Row::default() }).collect();
+        for (w, h, text) in [(1600, 900, 1.0), (900, 1600, 1.0), (1200, 900, 1.8), (700, 500, 1.4)] {
+            (fig.width, fig.height, fig.text) = (w, h, text);
+            shown(&fig, &light, &format!("{w} x {h}, text {text}"));
+            shown(&fig, &Look::black(), "in black ink");
+            shown(&fig, &Look { hantek: true, ..Look::light() }, "with the scope's boxes");
+        }
+        // everything as before: so is what shows
+        fig = Figure { title: String::new(), subtitle: String::new(), table: Vec::new(), width: 1600, height: 900, text: 1.0, ..fig };
+        assert_eq!(shown(&fig, &light, "plain again"), plain);
+
+        // limits chosen on one axis hold, and the other one goes along about its middle
+        let f = render(&fig, &light).frame;
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for (axis, v) in [(CursorAxis::X, View { x0: 0.0, x1: 1.0, ..f.view }), (CursorAxis::Y, View { y0: 1.0, y1: 9.0, ..f.view })] {
+            let w = f.even(v, Some(axis));
+            assert!(near(f.longer_up(&w), 1.0) && near(w.x0 + w.x1, v.x0 + v.x1) && near(w.y0 + w.y1, v.y0 + v.y1), "{w:?}");
+            assert!(if axis == CursorAxis::X { (w.x0, w.x1) == (v.x0, v.x1) } else { (w.y0, w.y1) == (v.y0, v.y1) }, "{w:?}");
+            fig.view = w;
+            let drawn = render(&fig, &light).frame.view;
+            assert!((drawn.x1 - w.x1).abs() < 0.02 * (w.x1 - w.x0) && (drawn.y1 - w.y1).abs() < 0.02 * (w.y1 - w.y0), "{drawn:?} {w:?}");
+        }
+
+        // a trace on the right axis stays where its dots and cursors take it to be
+        fig.fit();
+        fig.title = "Two axes".into();
+        (fig.right_unit, fig.right_label) = ("Hz".into(), "Rate".into());
+        let line = Samples { x: vec![-2.0, 2.0], y: vec![10.0, 40.0] };
+        fig.traces.push(Trace { unit: "Hz".into(), right: true, data: Arc::new(line), ..Trace::default() });
+        fig.fit_y();
+        let f = render(&fig, &light).frame;
+        assert!(f.view != fig.view && (f.py_r(25.0) - f.py(fig.height_of(&fig.traces[1], 25.0))).abs() < 0.1);
+
+        // axes in two units or in decades have a scale each
+        for other in [Figure { x_unit: "A".into(), ..fig.clone() }, Figure { x_log: true, ..fig.clone() }, Figure { style: Style::Scope, ..fig.clone() }] {
+            assert!(!other.has_equal_scales() && render(&other, &light).frame.view == other.drawn_view());
+        }
     }
 
     #[test]
@@ -6561,10 +6718,14 @@ mod tests {
         let mut fig = from_columns(&names, &[xs.clone(), ys.clone()], "loop").unwrap();
         assert!(fig.traces[0].path && fig.traces[0].data.x == xs);
         // its axis has its name: no legend beside it, but one for two of them
-        assert_eq!((fig.y_label.as_str(), fig.legend_at()), ("I", Place::Off));
+        assert_eq!((fig.y_label.as_str(), fig.legend_at(), fig.equal), ("I", Place::Off, false));
         assert!(!render(&fig, &Look::light()).hits.iter().any(|h| h.item == Item::Legend));
         fig.traces.push(fig.traces[0].clone());
         assert!(render(&fig, &Look::light()).hits.iter().any(|h| h.item == Item::Legend));
+        // one voltage against another has equal scales, unless one of them would be flat then
+        let volts = ["In (V)".to_string(), "Out (V)".to_string()];
+        let of = |gain: f64| from_columns(&volts, &[xs.clone(), xs.iter().map(|x| gain * x).collect()], "gain").unwrap();
+        assert!(of(2.0).has_equal_scales() && of(0.5).has_equal_scales() && !of(10.0).equal && !of(0.1).equal);
         // points listed in any order are not, nor what goes over time
         let mixed: Vec<f64> = (0..100).map(|i| ((i * 37) % 100) as f64).collect();
         let fig = from_columns(&names, &[mixed.clone(), mixed], "points").unwrap();

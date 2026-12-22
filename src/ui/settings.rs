@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Align2, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
-use husbb::figure::{Curve, Face, Grid, Letters, Place, Units};
+use husbb::figure::{Curve, Face, Grid, Letters, Place, Style, Units};
 use husbb::formats::{CsvFormat, Sep, Table};
 
 use super::analysis::Derived;
@@ -253,6 +253,10 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     );
 
     heading(ui, "New figures");
+    setting(ui, "Style", |ui| {
+        widgets::segmented(ui, &mut fp.style, &[(Style::Scope, "Scope"), (Style::Plot, "Plot")]);
+        widgets::caption(ui, if fp.style == Style::Scope { "Records as on the scope's screen, in divisions" } else { "Records on axes with numbers and units" });
+    });
     setting(ui, "Ink", |ui| {
         widgets::segmented(ui, &mut fp.mono, &figure_view::INKS);
         widgets::caption(ui, if fp.mono { "Black on white, traces told apart by their lines" } else { "The theme's colours" });
@@ -327,8 +331,12 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         let items: Vec<(Place, String)> = Place::READOUT.iter().map(|p| (*p, p.label().to_string())).collect();
         widgets::combo(ui, "set-fig-readout", &mut fp.readout, 200.0, &items);
     });
-    setting(ui, "Measurements", |ui| {
-        widgets::check(ui, &mut fp.table, "Table beside the plot");
+    setting(ui, "Table", |ui| {
+        let items: Vec<(Place, String)> = Place::TABLE.iter().map(|p| (*p, p.label().to_string())).collect();
+        let mut at = fp.table_place();
+        if widgets::combo(ui, "set-fig-table", &mut at, 200.0, &items) {
+            fp.set_table_place(at);
+        }
         ui.add_enabled_ui(fp.table, |ui| widgets::check(ui, &mut fp.table_stats, "with mean, min and max"));
     });
     setting(ui, "Scope settings", |ui| {

@@ -25,10 +25,11 @@ use super::analysis::{Derived, MeasItem, MeasKind, Source, format_sig, format_va
 use super::icons::{self, Icon};
 use super::screen::{CursorMode, points_label};
 use super::theme::{self, ThemeId};
-use super::{HusbbApp, MODEL, ViewMode, graph, symbols, widgets};
+use super::{Back, HusbbApp, MODEL, ViewMode, graph, symbols, widgets};
 use husbb::fit::Model;
 
 mod curves;
+mod defaults;
 mod table;
 mod update;
 pub use curves::auto as curve_auto;
@@ -40,6 +41,8 @@ pub use update::{Fresh, from_file as update_from, spectra, takes};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FigurePrefs {
+    /// How the record on the screen is drawn: as the scope does, or as a plot.
+    pub style: Style,
     /// The HUSBB band along the top.
     pub header: bool,
     /// The author and the GitHub link along the bottom.
@@ -57,6 +60,8 @@ pub struct FigurePrefs {
     /// SVG export: text as shapes, or as text.
     pub letters: Letters,
     pub table: bool,
+    /// Where the table goes when there is one.
+    pub table_at: Place,
     pub table_stats: bool,
     pub info: bool,
     pub legend: Place,
@@ -83,6 +88,7 @@ impl Default for FigurePrefs {
     fn default() -> Self {
         let page = PRESETS[0].page();
         Self {
+            style: Style::Scope,
             header: true,
             footer: true,
             width: page.width,
@@ -92,6 +98,7 @@ impl Default for FigurePrefs {
             scale: 2.0,
             letters: Letters::Shapes,
             table: true,
+            table_at: Place::Right,
             table_stats: true,
             info: true,
             legend: Place::Auto,
@@ -282,6 +289,25 @@ impl FigurePrefs {
         (self.width, self.height, self.text, self.print_cm) = (p.width, p.height, p.text, p.print_cm);
     }
 
+    /// The page of one channel against the other: no wider than 4:3, its labels as large in print.
+    pub fn page_xy(&self) -> Page {
+        let p = self.page();
+        let width = (p.height as f32 * 4.0 / 3.0).min(p.width as f32);
+        Page { width: width as u32, print_cm: p.print_cm * width / p.width as f32, ..p }.with_points(p.points().0)
+    }
+
+    /// Where the table is, or off.
+    pub fn table_place(&self) -> Place {
+        if self.table { self.table_at } else { Place::Off }
+    }
+
+    pub fn set_table_place(&mut self, at: Place) {
+        self.table = at != Place::Off;
+        if self.table {
+            self.table_at = at;
+        }
+    }
+
     pub fn apply(&self, fig: &mut Figure) {
         fig.header = self.header;
         fig.footer = self.footer;
@@ -294,9 +320,7 @@ impl FigurePrefs {
         fig.theme = self.theme.clone();
         fig.mono = self.mono;
         (fig.face, fig.units) = (self.face, self.units);
-        if !self.table {
-            fig.table_place = Place::Off;
-        }
+        fig.table_place = self.table_place();
     }
 
     /// The curve of every trace, once the traces are there.
@@ -304,6 +328,23 @@ impl FigurePrefs {
         for t in &mut fig.traces {
             (t.curve, t.smooth) = (self.curve, self.smooth.clamp(0.5, 60.0));
         }
+    }
+
+    /// A figure of the data in file `name`, `sim`: of a simulation.
+    fn of_file(&self, mut fig: Figure, name: String, sim: bool) -> Figure {
+        self.apply(&mut fig);
+        // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
+        if !sim {
+            self.shape(&mut fig);
+        }
+        // what a scope recorded looks like what is on its screen now
+        if fig.is_record() {
+            fig.set_style(self.style);
+        }
+        fig.source = name;
+        let mut fig = fig.made_from(Origin::File);
+        fig.set_page(self.page_of(&fig));
+        fig
     }
 }
 
@@ -489,6 +530,7 @@ fn record_as_figure(app: &HusbbApp, d: &Derived, show: [bool; 3], hidden: bool) 
     fig.info = settings_line(d, show);
     fig.source = source_line();
     app.prefs.figure.shape(&mut fig);
+    fig.set_style(app.prefs.figure.style);
     fig.made_from(Origin::Screen)
 }
 
@@ -1157,6 +1199,7 @@ pub fn sample(prefs: &FigurePrefs) -> Figure {
     fig.traces.push(Trace { name: "CH2".into(), role: Role::Ch2, per_div: 1.0, offset: 0.4, data: Arc::new(Samples { x, y: input }), ..Trace::default() });
     fig.fit();
     prefs.shape(&mut fig);
+    fig.set_style(prefs.style);
     fig
 }
 
@@ -1543,6 +1586,9 @@ pub enum Act {
     RemoveTrace(usize),
     /// Black ink on white, or back to the theme's colours.
     Ink,
+    /// The figure's settings for new figures, and those of new figures for it.
+    SaveDefaults,
+    UseDefaults,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1580,7 +1626,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
     let page = if has {
         let (page, a) = canvas(&mut app.figure, ui, canvas_r, app_theme);
         act = act.or(a);
-        act = act.or(inspector(&mut app.figure, ui, side, app_theme, d.is_some()));
+        act = act.or(inspector(&mut app.figure, ui, side, app_theme, &app.prefs.figure, d.is_some()));
         page
     } else {
         act = act.or(empty(ui, canvas_r, d.is_some()));
@@ -1845,17 +1891,9 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         if wheel != 0.0 {
             let z = (-wheel as f64 / 50.0 * 0.16).exp();
             let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-            let (px, py, pr) = (f.x_at(c[0]), f.y_at(c[1]), f.r_at(c[1]));
             ed.edit(Some(("view", 0)), |fig| {
-                fig.view = f.view;
-                let v = &mut fig.view;
-                if !shift || ctrl {
-                    (v.x0, v.x1) = figure::axis_zoom(v.x0, v.x1, px, z, f.x_log);
-                }
-                if shift || ctrl {
-                    (v.y0, v.y1) = figure::axis_zoom(v.y0, v.y1, py, z, f.y_log);
-                    (v.r0, v.r1) = figure::axis_zoom(v.r0, v.r1, pr, z, f.r_log);
-                }
+                let both = ctrl || fig.has_equal_scales();
+                fig.view = zoomed(&f, c, z, [!shift || both, shift || both]);
             });
         }
     }
@@ -2088,6 +2126,10 @@ fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool
                 if h >= 6.0 {
                     (fig.view.y0, fig.view.y1, fig.view.r0, fig.view.r1) = (y0, y1, r0, r1);
                 }
+                // a stretch of one axis: the other one goes along
+                if fig.has_equal_scales() && w.min(h) < 6.0 {
+                    fig.view = f.even(fig.view, Some(if w >= 6.0 { CursorAxis::X } else { CursorAxis::Y }));
+                }
             });
         }
         Drag::Place { item, from, at } => {
@@ -2151,13 +2193,20 @@ fn click(ed: &mut FigureEditor, scene: &Scene, c: [f32; 2], tol: f32, shift: boo
 }
 
 fn zoom_at(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2], factor: f64) {
-    let px = f.x_at(c[0]);
-    ed.edit(None, |fig| {
-        fig.view.x0 = f.view.x0;
-        fig.view.x1 = f.view.x1;
-        let v = &mut fig.view;
-        (v.x0, v.x1) = figure::axis_zoom(v.x0, v.x1, px, factor, f.x_log);
-    });
+    ed.edit(None, |fig| fig.view = zoomed(f, c, factor, [true, fig.has_equal_scales()]));
+}
+
+/// What shows in `f`, `factor` times as much of it about canvas point `c`: along, up or both.
+fn zoomed(f: &figure::Frame, c: [f32; 2], factor: f64, [along, up]: [bool; 2]) -> View {
+    let mut v = f.view;
+    if along {
+        (v.x0, v.x1) = figure::axis_zoom(v.x0, v.x1, f.x_at(c[0]), factor, f.x_log);
+    }
+    if up {
+        (v.y0, v.y1) = figure::axis_zoom(v.y0, v.y1, f.y_at(c[1]), factor, f.y_log);
+        (v.r0, v.r1) = figure::axis_zoom(v.r0, v.r1, f.r_at(c[1]), factor, f.r_log);
+    }
+    v
 }
 
 fn add_note(ed: &mut FigureEditor, n: Note) -> usize {
@@ -2321,7 +2370,8 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
     let Some(c) = at else {
         let cm = [fig.print_cm, fig.print_cm * fig.height as f32 / fig.width.max(1) as f32];
         let mut parts = vec![format!("{} × {} px", fig.width, fig.height), format!("prints {:.1} × {:.1} cm", cm[0], cm[1])];
-        parts.extend(["wheel: zoom (Shift: height)", "drag: move", "right-click: menu"].map(String::from));
+        let wheel = if fig.has_equal_scales() { "wheel: zoom" } else { "wheel: zoom (Shift: height)" };
+        parts.extend([wheel, "drag: move", "right-click: menu"].map(String::from));
         // as many of them as there is room for
         let line = |n: usize| pa.layout_no_wrap(parts[..n].join("   ·   "), FontId::proportional(12.0), t.muted);
         let galley = (1..=parts.len()).rev().map(line).find(|g| page.left() + g.size().x < r.right() - 8.0);
@@ -2379,11 +2429,12 @@ impl Changes {
     }
 }
 
-fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, have_record: bool) -> Option<Act> {
+fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, prefs: &FigurePrefs, have_record: bool) -> Option<Act> {
     let t = theme::p();
     ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
     ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, t.line));
     let fitted = ed.cache.as_ref().map(|c| c.2.fitted).unwrap_or_default();
+    let frame = ed.frame();
     let fig = ed.fig.as_mut()?;
     let mut ask = None;
     let look = look_of(fig, app_theme);
@@ -2408,7 +2459,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
             } else {
                 sel = None;
             }
-            page_section(ui, fig, app_theme, &mut ch, focus_title);
+            ask = ask.take().or(page_section(ui, fig, app_theme, prefs, &mut ch, focus_title));
             traces_section(ui, fig, &look, &inked, &mut ch, from, show, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             // (of the one that is selected they are above)
@@ -2417,7 +2468,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
                 widgets::group(ui, "fig-table", "Table", Some(&shown.to_string()), None, false, |ui| table::rows(ui, fig, &look, &mut ch));
             }
             if fig.style == Style::Plot {
-                axes_section(ui, fig, &look, &mut ch);
+                axes_section(ui, fig, frame, &mut ch);
             }
             ui.add_space(4.0);
             widgets::caption(ui, "Tools: V select · Z zoom · T text · A arrow · L line · R box · O ellipse · H highlight · X/Y cursors · D dot");
@@ -2771,7 +2822,8 @@ fn place_row(ui: &mut Ui, label: &str, value: &mut Place, options: &[Place], ch:
     });
 }
 
-fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Changes, focus_title: bool) {
+fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &FigurePrefs, ch: &mut Changes, focus_title: bool) -> Option<Act> {
+    let mut act = None;
     widgets::group(ui, "fig-page", "Figure", None, None, true, |ui| {
         let r = symbols::line(ui, &mut fig.title, "Title");
         if focus_title {
@@ -2832,7 +2884,10 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, ch: &mut Chan
             let r = symbols::line(ui, &mut fig.source, "Source, at the right of the band");
             ch.run(r.changed(), "source", 0);
         }
+        ui.add_space(2.0);
+        act = defaults::buttons(ui, fig, prefs);
     });
+    act
 }
 
 const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nValues, cursors and dots always read the samples themselves.";
@@ -3137,7 +3192,8 @@ fn stats_check(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
     }
 }
 
-fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
+/// `shown`: the figure as it was last drawn.
+fn axes_section(ui: &mut Ui, fig: &mut Figure, shown: Option<figure::Frame>, ch: &mut Changes) {
     let plot = fig.style == Style::Plot;
     let has_right = fig.has_right();
     let summary = match (plot && fig.x_log, plot && fig.y_log) {
@@ -3189,8 +3245,21 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
             fig.set_log(lx, ly, lr);
             ch.step();
         }
+        if fig.may_be_equal() {
+            let tip = format!("One {} as long across as it is up, whatever is on the page: a circle is round, a slope of 1 at 45\u{b0}", fig.x_unit);
+            widgets::row(ui, "Equal scales", |ui| {
+                let mut on = fig.equal;
+                if widgets::toggle(ui, &mut on).on_hover_text(tip).changed() {
+                    // what shows stays when they are let go
+                    fig.view = shown.map_or_else(|| fig.drawn_view(), |f| f.view);
+                    fig.equal = on;
+                    ch.step();
+                }
+            });
+        }
         // the limits as drawn; typed ones that a log axis cannot show are left out
-        let v = fig.drawn_view();
+        let equal = shown.filter(|_| fig.has_equal_scales());
+        let v = equal.map_or_else(|| fig.drawn_view(), |f| f.view);
         let mut set: Option<View> = None;
         let limits = [
             ("X from", "fig-xlim", v.x0, v.x1, fig.x_unit.clone(), fig.x_log, 0),
@@ -3214,7 +3283,12 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
                             1 => (nv.y0, nv.y1) = (na, nb),
                             _ => (nv.r0, nv.r1) = (na, nb),
                         }
-                        set = Some(nv);
+                        // (with equal scales the other axis goes along)
+                        set = Some(match (equal, axis) {
+                            (Some(f), 0) => f.even(nv, Some(CursorAxis::X)),
+                            (Some(f), 1) => f.even(nv, Some(CursorAxis::Y)),
+                            _ => nv,
+                        });
                     }
                 });
             });
@@ -3222,13 +3296,6 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
         if let Some(nv) = set {
             fig.view = nv;
             ch.step();
-        }
-        if fig.x_unit == fig.y_unit && !fig.x_unit.is_empty() && !fig.x_log && !fig.y_log {
-            let tip = format!("One {} as long across as it is up: a circle is round, a slope of 1 at 45\u{b0}", fig.x_unit);
-            if widgets::button(ui, None, "Equal scales").on_hover_text(tip).clicked() {
-                fig.equal_scales(look);
-                ch.step();
-            }
         }
         widgets::caption(ui, "Type a limit and press Enter; Fit (F) shows all the data again.");
     });
@@ -3238,16 +3305,19 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
 
 /// What can be done with the open figure, for the command search: its words, its key, and whether
 /// it can be done now.
-pub fn commands(fig: &Figure, letters: Letters, have_record: bool) -> Vec<(String, &'static str, Act, bool)> {
+pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(String, &'static str, Act, bool)> {
     let mut v = curves::commands(fig);
+    let other = defaults::differs(fig, prefs);
     v.extend([
         ("Update the figure: new data, its words and looks stay".into(), "U", Act::Update(Fresh::Again), update::ready(fig, have_record)),
         ("Update the figure from a file (CSV, TXT, LTspice)...".into(), "", Act::Update(Fresh::File), true),
         ("Add traces from a file (CSV, TXT, LTspice)...".into(), "", Act::AddFile, true),
         ("Add the screen's traces to the figure".into(), "", Act::AddScreen, have_record),
         ("Figure: black and white, or in colour".into(), "B", Act::Ink, true),
+        ("Figure: save its settings as the default for new figures".into(), "", Act::SaveDefaults, other),
+        ("Figure: use the default settings of new figures".into(), "", Act::UseDefaults, other),
         ("Figure: save as PNG...".into(), "", Act::Export(Out::Png(2.0)), true),
-        ("Figure: save as SVG...".into(), "", Act::Export(Out::Svg(letters)), true),
+        ("Figure: save as SVG...".into(), "", Act::Export(Out::Svg(prefs.letters)), true),
         ("Figure: save as PDF...".into(), "", Act::Export(Out::Pdf), true),
         ("Figure: PNG into the export folder".into(), "E", Act::QuickExport, true),
         ("Figure: copy the image".into(), "Ctrl+C", Act::Copy, true),
@@ -3307,6 +3377,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             }
         }
         Act::Update(how) => update::run(app, how, d),
+        Act::SaveDefaults | Act::UseDefaults => defaults::run(app, act),
         Act::AddScreen => match d {
             Some(d) if app.figure.fig.is_some() => {
                 let other = from_record(app, d);
@@ -3441,22 +3512,14 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
     if ext == figure::EXT {
         return figure::read(&text).map(|f| (f, false));
     }
-    let (mut fig, sim) = match husbb::spice::read(&text) {
+    let (fig, sim) = match husbb::spice::read(&text) {
         Some(runs) => (figure::from_spice(&runs, "").ok_or("no data in the simulation")?, true),
         None => {
             let (names, cols) = chart::read_columns(&text)?;
             (figure::from_columns(&names, &cols, "").ok_or("no data columns")?, false)
         }
     };
-    let fp = &app.prefs.figure;
-    fig.set_page(fp.page());
-    (fig.header, fig.footer, fig.theme, fig.mono, fig.face, fig.units) = (fp.header, fp.footer, fp.theme.clone(), fp.mono, fp.face, fp.units);
-    // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
-    if !sim {
-        fp.shape(&mut fig);
-    }
-    fig.source = name;
-    Ok((fig.made_from(Origin::File), sim))
+    Ok((app.prefs.figure.of_file(fig, name, sim), sim))
 }
 
 /// Opens a saved figure, an LTspice export or data columns (CSV, TXT) as a new figure, in the
@@ -3712,6 +3775,43 @@ mod tests {
     }
 
     #[test]
+    fn a_zoom_keeps_circles_round() {
+        let mut ed = editor();
+        let at = |i: usize| i as f64 / 400.0 * std::f64::consts::TAU;
+        let data = Samples { x: (0..401).map(|i| 2.0 * at(i).cos()).collect(), y: (0..401).map(|i| 2.0 * at(i).sin()).collect() };
+        ed.edit(None, |f| {
+            *f = Figure { style: Style::Plot, x_unit: "V".into(), equal: true, title: "Circle".into(), ..Figure::default() };
+            f.traces.push(Trace { path: true, data: Arc::new(data), ..Trace::default() });
+            f.fit();
+        });
+        let round = |f: &figure::Frame| ((f.px(1.0) - f.px(0.0)) / (f.py(0.0) - f.py(1.0)) - 1.0).abs() < 0.005;
+        let shown = |ed: &mut FigureEditor| ed.scene(ThemeId::Paper).unwrap().frame;
+        let near = |a: f64, b: f64, span: f64| (a - b).abs() < 0.02 * span;
+        let all = shown(&mut ed);
+        assert!(round(&all));
+        // a click of the zoom tool: what is under the pointer stays there
+        let c = [all.px(1.0), all.py(-0.5)];
+        zoom_at(&mut ed, &all, c, 0.5);
+        let half = shown(&mut ed);
+        assert!(round(&half) && near(half.x_at(c[0]), 1.0, 1.0) && near(half.y_at(c[1]), -0.5, 1.0));
+        assert!(near((half.view.x1 - half.view.x0) * 2.0, all.view.x1 - all.view.x0, 4.0), "{:?} {:?}", half.view, all.view);
+        ed.undo();
+        assert_eq!(shown(&mut ed).view, all.view);
+        // a stretch along one of the axes is just what shows of it; of a box, all of it does
+        let (a, b) = ([all.px(-1.0), all.py(1.5)], [all.px(0.5), all.py(-1.2)]);
+        for (to, sides) in [([b[0], a[1] + 1.0], [true, false]), ([a[0] + 1.0, b[1]], [false, true]), (b, [false, false])] {
+            finish_drag(&mut ed, Drag::Zoom { from: a, to }, &all, false);
+            let f = shown(&mut ed);
+            let v = f.view;
+            assert!(round(&f), "{sides:?}");
+            assert!(!sides[0] || near(v.x0, -1.0, 1.5) && near(v.x1, 0.5, 1.5), "{v:?}");
+            assert!(!sides[1] || near(v.y1, 1.5, 2.7) && near(v.y0, -1.2, 2.7), "{v:?}");
+            assert!(sides != [false; 2] || v.x0 < -0.98 && v.x1 > 0.48 && v.y1 > 1.48 && v.y0 < -1.18, "{v:?}");
+            ed.undo();
+        }
+    }
+
+    #[test]
     fn undo_redo_and_runs_of_typing() {
         let mut ed = editor();
         ed.edit(None, |f| f.title = "A".into());
@@ -3733,7 +3833,7 @@ mod tests {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(318.0, 4000.0))), ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
             let r = ui.max_rect();
-            assert!(inspector(ed, ui, r, ThemeId::Bugra, true).is_none());
+            assert!(inspector(ed, ui, r, ThemeId::Bugra, &FigurePrefs::default(), true).is_none());
         });
         out.textures_delta.clear();
     }
@@ -3899,7 +3999,8 @@ mod tests {
             fig
         };
         let fig = of("s");
-        let all = commands(&fig, Letters::Text, true);
+        let prefs = FigurePrefs { letters: Letters::Text, ..FigurePrefs::default() };
+        let all = commands(&fig, &prefs, true);
         let act = |label: &str| all.iter().find(|c| c.0 == label).unwrap_or_else(|| panic!("no {label}")).2;
         assert_eq!(act("Fit to Vout: Exponential"), Act::Fit { of: 0, model: Model::Exponential, near: None });
         assert_eq!(act("Fit to trace 2: Sine"), Act::Fit { of: 1, model: Model::Sine, near: None });
@@ -3909,13 +4010,17 @@ mod tests {
         let labels: std::collections::HashSet<&str> = all.iter().map(|c| c.0.as_str()).collect();
         assert!(labels.len() == all.len() && !labels.iter().any(|l| l.contains("Vin")), "{labels:?}");
         // what suits a frequency response
-        let bode = commands(&of("Hz"), Letters::Shapes, false);
+        let bode = commands(&of("Hz"), &prefs, false);
         assert!(bode.iter().any(|c| c.0 == "Fit to Vout: Low-pass, first order") && !bode.iter().any(|c| c.0.contains("Exponential")));
         // without a record there is nothing on the screen to take: a file can be read again
-        let off = |fig: &Figure| commands(fig, Letters::Shapes, false).into_iter().filter(|c| !c.3).map(|c| c.2).collect::<Vec<_>>();
+        let off = |fig: &Figure| commands(fig, &prefs, false).into_iter().filter(|c| !c.3).map(|c| c.2).collect::<Vec<_>>();
         assert_eq!(off(&of("Hz")), [Act::Update(Fresh::Again), Act::AddScreen]);
         assert_eq!(off(&of("s").made_from(Origin::File)), [Act::AddScreen]);
         assert!(all.iter().all(|c| c.3));
+        // one with the settings of new figures has none to save or to take
+        let mut plain = of("s").made_from(Origin::File);
+        prefs.dress(&mut plain);
+        assert_eq!(off(&plain), [Act::AddScreen, Act::SaveDefaults, Act::UseDefaults]);
     }
 
     #[test]

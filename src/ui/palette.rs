@@ -135,7 +135,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     }
     if let Some(fig) = figure {
         v.extend(
-            super::figure_view::commands(fig, app.prefs.figure.letters, d.is_some())
+            super::figure_view::commands(fig, &app.prefs.figure, d.is_some())
                 .into_iter()
                 .map(|(label, keys, act, enabled)| Entry::new(label, keys, Act::Figure(act), enabled)),
         );

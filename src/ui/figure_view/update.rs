@@ -172,7 +172,7 @@ fn put(app: &mut HusbbApp, new: Result<Figure, String>, what: &str, data: Option
         Ok(gone) => {
             app.prefs.view = ViewMode::Figure;
             let gone = if gone.is_empty() { String::new() } else { format!("; not in it any more: {}", gone.join(", ")) };
-            app.snack_figure(format!("Updated from {what}{gone}"));
+            app.snack_back(format!("Updated from {what}{gone}"), Back::Figure);
         }
         Err(e) => app.snack(format!("Error: no update from {what}: {e}")),
     }

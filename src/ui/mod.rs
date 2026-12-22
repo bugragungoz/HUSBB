@@ -251,24 +251,33 @@ enum Held {
 struct Snack {
     msg: String,
     at: Instant,
-    /// The message tells of a change Ctrl+Z puts back: it has an Undo button.
-    undo: bool,
-    /// That change was made to the figure, which has steps of its own.
-    of_figure: bool,
+    /// The message tells of a change that can be put back: it has an Undo button.
+    undo: Option<Back>,
     /// The file or folder the message names: it has a button to show it.
     file: Option<PathBuf>,
 }
 
+/// What the Undo button of a message puts back.
+#[derive(Clone)]
+enum Back {
+    /// The last change of the scope or the screen, as Ctrl+Z does.
+    Last,
+    /// The last change of the figure, which has steps of its own.
+    Figure,
+    /// The settings new figures had.
+    NewFigures(Box<figure_view::FigurePrefs>),
+}
+
 impl Snack {
-    fn new(msg: String, undo: bool) -> Self {
+    fn new(msg: String, undo: Option<Back>) -> Self {
         let file = named_path(&msg);
-        Self { msg, at: Instant::now(), undo, of_figure: false, file }
+        Self { msg, at: Instant::now(), undo, file }
     }
 
     /// Seconds on the screen: longer with a button, to leave time to reach it, and for an error,
     /// to leave time to read it.
     fn life(&self) -> f32 {
-        if self.undo || self.file.is_some() || self.msg.starts_with("Error") { 8.0 } else { 5.0 }
+        if self.undo.is_some() || self.file.is_some() || self.msg.starts_with("Error") { 8.0 } else { 5.0 }
     }
 }
 
@@ -540,17 +549,17 @@ impl HusbbApp {
     }
 
     fn snack(&mut self, msg: impl Into<String>) {
-        self.snack = Some(Snack::new(msg.into(), false));
+        self.snack = Some(Snack::new(msg.into(), None));
     }
 
     /// A confirmation of a change Ctrl+Z puts back, with an Undo button.
     fn snack_undo(&mut self, msg: impl Into<String>) {
-        self.snack = Some(Snack::new(msg.into(), true));
+        self.snack = Some(Snack::new(msg.into(), Some(Back::Last)));
     }
 
-    /// The same of a change to the figure.
-    fn snack_figure(&mut self, msg: impl Into<String>) {
-        self.snack = Some(Snack { of_figure: true, ..Snack::new(msg.into(), true) });
+    /// The same with another change to put back.
+    fn snack_back(&mut self, msg: impl Into<String>, undo: Back) {
+        self.snack = Some(Snack::new(msg.into(), Some(undo)));
     }
 
     /// Puts a session or setup file at the top of the recent list.
@@ -1153,7 +1162,7 @@ impl HusbbApp {
                 let comments = if self.prefs.csv.header { csv_comments(d, [true, true, false]) } else { Vec::new() };
                 if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans, &comments) {
                     self.wave_rec = None;
-                    self.snack = Some(Snack::new(format!("Error: recording stopped: {e}"), false));
+                    self.snack = Some(Snack::new(format!("Error: recording stopped: {e}"), None));
                 }
             }
             if let Some(log) = &mut self.log {
@@ -1161,7 +1170,7 @@ impl HusbbApp {
                 let values: Vec<Option<f64>> = self.log_items.iter().map(|it| d.value(it)).collect();
                 if let Err(e) = log.row(&values) {
                     self.log = None;
-                    self.snack = Some(Snack::new(format!("Error: measurement log stopped: {e}"), false));
+                    self.snack = Some(Snack::new(format!("Error: measurement log stopped: {e}"), None));
                 }
             }
             if let Some(src) = self.mask.auto.take() {
@@ -1172,7 +1181,7 @@ impl HusbbApp {
             } else if self.mask.check(d) == Some(true) && self.prefs.mask.stop_on_fail && self.hold.is_none() {
                 self.acq.send(Command::Stop);
                 self.hold = Some(Held::Snapshot(Box::new(d.clone())));
-                self.snack = Some(Snack::new("Mask test failed: the scope is stopped and the record held".to_string(), false));
+                self.snack = Some(Snack::new("Mask test failed: the scope is stopped and the record held".to_string(), None));
             }
             limit_test::on_record(self, ctx, d);
             let tb = d.frame.settings.timebase.max(d.dt);
@@ -1835,9 +1844,13 @@ impl HusbbApp {
         let ctx = ui.ctx().clone();
         let t = theme::p();
         let alpha = ((life - age) / 0.3).clamp(0.0, 1.0);
-        let of_figure = snack.of_figure;
-        let can_undo = if of_figure { self.prefs.view == ViewMode::Figure && self.figure.can_undo() } else { self.undo.last().is_some() };
-        let (msg, with_undo, file) = (snack.msg.clone(), snack.undo && can_undo, snack.file.clone());
+        let undo = snack.undo.clone().filter(|back| match back {
+            Back::Last => self.undo.last().is_some(),
+            Back::Figure => self.prefs.view == ViewMode::Figure && self.figure.can_undo(),
+            Back::NewFigures(_) => true,
+        });
+        let keys = if matches!(undo, Some(Back::NewFigures(_))) { "The settings new figures had" } else { "Ctrl+Z" };
+        let (msg, file) = (snack.msg.clone(), snack.file.clone());
         let mut undo_clicked = false;
         let shown = egui::Area::new(egui::Id::unique("husbb_snack"))
             .order(egui::Order::Middle)
@@ -1867,14 +1880,14 @@ impl HusbbApp {
                                     ui.label(RichText::new(msg).size(12.5).color(t.ink));
                                 }
                             }
-                            if with_undo {
+                            if undo.is_some() {
                                 let undo =
                                     ui.add(egui::Label::new(RichText::new("Undo").font(FontId::new(12.5, theme::semibold())).color(t.info)).sense(egui::Sense::click()));
                                 if undo.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     ui.painter().hline(undo.rect.x_range(), undo.rect.bottom(), Stroke::new(1.0, t.info));
                                 }
-                                undo_clicked = undo.on_hover_text("Ctrl+Z").clicked();
+                                undo_clicked = undo.on_hover_text(keys).clicked();
                             }
                             if let Some(file) = &file {
                                 let show = ui.add(
@@ -1892,11 +1905,13 @@ impl HusbbApp {
                         });
                     });
             });
-        if undo_clicked && of_figure {
-            self.figure.undo();
+        if let Some(back) = undo.filter(|_| undo_clicked) {
             self.snack = None;
-        } else if undo_clicked {
-            undo::undo(self);
+            match back {
+                Back::Last => undo::undo(self),
+                Back::Figure => self.figure.undo(),
+                Back::NewFigures(had) => self.prefs.figure = *had,
+            }
         } else if shown.response.contains_pointer() {
             // stays while the pointer is on it
             if let Some(s) = &mut self.snack {

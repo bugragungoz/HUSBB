@@ -277,8 +277,10 @@ impl Figure {
     fn fitted(&self, i: usize, model: Model, part: Part) -> Result<Fitted, String> {
         let t = self.traces.get(i).ok_or("no such trace")?;
         let Part { marked, over, near } = part;
-        let v = self.drawn_view();
-        let (x0, x1) = marked.or(over).unwrap_or((v.x0, v.x1));
+        let (x0, x1) = marked.or(over).unwrap_or_else(|| {
+            let v = self.view_on_page();
+            (v.x0, v.x1)
+        });
         let d = &t.data;
         let there = |k: &usize| (x0..=x1).contains(&d.x[*k]);
         let (x, y): (Vec<f64>, Vec<f64>) = (0..t.len()).filter(there).map(|k| (d.x[k], d.y[k])).unzip();

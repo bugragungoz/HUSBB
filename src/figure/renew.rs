@@ -30,9 +30,10 @@ pub struct Made {
     subtitle: String,
     pub source: String,
     x_unit: String,
-    /// The view it was made with, and whether its limits across and up were worked out for the
-    /// data, not chosen.
+    /// The view it was made with, in the units of that style, and whether its limits across and up
+    /// were worked out for the data, not chosen.
     view: View,
+    style: Style,
     auto: [bool; 2],
 }
 
@@ -120,9 +121,10 @@ impl Figure {
     /// Notes that the figure was made of data `from` there, for [`Figure::renew`].
     pub fn made_from(mut self, from: Origin) -> Figure {
         let scaled = from != Origin::File;
-        let (fitted, view) = (self.follows(None), self.view);
+        let (fitted, view, style) = (self.follows(), self.view, self.style);
         let auto = [fitted.x, fitted.y];
-        self.made = Made { from, title: self.title.clone(), subtitle: self.subtitle.clone(), source: self.source.clone(), x_unit: self.x_unit.clone(), view, auto };
+        self.made =
+            Made { from, title: self.title.clone(), subtitle: self.subtitle.clone(), source: self.source.clone(), x_unit: self.x_unit.clone(), view, style, auto };
         for t in self.traces.iter_mut().filter(|t| !t.is_calculated()) {
             let (per_div, offset) = if scaled { (t.per_div, t.offset) } else { (0.0, 0.0) };
             t.given = Some(Given { name: t.name.clone(), per_div, offset });
@@ -180,38 +182,17 @@ impl Figure {
         })
     }
 
-    /// A unit is so many times as long up as across: kept where one channel is against another in
-    /// the same unit, for round circles.
-    fn shape(&self) -> Option<f64> {
-        let v = self.view;
-        let same = self.x_unit == self.y_unit && !self.log_x() && !self.log_y() && v.x1 > v.x0 && v.y1 > v.y0;
-        (same && self.runs_to_and_fro()).then(|| (v.x1 - v.x0) / (v.y1 - v.y0))
-    }
-
     fn runs_to_and_fro(&self) -> bool {
         self.visible().any(|(_, t)| t.path)
     }
 
-    /// All there is, in the shape `shape`.
-    fn fit_in(&mut self, shape: Option<f64>) {
-        self.fit();
-        let v = self.view;
-        let (w, h) = (v.x1 - v.x0, v.y1 - v.y0);
-        let about = |a: f64, b: f64, span: f64| ((a + b - span) / 2.0, (a + b + span) / 2.0);
-        match shape {
-            Some(k) if w < k * h => (self.view.x0, self.view.x1) = about(v.x0, v.x1, k * h),
-            Some(k) => (self.view.y0, self.view.y1) = about(v.y0, v.y1, w / k),
-            None => {}
-        }
-    }
-
-    fn follows(&self, shape: Option<f64>) -> Follows {
+    fn follows(&self) -> Follows {
         let v = self.view;
         let across = |w: &View| alike((v.x0, v.x1), (w.x0, w.x1));
         let up = |w: &View| alike((v.y0, v.y1), (w.y0, w.y1)) && (!self.has_right() || alike((v.r0, v.r1), (w.r0, w.r1)));
-        let made = [self.made.auto[0] && across(&self.made.view), self.made.auto[1] && up(&self.made.view)];
+        let made = [self.made.auto[0] && across(&self.made.view), self.made.auto[1] && self.made.style == self.style && up(&self.made.view)];
         let mut all = self.clone();
-        all.fit_in(shape);
+        all.fit();
         let (x, y_of_all) = (across(&all.view), up(&all.view));
         if !self.runs_to_and_fro() {
             all.view = v;
@@ -247,7 +228,13 @@ impl Figure {
     /// was read from the data is read again: the measurements, the scope's settings, what was found
     /// in them (a −3 dB point, a peak) and the fitted curves. Returns what the new data do not
     /// have, which goes.
-    pub fn renew(&mut self, new: Figure) -> Result<Vec<String>, String> {
+    pub fn renew(&mut self, mut new: Figure) -> Result<Vec<String>, String> {
+        if new.style != self.style {
+            // (its view and its notes in the units of this one)
+            new.set_style(self.style);
+            let from = std::mem::take(&mut new.made.from);
+            new = new.made_from(from);
+        }
         let unit = if self.made.from == Origin::Unknown { &self.x_unit } else { &self.made.x_unit };
         if *unit != new.x_unit {
             let say = |u: &str| if u.is_empty() { "no unit".to_string() } else { u.to_string() };
@@ -261,10 +248,9 @@ impl Figure {
             let (ours, theirs) = (all(own.iter().map(|(i, _)| with_unit(&self.traces[*i])).collect()), all(new.traces.iter().map(with_unit).collect()));
             return Err(if ours.is_empty() { "the figure has no data of its own".into() } else { format!("its data are {theirs}, the figure's {ours}") });
         }
-        let shape = self.shape();
-        let follows = self.follows(shape);
+        let follows = self.follows();
         let was = [Side::Left, Side::Right, Side::X].map(|side| self.filled(side));
-        let old_view = self.drawn_view();
+        let old_view = self.view_on_page();
         let mut gone = self.renew_rows(&new);
 
         // the samples, on the scale of the scope where that is another one now
@@ -317,7 +303,7 @@ impl Figure {
             // (one channel against another: both ways at once)
             let as_was = !(follows.x && follows.y || follows.made == [true; 2]) && self.suits(&[Side::Left, Side::X], &[was[0], was[2]]);
             if !as_was {
-                self.fit_in(shape);
+                self.fit();
             }
         } else if follows.y {
             self.fit_y();
@@ -466,7 +452,7 @@ impl Figure {
     /// What was in sight in the view `was` and is not in this one keeps its place on the page: a
     /// remark in a corner, a cursor to be moved.
     fn keep_in_sight(&mut self, was: &View) {
-        let (is, log) = (self.drawn_view(), [self.log_x(), self.log_y()]);
+        let (is, log) = (self.view_on_page(), [self.log_x(), self.log_y()]);
         let limits = |v: &View| [(v.x0, v.x1), (v.y0, v.y1)];
         let (was, is) = (limits(was), limits(&is));
         let there = |f: f64| (0.0..=1.0).contains(&f);
@@ -668,6 +654,33 @@ mod tests {
         assert!((fig.cursors[0].at - fig.notes[0].a[0]).abs() < 1e-9);
     }
 
+    #[test]
+    fn a_record_drawn_the_other_way_is_drawn_as_the_figure_is() {
+        let plot = |swing: f64| {
+            let mut f = record(swing, 100e-6);
+            f.set_style(Style::Plot);
+            f.made_from(Origin::Screen)
+        };
+        let y = |f: &Figure| (f.view.y0, f.view.y1);
+        // onto the scope's screen: its divisions, all of them
+        let mut fig = record(3.0, 100e-6);
+        let screen = y(&fig);
+        fig.renew(plot(3.3)).unwrap();
+        assert_eq!((fig.style, y(&fig)), (Style::Scope, screen));
+        assert!((at(&fig.traces[0], 0.9e-3) - 3.3).abs() < 0.01);
+        // onto axes in volts: as a plot of that record has them
+        let mut fig = plot(3.0);
+        fig.renew(record(30.0, 100e-6)).unwrap();
+        assert_eq!((fig.style, y(&fig)), (Style::Plot, y(&plot(30.0))));
+        // a scale of -4 V to 4 V set by hand is not the screen the record came from
+        let mut fig = record(3.0, 100e-6);
+        fig.set_style(Style::Plot);
+        (fig.view.y0, fig.view.y1) = screen;
+        fig.renew(record(3.0, 150e-6)).unwrap();
+        fig.renew(record(3.2, 150e-6)).unwrap();
+        assert_eq!(y(&fig), screen);
+    }
+
     /// The gain and the phase of a low-pass with its corner at `fc`, a cursor on that.
     fn sweep(fc: f64) -> Figure {
         let x: Vec<f64> = (0..=60).map(|k| 10f64.powf(1.0 + k as f64 / 12.0)).collect();
@@ -826,5 +839,43 @@ mod tests {
         assert!((at(&fig.traces[0], 0.9e-3) - 2.0).abs() < 0.05 && (at(&fig.traces[2], 0.9e-3) - 3.0).abs() < 0.05);
         // saved and opened again it is still known
         assert_eq!(read(&write(&fig).unwrap()).unwrap().made, fig.made);
+    }
+
+    /// CH2 against CH1: a circle of the radius `r`.
+    fn ring(r: f64) -> Figure {
+        let at = |k: usize| k as f64 / (N - 1) as f64 * std::f64::consts::TAU;
+        let data = Samples { x: (0..N).map(|k| r * at(k).cos()).collect(), y: (0..N).map(|k| r * at(k).sin()).collect() };
+        let mut fig = Figure { style: Style::Plot, x_label: "CH1".into(), x_unit: "V".into(), y_label: "CH2".into(), equal: true, ..Figure::default() };
+        fig.traces.push(Trace { name: "CH2 vs CH1".into(), role: Role::Other(0), path: true, data: Arc::new(data), ..Trace::default() });
+        fig.info = vec![Info { tag: "CH1".into(), text: "1 V/div".into(), role: Some(Role::Ch1) }];
+        fig.fit();
+        fig.made_from(Origin::Xy)
+    }
+
+    #[test]
+    fn a_circle_is_round_with_the_new_record_too() {
+        let round = |f: &Figure| Figure { equal: false, view: f.view_on_page(), ..f.clone() }.is_even();
+        let mut fig = ring(2.0);
+        fig.title = "Two sines a quarter of a period apart".into();
+        // a remark in the corner of what shows, outside of what the circle takes
+        let v = fig.view_on_page();
+        assert!(v.x1 > 1.5 * fig.view.x1);
+        fig.notes.push(Note { kind: NoteKind::Text, a: [0.95 * v.x1, 0.0], text: "90\u{b0}".into(), ..Note::default() });
+        fig.renew(ring(0.5)).unwrap();
+        assert!(fig.equal && round(&fig) && fig.view == ring(0.5).view, "{:?}", fig.view);
+        let v = fig.view_on_page();
+        assert!((fig.notes[0].a[0] / v.x1 - 0.95).abs() < 0.01, "{:?} in {v:?}", fig.notes[0].a);
+
+        // one from before, when only the limits said so
+        let mut old = Figure { equal: false, view: fig.view_on_page(), made: Made::default(), ..fig };
+        old.traces[0].given = None;
+        let reopened = |f: &Figure| read(&write(f).unwrap()).unwrap();
+        let mut fig = reopened(&old);
+        assert!(fig.equal && fig.made.from == Origin::Xy);
+        fig.subtitle = "A line more on the page".into();
+        assert!(round(&fig));
+        // and one that is stretched stays so
+        old.view.x1 *= 1.5;
+        assert!(!reopened(&old).equal);
     }
 }

@@ -9,7 +9,7 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use serde::{Deserialize, Serialize};
 
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, Table, VLine};
-use husbb::figure::{self, Cursor, CursorAxis, Figure, LineStyle, Note, NoteKind, Origin, Page, Place, Role, Row, Samples, Scene, Trace, axis_frac, axis_value};
+use husbb::figure::{self, Cursor, CursorAxis, Figure, LineStyle, Note, NoteKind, Origin, Place, Role, Row, Samples, Scene, Trace, axis_frac, axis_value};
 use husbb::measure::typeset;
 use husbb::spectrum::{Spectrum, Window, db};
 use husbb::{fonts, graph_page};
@@ -1630,16 +1630,12 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
         fig.legend = Place::Off;
     }
     if cfg.kind == Kind::Xy {
-        // a page that is no wider than 4:3, its text as large in print, and round circles
-        let p = app.prefs.figure.page();
-        let width = (p.height as f32 * 4.0 / 3.0).min(p.width as f32);
-        fig.set_page(Page { width: width as u32, print_cm: p.print_cm * width / p.width as f32, ..p }.with_points(p.points().0));
+        // a page that is no wider than 4:3, and round circles
+        fig.set_page(app.prefs.figure.page_xy());
         let zoomed = view.is_some_and(|v| v.x.is_some() || v.y.is_some());
-        let (w, h) = (v.x1 - v.x0, v.y1 - v.y0);
-        if !zoomed && w.max(h) < 4.0 * w.min(h) {
+        if !zoomed && fig.suits_equal_scales() {
             fig.fit();
-            let look = figure_view::look(app.prefs.theme);
-            fig.equal_scales(&look);
+            fig.equal = true;
         }
     }
     // the graph it is, whatever its panel shows later
