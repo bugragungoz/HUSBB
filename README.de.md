@@ -76,7 +76,8 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   benennt sie in der Peak-Liste und folgt ihnen; ein Doppelklick zeigt den ganzen Bereich.
 - **Frequenzgang (Bode-Diagramm)** mit dem eingebauten Generator: logarithmischer Sinus-Sweep,
   Zeitbasis und V/div für jede Frequenz automatisch, Verstärkung und Phase aus beiden Kanälen,
-  **-3-dB-Bandbreite, Phasen- und Amplitudenreserve**, Export als CSV und PNG.
+  **-3-dB-Bandbreite, Phasen- und Amplitudenreserve** im Diagramm, Export als PNG, SVG, PDF oder
+  CSV.
 - **Maskentest (Pass/Fail):** ein Toleranzband um eine Kurve, jede neue Aufnahme wird geprüft,
   fehlerhafte Punkte markiert, Zähler, Stopp und Halten bei Fehler, Masken als CSV speichern und laden.
 - **Grenzwerte für Messungen:** ein unterer und ein oberer Grenzwert für jede Messung der Tabelle;
@@ -95,8 +96,9 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   angezeigt), unter der Kurve und als Liste, die sich als CSV speichern lässt. Zeigen auf einen
   Eintrag der Liste markiert ihn auf dem Bildschirm; ein Klick hält den Datensatz und zoomt darauf.
 - **XY-Modus** mit der Phase CH1 → CH2; **Mittelung** (2-256 Datensätze) und **Hüllkurve**,
-  **Nachleuchten**, **Spannungshistogramm**, **Zoomen und Verschieben**, **sin(x)/x**, zwei
-  **Referenzkurven**.
+  **Nachleuchten**, **Spannungshistogramm**, **sin(x)/x**, zwei **Referenzkurven**.
+- **Zoomen und Verschieben** mit Mausrad und Maus; ein **Streifen mit der ganzen Aufzeichnung** am
+  oberen Rand zeigt, welcher Teil zu sehen ist, und sein Rahmen lässt sich ziehen.
 
 **Messungen**
 - 39 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
@@ -144,15 +146,23 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
 **Abbildungen für Berichte** - die Ansicht Figure macht aus einer Aufzeichnung eine Grafik für einen Bericht
 - **Send to figure** (Bildschirmmenü, Export-Menü) übernimmt, was der Bildschirm zeigt: Kurven,
   Referenzen, Zoom, Cursor, Marker, die Messungen mit ihrem bisherigen Mittelwert, Minimum und
-  Maximum und die Einstellungen des Oszilloskops. CSV- und TXT-Dateien (Exporte, Aufzeichnungen,
-  Messprotokolle, Daten anderer Programme) und gespeicherte Abbildungen (`.husbbfig`) öffnen sich
-  ebenso.
+  Maximum und die Einstellungen des Oszilloskops. Auch das Spektrum, eine **Lissajous-Figur (XY)**,
+  ein Bode-Diagramm und jede Grafik der Ansicht Graphs lassen sich übernehmen. CSV- und TXT-Dateien
+  (Exporte, Aufzeichnungen, Messprotokolle, Daten anderer Programme) und gespeicherte Abbildungen
+  (`.husbbfig`) öffnen sich ebenso.
 - **Beschriften**: Text, Pfeile, Linien, Rechtecke, Ellipsen und hervorgehobene Bereiche, die beim
   Zoomen an der Kurve bleiben; **Zeit- und Pegelcursor** mit Anzeige; **Folgepunkte**, die einer
   Kurve folgen und ihren Wert zeigen.
-- Farben standardmäßig aus dem Theme, jede Farbe, Linienbreite und Strichart frei wählbar; Volt pro
-  Teilung und Position je Kurve; Kurven wie abgetastet, **sin(x)/x** oder **geglättet**. Export als
-  **PNG (1x, 2x, 4x), SVG oder PDF** oder in die Zwischenablage.
+- Farben standardmäßig aus dem Theme; jede Farbe, Linienbreite, Strichart (durchgezogen,
+  gestrichelt, gepunktet, strichpunktiert) und jeder **Messpunkt** (Kreis, Quadrat, Dreieck...) frei
+  wählbar; Volt pro Teilung und Position je Kurve; Kurven wie abgetastet, **sin(x)/x** oder
+  **geglättet**. Export als **PNG (1x, 2x, 4x), SVG oder PDF** oder in die Zwischenablage.
+- **Gesetzt wie in einem Artikel**: die Einheit einmal im Achsentitel, *Time (ms)*, oder an jeder
+  Zahl wie am Oszilloskop; **tief- und hochgestellte Zeichen** (V_out, 10^-6) und eine Palette mit
+  Symbolen (Ω, µ, τ, φ, ±...).
+- **Schwarz-Weiß mit einem Klick** (B): schwarze Tinte auf weißem Papier, jede Kurve an ihrer
+  Strichart und ihren Punkten zu erkennen, für Fachzeitschriften, Abschlussarbeiten und Drucker ohne
+  Farbe - das PNG in Graustufen, das PDF ohne Farbe.
 - **Für den Druck**: Seiten in **Zentimetern** (seitenbreit, mittel, Spalte eines Artikels oder
   beliebig breit) mit der Beschriftung in **Punkt**; PNG-, SVG- und PDF-Dateien tragen diese Breite.
   PDF als **Vektorgrafik**, eine **Serifenschrift** mit den Breiten von Times New Roman und

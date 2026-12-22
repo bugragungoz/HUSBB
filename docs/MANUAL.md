@@ -101,11 +101,12 @@ has run (click it for the Record tab).
 
 - **Appearance**: seven themes - **Bugra**, **Bugra light** (a white screen that prints well),
   **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
-  **Paper** (white, for print) - and the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0).
-- **Images and figures**: what every new figure starts with (theme, size, print width, axis
-  labels, PNG resolution, grid, curves, where the legend, the cursor read-out and the measurement
-  table go) and the **title band and signature** on exported images, with a preview of the record
-  on the screen.
+  **Paper** (white, for print) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
+  **overview strip** over a zoomed screen (section 4) and names for the channels.
+- **Images and figures**: what every new figure starts with (ink, theme, size, print width, axis
+  labels, PNG resolution, font, units, grid, curves, where the legend, the cursor read-out and the
+  measurement table go) and the **title band and signature** on exported images, with a preview of
+  the record on the screen.
 - **Export and files**: the export folder, what E saves, the start of file names and the **CSV
   format**, with a preview.
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
@@ -128,6 +129,11 @@ the change, as does the **Undo** link of the message at the bottom of the screen
 **Zoom and pan the record**: the mouse wheel zooms in at the pointer, dragging the background pans
 the zoomed record, Esc or a double-click on the axes shows the whole record again. The zoom is on
 the PC only: the scope's time/div does not change.
+
+While the screen shows a part of the record, a **strip** along the top has all of it in small, with
+that part framed, the trigger point and the time cursors. Drag the frame to move along the record
+and its ends to show more or less; a press beside the frame goes there, the wheel zooms and a
+double-click shows everything. A zoomed spectrum has the same strip.
 
 **Right-click** for the screen menu: **Measure** the trace under the pointer (frequency, period,
 peak-peak, rise time and more - hover over an entry to see where it would be measured before you
@@ -338,8 +344,13 @@ waveform, spectrum, XY, histogram, measurement trend or distribution with its ow
 - Markers A and B show a table between them: the values at A and B, B − A, min, max, mean, RMS,
   peak-peak, σ, Δt and 1/Δt.
 - **C** stores the traces as a snapshot to compare later records against (dashed).
-- Right-click a graph for log axes, clearing, copying and export: **PNG** (up to 4K), **SVG**,
-  **PDF** or **CSV**, dark or light, with title, date and the statistics.
+- **Export** (or right-click a graph) saves the selected graph or all of them: **PNG** (up to 4K),
+  **SVG**, **PDF** or **CSV**, dark or light, with title, date and the statistics. The images are
+  drawn like the figures of section 11: the unit once in each axis title, plain numbers, real text.
+- **To figure** (or **Send to figure** in a graph's menu) opens the selected graph in the Figure
+  view as it shows: its zoom, the markers as cursors, the notes as arrows, the statistics as the
+  table.
+- The graph's menu also has log axes, clearing and **Copy as an image**.
 
 ## 11. Figures for reports
 
@@ -360,6 +371,15 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
   in the FFT view brings the spectrum over the frequencies it shows, with its peaks as labelled dots
   (the harmonics by their names, H1, H3...) and its distortion figures (THD, SNR, SINAD, ENOB, SFDR)
   in the table.
+- **Send to figure** in the XY view draws CH2 against CH1 - a Lissajous figure, a characteristic -
+  with one volt as long across as it is up. **To figure** in the Graphs view takes the selected
+  graph (section 10).
+
+**What a data file becomes**: the names of the columns name the axes and the traces - `Time (ms)`
+and `Vout (V)` give a time axis and a trace in volts. A first column that runs to and fro (a
+hysteresis loop, a diode measured up and down) makes a curve through its points in their order. A
+column with a value only here and there, such as 24 points measured by hand beside a computed curve,
+is drawn as points without a line.
 
 **Measured against simulated**: **Add traces** (at the end of the Traces section in the
 inspector, or under **Open**) lays the traces of another file over the figure; **Add the screen's
@@ -383,20 +403,50 @@ again.
   **tracking dot** (D) follows a trace and shows its value - **Peak** and **Trough** move it to the
   highest or lowest point nearby. Give it a **name** (Vmax, H3, -3 dB) and its label carries it. The
   label looks for the place where it hides none of the traces; drag it to put it elsewhere, and
-  **Place the label automatically** lets it choose again.
+  **Place the label automatically** lets it choose again. On an XY curve it reads as a point,
+  (0.50 V, 1.17 V).
 - Ctrl+Z and Ctrl+Y undo and redo every change; Delete removes the selection, Ctrl+D duplicates it,
   the arrow keys move it (Shift: further).
 
-**The inspector** (right): the title and subtitle; the style - **Scope** (eight divisions, each trace
-on its own scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the
-theme (like the app, or any of the seven); the size, the width in print and the size of the labels
-(see *For print* below); the font (**Sans**, or **Serif** with the widths of Times New Roman, for
-reports set in Times); the grid; in the Plot style the
-**axes** (a logarithmic frequency or vertical axis, and a right axis for the traces in other units:
-each trace's **Axis**, Left or Right); the title band and the signature; for each trace its name,
-colour, width, dashes, curve, volts per division and position; and where the legend, the cursor
-read-out and the measurement table go (the best place, a corner, beside or below the plot - or drag
-them).
+**The inspector** (right)
+
+- **Figure**: the title and subtitle; the style - **Scope** (eight divisions, each trace on its own
+  scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the **ink**
+  (see *Black and white* below) and the theme (like the app, or any of the seven); the size, the
+  width in print and the size of the labels (see *For print* below); the font (**Sans**, or
+  **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the title band
+  and the signature.
+- **Traces**: a line for each - the eye shows or hides it, its name can be changed, and the arrow
+  opens the rest: colour, line, points, width, curve, **Filled to zero** (a light tint under the
+  trace), volts per division and position in the Scope style, or its **axis**, Left or Right, in the
+  Plot style.
+- **Legend and read-outs**: where the legend, the cursor read-out and the measurement table go (the
+  best place, a corner, beside or below the plot - or drag them), the table's mean, min and max and
+  the line with the scope's settings. **Measurements** leaves rows out of the table.
+- **Axes** (Plot style): their names, units and limits; a logarithmic frequency or vertical axis; a
+  right axis for traces in other units, on the grid lines of the left one; and on an XY curve
+  **Equal scales**, which makes a circle round.
+
+**Units**: *In the title* (Axes section) names the unit once - "Time (ms)" over 0.5, 1.0, 1.5 - the
+way journals and the SI ask for it; *On the labels* puts it at every number, as on a scope.
+
+**Sub- and superscripts**: in every text of a figure `_` lowers and `^` raises what follows, and
+braces take more than one sign: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V_{CE(sat)}`, `e^{-t/τ}`. For a
+plain `_` or `^` write `\_` or `\^`. The **Ω** at the end of a text field opens a palette of symbols
+(µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...) with examples.
+
+**Lines and points**: a trace takes a solid, dashed, dotted or dash-dot line, or none, and circles,
+squares, triangles, diamonds, crosses or plus signs, filled or open, in any size. *Auto* draws a
+solid line, with a dot on each sample where they are few and far apart. A shape marks every sample
+of a short table and stands at even places along the line of a long record.
+
+**Black and white**: **B**, the half-filled circle above the page or **Ink** in the inspector turns
+a figure into black ink on white paper - for a journal, a thesis, a printer without colour - and
+back. The traces are then told by their lines: solid, dashed, dash-dot, dotted, and the same again
+in grey. A noisy or dense trace, where no pattern would show, is solid in black or a grey; traces
+with few samples get marks of their own; and on the scope's screen traces in bands of their own are
+all black, told by their numbers. The PNG is then a greyscale image and the PDF has no colour in it.
+The colours are not lost: one more click brings them back.
 
 **Curves** between the samples: **As sampled** draws straight lines. **Sin(x)/x** draws the
 band-limited curve through the samples, as the scope does on a fast record, so a sine with few
@@ -442,7 +492,8 @@ The **Bode** view sweeps the built-in generator and measures the gain and phase 
 3. **Start sweep**. The time/div and V/div follow the frequency.
 
 The result shows the gain (dB) and phase (°) graphs with the −3 dB bandwidth, peak, and the gain and
-phase margins; **Save PNG** and **Save CSV** keep them.
+phase margins, drawn as arrows on the plots; **Save image** (PNG, SVG or PDF) and **Save CSV** keep
+them, and **To figure** opens the plot in the Figure view (section 11).
 
 ## 13. Pass/fail tests: limits and masks
 

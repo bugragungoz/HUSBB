@@ -76,7 +76,7 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   whole span.
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
-  **-3 dB bandwidth, phase and gain margins**, CSV and PNG export.
+  **-3 dB bandwidth, phase and gain margins** drawn on the plots, saved as PNG, SVG, PDF or CSV.
 - **Mask test (pass/fail):** a band around a trace, every new record checked against it, failing
   samples marked, pass/fail counts, stop and hold on failure, masks saved and loaded as CSV.
 - **Limits on measurements:** a low and a high limit for any measurement of the table; values turn
@@ -94,8 +94,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   scratchpad reads as °C), under the trace and as a list that saves as CSV. Point at an item in
   the list to see it on the screen; click it to zoom to it on a held record.
 - **XY mode** with the CH1 → CH2 phase; **average** (2-256 records) and **envelope**,
-  **persistence**, a **voltage histogram**, **zoom and pan**, **sin(x)/x**, two **reference
-  waveforms**.
+  **persistence**, a **voltage histogram**, **sin(x)/x**, two **reference waveforms**.
+- **Zoom and pan** with the wheel and the mouse, with a **strip of the whole record** along the top
+  that shows which part is on the screen; drag its frame to move along the record.
 
 **Measurements**
 - 39 per trace - frequency, period, ±duty, ±width, rise and fall time, **±slew rate**, peak-peak,
@@ -130,20 +131,28 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   import a CSV as a trace.
 - **Export** the selected graph or all of them as one figure: **PNG** (up to 4K), **SVG** (vector),
   **PDF** or **CSV**, dark or light (for print), with title, date and the statistics table - drawn
-  as on screen, markers, notes and zoom included. **Copy as image** to the clipboard.
+  as on screen, markers, notes and zoom included. **Copy as an image** to the clipboard.
 
 **Figures for reports** - the Figure view turns a record into a graphic for a report
 - **Send to figure** (screen menu, Export menu) takes what the screen shows - traces, references,
   zoom, cursors, markers, the measurements with their mean, min and max so far, and the scope's
-  settings. Open a CSV or TXT file (an export, a recording, a measurement log, another program's
-  data) or a saved figure (`.husbbfig`) the same way.
+  settings. The spectrum, a **Lissajous (XY) curve**, a Bode plot and any graph of the Graphs view
+  go there too. Open a CSV or TXT file (an export, a recording, a measurement log, another
+  program's data) or a saved figure (`.husbbfig`) the same way.
 - **Annotate**: text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform
   so they stay with it when zooming; **time and level cursors** with a read-out; **tracking dots**
   that follow a trace and show its value (snapped to a peak or trough on request).
-- **Colours from the theme** by default, every colour, width and dash free to change; per-trace
-  volts per division and position, one scale per trace in bands; **curves** as sampled,
-  **sin(x)/x** or **smoothed** (no 8-bit steps). The legend and the read-out go where they hide
-  the least data, or wherever they are dragged.
+- **Colours from the theme** by default, every colour, width, line (solid, dashed, dotted,
+  dash-dot) and **data point** (circles, squares, triangles...) free to change; per-trace volts per
+  division and position, one scale per trace in bands; **curves** as sampled, **sin(x)/x** or
+  **smoothed** (no 8-bit steps). The legend and the read-out go where they hide the least data, or
+  wherever they are dragged.
+- **Set like a paper**: the unit once in the axis title, *Time (ms)*, as journals and the SI ask,
+  or at every number as on a scope; **subscripts and superscripts** (V_out, 10^-6) and a palette of
+  symbols (Ω, µ, τ, φ, ±...).
+- **Black and white in one click** (B): black ink on white paper, each trace told by its line and
+  its points, for journals, theses and printers without colour - a greyscale PNG, a PDF without
+  colour - and back to colour the same way.
 - Zoom with the wheel or a box, pan, undo and redo every change; export **PNG (1x, 2x, 4x), SVG
   or PDF**, or copy the image; E saves a PNG. The PDF is **vector** - lines and real text with the
   fonts embedded - sharp in print and ready for LaTeX or Word.
@@ -274,7 +283,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
 | Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
 | Figure: V Z, T A L R O H, X Y D | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot |
-| Figure: F, E, Ctrl+S | whole record, save a PNG, save the figure |
+| Figure: F, B, E, Ctrl+S | whole record, black and white and back, save a PNG, save the figure |
 
 ## Build and run
 

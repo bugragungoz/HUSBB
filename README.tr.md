@@ -79,7 +79,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   değişince izler; tüm aralık için çift tıklayın.
 - Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
-  **-3 dB bant genişliği, faz ve kazanç payı**, CSV ve PNG dışa aktarma.
+  çizimde gösterilen **-3 dB bant genişliği, faz ve kazanç payı**; PNG, SVG, PDF ya da CSV olarak
+  kaydetme.
 - **Maske testi (geçti/kaldı):** bir izin etrafında tolerans bandı; her yeni kayıt banda göre
   denetlenir, banttan çıkan örnekler işaretlenir, geçti/kaldı sayaçları, hatada durdurup dondurma,
   maskeyi CSV olarak kaydetme ve yükleme.
@@ -99,7 +100,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   halinde. Listedeki bir öğenin üzerine gelince ekranda gösterilir; tıklanınca kayıt tutulur ve
   ekran o öğeye yakınlaşır.
 - CH1 → CH2 fazıyla **XY modu**; **ortalama** (2-256 kayıt) ve **zarf**, **persistence**, **gerilim
-  histogramı**, **zoom ve kaydırma**, **sin(x)/x**, iki **referans dalga**.
+  histogramı**, **sin(x)/x**, iki **referans dalga**.
+- Tekerlek ve fareyle **zoom ve kaydırma**; üstteki **şerit kaydın tamamını** ve ekranda hangi
+  kısmının olduğunu gösterir, çerçevesi sürüklenerek kayıt boyunca gezilir.
 
 **Ölçümler**
 - İz başına 39 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, **±eğim
@@ -142,15 +145,23 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 **Raporlar için figürler** - Figure görünümü bir kaydı rapora konacak bir grafiğe dönüştürür
 - **Send to figure** (ekran menüsü, Export menüsü) ekranda görüneni alır: izler, referanslar,
   zoom, imleçler, işaretler, o ana kadarki ortalama, en küçük ve en büyük değerleriyle ölçümler ve
-  osiloskobun ayarları. Bir CSV ya da TXT dosyası (dışa aktarma, kayıt, ölçüm logu, başka bir
+  osiloskobun ayarları. Spektrum, **Lissajous (XY) eğrisi**, Bode çizimi ve Graphs görünümündeki
+  her grafik de oraya gider. Bir CSV ya da TXT dosyası (dışa aktarma, kayıt, ölçüm logu, başka bir
   programın verisi) veya kaydedilmiş bir figür (`.husbbfig`) da aynı şekilde açılır.
 - **Not ekleme**: yazı, ok, çizgi, kutu, elips ve vurgulanmış aralıklar; dalga biçiminin üzerine
   yerleştikleri için zoom yapınca onunla birlikte kalırlar. Okumalı **zaman ve seviye imleçleri**;
   bir izi takip edip değerini gösteren **takip noktaları** (istenirse tepe ya da çukura oturur).
-- Varsayılan olarak **temanın renkleri**; her renk, kalınlık ve kesik çizgi değiştirilebilir. İz
-  başına volt/bölme ve konum, bantlarda her ize kendi ölçeği; **eğriler** örneklendiği gibi,
-  **sin(x)/x** ya da **yumuşatılmış** (8-bit basamakları olmadan). Lejant ve okuma kutusu veriyi en
-  az kapatan yere ya da sürüklendikleri yere gider.
+- Varsayılan olarak **temanın renkleri**; her renk, kalınlık, çizgi (düz, kesikli, noktalı,
+  nokta-çizgi) ve **veri noktası** (daire, kare, üçgen...) değiştirilebilir. İz başına volt/bölme ve
+  konum, bantlarda her ize kendi ölçeği; **eğriler** örneklendiği gibi, **sin(x)/x** ya da
+  **yumuşatılmış** (8-bit basamakları olmadan). Lejant ve okuma kutusu veriyi en az kapatan yere ya
+  da sürüklendikleri yere gider.
+- **Makale düzeninde**: birim, dergilerin ve SI kurallarının istediği gibi eksen başlığında bir kez,
+  *Time (ms)*, ya da osiloskoptaki gibi her sayıda; **alt ve üst simgeler** (V_out, 10^-6) ve bir
+  simge paleti (Ω, µ, τ, φ, ±...).
+- **Tek tıkla siyah-beyaz** (B): beyaz kâğıtta siyah mürekkep, her iz çizgisi ve noktalarıyla
+  ayrılır; dergiler, tezler ve renksiz yazıcılar için - PNG gri tonlu, PDF renksizdir - ve aynı
+  tuşla renge dönülür.
 - Tekerlek ya da kutuyla zoom, kaydırma, her değişikliği geri alma ve yineleme; **PNG (1x, 2x,
   4x), SVG ya da PDF** olarak dışa aktarma veya görüntüyü kopyalama; E bir PNG kaydeder. PDF
   **vektöreldir**: çizgiler ve yazı tipleri gömülü gerçek metin; baskıda keskindir, LaTeX ve Word
@@ -286,7 +297,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
 | Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
 | Figür: V Z, T A L R O H, X Y D | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası |
-| Figür: F, E, Ctrl+S | tüm kayıt, PNG kaydet, figürü kaydet |
+| Figür: F, B, E, Ctrl+S | tüm kayıt, siyah-beyaz ve geri, PNG kaydet, figürü kaydet |
 
 ## Derleme ve çalıştırma
 

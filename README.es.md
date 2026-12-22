@@ -78,7 +78,8 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   en la lista de picos y los sigue; con doble clic se ve todo el rango.
 - **Respuesta en frecuencia (diagrama de Bode)** con el generador integrado: barrido senoidal
   logarítmico con base de tiempo y V/div ajustados en cada frecuencia, ganancia y fase de los dos
-  canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia**, exportación CSV y PNG.
+  canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia** en el gráfico, exportación
+  PNG, SVG, PDF o CSV.
 - **Prueba de máscara (pasa/falla):** una banda alrededor de una traza; cada registro nuevo se
   comprueba, las muestras fuera de la banda se marcan, contadores, parada y retención al fallar,
   máscaras guardadas y cargadas como CSV.
@@ -100,8 +101,9 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   como CSV. Al pasar el puntero por un elemento de la lista se marca en la pantalla; un clic retiene
   el registro y amplía la vista sobre él.
 - **Modo XY** con la fase CH1 → CH2; **promedio** (2-256 registros) y **envolvente**,
-  **persistencia**, **histograma de tensión**, **zoom y desplazamiento**, **sin(x)/x**, dos **formas
-  de onda de referencia**.
+  **persistencia**, **histograma de tensión**, **sin(x)/x**, dos **formas de onda de referencia**.
+- **Zoom y desplazamiento** con la rueda y el ratón; una **franja con todo el registro** en la parte
+  superior muestra qué parte se ve, y su marco se arrastra para recorrerlo.
 
 **Mediciones**
 - 39 por traza - frecuencia, periodo, ±ciclo de trabajo, ±ancho, tiempos de subida y bajada, pico a
@@ -147,14 +149,23 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
 **Figuras para informes** - la vista Figure convierte un registro en un gráfico para un informe
 - **Send to figure** (menú de la pantalla, menú Export) toma lo que muestra la pantalla: trazas,
   referencias, zoom, cursores, marcadores, las mediciones con su media, mínimo y máximo hasta ese
-  momento y los ajustes del osciloscopio. También abre archivos CSV y TXT (exportaciones,
-  grabaciones, registros de mediciones, datos de otros programas) y figuras guardadas (`.husbbfig`).
+  momento y los ajustes del osciloscopio. El espectro, una **curva de Lissajous (XY)**, un diagrama
+  de Bode y cualquier gráfica de la vista Graphs también se envían. Además abre archivos CSV y TXT
+  (exportaciones, grabaciones, registros de mediciones, datos de otros programas) y figuras
+  guardadas (`.husbbfig`).
 - **Anotaciones**: texto, flechas, líneas, rectángulos, elipses y tramos resaltados, que siguen a la
   forma de onda al hacer zoom; **cursores de tiempo y de nivel** con lectura; **puntos de
   seguimiento** que siguen una traza y muestran su valor.
-- Colores del tema por defecto, y cada color, grosor y trazo se puede cambiar; voltios por división
-  y posición por traza; curvas tal como se muestrearon, **sin(x)/x** o **suavizadas**. Exporta
-  **PNG (1x, 2x, 4x), SVG o PDF**, o copia la imagen.
+- Colores del tema por defecto, y se puede cambiar cada color, grosor, tipo de línea (continua,
+  discontinua, de puntos, de trazo y punto) y **punto de medida** (círculo, cuadrado, triángulo...);
+  voltios por división y posición por traza; curvas tal como se muestrearon, **sin(x)/x** o
+  **suavizadas**. Exporta **PNG (1x, 2x, 4x), SVG o PDF**, o copia la imagen.
+- **Compuestas como en un artículo**: la unidad una sola vez en el título del eje, *Time (ms)*, o en
+  cada número como en el osciloscopio; **subíndices y superíndices** (V_out, 10^-6) y una paleta de
+  símbolos (Ω, µ, τ, φ, ±...).
+- **Blanco y negro con un clic** (B): tinta negra sobre papel blanco, cada traza se distingue por su
+  línea y sus puntos, para revistas, tesis e impresoras sin color - el PNG en escala de grises, el
+  PDF sin color.
 - **Para imprimir**: páginas en **centímetros** (ancho de página, mediana, columna de un artículo o
   cualquier ancho) con las etiquetas en **puntos**; los archivos PNG, SVG y PDF llevan ese ancho.
   PDF **vectorial**, letra **con serifa** con los anchos de Times New Roman y simulaciones de

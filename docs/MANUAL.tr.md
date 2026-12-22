@@ -104,10 +104,12 @@ logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
 
 - **Appearance**: yedi tema - **Bugra**, **Bugra light** (iyi yazdırılan beyaz ekran), **Lab**,
   **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
-  için beyaz) - ve arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0).
-- **Images and figures**: her yeni figürün başlangıç ayarları (tema, boyut, baskı genişliği, eksen
-  etiketleri, PNG çözünürlüğü, ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri)
-  ve dışa aktarılan görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
+  için beyaz) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
+  üstündeki **genel bakış şeridi** (bölüm 4) ve kanalların adları.
+- **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, boyut, baskı
+  genişliği, eksen etiketleri, PNG çözünürlüğü, yazı tipi, birimler, ızgara, eğriler, lejantın,
+  imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan görüntülerdeki **başlık bandı ve
+  imza**; ekrandaki kaydın önizlemesiyle.
 - **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
   önizlemeli **CSV biçimi**.
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
@@ -131,6 +133,12 @@ ekranın altındaki mesajda çıkan **Undo** bağlantısı değişikliği geri a
 **Kaydı yakınlaştırma ve kaydırma**: fare tekerleği işaretçinin olduğu yere yakınlaştırır, arka
 planı sürüklemek yakınlaştırılmış kaydı kaydırır, Esc veya eksenlere çift tıklamak bütün kaydı
 yeniden gösterir. Yakınlaştırma yalnızca bilgisayardadır: osiloskobun time/div ayarı değişmez.
+
+Ekran kaydın bir kısmını gösterirken üstteki **şerit** kaydın tamamını küçük olarak gösterir;
+ekrandaki kısım çerçevelidir, tetik noktası ve zaman imleçleri de işaretlidir. Kayıt boyunca gezmek
+için çerçeveyi, daha fazlasını ya da azını görmek için uçlarını sürükleyin; çerçevenin dışına basmak
+oraya gider, tekerlek yakınlaştırır, çift tıklamak kaydın tamamını gösterir. Yakınlaştırılmış
+spektrumda da aynı şerit vardır.
 
 **Sağ tık** ekran menüsünü açar: işaretçinin altındaki izi **Measure** ile ölçün (frekans, periyot,
 tepeden tepeye, yükselme süresi ve daha fazlası - bir ölçümü eklemeden önce üzerine gelerek nerede
@@ -353,8 +361,12 @@ dağılım olabilir.
   RMS, tepeden tepeye, σ, Δt ve 1/Δt.
 - **C** izleri, sonraki kayıtları karşılaştırmak için bir anlık görüntü (snapshot) olarak saklar
   (kesikli çizilir).
-- Logaritmik eksenler, temizleme, kopyalama ve dışa aktarma için grafiğe sağ tıklayın: **PNG** (4K'ya
-  kadar), **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle.
+- **Export** (ya da grafiğe sağ tık) seçili grafiği veya hepsini kaydeder: **PNG** (4K'ya kadar),
+  **SVG**, **PDF** veya **CSV**; koyu veya açık, başlık, tarih ve istatistiklerle. Görüntüler bölüm
+  11'deki figürler gibi çizilir: birim eksen başlığında bir kez, sayılar yalın, metin gerçek metin.
+- **To figure** (ya da grafiğin menüsündeki **Send to figure**) seçili grafiği göründüğü gibi Figure
+  görünümünde açar: zoom'u, imleç olarak işaretleri, ok olarak notları, tablo olarak istatistikleri.
+- Grafiğin menüsünde ayrıca logaritmik eksenler, temizleme ve **Copy as an image** vardır.
 
 ## 11. Raporlar için figürler
 
@@ -374,6 +386,15 @@ dağılım olabilir.
   -3 dB noktasında bir imleç; tepe, -3 dB noktaları ve paylar tabloda. FFT görünümündeki **Send to
   figure** spektrumu gösterdiği frekanslarla getirir: tepeleri etiketli noktalar (harmonikler
   adlarıyla: H1, H3...), bozulma değerleri (THD, SNR, SINAD, ENOB, SFDR) tabloda.
+- XY görünümündeki **Send to figure** CH2'yi CH1'e karşı çizer - bir Lissajous şekli, bir
+  karakteristik eğri; bir voltun boyu yatayda ve düşeyde aynıdır. Graphs görünümündeki **To figure**
+  seçili grafiği alır (bölüm 10).
+
+**Bir veri dosyası nasıl açılır**: sütun adları eksenlerin ve izlerin adı olur - `Time (ms)` ve
+`Vout (V)`, bir zaman ekseni ile volt cinsinden bir iz verir. İleri geri giden bir ilk sütun (bir
+histerezis çevrimi, artan ve azalan yönde ölçülmüş bir diyot) noktalarını sırasıyla birleştiren bir
+eğri olur. Yalnızca bazı satırlarında değer olan bir sütun - hesaplanan bir eğrinin yanında elle
+ölçülmüş 24 nokta gibi - çizgisiz noktalarla çizilir.
 
 **Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **Open**
 menüsünde) başka bir dosyanın izlerini figürün üstüne ekler; **Add the screen's traces** (**From
@@ -397,19 +418,48 @@ ayarlarındaki **Shift** onu elle kaydırır (sürükleyin ya da 1.5m yazın), o
   izi takip eder ve değerini gösterir - **Peak** ve **Trough** onu yakındaki en yüksek ya da en
   alçak noktaya taşır. Ona bir **ad** verin (Vmax, H3, -3 dB), etiketinde yazar. Etiket, izleri
   örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label automatically**
-  seçimi yine ona bırakır.
+  seçimi yine ona bırakır. XY eğrisinde etiket bir nokta olarak yazılır: (0.50 V, 1.17 V).
 - Ctrl+Z ve Ctrl+Y her değişikliği geri alır ve yineler; Delete seçileni siler, Ctrl+D çoğaltır, ok
   tuşları taşır (Shift: daha uzağa).
 
-**Denetçi** (sağda): başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz
-kendi ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); tema (uygulamadaki
-gibi ya da yedisinden biri); boyut, baskıdaki genişlik ve etiketlerin boyutu (aşağıda, *Baskı için*);
-yazı tipi (**Sans**, ya da Times ile dizilmiş raporlar için Times New Roman genişliklerinde
-**Serif**); ızgara; Plot stilinde **eksenler**
-(logaritmik frekans ya da dikey eksen ve başka birimdeki izler için sağ eksen: her izin **Axis**
-ayarı, Left ya da Right); başlık bandı ve imza; her iz için adı, rengi, kalınlığı, kesik çizgisi,
-eğrisi, volt/bölmesi ve konumu; lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer,
-bir köşe, çizimin yanı ya da altı - ya da sürükleyin).
+**Denetçi** (sağda)
+
+- **Figure**: başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz kendi
+  ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); **mürekkep** (**Ink**,
+  aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut, baskıdaki genişlik
+  ve etiketlerin boyutu (aşağıda *Baskı için*); yazı tipi (**Sans**, ya da Times ile dizilmiş
+  raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandı ve imza.
+- **Traces**: her iz için bir satır - göz simgesi onu gösterir ya da gizler, adı değiştirilebilir, ok
+  geri kalanı açar: renk, çizgi, noktalar, kalınlık, eğri, **Filled to zero** (izin altında açık bir
+  dolgu), Scope stilinde volt/bölme ve konum, Plot stilinde **eksen** (**Axis**: Left ya da Right).
+- **Legend and read-outs**: lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer, bir
+  köşe, çizimin yanı ya da altı - ya da sürükleyin), tablonun ortalama, en küçük ve en büyük
+  sütunları ve osiloskobun ayar satırı. **Measurements** tablodan satır çıkarır.
+- **Axes** (Plot stili): adları, birimleri ve sınırları; logaritmik frekans ya da dikey eksen; başka
+  birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise bir
+  daireyi yuvarlak gösteren **Equal scales**.
+
+**Birimler**: *In the title* (Axes bölümünde) birimi bir kez, eksen başlığında yazar - 0.5, 1.0, 1.5
+üstünde "Time (ms)" - dergilerin ve SI kurallarının istediği gibi; *On the labels* onu osiloskoptaki
+gibi her sayının yanına koyar.
+
+**Alt ve üst simgeler**: figürün her metninde `_` kendinden sonrakini alta, `^` üste alır; birden çok
+karakter için süslü parantez kullanın: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V_{CE(sat)}`,
+`e^{-t/τ}`. Düz `_` ya da `^` için `\_` ya da `\^` yazın. Metin alanının sonundaki **Ω**,
+örnekleriyle birlikte bir simge paleti açar (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...).
+
+**Çizgiler ve noktalar**: bir iz düz, kesikli, noktalı ya da nokta-çizgi olabilir ya da çizgisiz;
+üstüne içi dolu ya da boş, istenen boyda daire, kare, üçgen, baklava, çarpı ya da artı konabilir.
+*Auto* düz çizgi çizer ve az sayıda, birbirinden uzak örneklere birer nokta koyar. Seçilen bir şekil
+kısa bir tablonun her örneğini işaretler, uzun bir kayıtta çizgi boyunca eşit aralıklarla durur.
+
+**Siyah-beyaz**: **B** tuşu, sayfanın üstündeki yarı dolu daire ya da denetçideki **Ink**, figürü beyaz
+kâğıt üzerinde siyah mürekkebe çevirir - bir dergi, bir tez ya da renksiz bir yazıcı için - ve geri
+döndürür. İzler artık çizgileriyle ayrılır: düz, kesikli, nokta-çizgi, noktalı, sonra aynıları gri.
+Desenin seçilemeyeceği gürültülü ya da sık bir iz düz siyah ya da gri olur; az örnekli izlere kendi
+işaretleri konur; Scope stilinde kendi bantlarında duran izlerin hepsi siyahtır, numaralarıyla
+ayrılırlar. PNG bu durumda gri tonlu bir görüntüdür, PDF'te hiç renk yoktur. Renkler kaybolmaz: bir
+tık daha onları geri getirir.
 
 **Örnekler arasındaki eğriler**: **As sampled** düz çizgiler çizer. **Sin(x)/x** örneklerden geçen
 bant sınırlı eğriyi çizer, osiloskobun hızlı bir kayıtta yaptığı gibi; periyot başına az örneği olan
@@ -454,8 +504,9 @@ Images and figures**'tan ya da tek bir figür için denetçisinden kapatılabili
    **Average** her frekansta birkaç kayıt alır.
 3. **Start sweep**. Time/div ve V/div frekansı izler.
 
-Sonuç; kazanç (dB) ve faz (°) grafiklerini −3 dB bant genişliği, tepe, kazanç ve faz paylarıyla
-gösterir; **Save PNG** ve **Save CSV** bunları kaydeder.
+Sonuç; kazanç (dB) ve faz (°) grafiklerini −3 dB bant genişliği, tepe ve çizimde ok olarak gösterilen
+kazanç ve faz paylarıyla verir; **Save image** (PNG, SVG ya da PDF) ve **Save CSV** bunları kaydeder,
+**To figure** çizimi Figure görünümünde açar (bölüm 11).
 
 ## 13. Geçti/kaldı testleri: limitler ve maskeler
 
