@@ -3,16 +3,18 @@
 //! to compare against, statistics between markers, and export as PNG, SVG, PDF or CSV.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 use husbb::chart::{self, Axis, Chart, Rgb, Series, Style, Table, VLine};
-use husbb::figure::{self, Scene};
+use husbb::figure::{self, Cursor, CursorAxis, Figure, LineStyle, Note, NoteKind, Page, Place, Role, Row, Samples, Scene, Trace, axis_frac, axis_value};
+use husbb::measure::typeset;
 use husbb::spectrum::{Spectrum, Window, db};
 use husbb::{fonts, graph_page};
 
-use super::analysis::{Derived, MeasItem, Pipeline, Source, format_value};
+use super::analysis::{Derived, MeasItem, Pipeline, Source, format_sig, format_value};
 use super::brand::{self, Branding};
 use super::icons::Icon;
 use super::plot::{self, Action, PlotView, Tool};
@@ -257,8 +259,6 @@ impl Snapshot {
 
 const SNAP_COLORS: [Rgb; 6] = [Rgb(0xd8, 0xd4, 0xcc), Rgb(0x9c, 0xc8, 0xff), Rgb(0xff, 0x9e, 0x7a), Rgb(0x7a, 0xe0, 0xd2), Rgb(0xc9, 0xa6, 0xff), Rgb(0xff, 0xd3, 0x7a)];
 
-const TREND_COLORS: [Rgb; 6] = [Rgb(0xff, 0xe0, 0x4a), Rgb(0x4a, 0xe0, 0x8c), Rgb(0x8a, 0xb8, 0xe8), Rgb(0xff, 0x7a, 0xd8), Rgb(0xff, 0x9a, 0x5a), Rgb(0x9a, 0xe6, 0xe6)];
-
 const MAX_SNAPSHOTS: usize = 24;
 
 #[derive(Default)]
@@ -436,15 +436,17 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
             c.empty = if d.is_none() { "No record yet".into() } else { "Computing the spectrum...".into() };
         }
         Kind::Xy => {
-            c.x = Axis::new("CH1", "V");
-            c.y = Axis::new("CH2", "V");
+            let (n1, n2) = (Source::Ch1.display(), Source::Ch2.display());
+            c.x = Axis::new(&n1, "V");
+            c.y = Axis::new(&n2, "V");
             if let Some(d) = d
                 && let (Some(a), Some(b)) = (d.trace(Source::Ch1), d.trace(Source::Ch2))
             {
-                c.series.push(Series::new("CH2 vs CH1", "V", rgb(theme::p().accent), a.volts.clone(), b.volts.clone()));
+                (c.x.unit, c.y.unit) = (a.unit.into(), b.unit.into());
+                c.series.push(Series::new(format!("{n2} vs {n1}"), b.unit, rgb(theme::p().accent), a.volts.clone(), b.volts.clone()));
                 let mut tb = Table::default();
                 if let Some(ph) = d.pair.phase {
-                    tb.header = format!("Phase {}→{}  {ph:.1}°", Source::Ch1.display(), Source::Ch2.display());
+                    tb.header = format!("Phase {n1}→{n2}  {ph:.1}°");
                 }
                 table = Some(tb);
             }
@@ -455,7 +457,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                 if let (Some(a), Some(b)) = (a, b)
                     && a.ys.len() == b.ys.len()
                 {
-                    c.series.push(Series::new(format!("S{g} CH2 vs CH1"), "V", a.color, a.ys.clone(), b.ys.clone()).dashed(true));
+                    c.series.push(Series::new(format!("S{g} {n2} vs {n1}"), "V", a.color, a.ys.clone(), b.ys.clone()).dashed(true));
                 }
             }
             c.empty = "XY needs CH1 and CH2".into();
@@ -501,7 +503,7 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
             c.y = Axis::new("Value", "");
             let unit_of = |it: &MeasItem| d.map_or_else(|| it.kind.unit("V"), |d| d.unit_of(it));
             let chosen = trend_items(cfg, items, &unit_of);
-            for (k, it) in chosen.iter().enumerate() {
+            for (it, color) in chosen.iter().zip(item_colours(&chosen)) {
                 if let Some(pts) = pipe.trend.series.get(it) {
                     let xs = pts.iter().map(|p| p[0]).collect();
                     let mut ys: Vec<f64> = pts.iter().map(|p| p[1]).collect();
@@ -514,39 +516,51 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                         unit = "%";
                     }
                     let style = if pts.len() < 2 { Style::Points } else { Style::Line };
-                    c.series.push(Series::new(it.label(), unit, TREND_COLORS[k % TREND_COLORS.len()], xs, ys).style(style));
+                    c.series.push(Series::new(it.label(), unit, color, xs, ys).style(style));
                 }
             }
-            set_y_unit(&mut c, if cfg.relative { "Deviation from the mean" } else { "Value" });
+            // named after the measurement where there is one, or after what they all are
+            let kind = chosen.first().map(|it| it.kind.name()).filter(|_| chosen.iter().all(|it| it.kind.name() == chosen[0].kind.name()));
+            c.title = match (&chosen[..], kind) {
+                ([one], _) => format!("Trend of {}", one.label()),
+                (_, Some(kind)) => format!("Trend of {kind}"),
+                _ => c.title,
+            };
+            let unit = c.series.first().map_or("", |s| s.unit.as_str());
+            let label = if cfg.relative { "Deviation from the mean" } else { kind.unwrap_or(quantity(unit)) };
+            set_y_unit(&mut c, label);
             c.empty = if chosen.is_empty() { "Add measurements in the Measure tab".into() } else { "Waiting for measurements...".into() };
         }
         Kind::Distribution => {
             let it = cfg.item.filter(|i| items.contains(i)).or_else(|| items.first().copied());
-            c.y = Axis::new("Records", "");
+            c.y = Axis { whole: true, ..Axis::new("Records", "") };
             c.zero_y = true;
             match it {
                 Some(it) => {
                     let unit = d.map_or_else(|| it.kind.unit("V"), |d| d.unit_of(&it));
                     c.x = Axis::new(it.label(), unit);
                     c.title = format!("Distribution of {}", it.label());
+                    let color = item_colours(&[it])[0];
                     let values: Vec<f64> = pipe.trend.series.get(&it).map(|p| p.iter().map(|p| p[1]).collect()).unwrap_or_default();
                     if let Some((xs, counts, _)) = chart::histogram(&values, cfg.bins) {
-                        c.series.push(Series::new(it.label(), "", TREND_COLORS[0], xs, counts).style(Style::Bars));
+                        c.series.push(Series::new(it.label(), "", color, xs, counts).style(Style::Bars));
                     }
                     if let Some(r) = chart::summary(&values) {
-                        let col = Rgb(0xec, 0xe8, 0xe1);
+                        let col = rgb(theme::p().ink);
                         c.vlines.push(VLine { x: r.mean, label: "μ".into(), color: col, dashed: false });
                         if r.std > 0.0 {
                             c.vlines.push(VLine { x: r.mean - r.std, label: "−σ".into(), color: col, dashed: true });
                             c.vlines.push(VLine { x: r.mean + r.std, label: "+σ".into(), color: col, dashed: true });
                         }
+                        let n = digits(r.mean, r.pp());
                         let f = |v: f64| format_value(Some(v), unit);
+                        let fine = |v: f64| format_sig(Some(v), unit, n);
                         let rel = if r.mean != 0.0 { format!("{:.3}%", 100.0 * r.std / r.mean.abs()) } else { "--".into() };
                         table = Some(Table {
                             header: format!("{} records of the measurement history", r.n),
                             cols: ["", "Mean", "σ", "σ / mean", "Min", "Max", "Spread"].map(String::from).to_vec(),
                             hint: String::new(),
-                            rows: vec![(TREND_COLORS[0], vec![it.label(), f(r.mean), f(r.std), rel, f(r.min), f(r.max), f(r.pp())])],
+                            rows: vec![(color, vec![it.label(), fine(r.mean), f(r.std), rel, fine(r.min), fine(r.max), f(r.pp())])],
                         });
                     }
                     c.empty = "Waiting for measurements...".into();
@@ -561,6 +575,20 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
     Built { chart: c, table }
 }
 
+/// The digits that show how values with a mean of `mean` differ, `spread` from the lowest to the
+/// highest: four, or as many as there are down to a hundredth of the spread.
+fn digits(mean: f64, spread: f64) -> usize {
+    if spread > 0.0 && mean != 0.0 { ((mean.abs() / spread).log10().ceil() as i64 + 2).clamp(4, 7) as usize } else { 4 }
+}
+
+/// A colour for each of `items`: its channel's for the first of a channel, for the others those
+/// the theme has for more traces.
+fn item_colours(items: &[MeasItem]) -> Vec<Rgb> {
+    let mut others = theme::p().others().into_iter().cycle();
+    let first = |i: usize| !items[i].kind.is_pair() && items[..i].iter().all(|it| it.kind.is_pair() || it.source != items[i].source);
+    (0..items.len()).filter_map(|i| if first(i) { Some(items[i].source.color()) } else { others.next() }).map(rgb).collect()
+}
+
 /// The measurements a trend shows: the chosen ones, or the first of the list with the ones that
 /// share its unit (so that they fit one axis).
 fn trend_items(cfg: &PanelCfg, items: &[MeasItem], unit_of: &dyn Fn(&MeasItem) -> &'static str) -> Vec<MeasItem> {
@@ -570,6 +598,25 @@ fn trend_items(cfg: &PanelCfg, items: &[MeasItem], unit_of: &dyn Fn(&MeasItem) -
     let Some(first) = items.first() else { return Vec::new() };
     let unit = unit_of(first);
     items.iter().filter(|i| unit_of(i) == unit).take(3).copied().collect()
+}
+
+/// What is measured in `unit`.
+fn quantity(unit: &str) -> &'static str {
+    match unit {
+        "V" | "Vrms" => "Voltage",
+        "A" => "Current",
+        "W" => "Power",
+        "s" => "Time",
+        "Hz" => "Frequency",
+        "\u{b0}" => "Angle",
+        _ => "Value",
+    }
+}
+
+/// The legend says what the axes do not: a single curve of one channel against another, or of a
+/// distribution, needs none.
+fn needs_legend(kind: Kind, c: &Chart) -> bool {
+    c.series.len() > 1 || !matches!(kind, Kind::Xy | Kind::Distribution)
 }
 
 /// The y axis carries the unit when all series share it.
@@ -614,18 +661,21 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
     let mut rows = Vec::new();
     for s in &c.series {
         let u = s.unit.as_str();
+        let r = chart::region(s, x0, x1);
+        // a trend is about the small differences
+        let n = r.as_ref().filter(|_| kind == Kind::Trend).map_or(4, |r| digits(r.mean, r.pp()));
         let f = |v: Option<f64>| v.map_or("--".into(), |v| chart::fmt_value(v, u, 4));
+        let fine = |v: Option<f64>| v.map_or("--".into(), |v| chart::fmt_value(v, u, n));
         let va = a.and_then(|x| s.value_at(x));
         let vb = b.and_then(|x| s.value_at(x));
         let delta = va.zip(vb).map(|(a, b)| b - a);
-        let r = chart::region(s, x0, x1);
-        let mut row = vec![s.name.clone(), f(va), f(vb), f(delta)];
+        let mut row = vec![s.name.clone(), fine(va), fine(vb), f(delta)];
         if spectrum {
             row.push(f(r.map(|r| r.max)));
             row.push(r.map_or("--".into(), |r| chart::fmt_value(r.x_at_max, xu, 5)));
             row.push(f(r.map(|r| r.min)));
         } else {
-            row.extend([f(r.map(|r| r.min)), f(r.map(|r| r.max)), f(r.map(|r| r.mean)), f(r.map(|r| r.rms)), f(r.map(|r| r.pp())), f(r.map(|r| r.std))]);
+            row.extend([fine(r.map(|r| r.min)), fine(r.map(|r| r.max)), fine(r.map(|r| r.mean)), fine(r.map(|r| r.rms)), f(r.map(|r| r.pp())), f(r.map(|r| r.std))]);
         }
         rows.push((s.color, row));
     }
@@ -758,6 +808,9 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
         {
             app.graph.export_open = true;
         }
+        if widgets::button(ui, Some(Icon::Figure), if compact { "" } else { "To figure" }).on_hover_text(TO_FIGURE_TIP).clicked() {
+            figure_view::run(app, figure_view::Act::FromGraph(app.graph.focus), d);
+        }
         widgets::divider(ui, 22.0);
         let caret = widgets::button(ui, Some(Icon::Caret), "");
         egui::Popup::menu(&caret).width(300.0).show(|ui| snapshot_menu(app, ui, d, window, snack));
@@ -850,7 +903,7 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     let mut built = kept.unwrap_or_else(|| build(&cfg, d, &app.pipe, &app.prefs.items, &app.graph.snapshots));
     app.graph.keys[i] = key;
     built.chart.grid = app.prefs.graph.grid;
-    built.chart.legend = app.prefs.graph.legend;
+    built.chart.legend = app.prefs.graph.legend && needs_legend(cfg.kind, &built.chart);
 
     let (head, cols, rows) = match &built.table {
         Some(t) => (!t.header.is_empty(), !t.cols.is_empty(), t.rows.len()),
@@ -887,6 +940,11 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
         Some(Action::Export) => {
             app.graph.focus = i;
             app.graph.export_open = true;
+        }
+        Some(Action::ToFigure) => {
+            app.graph.focus = i;
+            app.graph.built[i] = Some(Built { chart: built.chart.clone(), table: built.table.clone() });
+            figure_view::run(app, figure_view::Act::FromGraph(i), d);
         }
         Some(Action::CopyImage) => {
             app.graph.focus = i;
@@ -997,12 +1055,15 @@ fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
         let v = &app.graph.views[i];
         v.markers.iter().any(Option::is_some) || !v.notes.is_empty()
     };
-    // the icons need about 100 px; in a narrow graph they fold into one menu
-    let roomy = ui.available_width() >= if marked { 124.0 } else { 96.0 };
+    // the icons need about 130 px; in a narrow graph they fold into one menu
+    let roomy = ui.available_width() >= if marked { 154.0 } else { 126.0 };
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if roomy {
             if widgets::icon_button(ui, Icon::Export, "Export this graph...", 24.0).clicked() {
                 action = Some(Action::Export);
+            }
+            if widgets::icon_button(ui, Icon::Figure, TO_FIGURE_TIP, 24.0).clicked() {
+                action = Some(Action::ToFigure);
             }
             if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", 24.0).clicked() {
                 action = Some(Action::CopyImage);
@@ -1018,6 +1079,9 @@ fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
         } else {
             let more = widgets::icon_button(ui, Icon::Caret, "Graph actions", 24.0);
             egui::Popup::menu(&more).width(210.0).show(|ui| {
+                if ui.button("Send to figure").on_hover_text(TO_FIGURE_TIP).clicked() {
+                    action = Some(Action::ToFigure);
+                }
                 if ui.button("Export this graph...").clicked() {
                     action = Some(Action::Export);
                 }
@@ -1133,6 +1197,249 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     }
 }
 
+// --- to the figure editor ------------------------------------------------------------------
+
+const TO_FIGURE_TIP: &str = "A figure for a report of this graph, with its zoom, markers and notes: add a title, arrows, cursors and dots, then save PNG, SVG or PDF";
+
+/// Graph `i` as a figure for a report, as it shows.
+pub fn figure(app: &HusbbApp, i: usize, d: Option<&Derived>) -> Option<Figure> {
+    let b = app.graph.built.get(i)?.as_ref()?;
+    to_figure(app, &app.prefs.graph.panels[i], b, Some(&app.graph.views[i]), d)
+}
+
+/// The XY view as a figure: CH2 against CH1.
+pub fn xy_figure(app: &HusbbApp, d: &Derived) -> Option<Figure> {
+    let cfg = PanelCfg::of(Kind::Xy);
+    to_figure(app, &cfg, &build(&cfg, Some(d), &app.pipe, &app.prefs.items, &[]), None, Some(d))
+}
+
+fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>, d: Option<&Derived>) -> Option<Figure> {
+    let c = &b.chart;
+    if !c.has_data() {
+        return None;
+    }
+    let mut fig = Figure::default();
+    app.prefs.figure.apply(&mut fig);
+    fig.style = figure::Style::Plot;
+    fig.x_per_div = 0.0;
+    (fig.x_label, fig.x_unit, fig.x_log) = (c.x.label.clone(), c.x.unit.clone(), c.x.log);
+    (fig.y_label, fig.y_unit, fig.y_log) = (c.y.label.clone(), c.y.unit.clone(), c.y.log);
+    let shown = view.map(|v| v.shown).filter(|(x, y)| x.1 > x.0 && y.1 > y.0);
+
+    // the traces; those of a second unit on an axis of their own
+    let units: Vec<&str> = c.series.iter().fold(Vec::new(), |mut all, s| {
+        if !all.contains(&s.unit.as_str()) {
+            all.push(&s.unit);
+        }
+        all
+    });
+    if let [left, right] = units[..] {
+        let name = |unit: &str| match c.series.iter().filter(|s| s.unit == unit).collect::<Vec<_>>()[..] {
+            [one] => one.name.clone(),
+            _ => quantity(unit).to_string(),
+        };
+        (fig.y_label, fig.y_unit) = (name(left), left.into());
+        (fig.right_label, fig.right_unit) = (name(right), right.into());
+    }
+    let t = theme::p();
+    let channels = [(rgb(t.ch1), Role::Ch1), (rgb(t.ch2), Role::Ch2), (rgb(t.math), Role::Math)];
+    let mut others = 0u8;
+    for s in &c.series {
+        let role = channels.iter().find(|(col, _)| *col == s.color).map(|c| c.1).unwrap_or_else(|| {
+            others += 1;
+            Role::Other(others - 1)
+        });
+        let data = match (cfg.kind, shown) {
+            (Kind::Spectrum, Some((x, _))) if s.len() > 2 => {
+                let df = s.xs[1] - s.xs[0];
+                figure_view::spectrum_samples(df, 1..s.len() + 1, |i| if cfg.db { figure_view::rounded_db(s.ys[i - 1]) } else { s.ys[i - 1] }, x)
+            }
+            _ => samples(s),
+        };
+        fig.traces.push(Trace {
+            name: s.name.clone(),
+            unit: s.unit.clone(),
+            role,
+            width: if cfg.kind == Kind::Spectrum { 1.6 } else { 2.0 },
+            line: match (s.style, s.dashed) {
+                (Style::Points, _) => LineStyle::Off,
+                (_, true) => LineStyle::Dashed,
+                _ => LineStyle::Solid,
+            },
+            area: s.style == Style::Bars,
+            path: !s.sorted,
+            right: units.len() == 2 && s.unit == units[1],
+            data: Arc::new(data),
+            ..Trace::default()
+        });
+    }
+    // a line without a name is the mean of the trace of its colour
+    let top = c.series.iter().flat_map(|s| &s.ys).copied().filter(|v| v.is_finite()).fold(0.0, f64::max);
+    for l in c.vlines.iter().filter(|l| l.label.is_empty()) {
+        if let Some(of) = c.series.iter().position(|s| s.color == l.color) {
+            let t = &fig.traces[of];
+            let (name, line) = (format!("Mean {}", t.name), LineStyle::Dashed);
+            let data = Arc::new(Samples { x: vec![l.x; 2], y: vec![0.0, top] });
+            fig.traces.push(Trace { name, unit: t.unit.clone(), role: t.role, width: 1.6, line, data, ..Trace::default() });
+        }
+    }
+    fig.fit();
+    if let Some((x, y)) = shown {
+        (fig.view.x0, fig.view.x1) = x;
+        if units.len() != 2 {
+            (fig.view.y0, fig.view.y1) = y;
+        } else {
+            fig.fit_y();
+        }
+    }
+
+    // the markers as cursors, the notes as arrows, the graph's own lines with their names
+    let v = fig.drawn_view();
+    if let Some(view) = view {
+        fig.cursors.extend(view.markers.into_iter().flatten().map(|at| Cursor { axis: CursorAxis::X, at, ..Cursor::default() }));
+        for n in &view.notes {
+            let (fx, fy) = (axis_frac(n.x, v.x0, v.x1, fig.x_log), axis_frac(n.y, v.y0, v.y1, fig.y_log));
+            let tail = [fx + if fx > 0.75 { -0.08 } else { 0.08 }, fy + if fy > 0.8 { -0.14 } else { 0.14 }];
+            let a = [axis_value(tail[0], v.x0, v.x1, fig.x_log), axis_value(tail[1], v.y0, v.y1, fig.y_log)];
+            fig.notes.push(Note { kind: NoteKind::Arrow, a, b: [n.x, n.y], text: n.text.clone(), ..Note::default() });
+        }
+    }
+    for l in c.vlines.iter().filter(|l| !l.label.is_empty()) {
+        let (a, b) = ([l.x, v.y1], [l.x, v.y0]);
+        fig.notes.push(Note { kind: NoteKind::Line, a, b, text: l.label.clone(), width: 1.5, dashed: l.dashed, ..Note::default() });
+    }
+
+    // what the graph is of
+    let of = |src: Source| cfg.sources[src.index()];
+    let rows_of = |tb: &Table| {
+        // column by column: the means one under the other, then the deviations; of several traces
+        // only what tells them apart
+        let mut out = Vec::new();
+        let many = tb.rows.len() > 1;
+        for (k, col) in tb.cols.iter().enumerate().skip(1).filter(|(_, c)| !many || !matches!(c.as_str(), "Samples" | "Median")) {
+            for ((_, cells), tr) in tb.rows.iter().zip(&fig.traces) {
+                let name = if many { format!("{col} {}", tr.name) } else { col.clone() };
+                out.extend(cells.get(k).map(|v| Row { name, value: v.clone(), role: Some(tr.role), ..Row::default() }));
+            }
+        }
+        out
+    };
+    if cfg.kind != Kind::Waveform {
+        fig.title = c.title.clone();
+    }
+    match (cfg.kind, d) {
+        (Kind::Waveform, Some(d)) => {
+            fig.table = figure_view::measurement_rows(app, d);
+            fig.info = figure_view::settings_line(d, cfg.sources);
+        }
+        (Kind::Spectrum, Some(d)) => {
+            if let Some((_, sp)) = d.spectra.iter().find(|(s, _)| of(*s)) {
+                fig.subtitle = figure_view::spectrum_line(d, sp);
+            }
+            if of(app.prefs.fft.main) {
+                fig.table = figure_view::distortion_rows(app, d);
+            }
+        }
+        (Kind::Xy, Some(d)) => {
+            fig.title = format!("{} against {}", fig.y_label, fig.x_label);
+            fig.info = figure_view::settings_line(d, [true, true, false]);
+            let row = |name: String, value: String, role| Row { name, value, role, ..Row::default() };
+            for src in [Source::Ch1, Source::Ch2] {
+                if let Some(f) = d.meas.get(&src).and_then(|m| m.freq) {
+                    fig.table.push(row(format!("Frequency {}", src.display()), format_value(Some(f), "Hz"), Some(figure_view::role_of(src))));
+                }
+            }
+            if let Some(ph) = d.pair.phase {
+                fig.table.push(row(format!("Phase {}\u{2192}{}", fig.x_label, fig.y_label), format_value(Some(ph), "\u{b0}"), None));
+            }
+        }
+        (Kind::Histogram, d) => {
+            fig.table = b.table.as_ref().map(rows_of).unwrap_or_default();
+            fig.info = d.map(|d| figure_view::settings_line(d, cfg.sources)).unwrap_or_default();
+        }
+        (Kind::Distribution, _) => {
+            if let Some(tb) = &b.table {
+                (fig.table, fig.subtitle) = (rows_of(tb), typeset(&tb.header));
+            }
+        }
+        (Kind::Trend, _) => {
+            for (s, tr) in c.series.iter().zip(&fig.traces) {
+                if let (Some(r), Some(last)) = (chart::summary(&s.ys), s.ys.last()) {
+                    let f = |v: f64| format_sig(Some(v), &s.unit, digits(r.mean, r.pp()));
+                    fig.table.push(Row { name: s.name.clone(), value: f(*last), stats: vec![f(r.mean), f(r.min), f(r.max)], role: Some(tr.role) });
+                }
+            }
+            // the statistics are what it is for: under the plot there is room for them
+            if fig.table_place != Place::Off {
+                (fig.table_place, fig.table_stats) = (Place::Below, true);
+            }
+        }
+        _ => {}
+    }
+    fig.source = figure_view::source_line();
+    app.prefs.figure.shape(&mut fig);
+
+    // one trace has its name on the axes or in the title
+    if fig.traces.len() == 1 && cfg.kind != Kind::Trend {
+        fig.legend = Place::Off;
+    }
+    if cfg.kind == Kind::Xy {
+        // a page that is no wider than 4:3, its text as large in print, and round circles
+        let p = app.prefs.figure.page();
+        let width = (p.height as f32 * 4.0 / 3.0).min(p.width as f32);
+        fig.set_page(Page { width: width as u32, print_cm: p.print_cm * width / p.width as f32, ..p }.with_points(p.points().0));
+        let zoomed = view.is_some_and(|v| v.x.is_some() || v.y.is_some());
+        let (w, h) = (v.x1 - v.x0, v.y1 - v.y0);
+        if !zoomed && w.max(h) < 4.0 * w.min(h) {
+            fig.fit();
+            let look = figure_view::look(app.prefs.theme);
+            fig.equal_scales(&look);
+        }
+    }
+    Some(fig)
+}
+
+/// The points of a graph's trace as a figure keeps them: bars as the outline of their tops, with a
+/// gap where there are none, and steps with their corners.
+fn samples(s: &Series) -> Samples {
+    let mut out = Samples::default();
+    let mut put = |x: f64, y: f64| {
+        out.x.push(x);
+        out.y.push(y);
+    };
+    match s.style {
+        Style::Bars => {
+            let half = s.bin_width() / 2.0;
+            let mut up = false;
+            for (x, &y) in s.xs.iter().zip(&s.ys) {
+                if up != (y > 0.0) {
+                    put(x - half, 0.0);
+                }
+                up = y > 0.0;
+                if up {
+                    put(x - half, y);
+                    put(x + half, y);
+                } else {
+                    put(x - half, f64::NAN);
+                }
+            }
+            if let Some(end) = s.xs.last().filter(|_| up) {
+                put(end + half, 0.0);
+            }
+        }
+        Style::Step => {
+            for (i, (x, y)) in s.xs.iter().zip(&s.ys).enumerate() {
+                if i > 0 {
+                    put(*x, s.ys[i - 1]);
+                }
+                put(*x, *y);
+            }
+        }
+        Style::Line | Style::Points => return Samples { x: s.xs.clone(), y: s.ys.clone() },
+    }
+    out
+}
+
 // --- export --------------------------------------------------------------------------------
 
 /// What an exported graph says under its title: where the record is from, unless the band above it
@@ -1160,7 +1467,7 @@ fn exported(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>
         let view = &app.graph.views[i];
         let mut c = view.apply(&b.chart);
         c.grid = gp.grid;
-        c.legend = gp.legend;
+        c.legend = gp.legend && needs_legend(gp.panels[i].kind, &c);
         if cfg.title {
             if !cfg.all || i == 0 {
                 c.subtitle = subtitle(app, d);
@@ -1182,11 +1489,14 @@ fn exported(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>
 /// switched in Settings), in the colours and the font of the app's figures, or on white paper.
 pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u32, u32), paper: bool) -> Scene {
     let look = if paper { brand::paper(app.prefs.theme) } else { figure_view::look(app.prefs.theme) };
-    // the channels in this look's colours: on paper, those of a light theme
+    // the theme's colours in this look's: on paper, those of a light theme
     let t = theme::p();
+    let theirs = [t.ch1, t.ch2, t.math].into_iter().chain(t.others()).chain([t.ink]).map(rgb);
+    let ours = look.traces.into_iter().chain(look.extra).chain([look.ink]).map(|c| Rgb(c.0, c.1, c.2));
+    let pairs: Vec<(Rgb, Rgb)> = theirs.zip(ours).collect();
     let own = |c: &mut Rgb| {
-        if let Some(i) = [t.ch1, t.ch2, t.math].iter().position(|x| rgb(*x) == *c) {
-            *c = Rgb(look.traces[i].0, look.traces[i].1, look.traces[i].2);
+        if let Some((_, ours)) = pairs.iter().find(|(theirs, _)| theirs == c) {
+            *c = *ours;
         }
     };
     for c in &mut charts {
@@ -1355,4 +1665,51 @@ pub fn export_to(app: &HusbbApp, d: Option<&Derived>, path: &Path, all: bool) ->
 pub fn default_name(app: &HusbbApp, ext: &str) -> PathBuf {
     let kind = app.prefs.graph.panels[app.graph.focus.min(3)].kind.file_tag();
     PathBuf::from(format!("{}_{kind}.{ext}", super::file_stem()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::analysis::MeasKind;
+    use super::*;
+
+    fn points(s: &Series) -> Vec<(f64, Option<f64>)> {
+        let d = samples(s);
+        d.x.iter().copied().zip(d.y.iter().map(|y| y.is_finite().then_some(*y))).collect()
+    }
+
+    #[test]
+    fn bars_go_into_a_figure_as_the_outline_of_their_tops() {
+        let bars = |ys: &[f64]| Series::new("CH1", "%", Rgb(0, 0, 0), (0..ys.len()).map(|i| i as f64).collect(), ys.to_vec()).style(Style::Bars);
+        // up at the left of the first, over the tops, down at the right of the last, and a gap
+        // where there are none
+        let two = [(-0.5, Some(0.0)), (-0.5, Some(2.0)), (0.5, Some(2.0)), (0.5, Some(3.0)), (1.5, Some(3.0)), (1.5, Some(0.0)), (1.5, None)];
+        let last = [(2.5, Some(0.0)), (2.5, Some(1.0)), (3.5, Some(1.0)), (3.5, Some(0.0))];
+        assert_eq!(points(&bars(&[2.0, 3.0, 0.0, 1.0])), [&two[..], &last[..]].concat());
+        let steps = Series::new("CH1", "V", Rgb(0, 0, 0), vec![0.0, 1.0, 2.0], vec![1.0, 2.0, 0.0]).style(Style::Step);
+        assert_eq!(points(&steps), [(0.0, Some(1.0)), (1.0, Some(1.0)), (1.0, Some(2.0)), (2.0, Some(2.0)), (2.0, Some(0.0))]);
+    }
+
+    #[test]
+    fn digits_show_how_values_differ() {
+        // about 1 kHz, 2.8 Hz from the lowest to the highest: 998.40 Hz to 1.0012 kHz
+        assert_eq!(digits(1000.0, 2.8), 5);
+        assert_eq!(digits(1000.0, 3e-3), 7);
+        assert_eq!(digits(-3.3, 1.0), 4);
+        assert_eq!((digits(3.3, 0.0), digits(0.0, 1.0)), (4, 4));
+    }
+
+    #[test]
+    fn a_trend_has_the_colours_of_its_channels() {
+        let it = |kind, source| MeasItem { kind, source };
+        let t = theme::p();
+        let items = [it(MeasKind::Freq, Source::Ch2), it(MeasKind::Vpp, Source::Ch2), it(MeasKind::Freq, Source::Ch1), it(MeasKind::Phase, Source::Ch1)];
+        assert_eq!(item_colours(&items), [t.ch2, t.others()[0], t.ch1, t.others()[1]].map(rgb));
+        // the light themes' own colours stay on white paper
+        for id in theme::ThemeId::ALL {
+            let p = theme::palette(id);
+            for c in [p.ch1, p.ch2, p.math].into_iter().chain(p.others()).filter(|_| !p.dark).map(rgb) {
+                assert_eq!(c.on_light(), c, "{id:?}");
+            }
+        }
+    }
 }

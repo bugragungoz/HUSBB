@@ -26,13 +26,15 @@ impl Rgb {
         (0.2126 * self.0 as f64 + 0.7152 * self.1 as f64 + 0.0722 * self.2 as f64) / 255.0
     }
 
-    /// The same hue, dark enough to read on white paper (CH1 yellow becomes olive).
+    /// The same hue, dark enough to read on white paper (CH1 yellow becomes olive); the colours the
+    /// light themes have for traces stay as they are.
     pub fn on_light(self) -> Rgb {
+        const MOST: f64 = 0.56;
         let l = self.luma();
-        if l <= 0.45 {
+        if l <= MOST {
             return self;
         }
-        let k = 0.45 / l;
+        let k = MOST / l;
         Rgb((self.0 as f64 * k) as u8, (self.1 as f64 * k) as u8, (self.2 as f64 * k) as u8)
     }
 }
@@ -156,11 +158,13 @@ pub struct Axis {
     pub log: bool,
     pub min: f64,
     pub max: f64,
+    /// Counts: no ticks between the whole numbers.
+    pub whole: bool,
 }
 
 impl Axis {
     pub fn new(label: impl Into<String>, unit: impl Into<String>) -> Self {
-        Self { label: label.into(), unit: unit.into(), log: false, min: 0.0, max: 1.0 }
+        Self { label: label.into(), unit: unit.into(), log: false, min: 0.0, max: 1.0, whole: false }
     }
 
     pub fn log(mut self, log: bool) -> Self {
@@ -482,7 +486,15 @@ pub fn ticks(axis: &Axis, target: f64) -> Ticks {
     if axis.logs() {
         return log_ticks(lo, hi);
     }
-    linear_ticks(lo, hi, if axis.unit == "°" { angle_step(hi - lo, target) } else { nice_step(hi - lo, target) })
+    linear_ticks(
+        lo,
+        hi,
+        match nice_step(hi - lo, target) {
+            _ if axis.unit == "°" => angle_step(hi - lo, target),
+            (step, _) if axis.whole && step < 1.0 => (1.0, 1),
+            step => step,
+        },
+    )
 }
 
 /// The ticks of a linear axis at every multiple of `step`.
@@ -637,18 +649,17 @@ pub struct AxisTicks {
     pub unit: String,
 }
 
-/// The ticks from `lo` to `hi`, about `target` of them; `bare`, as plain numbers under a title
-/// with the unit.
-pub fn axis_ticks(lo: f64, hi: f64, unit: &str, target: f64, log: bool, bare: bool) -> AxisTicks {
-    let mut axis = Axis { label: String::new(), unit: unit.to_string(), log, min: lo, max: hi };
-    let mut t = ticks(&axis, target);
-    if log && t.major.len() < 2 {
-        axis.log = false;
-        t = ticks(&axis, target.min(5.0));
-        t.minor.clear();
-    }
-    let mut ticks = label_ticks(t, &axis, bare);
-    if !log {
+/// About `target` ticks of an axis; `bare`, as plain numbers under a title with the unit.
+pub fn axis_ticks(axis: &Axis, target: f64, bare: bool) -> AxisTicks {
+    let t = ticks(axis, target);
+    // less than two decades have the numbers of a linear axis
+    let mut ticks = if axis.log && t.major.len() < 2 {
+        let axis = Axis { log: false, ..axis.clone() };
+        label_ticks(Ticks { minor: Vec::new(), ..self::ticks(&axis, target.min(5.0)) }, &axis, bare)
+    } else {
+        label_ticks(t, axis, bare)
+    };
+    if !axis.log {
         ticks.minor.clear();
     }
     ticks
@@ -1116,7 +1127,7 @@ mod tests {
     #[test]
     fn a_phase_axis_meets_the_right_angles() {
         let of = |lo: f64, hi: f64, target: f64| {
-            let axis = Axis { label: String::new(), unit: "°".into(), log: false, min: lo, max: hi };
+            let axis = Axis { unit: "°".into(), min: lo, max: hi, ..Axis::default() };
             ticks(&axis, target)
         };
         assert_eq!(of(-194.0, 14.0, 5.2).major, [-180.0, -135.0, -90.0, -45.0, 0.0]);
@@ -1129,7 +1140,7 @@ mod tests {
         // the minor ones divide the steps evenly
         assert_eq!(of(0.0, 91.0, 2.0).minor, [15.0, 30.0, 60.0, 75.0]);
         // other units as before
-        let axis = Axis { label: String::new(), unit: "dB".into(), log: false, min: -194.0, max: 14.0 };
+        let axis = Axis { unit: "dB".into(), min: -194.0, max: 14.0, ..Axis::default() };
         assert_eq!(ticks(&axis, 5.2).step, 50.0);
     }
 

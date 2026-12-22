@@ -128,6 +128,7 @@ pub fn view(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) -> Re
     for action in [o1.action, o2.action].into_iter().flatten() {
         match action {
             plot::Action::SaveCsv => save_csv(app),
+            plot::Action::ToFigure => super::figure_view::run(app, super::figure_view::Act::FromBode, None),
             plot::Action::Export | plot::Action::CopyImage => save_image(app),
             plot::Action::LogX | plot::Action::LogY => {}
         }

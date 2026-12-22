@@ -29,6 +29,16 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
     plot under the measurement table, or wherever they are dragged.
   Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
   and export PNG (1x, 2x, 4x), SVG or PDF, or copy the image; E saves a PNG in one key.
+- **Any graph as a figure.** *To figure* in the Graphs view (and *Send to figure* in a graph's
+  menu) opens the graph in the figure editor as it shows: its zoom, markers as cursors, notes as
+  arrows, its statistics as the table. A histogram comes with filled bars and its mean as a
+  dashed line, a trend with mean, min and max under the plot. The XY view goes to a figure too,
+  on a page near square with one volt as long across as it is up.
+- **XY curves in figures**: one channel against another, a characteristic measured up and down.
+  A CSV whose first column runs to and fro (a hysteresis loop, a diode curve) opens as one. Dots
+  stay on such a curve and are labelled as a point (0.50 V, 1.17 V); *Equal scales* in the Axes
+  section makes a circle round.
+- **Filled traces**: *Filled to zero* tints the area under a trace.
 - **A GitHub button** at the top right opens github.com/bugragungoz.
 - **Settings in sections.** Appearance, Images and figures, Export and files, Acquisition, Remote
   control and About HUSBB, each on a page of its own with a short description. Images and figures
@@ -167,6 +177,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   goes to the corner where it hides the least, the mean of a histogram and the σ lines of a
   distribution show on the screen as they do in the file, and statistics at the markers have
   their columns once there are markers.
+- **Trends and distributions in the channels' colours**, and in the theme's for more of them,
+  on screen, in files and in figures alike. A trend is named after what it shows (Trend of
+  Frequency), its statistics have the digits to tell the values apart (999.60 Hz to 1.0008 kHz),
+  and an axis of counts has no halves. A legend that would only repeat an axis is left out.
 - **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
   Bode view, instead of every 20 or 50.
 - **A figure goes by its title**, or by the file its data came from, in the toolbar and in the

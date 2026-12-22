@@ -164,6 +164,7 @@ pub struct Opts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Export,
+    ToFigure,
     CopyImage,
     SaveCsv,
     LogX,
@@ -416,6 +417,10 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             ui.close();
         }
         ui.separator();
+        if ui.button("Send to figure").on_hover_text("A figure for a report: add a title, notes, arrows, cursors and dots, then export PNG, SVG or PDF").clicked() {
+            out.action = Some(Action::ToFigure);
+            ui.close();
+        }
         if ui.button("Export graph...").clicked() {
             out.action = Some(Action::Export);
             ui.close();

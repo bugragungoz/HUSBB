@@ -21,7 +21,7 @@ use husbb::figure::{
 use husbb::measure::{parse_si, si, step_125, typeset};
 use husbb::scope::Slope;
 
-use super::analysis::{Derived, Source, format_sig, format_value};
+use super::analysis::{Derived, MeasItem, Source, format_sig, format_value};
 use super::icons::{self, Icon};
 use super::screen::{CursorMode, points_label};
 use super::theme::{self, ThemeId};
@@ -312,7 +312,7 @@ pub fn look(id: ThemeId) -> Look {
             panel: rgba(p.overlay),
             panel_line: Rgba::rgb(0x606461),
             traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
-            extra: [rgba(p.info), rgba(p.markers[1]), rgba(p.refs[1]), rgba(p.refs[0]), rgba(p.decode), rgba(p.stop)],
+            extra: p.others().map(rgba),
             cursor: rgba(p.cursor),
             note: cyan,
             highlight: cyan,
@@ -338,7 +338,7 @@ pub fn look(id: ThemeId) -> Look {
         panel: rgba(p.overlay),
         panel_line: rgba(p.line_strong),
         traces: [rgba(p.ch1), rgba(p.ch2), rgba(p.math)],
-        extra: [rgba(p.info), rgba(p.markers[1]), rgba(p.decode), rgba(p.refs[1]), rgba(p.refs[0]), rgba(p.stop)],
+        extra: p.others().map(rgba),
         cursor: rgba(p.cursor),
         note: rgba(p.markers[1]),
         highlight: rgba(p.info),
@@ -361,7 +361,7 @@ fn swatches(look: &Look) -> Vec<Rgba> {
 
 // --- figures from the app ----------------------------------------------------------------------
 
-fn role_of(src: Source) -> Role {
+pub fn role_of(src: Source) -> Role {
     match src {
         Source::Ch1 => Role::Ch1,
         Source::Ch2 => Role::Ch2,
@@ -437,36 +437,73 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
             fig.dots.push(Dot { trace: k, x: d.time(m.index as f64), label: true, ..Dot::default() });
         }
     }
-    for it in &app.prefs.items {
-        let unit = d.unit_of(it);
-        let st = app.pipe.stats.get(it).copied().unwrap_or_default();
-        let stats =
-            if st.count > 0 { vec![format_sig(Some(st.mean), unit, 4), format_sig(Some(st.min), unit, 4), format_sig(Some(st.max), unit, 4)] } else { Vec::new() };
-        fig.table.push(Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)) });
-    }
+    fig.table = measurement_rows(app, d);
     fig.info = settings_line(d, app.prefs.show);
-    fig.source = format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    fig.source = source_line();
     app.prefs.figure.shape(&mut fig);
     fig
 }
 
+/// The measurements of the list, with their statistics so far.
+pub fn measurement_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
+    let row = |it: &MeasItem| {
+        let unit = d.unit_of(it);
+        let st = app.pipe.stats.get(it).copied().unwrap_or_default();
+        let stats = if st.count > 0 { [st.mean, st.min, st.max].map(|v| format_sig(Some(v), unit, 4)).to_vec() } else { Vec::new() };
+        Row { name: it.label(), value: format_value(d.value(it), unit), stats, role: (!it.kind.is_pair()).then(|| role_of(it.source)) }
+    };
+    app.prefs.items.iter().map(row).collect()
+}
+
+/// Where the data came from and when, for the title band: "DSO2D15  ·  2026-12-18 14:03".
+pub fn source_line() -> String {
+    format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"))
+}
+
 /// A spectrum as a figure's samples: every bin where a figure looks closely - the first ones, and
 /// those between `span.0` and `span.1` Hz - and elsewhere the strongest of every four, which
-/// keeps the peaks and the file small.
-fn spectrum_samples(sp: &husbb::spectrum::Spectrum, span: (f64, f64)) -> Samples {
-    let level = |i: usize| (husbb::spectrum::db(sp.vrms[i]) * 1000.0).round() / 1000.0;
-    let close = |i: usize| i < 1024 || (span.0..=span.1).contains(&(i as f64 * sp.df)) && span.1 - span.0 < 4096.0 * sp.df;
+/// keeps the peaks and the file small. `level` is that of each bin from the first on: the one
+/// before it is the mean.
+pub fn spectrum_samples(df: f64, bins: std::ops::Range<usize>, level: impl Fn(usize) -> f64, span: (f64, f64)) -> Samples {
+    let close = |i: usize| i < 1024 || (span.0..=span.1).contains(&(i as f64 * df)) && span.1 - span.0 < 4096.0 * df;
     let mut out = Samples::default();
-    // from the first bin on: the one before it is the mean
-    let mut i = 1;
-    while i < sp.vrms.len() {
+    let mut i = bins.start;
+    while i < bins.end {
         let n = if close(i) || close(i + 3) { 1 } else { 4 };
-        let Some(best) = (i..(i + n).min(sp.vrms.len())).max_by(|&a, &b| sp.vrms[a].total_cmp(&sp.vrms[b])) else { break };
-        out.x.push(best as f64 * sp.df);
-        out.y.push(level(best));
+        let Some((best, v)) = (i..(i + n).min(bins.end)).map(|k| (k, level(k))).max_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+        out.x.push(best as f64 * df);
+        out.y.push(v);
         i += n;
     }
     out
+}
+
+/// A level as a figure keeps it: in thousandths of a decibel.
+pub fn rounded_db(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// How the spectrum was taken: the window, the resolution and what was averaged.
+pub fn spectrum_line(d: &Derived, sp: &husbb::spectrum::Spectrum) -> String {
+    let mut sub = vec![format!("{} window", sp.window.label()), format!("RBW {}", typeset(&si(sp.rbw, "Hz")))];
+    if d.spectra_averaged > 1 {
+        sub.push(format!("{} records combined", d.spectra_averaged));
+    }
+    sub.join("  \u{b7}  ")
+}
+
+/// The distortion figures of the FFT view's main source.
+pub fn distortion_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
+    let Some(x) = &d.distortion else { return Vec::new() };
+    let row = |name: &str, value: String| Row { name: name.into(), value, role: Some(role_of(app.prefs.fft.main)), ..Row::default() };
+    vec![
+        row("Fundamental", format!("{}  {}", si(x.f0, "Hz"), si(x.fundamental, "Vrms"))),
+        row("THD", format!("{:.3} %", x.thd * 100.0)),
+        row("THD+N", format!("{:.3} %", x.thd_n * 100.0)),
+        row("SNR", format!("{:.1} dB", x.snr_db)),
+        row("SINAD", format!("{:.1} dB  ENOB {:.2}", x.sinad_db, x.enob)),
+        row("SFDR", format!("{:.1} dB", x.sfdr_db)),
+    ]
 }
 
 /// The spectrum as on the FFT view: dBV against frequency (in decades when the view's axis is
@@ -479,12 +516,7 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let mut fig = Figure::default();
     app.prefs.figure.apply(&mut fig);
     fig.style = Style::Plot;
-    fig.title = "Spectrum".into();
-    let mut sub = vec![format!("{} window", first.window.label()), format!("RBW {}", typeset(&si(first.rbw, "Hz")))];
-    if d.spectra_averaged > 1 {
-        sub.push(format!("{} records combined", d.spectra_averaged));
-    }
-    fig.subtitle = sub.join("  \u{b7}  ");
+    (fig.title, fig.subtitle) = ("Spectrum".into(), spectrum_line(d, first));
     (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, cfg.log_freq);
     (fig.y_label, fig.y_unit) = ("Level".into(), "dBV".into());
     let start = if cfg.log_freq { first.resolution() } else { 0.0 };
@@ -494,7 +526,7 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
         if *src == cfg.main {
             main = Some((fig.traces.len(), sp));
         }
-        let data = Arc::new(spectrum_samples(sp, span));
+        let data = Arc::new(spectrum_samples(sp.df, 1..sp.vrms.len(), |i| rounded_db(husbb::spectrum::db(sp.vrms[i])), span));
         fig.traces.push(Trace { name: src.display(), unit: "dBV".into(), role: role_of(*src), width: 1.6, data, ..Trace::default() });
     }
     // the main source's strongest peaks among the frequencies shown, as on the screen's list
@@ -504,16 +536,8 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
             fig.dots.push(Dot { trace: k, x: p.freq, label: true, name, ..Dot::default() });
         }
     }
-    if let Some(x) = &d.distortion {
-        let row = |name: &str, value: String| Row { name: name.into(), value, role: Some(role_of(cfg.main)), ..Row::default() };
-        fig.table.push(row("Fundamental", format!("{}  {}", si(x.f0, "Hz"), si(x.fundamental, "Vrms"))));
-        fig.table.push(row("THD", format!("{:.3} %", x.thd * 100.0)));
-        fig.table.push(row("THD+N", format!("{:.3} %", x.thd_n * 100.0)));
-        fig.table.push(row("SNR", format!("{:.1} dB", x.snr_db)));
-        fig.table.push(row("SINAD", format!("{:.1} dB  ENOB {:.2}", x.sinad_db, x.enob)));
-        fig.table.push(row("SFDR", format!("{:.1} dB", x.sfdr_db)));
-    }
-    fig.source = format!("{MODEL}  \u{b7}  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    fig.table = distortion_rows(app, d);
+    fig.source = source_line();
     // the frequencies of the view, and its 100 dB of scale
     (fig.view.x0, fig.view.x1) = span;
     (fig.view.y0, fig.view.y1) = (cfg.ref_db - 100.0, cfg.ref_db);
@@ -521,7 +545,7 @@ pub fn from_spectrum(app: &HusbbApp, d: &Derived) -> Option<Figure> {
 }
 
 /// The scope's settings as the line under the plot: the channels, the time base and the trigger.
-fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
+pub fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
     let s = &d.frame.settings;
     let mut out = Vec::new();
     for (src, tag) in [(Source::Ch1, "1"), (Source::Ch2, "2")] {
@@ -922,7 +946,11 @@ impl FigureEditor {
             }
             Item::Dot(i) => {
                 if let Some(d) = fig.dots.get_mut(i) {
-                    d.x = f.x_at(f.px(d.x) + dx);
+                    match fig.traces.get(d.trace) {
+                        // to the samples before or after, up and right being on
+                        Some(t) if t.path => d.x = (d.x + (dx - dy) as f64).round().clamp(0.0, t.len().saturating_sub(1) as f64),
+                        _ => d.x = f.x_at(f.px(d.x) + dx),
+                    }
                 }
             }
             _ => {}
@@ -1146,6 +1174,19 @@ fn paint_prims(base: &egui::Painter, prims: &[Prim], xf: Xf) {
             Prim::Poly { pts, fill } => {
                 p.add(Shape::convex_polygon(pts.iter().map(|q| xf.p(*q)).collect(), c32(*fill), Stroke::NONE));
             }
+            Prim::Area { pts, base, fill } => {
+                let mut mesh = Mesh::default();
+                for (i, q) in pts.iter().enumerate() {
+                    mesh.colored_vertex(xf.p(*q), c32(*fill));
+                    mesh.colored_vertex(xf.p([q[0], *base]), c32(*fill));
+                    if i > 0 {
+                        let k = 2 * i as u32;
+                        mesh.add_triangle(k - 2, k - 1, k);
+                        mesh.add_triangle(k - 1, k, k + 1);
+                    }
+                }
+                p.add(Shape::mesh(mesh));
+            }
             Prim::Ellipse { c, r, fill, stroke: pen } => {
                 let (center, radius) = (xf.p(*c), vec2(r[0] * xf.k, r[1] * xf.k));
                 if let Some(f) = fill {
@@ -1311,11 +1352,14 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The visible trace nearest (vertically) to canvas point `c`.
+/// The visible trace nearest to canvas point `c` (vertically, but to a path in any direction).
 fn nearest_trace(fig: &Figure, f: &figure::Frame, c: [f32; 2]) -> Option<usize> {
     let x = f.x_at(c[0]);
     fig.visible()
         .filter_map(|(i, t)| {
+            if t.path {
+                return fig.nearest_sample(t, f, c).map(|(_, d)| (i, d));
+            }
             let v = t.value_on(x, fig.log_x())?;
             let py = if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) };
             Some((i, (py - c[1]).abs()))
@@ -1361,11 +1405,14 @@ fn default_note(kind: NoteKind, c: [f32; 2], f: &figure::Frame) -> Note {
 /// What the user asked the app for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
-    /// What the view shows: the spectrum in the FFT view, the sweep in the Bode view, else the
-    /// record.
+    /// What the view shows: the spectrum in the FFT view, CH2 against CH1 in the XY view, the
+    /// sweep in the Bode view, the selected graph in the Graphs view, else the record.
     FromScreen,
     FromSpectrum,
+    FromXy,
     FromBode,
+    /// A graph of the Graphs view.
+    FromGraph(usize),
     Open,
     /// Traces from a file (a simulation, another record) into the open figure.
     AddFile,
@@ -1398,13 +1445,15 @@ impl Out {
 
 const STRIP_H: f32 = 48.0;
 const SIDE_W: f32 = 318.0;
+/// More of it where the sections are cards, for their edges.
+const CARD_W: f32 = 20.0;
 
 /// The figure view in `area`; returns the page's rectangle on the screen.
 pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) -> Rect {
     let strip = Rect::from_min_size(area.min, vec2(area.width(), STRIP_H));
     let body = Rect::from_min_max(pos2(area.left(), strip.bottom()), area.max);
     let has = app.figure.fig.is_some();
-    let side_w = if has { SIDE_W.min(body.width() * 0.42) } else { 0.0 };
+    let side_w = if has { (SIDE_W + if theme::p().cards { CARD_W } else { 0.0 }).min(body.width() * 0.42) } else { 0.0 };
     let canvas_r = Rect::from_min_max(body.min, pos2(body.right() - side_w, body.bottom()));
     let side = Rect::from_min_max(pos2(canvas_r.right(), body.top()), body.max);
     let mut act = toolbar(app, ui, strip, d.is_some());
@@ -1533,6 +1582,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             for (a, label, tip, on) in [
                 (Act::FromScreen, "Scope screen", "The record with its cursors, markers and measurements", have_record),
                 (Act::FromSpectrum, "Spectrum (FFT)", "dBV against frequency, the peaks and the distortion", have_record),
+                (Act::FromXy, "XY", "CH2 against CH1: a Lissajous figure, a characteristic", have_record),
                 (Act::FromBode, "Bode sweep", "Gain and phase against frequency, the -3 dB points and the margins", true),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(tip).clicked() {
@@ -1549,7 +1599,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if main.on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements").clicked() && have_record {
             act = Some(Act::FromScreen);
         }
-        caret.on_hover_text("From the spectrum or the Bode sweep");
+        caret.on_hover_text("From the spectrum, the XY view or the Bode sweep");
         if ed.fig.is_some() {
             let name = ed.name().unwrap_or_else(|| "Untitled figure".to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
@@ -1720,9 +1770,9 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
                         }
                     }
                     Item::Dot(i) => {
-                        let range = fig.dots.get(i).and_then(|d| fig.traces.get(d.trace)).and_then(Trace::x_range);
-                        if let (Some(d), Some((lo, hi))) = (fig.dots.get_mut(i), range) {
-                            d.x = f.x_at(c[0]).clamp(lo, hi);
+                        let at = fig.dots.get(i).map(|d| fig.place_on(d.trace, &f, c));
+                        if let (Some(d), Some(at)) = (fig.dots.get_mut(i), at) {
+                            d.x = at;
                         }
                     }
                     _ => {}
@@ -1995,8 +2045,9 @@ fn add_cursor(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> usize {
 }
 
 fn add_dot(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> Option<usize> {
-    let trace = nearest_trace(ed.fig.as_ref()?, f, c)?;
-    let x = f.x_at(c[0]);
+    let fig = ed.fig.as_ref()?;
+    let trace = nearest_trace(fig, f, c)?;
+    let x = fig.place_on(trace, f, c);
     let mut i = 0;
     ed.edit(None, |fig| {
         fig.dots.push(Dot { trace, x, label: true, ..Dot::default() });
@@ -2132,6 +2183,9 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
                     s += &format!("     {} {}", tr.name, chart::fmt_value(v, &tr.unit, 4));
                 }
             }
+            if fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path) {
+                s += &format!("     {} {}", fig.y_label, chart::fmt_value(f.y_at(c[1]), &fig.y_unit, 4));
+            }
             s
         }
         None => {
@@ -2196,7 +2250,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, ha
                 table_section(ui, fig, &mut ch);
             }
             if fig.style == Style::Plot {
-                axes_section(ui, fig, &mut ch);
+                axes_section(ui, fig, &look, &mut ch);
             }
             ui.add_space(4.0);
             widgets::caption(ui, "Tools: V select · Z zoom · T text · A arrow · L line · R box · O ellipse · H highlight · X/Y cursors · D dot");
@@ -2457,12 +2511,22 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
     let id = ui.make_persistent_id(("fig-dot-x", i));
     let x_unit = fig.x_unit.clone();
     let mut new_x = None;
-    let along = if fig.x_label.trim().is_empty() { "At".to_string() } else { fig.x_label.clone() };
-    widgets::row(ui, &along, |ui| {
-        if let Some(v) = si_field(ui, id, d.x, &x_unit) {
-            new_x = Some(v);
+    match fig.traces.get(d.trace) {
+        Some(t) if t.path => {
+            let last = t.len().saturating_sub(1) as f64;
+            widgets::row(ui, "Sample", |ui| {
+                let mut at = d.x;
+                let r = ui
+                    .add(egui::DragValue::new(&mut at).range(0.0..=last).speed(0.2).max_decimals(0))
+                    .on_hover_text("Which sample of the path, in the order they were taken");
+                new_x = r.changed().then_some(at);
+            });
         }
-    });
+        _ => {
+            let along = if fig.x_label.trim().is_empty() { "At".to_string() } else { fig.x_label.clone() };
+            widgets::row(ui, &along, |ui| new_x = si_field(ui, id, d.x, &x_unit));
+        }
+    }
     let mut trace = d.trace;
     widgets::row(ui, "On", |ui| {
         if widgets::combo(ui, "fig-dot-trace", &mut trace, 150.0, &names) {
@@ -2478,10 +2542,12 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
             snap = Some(false);
         }
     });
-    let (lo, hi) = fig.x_around(d.x, 0.08);
+    if trace != d.trace {
+        fig.move_dot(i, trace);
+    }
+    let (lo, hi) = fig.around(&fig.dots[i], 0.08);
     let found = snap.and_then(|max| fig.traces.get(trace).and_then(|t| t.extreme(lo, hi, max)));
     let dd = &mut fig.dots[i];
-    dd.trace = trace;
     if let Some(x) = new_x {
         dd.x = x;
         ch.step();
@@ -2647,7 +2713,12 @@ fn trace_line(ui: &mut Ui, tr: &mut Trace, i: usize, ch: &mut Changes) {
             ch.run(r.changed(), "trace-smooth", i);
         }
     });
+    if !tr.path {
+        ch.step_if(widgets::check(ui, &mut tr.area, "Filled to zero").on_hover_text(AREA_TIP).changed());
+    }
 }
+
+const AREA_TIP: &str = "The area under the trace in a light tint of its colour, as in a histogram; to the bottom of the plot for decibels and on a log axis";
 
 const MARKS_TIP: &str = "Auto: a dot on each sample where they are few and far apart.\nA shape marks every sample while they stand apart, and places along the line where there are too many.\nMarks without a line show measured points beside a calculated curve.";
 
@@ -2703,7 +2774,7 @@ fn traces_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes, 
                     ch.run(r.changed(), "trace-offset", i);
                 });
             }
-            if !log_x && (tr.shift != 0.0 || Some(home(tr)) != first) {
+            if !log_x && !tr.path && (tr.shift != 0.0 || Some(home(tr)) != first) {
                 widgets::row(ui, "Shift", |ui| {
                     let mut s = tr.shift;
                     let unit = x_unit.clone();
@@ -2762,6 +2833,9 @@ const SHIFT_TIP: &str = "Moves the trace along the time axis, to line it up with
 fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut Changes) {
     widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
         place_row(ui, "Legend", &mut fig.legend, &Place::LEGEND, ch);
+        if fig.legend_at() != fig.legend {
+            widgets::caption(ui, "One trace, and its axis has its name: no legend beside it.");
+        }
         place_row(ui, "Read-out", &mut fig.readout, &Place::READOUT, ch);
         if !fig.table.is_empty() {
             place_row(ui, "Table", &mut fig.table_place, &Place::TABLE, ch);
@@ -2814,7 +2888,7 @@ fn table_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
     });
 }
 
-fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
+fn axes_section(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes) {
     let plot = fig.style == Style::Plot;
     let has_right = fig.has_right();
     let summary = match (plot && fig.x_log, plot && fig.y_log) {
@@ -2900,6 +2974,13 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
             fig.view = nv;
             ch.step();
         }
+        if fig.x_unit == fig.y_unit && !fig.x_unit.is_empty() && !fig.x_log && !fig.y_log {
+            let tip = format!("One {} as long across as it is up: a circle is round, a slope of 1 at 45\u{b0}", fig.x_unit);
+            if widgets::button(ui, None, "Equal scales").on_hover_text(tip).clicked() {
+                fig.equal_scales(look);
+                ch.step();
+            }
+        }
         widgets::caption(ui, "Type a limit and press Enter; Fit (F) shows all the data again.");
     });
 }
@@ -2909,7 +2990,9 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, ch: &mut Changes) {
 pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
     let act = match (act, app.prefs.view) {
         (Act::FromScreen, ViewMode::Fft) => Act::FromSpectrum,
+        (Act::FromScreen, ViewMode::Xy) => Act::FromXy,
         (Act::FromScreen, ViewMode::Bode) => Act::FromBode,
+        (Act::FromScreen, ViewMode::Graphs) => Act::FromGraph(app.graph.focus),
         (a, _) => a,
     };
     let open = |app: &mut HusbbApp, fig: Figure, what: &str| {
@@ -2925,6 +3008,14 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         Act::FromSpectrum => match d.and_then(|d| from_spectrum(app, d)) {
             Some(fig) => open(app, fig, "The spectrum"),
             None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
+        },
+        Act::FromXy => match d.and_then(|d| super::graph::xy_figure(app, d)) {
+            Some(fig) => open(app, fig, "The XY plot"),
+            None => app.snack("Error: XY needs CH1 and CH2 on"),
+        },
+        Act::FromGraph(i) => match super::graph::figure(app, i, d) {
+            Some(fig) => open(app, fig, "The graph"),
+            None => app.snack("Error: the graph is still empty"),
         },
         Act::FromBode => match super::bode::figure(app) {
             Some(fig) => open(app, fig, "The frequency response"),
@@ -3130,7 +3221,7 @@ fn add_figure(app: &mut HusbbApp, other: Figure, tag: &str, dashed: bool, what: 
             // measured trace the first one is most like, all by the same shift
             let added = from..fig.traces.len();
             let (x0, x1) = (fig.view.x0.min(fig.view.x1), fig.view.x0.max(fig.view.x1));
-            let seen = fig.traces[added.clone()].iter().any(|t| t.visible && t.data.x.first().is_some_and(|&a| a <= x1) && t.data.x.last().is_some_and(|&b| b >= x0));
+            let seen = fig.traces[added.clone()].iter().any(|t| t.visible && t.x_range().is_some_and(|(a, b)| a <= x1 && b >= x0));
             let mut moved = String::new();
             if !seen
                 && !fig.log_x()

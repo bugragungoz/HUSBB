@@ -9,7 +9,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use subsetter::GlyphRemapper;
 
-use crate::figure::{Anchor, Bx, Marker, Pen, Prim, Rgba, Scene, Text};
+use crate::figure::{Anchor, Bx, Marker, Pen, Prim, Rgba, Scene, Text, area_corners};
 use crate::fonts::{self, Face, Font};
 
 /// tan 12°: the slant of italic text, as the SVG draws it.
@@ -35,6 +35,7 @@ pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
                 Prim::Rect { r, fill, stroke, radius } => page.shape(*fill, stroke.as_ref(), false, |p| p.rect(r, *radius)),
                 Prim::Line { pts, pen } if pts.len() >= 2 => page.shape(None, Some(pen), true, |p| p.polyline(pts, false)),
                 Prim::Poly { pts, fill } if pts.len() >= 3 => page.shape(Some(*fill), None, false, |p| p.polyline(pts, true)),
+                Prim::Area { pts, base, fill } if pts.len() >= 2 => page.shape(Some(*fill), None, false, |p| p.polyline(&area_corners(pts, *base), true)),
                 Prim::Ellipse { c, r, fill, stroke } => page.shape(*fill, stroke.as_ref(), false, |p| p.ellipse(*c, *r)),
                 Prim::Marks { at, shape, r, fill, stroke } if !at.is_empty() => page.shape(*fill, stroke.as_ref(), true, |p| {
                     for c in at {

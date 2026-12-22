@@ -1661,7 +1661,7 @@ impl HusbbApp {
         if ui
             .add_enabled(have, egui::Button::new("Send to figure"))
             .on_hover_text(
-                "A figure for a report of what the view shows (the record, the spectrum or the Bode sweep): title, notes, arrows, cursors and dots; PNG, SVG or PDF",
+                "A figure for a report of what the view shows (the record, the spectrum, XY, the selected graph or the Bode sweep): title, notes, arrows, cursors and dots; PNG, SVG or PDF",
             )
             .clicked()
         {

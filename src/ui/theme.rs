@@ -634,6 +634,17 @@ fn paper() -> Palette {
 /// Indexed by [`ThemeId::index`].
 static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| vec![bugra(), bugra_light(), lab(), hantek(), graphite(), midnight(), paper()]);
 
+impl Palette {
+    /// The colours of the traces that are no channel's: trends, references, imported columns.
+    pub fn others(&self) -> [Color32; 6] {
+        let ([a, b, ..], [r0, r1, ..]) = ([self.info, self.markers[1]], self.refs);
+        match self.screen_style {
+            ScreenStyle::Hantek => [a, b, r1, r0, self.decode, self.stop],
+            _ => [a, b, self.decode, r1, r0, self.stop],
+        }
+    }
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 /// The font set in the context now: 0 none yet, 1 Geist, 2 system.
 static FONTS_IN: AtomicU8 = AtomicU8::new(0);

@@ -258,7 +258,7 @@ pub enum Role {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Samples {
-    /// Ascending.
+    /// Ascending, but on a path (see [`Trace::path`]).
     pub x: Vec<f64>,
     pub y: Vec<f64>,
 }
@@ -428,6 +428,11 @@ pub struct Trace {
     /// How far the trace was moved along the horizontal axis (already in `data`), to line a
     /// simulation or another record up with the rest.
     pub shift: f64,
+    /// Filled lightly down to zero, or to the bottom where there is none (decibels, a log axis).
+    pub area: bool,
+    /// The samples in their order are a path - one channel against another, a characteristic up
+    /// and down - and not values over an ascending axis.
+    pub path: bool,
     pub data: Arc<Samples>,
 }
 
@@ -453,6 +458,8 @@ impl Default for Trace {
             smooth: 6.0,
             right: false,
             shift: 0.0,
+            area: false,
+            path: false,
             data: Arc::default(),
         }
     }
@@ -485,7 +492,28 @@ impl Trace {
     }
 
     pub fn x_range(&self) -> Option<(f64, f64)> {
-        Some((*self.data.x.first()?, *self.data.x.last()?))
+        self.x_span(false)
+    }
+
+    /// How many samples there are.
+    pub fn len(&self) -> usize {
+        self.data.x.len().min(self.data.y.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The point `pos` samples along the trace, a fraction lying between two of them.
+    pub fn sample_at(&self, pos: f64) -> Option<(f64, f64)> {
+        let d = &self.data;
+        if !(pos >= 0.0 && pos <= self.len().checked_sub(1)? as f64) {
+            return None;
+        }
+        let (i, f) = (pos.floor() as usize, pos.fract());
+        let between = |v: &[f64]| if f > 0.0 { v[i] + (v[i + 1] - v[i]) * f } else { v[i] };
+        let (x, y) = (between(&d.x), between(&d.y));
+        (x.is_finite() && y.is_finite()).then_some((x, y))
     }
 
     /// Index of the first sample at or after `x`.
@@ -493,7 +521,8 @@ impl Trace {
         self.data.x.partition_point(|&v| v < x)
     }
 
-    /// The value at `x`, interpolated between the samples around it.
+    /// The value at `x`, interpolated between the samples around it (none on a path, which may
+    /// come by `x` several times).
     pub fn value_at(&self, x: f64) -> Option<f64> {
         self.value_on(x, false)
     }
@@ -502,7 +531,7 @@ impl Trace {
     pub fn value_on(&self, x: f64, log: bool) -> Option<f64> {
         let d = &self.data;
         let (x0, x1) = self.x_range()?;
-        if !(x >= x0 && x <= x1) {
+        if self.path || !(x >= x0 && x <= x1) {
             return None;
         }
         let i = self.lower(x).min(d.x.len() - 1);
@@ -519,18 +548,22 @@ impl Trace {
         v.is_finite().then_some(v)
     }
 
-    /// Indices of the samples from `x0` to `x1`, both included.
+    /// Indices of the samples from `x0` to `x1`, both included; of all of them on a path.
     fn between(&self, x0: f64, x1: f64) -> std::ops::Range<usize> {
-        let d = &self.data;
-        let n = d.x.len().min(d.y.len());
+        let (d, n) = (&self.data, self.len());
+        if self.path {
+            return 0..n;
+        }
         let (a, b) = (self.lower(x0.min(x1)).min(n), d.x[..n].partition_point(|&v| v <= x0.max(x1)));
         a.min(b)..b
     }
 
-    /// The sample with the highest (or lowest) value between `x0` and `x1`.
+    /// The highest (or lowest) sample from `x0` to `x1`, as places of a [`Dot`].
     pub fn extreme(&self, x0: f64, x1: f64, max: bool) -> Option<(f64, f64)> {
         let d = &self.data;
-        self.between(x0, x1).filter(|&i| d.y[i].is_finite()).map(|i| (d.x[i], d.y[i])).reduce(|best, p| if (p.1 > best.1) == max && p.1 != best.1 { p } else { best })
+        let range = if self.path { x0.max(0.0).ceil() as usize..((x1 + 1.0).max(0.0) as usize).min(self.len()) } else { self.between(x0, x1) };
+        let place = |i: usize| if self.path { i as f64 } else { d.x[i] };
+        range.filter(|&i| d.y[i].is_finite()).map(|i| (place(i), d.y[i])).reduce(|best, p| if (p.1 > best.1) == max && p.1 != best.1 { p } else { best })
     }
 
     /// Lowest and highest value between `x0` and `x1`.
@@ -540,7 +573,9 @@ impl Trace {
 
     /// Lowest and highest of the values between `x0` and `x1` that `keep` accepts.
     fn extent_where(&self, x0: f64, x1: f64, keep: impl Fn(f64) -> bool) -> Option<(f64, f64)> {
-        self.data.y[self.between(x0, x1)].iter().copied().filter(|&v| keep(v)).fold(None, |acc, v| match acc {
+        let d = &self.data;
+        let shown = |i: &usize| !self.path || (x0.min(x1)..=x0.max(x1)).contains(&d.x[*i]);
+        self.between(x0, x1).filter(shown).map(|i| d.y[i]).filter(|&v| keep(v)).fold(None, |acc, v| match acc {
             None => Some((v, v)),
             Some((lo, hi)) => Some((lo.min(v), hi.max(v))),
         })
@@ -549,6 +584,9 @@ impl Trace {
     /// First and last sample time; with `positive`, from the first time above zero.
     fn x_span(&self, positive: bool) -> Option<(f64, f64)> {
         let x = &self.data.x;
+        if self.path {
+            return x.iter().copied().filter(|v| v.is_finite() && (!positive || *v > 0.0)).map(|v| (v, v)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        }
         let a = if positive { x.partition_point(|&v| v <= 0.0) } else { 0 };
         let (lo, hi) = (*x.get(a)?, *x.last()?);
         (lo <= hi).then_some((lo, hi))
@@ -604,6 +642,7 @@ impl Default for Cursor {
 #[serde(default)]
 pub struct Dot {
     pub trace: usize,
+    /// Where on the horizontal axis; on a path, how many samples along it.
     pub x: f64,
     pub color: Option<Rgba>,
     /// Shows the value and where it is beside the dot.
@@ -837,6 +876,14 @@ impl Figure {
         self.visible().any(|(_, t)| self.on_right(t))
     }
 
+    /// Where the legend goes: placed "Auto", nowhere where the only trace has its name on its axis.
+    pub fn legend_at(&self) -> Place {
+        let mut shown = self.visible().map(|(_, t)| t);
+        let alone = shown.next().filter(|_| shown.next().is_none() && self.style == Style::Plot && self.legend == Place::Auto);
+        let named = alone.is_some_and(|t| t.name.trim() == if t.right { &self.right_label } else { &self.y_label }.trim());
+        if named { Place::Off } else { self.legend }
+    }
+
     /// The left axis shows: always, but when every visible trace is on the right one.
     pub fn has_left(&self) -> bool {
         !self.has_right() || self.visible().any(|(_, t)| !self.on_right(t))
@@ -898,6 +945,11 @@ impl Figure {
             } else {
                 x0 + 1.0
             };
+            // a path has a margin all around it
+            if !log && self.traces.iter().any(|t| t.visible && t.path) {
+                let m = (self.view.x1 - x0) * 0.08;
+                (self.view.x0, self.view.x1) = (x0 - m, self.view.x1 + m);
+            }
         } else if log {
             (self.view.x0, self.view.x1) = (1.0, 1e6);
         }
@@ -1120,8 +1172,70 @@ impl Figure {
     /// The point a dot marks, in view coordinates, and the value there.
     pub fn dot_point(&self, d: &Dot) -> Option<(f64, f64, f64)> {
         let t = self.traces.get(d.trace)?;
-        let v = t.value_on(d.x, self.log_x())?;
-        Some((d.x, self.height_of(t, v), v))
+        let (x, v) = if t.path { t.sample_at(d.x)? } else { (d.x, t.value_on(d.x, self.log_x())?) };
+        Some((x, self.height_of(t, v), v))
+    }
+
+    /// From `frac` of the view (of the samples on a path) before dot `d` to as far after it.
+    pub fn around(&self, d: &Dot, frac: f64) -> (f64, f64) {
+        match self.traces.get(d.trace) {
+            Some(t) if t.path => (d.x - frac * t.len() as f64, d.x + frac * t.len() as f64),
+            _ => self.x_around(d.x, frac),
+        }
+    }
+
+    /// The place on trace `trace` for a dot at canvas point `c` of `f`: at the same horizontal
+    /// place, or the nearest sample of a path.
+    pub fn place_on(&self, trace: usize, f: &Frame, c: [f32; 2]) -> f64 {
+        match self.traces.get(trace) {
+            Some(t) if t.path => self.nearest_sample(t, f, c).map_or(0.0, |(i, _)| i as f64),
+            Some(t) => t.x_range().map_or(f.x_at(c[0]), |(lo, hi)| f.x_at(c[0]).clamp(lo, hi)),
+            None => f.x_at(c[0]),
+        }
+    }
+
+    /// The sample of `t` nearest to canvas point `c`, and how far it is from there.
+    pub fn nearest_sample(&self, t: &Trace, f: &Frame, c: [f32; 2]) -> Option<(usize, f32)> {
+        let far = |i: usize| {
+            let y = t.y_of(self.style, t.data.y[i]);
+            let py = if self.on_right(t) { f.py_r(y) } else { f.py(y) };
+            (f.px(t.data.x[i]) - c[0]).hypot(py - c[1])
+        };
+        (0..t.len()).map(|i| (i, far(i))).filter(|(_, d)| d.is_finite()).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Puts dot `i` on another trace, where it stays at its horizontal place.
+    pub fn move_dot(&mut self, i: usize, trace: usize) {
+        let (Some(d), Some(to)) = (self.dots.get(i), self.traces.get(trace)) else { return };
+        let x = self.dot_point(d).map_or(d.x, |p| p.0);
+        let place = if to.path {
+            let far = |i: &usize| (to.data.x[*i] - x).abs();
+            (0..to.len()).filter(|i| far(i).is_finite()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0) as f64
+        } else {
+            to.x_range().map_or(x, |(lo, hi)| x.clamp(lo, hi))
+        };
+        let d = &mut self.dots[i];
+        (d.trace, d.x) = (trace, place);
+    }
+
+    /// Widens one of the axes so that a unit is as long across as it is up, on the page as it is:
+    /// a circle is round. For axes in one unit, neither of them logarithmic.
+    pub fn equal_scales(&mut self, look: &Look) {
+        if self.style != Style::Plot || self.log_x() || self.log_y() || self.x_unit != self.y_unit {
+            return;
+        }
+        // the numbers beside the plot may change with the ranges, and the plot with them
+        for _ in 0..2 {
+            let r = render(self, look).frame.plot;
+            let v = self.drawn_view();
+            let (px, py) = (r.w() as f64 / (v.x1 - v.x0), r.h() as f64 / (v.y1 - v.y0));
+            let wider = |lo: f64, hi: f64, by: f64| ((lo + hi) / 2.0 - (hi - lo) * by / 2.0, (lo + hi) / 2.0 + (hi - lo) * by / 2.0);
+            if px > py {
+                (self.view.x0, self.view.x1) = wider(v.x0, v.x1, px / py);
+            } else {
+                (self.view.y0, self.view.y1) = wider(v.y0, v.y1, py / px);
+            }
+        }
     }
 }
 
@@ -1213,6 +1327,12 @@ pub enum Prim {
         pts: Vec<[f32; 2]>,
         pen: Pen,
     },
+    /// The area between a line from left to right and the height `base`.
+    Area {
+        pts: Vec<[f32; 2]>,
+        base: f32,
+        fill: Rgba,
+    },
     /// A filled convex polygon.
     Poly {
         pts: Vec<[f32; 2]>,
@@ -1243,12 +1363,22 @@ pub enum Prim {
     Clip(Option<Bx>),
 }
 
+/// The corners of the area between a line and the height `base`.
+pub fn area_corners(pts: &[[f32; 2]], base: f32) -> Vec<[f32; 2]> {
+    let ends = pts.last().into_iter().chain(pts.first()).map(|q| [q[0], base]);
+    pts.iter().copied().chain(ends).collect()
+}
+
 impl Prim {
     /// Itself, `dy` further down.
     fn down(mut self, dy: f32) -> Prim {
         match &mut self {
             Prim::Rect { r, .. } | Prim::Clip(Some(r)) => (r.y0, r.y1) = (r.y0 + dy, r.y1 + dy),
             Prim::Line { pts, .. } | Prim::Poly { pts, .. } | Prim::Dots { pts, .. } | Prim::Marks { at: pts, .. } => pts.iter_mut().for_each(|q| q[1] += dy),
+            Prim::Area { pts, base, .. } => {
+                pts.iter_mut().for_each(|q| q[1] += dy);
+                *base += dy;
+            }
             Prim::Ellipse { c: at, .. } | Prim::Text(Text { at, .. }) => at[1] += dy,
             Prim::Clip(None) => {}
         }
@@ -1586,15 +1716,32 @@ fn steps_together(v: &View, units: [&str; 2], lines: f64) -> Option<(f64, f64, f
 /// one's on the left one's lines where the two ranges go together (see [`shared_grid`]).
 fn y_axes(fig: &Figure, v: &View, lines: f64) -> (AxisTicks, AxisTicks) {
     let (bare_l, bare_r) = (fig.unit_in_title(&fig.y_label), fig.unit_in_title(&fig.right_label));
-    let axis = |unit: &str, min: f64, max: f64| Axis { unit: unit.into(), min, max, ..Axis::default() };
-    let (left, right) = (axis(&fig.y_unit, v.y0, v.y1), axis(&fig.right_unit, v.r0, v.r1));
+    let axis = |unit: &str, (min, max): (f64, f64), log: bool, right: bool| {
+        let whole = all_whole(fig, unit, |t| fig.on_right(t) == right, |d| &d.y);
+        Axis { unit: unit.into(), log, min, max, whole, ..Axis::default() }
+    };
+    let left = axis(&fig.y_unit, (v.y0, v.y1), fig.log_y(), false);
+    let right = axis(&fig.right_unit, (v.r0, v.r1), fig.log_right(), true);
     let both = fig.has_right() && fig.has_left() && !fig.log_y() && !fig.log_right();
     if let Some((l, r, _)) = both.then(|| steps_together(v, [&fig.y_unit, &fig.right_unit], lines)).flatten() {
         let every = |axis: &Axis, step: f64, bare: bool| label_ticks(chart::ticks_every(axis, step), axis, bare);
         return (every(&left, l, bare_l), every(&right, r, bare_r));
     }
-    let own = |a: &Axis, log: bool, bare: bool| axis_ticks(a.min, a.max, &a.unit, lines, log, bare);
-    (own(&left, fig.log_y(), bare_l), own(&right, fig.log_right(), bare_r))
+    (axis_ticks(&left, lines, bare_l), axis_ticks(&right, lines, bare_r))
+}
+
+/// The axis across a plot.
+fn x_axis(fig: &Figure, v: &View) -> Axis {
+    let whole = all_whole(fig, &fig.x_unit, |_| true, |d| &d.x);
+    Axis { unit: fig.x_unit.clone(), log: fig.log_x(), min: v.x0, max: v.x1, whole, ..Axis::default() }
+}
+
+/// Whether the numbers of an axis are whole ones without a unit: counts, codes, sample numbers
+/// (of many, a few thousand are looked at).
+fn all_whole<'a>(fig: &'a Figure, unit: &str, on: impl Fn(&Trace) -> bool, of: impl Fn(&'a Samples) -> &'a [f64]) -> bool {
+    let some = |v: &'a [f64]| v.iter().step_by(v.len() / 4000 + 1).filter(|v| v.is_finite());
+    let mut values = fig.visible().filter(|(_, t)| on(t)).flat_map(|(_, t)| some(of(&t.data))).peekable();
+    unit.trim().is_empty() && values.peek().is_some() && values.all(|v| v.fract() == 0.0)
 }
 
 /// The time grid of the scope style as (step, anchor): one line per division from the record's
@@ -1602,12 +1749,7 @@ fn y_axes(fig: &Figure, v: &View, lines: f64) -> (AxisTicks, AxisTicks) {
 fn scope_x_grid(fig: &Figure) -> (f64, f64) {
     let span = fig.view.x1 - fig.view.x0;
     // the record's own channels decide, not a simulation or another record laid over them
-    let record = fig
-        .traces
-        .iter()
-        .filter(|t| t.visible && !matches!(t.role, Role::Other(_)))
-        .filter_map(|t| Some((*t.data.x.first()?, *t.data.x.last()?)))
-        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    let record = fig.traces.iter().filter(|t| t.visible && !matches!(t.role, Role::Other(_))).filter_map(Trace::x_range).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
     if let Some((d0, d1)) = record.or_else(|| fig.data_x()) {
         let whole = (fig.view.x0 - d0).abs() < span * 1e-6 && (fig.view.x1 - d1).abs() < span * 1e-6;
         if whole && fig.x_per_div > 0.0 && (4.0..=40.0).contains(&(span / fig.x_per_div)) {
@@ -1688,6 +1830,9 @@ const SINC_REACH: usize = 6;
 /// the samples, filled in with sin(x)/x where they are sparse, or smoothed; where they are
 /// dense, the lowest and highest of each column (as wide as on a log axis with `log`).
 pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize, log: bool) -> Vec<(f64, f64)> {
+    if t.path {
+        return path_points(t, x0, x1, columns);
+    }
     let d = &t.data;
     let n = d.x.len().min(d.y.len());
     if t.curve == Curve::Lines || n < 4 {
@@ -1713,6 +1858,46 @@ pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize, log: bool) -> V
             }
         }
     }
+}
+
+/// The most samples a path is drawn with; of a longer one, every so many.
+const PATH_MOST: usize = 20_000;
+
+/// [`trace_points`] of a path: its samples in their order, without those that lie on the one
+/// before, and with a gap where it runs outside `x0` to `x1`.
+fn path_points(t: &Trace, x0: f64, x1: f64, columns: usize) -> Vec<(f64, f64)> {
+    let n = t.len();
+    let every = n.div_ceil(PATH_MOST).max(1);
+    let of = |v: &[f64]| -> Vec<f64> { v[..n].iter().copied().step_by(every).collect() };
+    let (mut x, mut y) = (of(&t.data.x), of(&t.data.y));
+    match t.curve {
+        Curve::Smooth => {
+            let sigma = (t.smooth.clamp(0.5, 60.0) as f64 / every as f64).max(0.5);
+            (x, y) = (gaussian(&x, sigma), gaussian(&y, sigma));
+        }
+        // rounded off where the samples are few: each coordinate by itself over their count
+        Curve::Sinc if (4..2 * columns).contains(&n) => {
+            let count: Vec<f64> = (0..n).map(|i| i as f64).collect();
+            let up = (4 * columns / n).clamp(2, 16);
+            if let (Some((_, a)), Some((_, b))) = (sinc_fill(&count, &x, up), sinc_fill(&count, &y, up)) {
+                (x, y) = (a, b);
+            }
+        }
+        _ => {}
+    }
+    let side = |v: f64| i32::from(v > x1) - i32::from(v < x0);
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(x.len());
+    for i in 0..x.len() {
+        // outside with both of its neighbours
+        let near = [i.saturating_sub(1), (i + 1).min(x.len() - 1)];
+        let away = side(x[i]) != 0 && near.iter().all(|&j| side(x[j]) == side(x[i]));
+        let q = if away || !x[i].is_finite() { (x[i], f64::NAN) } else { (x[i], y[i]) };
+        match out.last() {
+            Some(last) if last.1.is_nan() && q.1.is_nan() || *last == q => {}
+            _ => out.push(q),
+        }
+    }
+    out
 }
 
 /// `y` smoothed by a Gaussian of `sigma` samples; at the ends and around gaps, by what is there.
@@ -1784,6 +1969,9 @@ fn sinc_fill(x: &[f64], y: &[f64], up: usize) -> Option<(Vec<f64>, Vec<f64>)> {
     ys.push(y[n - 1]);
     Some((xs, ys))
 }
+
+/// How strong the colour of a filled trace is under its line.
+const AREA_INK: f32 = 0.28;
 
 /// Lays the figure out on its canvas and draws it.
 pub fn render(fig: &Figure, look: &Look) -> Scene {
@@ -1957,7 +2145,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             .collect();
     }
     let legend_wh = legend_size(fig, look, k);
-    let legend_side = has_traces && fig.legend == Place::Right;
+    let legend = fig.legend_at();
+    let legend_side = has_traces && legend == Place::Right;
     // the table at k = 1, with its statistics and without
     let lean_table = TableFit::new(fig, false);
     let full_table = if has_stats { TableFit::new(fig, true) } else { lean_table };
@@ -2049,7 +2238,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         groups: 1,
         shrink: 1.0,
         side: 1.0,
-        legend_below: has_traces && fig.legend == Place::Below,
+        legend_below: has_traces && legend == Place::Below,
         readout_beside: !lines.is_empty() && fig.readout == Place::Right,
         info: true,
         info_rows: 1,
@@ -2087,10 +2276,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         tables.push((Place::Off, !has_stats, 1));
     }
     let readout_auto = !lines.is_empty() && fig.readout == Place::Auto;
-    let legend_auto = has_traces && fig.legend == Place::Auto;
+    let legend_auto = has_traces && legend == Place::Auto;
     let readout_titled = readout_size(&lines, k, look.hantek, true);
     let readout_plain = readout_size(&lines, k, look.hantek, false);
     let occupancy = Occupancy::new(fig, view, [log_x, log_y, log_r]);
+    let paths = fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path);
     // a box in its corner, or in the one of the free corners where it hides the least
     let corner_hides = |wh: [f32; 2], plot: Bx, place: Place, used: &mut Vec<Place>| -> f32 {
         let order = if place.inside() {
@@ -2160,7 +2350,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             hidden += t.width() * t.height() * fit.shrink * fit.shrink;
             hides += corner_hides([t.width() * fit.shrink, t.height() * fit.shrink], plot, fit.table, &mut used);
         }
-        if has_traces && !legend_side && fig.legend != Place::Off {
+        if has_traces && !legend_side && legend != Place::Off {
             if fit.legend_below {
                 if legend_row_width(fig, look, k) > plot.w() {
                     return Weighed { score: 0.0, fit, whole: false, high: 0.0, least: 0.0 };
@@ -2171,7 +2361,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
                 crowded *= s;
                 let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, floor);
                 hidden += legend_wh[0] * legend_wh[1] * s.powi(2);
-                hides += corner_hides([legend_wh[0] * s, legend_wh[1] * s], plot, fig.legend, &mut used);
+                hides += corner_hides([legend_wh[0] * s, legend_wh[1] * s], plot, legend, &mut used);
             }
         }
         if !lines.is_empty() && fig.readout != Place::Off && !fit.readout_beside {
@@ -2183,7 +2373,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             hides += corner_hides([readout_plain[0] * s, readout_plain[1] * s], plot, fig.readout, &mut used);
         }
         let small = |s: f32| if s < floor { (s / floor).powi(3) } else { 1.0 };
-        let (area, high, wide) = (plot.w() * plot.h() / (content_w * avail_h), plot.h() / avail_h, plot.w() / content_w);
+        // one channel against another needs no more width than height
+        let (width, square) = if paths { (plot.w().min(1.25 * plot.h()), 0.5 * plot.w() / plot.h().max(1.0)) } else { (plot.w(), 0.0) };
+        let (area, high, wide) = (width * plot.h() / (content_w * avail_h), plot.h() / avail_h, (plot.w() / content_w).max(square));
         // a plot lower than 45 % of the room, or narrower than half the page, loses fast
         let low = if high < 0.45 { (high / 0.45).powi(2) } else { 1.0 } * if wide < 0.5 { (wide / 0.5).powi(2) } else { 1.0 };
         let lean = if fit.lean && has_stats { 0.9 } else { 1.0 };
@@ -2261,6 +2453,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // what a box in a corner would hide, for the boxes placed "Auto"
     let mut crowd: Vec<[f32; 2]> = Vec::new();
     let mut marked: Vec<Prim> = Vec::new();
+    // the lines over all that is filled
+    let mut drawn = Painter::new(look, k);
     for (nth, (_, t)) in fig.visible().enumerate() {
         let c = look.trace(t);
         let right = fig.on_right(t);
@@ -2279,14 +2473,20 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             }
         }
         marked.extend(trace_marks(t, nth, c, look, &frame, &runs, place));
+        if t.area && !t.path {
+            let zero = if log_v || t.unit.starts_with("dB") { None } else { Some(t.y_of(fig.style, 0.0)) };
+            let base = zero.map_or(plot.y1, |z| if right { frame.py_r(z) } else { frame.py(z) }).clamp(plot.y0, plot.y1);
+            p.out.extend(runs.iter().filter(|r| r.len() > 1).map(|r| Prim::Area { pts: r.clone(), base, fill: c.alpha(AREA_INK) }));
+        }
         let pen = t.line.pen(t.width.max(0.3) * k, c);
         for run in runs {
             along(&run, 4.0 * k, &mut crowd);
             if t.line != LineStyle::Off {
-                p.line(run, pen);
+                drawn.line(run, pen);
             }
         }
     }
+    p.out.append(&mut drawn.out);
     // the marks over the lines, and whole at the plot's edge
     if !marked.is_empty() {
         p.out.push(Prim::Clip(None));
@@ -2335,10 +2535,10 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     if fit.table.inside() {
         put(Item::Table, fit.table, g.table_wh, 1.0, [fit.table; 4]);
     }
-    if has_traces && fig.legend != Place::Off && !legend_side && !fit.legend_below {
+    if has_traces && legend != Place::Off && !legend_side && !fit.legend_below {
         let s = corner_scale(legend_wh, plot, k, LEGEND_SHARE, floor);
         let corners = [Place::TopRight, Place::TopLeft, Place::BottomRight, Place::BottomLeft];
-        put(Item::Legend, fig.legend, legend_wh.map(|v| v * s), s, corners);
+        put(Item::Legend, legend, legend_wh.map(|v| v * s), s, corners);
     }
     if !lines.is_empty() && fig.readout != Place::Off && !g.readout_side {
         let s = corner_scale(readout_plain, plot, k, READOUT_SHARE, floor);
@@ -2756,7 +2956,7 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
             if fig.grid == Grid::Off {
                 return;
             }
-            let xt = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, f.x_log, true);
+            let xt = axis_ticks(&x_axis(fig, &f.view), (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64, true);
             // the lines go with the left axis, or with the right one where it is alone
             let v = &f.view;
             let left = fig.has_left();
@@ -2935,7 +3135,7 @@ fn frame_and_labels(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
     let xt: Vec<(f64, String)> = match fig.style {
         Style::Plot => {
             let target = (r.w() / (110.0 * k)).clamp(3.0, 14.0) as f64;
-            let t = axis_ticks(f.view.x0, f.view.x1, &fig.x_unit, target, f.x_log, fig.unit_in_title(&fig.x_label));
+            let t = axis_ticks(&x_axis(fig, &f.view), target, fig.unit_in_title(&fig.x_label));
             x_title = axis_title(&fig.x_label, &t.unit);
             t.labels(look).collect()
         }
@@ -3199,7 +3399,8 @@ impl Ink {
     }
 }
 
-/// A dot's label: the name and the value over the time or frequency.
+/// A dot's label: the name and the value over the time or frequency; on a path, the point as a pair
+/// (0.50 V, 1.17 V), under its name if it has one.
 struct DotLabel {
     name: String,
     value: String,
@@ -3214,11 +3415,17 @@ const DOT_GAP: f32 = 10.0;
 impl DotLabel {
     fn new(fig: &Figure, d: &Dot, t: &Trace, v: f64, look: &Look, k: f32) -> DotLabel {
         let number = |v: f64, unit: &str| look.number(chart::fmt_value(v, unit, 4));
-        let (name, value, at) = (d.name.trim().to_string(), number(v, &t.unit), number(d.x, &fig.x_unit));
+        let x = fig.dot_point(d).map_or(d.x, |p| p.0);
+        let (name, mut value, mut at) = (d.name.trim().to_string(), number(v, &t.unit), number(x, &fig.x_unit));
+        if t.path {
+            let pair = format!("({at}, {value})");
+            (value, at) = if name.is_empty() { (pair, String::new()) } else { (String::new(), pair) };
+        }
         let s = DOT_TEXT * k;
         let first = DotLabel::name_width(&name, k) + fonts::width(&value, s, Font::Mono);
         let w = first.max(fonts::width(&at, s, Font::Mono)) + 14.0 * k;
-        DotLabel { name, value, at, size: [w, 41.0 * k] }
+        let h = if at.is_empty() { 24.0 } else { 41.0 };
+        DotLabel { name, value, at, size: [w, h * k] }
     }
 
     /// The name's width with the space after it.
@@ -3233,11 +3440,16 @@ impl DotLabel {
         let mid = b.center();
         let named = DotLabel::name_width(&self.name, k);
         let x = mid[0] - (named + fonts::width(&self.value, s, Font::Mono)) / 2.0;
+        let y = mid[1] - if self.at.is_empty() { 0.0 } else { 8.5 * k };
         if !self.name.is_empty() {
-            p.text_mid(x, mid[1] - 8.5 * k, self.name.as_str(), s, Font::Medium, look.ink, Anchor::Start);
+            p.text_mid(x, y, self.name.as_str(), s, Font::Medium, look.ink, Anchor::Start);
         }
-        p.text_mid(x + named, mid[1] - 8.5 * k, self.value.as_str(), s, Font::Mono, look.ink, Anchor::Start);
-        p.text_mid(mid[0], mid[1] + 8.5 * k, self.at.as_str(), s, Font::Mono, look.muted, Anchor::Middle);
+        if !self.value.is_empty() {
+            p.text_mid(x + named, y, self.value.as_str(), s, Font::Mono, look.ink, Anchor::Start);
+        }
+        if !self.at.is_empty() {
+            p.text_mid(mid[0], mid[1] + 8.5 * k, self.at.as_str(), s, Font::Mono, look.muted, Anchor::Middle);
+        }
     }
 }
 
@@ -3640,9 +3852,18 @@ fn trace_marks(t: &Trace, nth: usize, c: Rgba, look: &Look, f: &Frame, runs: &[V
     if !t.marker.is_shape() {
         let n: usize = runs.iter().map(Vec::len).sum();
         let ends = runs.iter().find_map(|r| r.first()).zip(runs.iter().rev().find_map(|r| r.last()));
-        let sparse = n >= 2 && ends.is_some_and(|(a, b)| (b[0] - a[0]) / n as f32 > 14.0 * k);
-        // every sample without a line, and one that stands alone, which no line would show
-        let all = t.line == LineStyle::Off || sparse && t.marker == Marker::Auto;
+        // how far the samples are apart: across, or along a path (a curve filled in has none few)
+        let long = if !t.path {
+            ends.map_or(0.0, |(a, b)| b[0] - a[0])
+        } else if t.curve == Curve::Sinc {
+            0.0
+        } else {
+            runs.iter().flat_map(|r| r.windows(2)).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+        };
+        let sparse = n >= 2 && long / n as f32 > 14.0 * k;
+        // every sample without a line, and one that stands alone, which no line would show; the
+        // corners of bars are none
+        let all = t.line == LineStyle::Off || sparse && t.marker == Marker::Auto && !t.area;
         let at: Vec<[f32; 2]> = runs.iter().filter(|r| all || r.len() == 1).flatten().copied().filter(shown).collect();
         return match () {
             () if at.is_empty() => None,
@@ -3652,6 +3873,11 @@ fn trace_marks(t: &Trace, nth: usize, c: Rgba, look: &Look, f: &Frame, runs: &[V
     }
     let r = mark_radius(t, k);
     let d = &t.data;
+    if t.path {
+        let at = path_marks(t, r, k, nth, f, runs, place);
+        let (fill, stroke) = mark_paint(t, c, look, k);
+        return (!at.is_empty()).then_some(Prim::Marks { at, shape: t.marker, r, fill, stroke: Some(stroke) });
+    }
     let n = d.x.len().min(d.y.len());
     let from = d.x[..n].partition_point(|&x| x < f.view.x0);
     let to = d.x[..n].partition_point(|&x| x <= f.view.x1);
@@ -3689,6 +3915,33 @@ fn trace_marks(t: &Trace, nth: usize, c: Rgba, look: &Look, f: &Frame, runs: &[V
         let (fill, stroke) = mark_paint(t, c, look, k);
         Prim::Marks { at, shape: t.marker, r, fill, stroke: Some(stroke) }
     })
+}
+
+/// Where the marks of a path go: on every sample while they stand apart, else evenly along its line.
+fn path_marks(t: &Trace, r: f32, k: f32, nth: usize, f: &Frame, runs: &[Vec<[f32; 2]>], place: impl Fn(f64, f64) -> Option<[f32; 2]>) -> Vec<[f32; 2]> {
+    let shown = |q: &[f32; 2]| f.plot.expand(0.5).contains(*q);
+    let far = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    // as many as fit on the plot side by side a few times over
+    if t.len() <= 400 {
+        let all: Vec<[f32; 2]> = (0..t.len()).filter_map(|i| place(t.data.x[i], t.data.y[i])).filter(shown).collect();
+        if all.windows(2).filter(|w| far(w[0], w[1]) < 2.5 * r).count() * 10 <= all.len() {
+            return all;
+        }
+    }
+    let step = (10.0 * r).max(60.0 * k);
+    let mut left = step * (0.4 + 0.25 * (nth % 4) as f32);
+    let mut at = Vec::new();
+    for w in runs.iter().flat_map(|r| r.windows(2)) {
+        let len = far(w[0], w[1]);
+        let mut s = left;
+        while s <= len && len > 0.0 {
+            at.push([w[0][0] + (w[1][0] - w[0][0]) * s / len, w[0][1] + (w[1][1] - w[0][1]) * s / len]);
+            s += step;
+        }
+        left = s - len;
+    }
+    at.retain(shown);
+    at
 }
 
 fn mark_radius(t: &Trace, k: f32) -> f32 {
@@ -3737,7 +3990,11 @@ pub fn legend_sample(t: &Trace, look: &Look) -> Vec<Prim> {
 fn sample_line(p: &mut Painter, x: f32, cy: f32, t: &Trace) {
     let (k, look) = (p.k, p.look);
     let c = look.trace(t);
-    if t.line != LineStyle::Off {
+    if t.area && !t.path {
+        // a filled one as a small bar
+        let r = Bx::new(x, cy - 6.0 * k, x + LEGEND_SAMPLE * k, cy + 6.0 * k);
+        p.rect(r, Some(c.alpha(AREA_INK)), (t.line != LineStyle::Off).then(|| Pen::new(2.0 * k, c)), 0.0);
+    } else if t.line != LineStyle::Off {
         // a little bolder than in the plot; a pattern is that of a thinner line, to show whole
         let pen = Pen { width: 3.0 * k, ..t.line.pen(if t.line == LineStyle::Dashed { 1.6 } else { 2.0 } * k, c) };
         p.seg([x, cy], [x + LEGEND_SAMPLE * k, cy], pen);
@@ -4131,6 +4388,10 @@ fn svg_sized(scene: &Scene, width_cm: Option<f32>) -> String {
                 let points: Vec<String> = pts.iter().map(|q| format!("{:.2},{:.2}", q[0], q[1])).collect();
                 let _ = writeln!(s, r#"<polygon points="{}" {}/>"#, points.join(" "), fill_attr(*fill));
             }
+            Prim::Area { pts, base, fill } => {
+                let points: Vec<String> = area_corners(pts, *base).iter().map(|q| format!("{:.2},{:.2}", q[0], q[1])).collect();
+                let _ = writeln!(s, r#"<polygon points="{}" {}/>"#, points.join(" "), fill_attr(*fill));
+            }
             Prim::Ellipse { c, r, fill, stroke } => {
                 let f = fill.map_or(r#"fill="none""#.to_string(), fill_attr);
                 let st = stroke.as_ref().map(stroke_attr).unwrap_or_default();
@@ -4388,8 +4649,17 @@ pub fn write(fig: &Figure) -> Result<String, String> {
     ron::ser::to_string_pretty(fig, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
 }
 
+/// A column across that runs to and fro - a characteristic measured up and down, one channel
+/// against another - rather than lists points in some order: from one to the next it goes a small
+/// part of its range, where a shuffled list goes a third of it.
+fn to_and_fro(x: &[f64]) -> bool {
+    let steps = || x.windows(2).map(|w| w[1] - w[0]);
+    let (lo, hi) = x.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+    x.len() >= 16 && steps().any(|d| d > 0.0) && steps().any(|d| d < 0.0) && steps().map(f64::abs).sum::<f64>() < 0.1 * (hi - lo) * (x.len() - 1) as f64
+}
+
 /// A figure of the columns of a table (a CSV file): the first column across, the others as
-/// traces, on plain axes.
+/// traces, on plain axes; a first column that runs to and fro makes paths of them.
 pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<Figure> {
     let (xs, rest) = cols.split_first()?;
     if rest.is_empty() || xs.len() < 2 {
@@ -4406,7 +4676,10 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
     // ms, µs, mV...: in the base unit, so the labels get their prefixes as anywhere else
     let (kx, x_unit) = base_unit(&x_unit);
     let mut order: Vec<usize> = (0..xs.len()).filter(|&i| xs[i].is_finite()).collect();
-    order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    let path = !matches!(x_unit.as_str(), "s" | "Hz") && to_and_fro(&order.iter().map(|&i| xs[i]).collect::<Vec<_>>());
+    if !path {
+        order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    }
     let x: Vec<f64> = order.iter().map(|&i| xs[i] * kx).collect();
     let mut fig = Figure { title: title.to_string(), style: Style::Plot, x_label, x_unit: x_unit.clone(), x_per_div: 0.0, grid: Grid::Lines, ..Figure::default() };
     let mut units = Vec::new();
@@ -4438,7 +4711,7 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
             Samples { x: x.clone(), y: order.iter().map(|&i| col.get(i).map_or(f64::NAN, |v| v * ky)).collect() }
         };
         units.push(unit.clone());
-        fig.traces.push(Trace { name: label, unit, role, data: Arc::new(data), ..Trace::default() });
+        fig.traces.push(Trace { name: label, unit, role, path, data: Arc::new(data), ..Trace::default() });
     }
     // few points beside a curve of many are measured ones: marks, not a line
     let most = fig.traces.iter().map(|t| t.data.x.len()).max().unwrap_or(0);
@@ -4459,6 +4732,7 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
     let axis_name = |right: bool, unit: &str| -> String {
         let shown: Vec<&str> = fig.traces.iter().filter(|t| t.visible && t.right == right).map(|t| t.name.as_str()).collect();
         match shown.as_slice() {
+            [one] if path => one.to_string(),
             _ if unit == "V" => "Voltage".into(),
             _ if unit == "\u{b0}" => "Phase".into(),
             [one] => one.to_string(),
@@ -4624,7 +4898,7 @@ fn unlike(r: &Trace, t: &Trace, shift: f64) -> f64 {
 fn matches_for(fig: &Figure, i: usize, skip: &std::ops::Range<usize>) -> Vec<usize> {
     let Some(t) = fig.traces.get(i) else { return Vec::new() };
     let all: Vec<usize> = (0..fig.traces.len())
-        .filter(|&j| j != i && !skip.contains(&j) && fig.traces[j].visible && fig.traces[j].unit == t.unit && fig.traces[j].data.x.len() >= 2)
+        .filter(|&j| j != i && !skip.contains(&j) && fig.traces[j].visible && !fig.traces[j].path && fig.traces[j].unit == t.unit && fig.traces[j].data.x.len() >= 2)
         .collect();
     let measured: Vec<usize> = all.iter().copied().filter(|&j| !matches!(fig.traces[j].role, Role::Other(_))).collect();
     if measured.is_empty() { all } else { measured }
@@ -4646,7 +4920,7 @@ pub fn most_like(fig: &Figure, i: usize, skip: std::ops::Range<usize>) -> Option
 /// the widest overlap, so a simulation saved from 10 ms on lands on a record around its
 /// trigger. Returns the shift and the trace it matches.
 pub fn align_shift(fig: &Figure, i: usize, skip: std::ops::Range<usize>) -> Option<(f64, usize)> {
-    let t = fig.traces.get(i)?;
+    let t = fig.traces.get(i).filter(|t| !t.path)?;
     let (h0, h1) = (t.data.x.first()? - t.shift, t.data.x.last()? - t.shift);
     let mut best = (f64::INFINITY, t.shift, usize::MAX);
     for j in matches_for(fig, i, &skip) {
@@ -5076,7 +5350,7 @@ mod tests {
     #[test]
     fn ticks_share_the_prefix_in_the_title() {
         let ticks = |range: (f64, f64), unit: &str, log: bool, bare: bool| {
-            let t = axis_ticks(range.0, range.1, unit, 5.0, log, bare);
+            let t = axis_ticks(&Axis { unit: unit.into(), log, min: range.0, max: range.1, ..Axis::default() }, 5.0, bare);
             (t.major.iter().map(|m| m.1.clone()).collect::<Vec<_>>().join(" "), t.unit)
         };
         let is = |got: (String, String), labels: &str, unit: &str| assert_eq!(got, (labels.to_string(), unit.to_string()));
@@ -5284,6 +5558,154 @@ mod tests {
         // zoomed in far from the trigger the labels still differ
         assert_eq!(step_label(1.2342e-3, 2e-7, 1.235e-3, "s"), "1.2342ms");
         assert_eq!(step_label(1e-20, 2e-7, 1e-3, "s"), "0s");
+    }
+
+    /// A circle of `n` samples, from its rightmost point on.
+    fn circle(n: usize) -> Figure {
+        let at = |i: usize| i as f64 / (n - 1) as f64 * std::f64::consts::TAU;
+        let data = Samples { x: (0..n).map(|i| 2.0 * at(i).cos()).collect(), y: (0..n).map(|i| 2.0 * at(i).sin()).collect() };
+        let mut fig = Figure { style: Style::Plot, x_label: "CH1".into(), x_unit: "V".into(), y_label: "CH2".into(), ..Figure::default() };
+        fig.traces.push(Trace { name: "CH2 vs CH1".into(), path: true, data: Arc::new(data), ..Trace::default() });
+        fig.fit();
+        fig
+    }
+
+    /// The lines of a trace in a scene: those of more than `n` points.
+    fn curves(s: &Scene, n: usize) -> Vec<&Vec<[f32; 2]>> {
+        s.prims.iter().filter_map(|p| if let Prim::Line { pts, .. } = p { Some(pts).filter(|q| q.len() > n) } else { None }).collect()
+    }
+
+    fn extent(pts: &[[f32; 2]]) -> Bx {
+        pts.iter().fold(Bx::new(pts[0][0], pts[0][1], pts[0][0], pts[0][1]), |b, q| Bx::new(b.x0.min(q[0]), b.y0.min(q[1]), b.x1.max(q[0]), b.y1.max(q[1])))
+    }
+
+    #[test]
+    fn a_path_runs_to_and_fro() {
+        let mut fig = circle(401);
+        let t = &fig.traces[0];
+        // it comes by an x twice: no value there, but one at a sample or between two
+        assert_eq!(t.value_at(0.5), None);
+        let (x, y) = t.sample_at(100.0).unwrap();
+        assert!(x.abs() < 1e-9 && (y - 2.0).abs() < 1e-9, "{x} {y}");
+        assert!(t.sample_at(400.5).is_none());
+        let (lo, hi) = t.x_range().unwrap();
+        assert!((lo + 2.0).abs() < 1e-3 && hi == 2.0);
+        // all of it shows with a margin around, in one line
+        assert!(fig.view.x0 < -2.1 && fig.view.x1 > 2.1 && fig.view.y0 < -2.1 && fig.view.y1 > 2.1, "{:?}", fig.view);
+        let scene = render(&fig, &Look::light());
+        let found = curves(&scene, 100);
+        assert_eq!((found.len(), found[0].len()), (1, 401));
+        // a unit is as long across as it is up
+        fig.equal_scales(&Look::light());
+        let scene = render(&fig, &Look::light());
+        let b = extent(curves(&scene, 100)[0]);
+        assert!((b.w() / b.h() - 1.0).abs() < 0.01, "{b:?}");
+        // a dot on it, put where the pointer is nearest
+        let f = &scene.frame;
+        let at = fig.place_on(0, f, [f.px(0.1), f.py(-1.7)]);
+        fig.dots.push(Dot { trace: 0, x: at, ..Dot::default() });
+        let (x, y, v) = fig.dot_point(&fig.dots[0]).unwrap();
+        assert!((x - 0.1).abs() < 0.1 && (y + 2.0).abs() < 0.02 && y == v, "{x} {y}");
+        // labelled as a pair
+        fig.dots[0].label = true;
+        assert!(texts(&render(&fig, &Look::light())).iter().any(|t| t.starts_with('(') && t.ends_with("V)")));
+        // moved to a trace over an axis, it stays at its x
+        let line = Samples { x: vec![-2.0, 2.0], y: vec![-1.0, 1.0] };
+        fig.traces.push(Trace { data: Arc::new(line), ..Trace::default() });
+        fig.move_dot(0, 1);
+        assert!((fig.dots[0].x - x).abs() < 1e-9);
+        fig.move_dot(0, 0);
+        assert!((fig.dot_point(&fig.dots[0]).unwrap().0 - x).abs() < 0.05);
+        // the highest sample near a dot, by the samples
+        let (i, v) = fig.traces[0].extreme(80.0, 120.0, true).unwrap();
+        assert_eq!((i, v), (100.0, 2.0));
+    }
+
+    #[test]
+    fn a_path_leaves_the_plot_and_comes_back() {
+        let mut fig = circle(401);
+        // the right half of the circle, in two parts: out over the top, back in from below
+        (fig.view.x0, fig.view.x1) = (0.5, 2.5);
+        let scene = render(&fig, &Look::light());
+        let found = curves(&scene, 20);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|pts| extent(pts).x0 > scene.frame.plot.x0 - 40.0), "no line across what is outside");
+        // smoothed or filled in, it keeps its shape
+        for curve in [Curve::Smooth, Curve::Sinc] {
+            let mut fig = circle(21);
+            (fig.traces[0].curve, fig.traces[0].smooth) = (curve, 0.5);
+            let pts = trace_points(&fig.traces[0], -3.0, 3.0, 600, false);
+            assert!(pts.iter().all(|p| (p.0.hypot(p.1) - 2.0).abs() < 0.25), "{curve:?} {pts:?}");
+            assert!(curve == Curve::Smooth || pts.len() > 100);
+        }
+        // marks along it: evenly, not crowded where the samples are
+        let mut fig = circle(4001);
+        fig.traces[0].marker = Marker::Square;
+        let scene = render(&fig, &Look::light());
+        let marks = scene.prims.iter().find_map(|p| if let Prim::Marks { at, .. } = p { Some(at) } else { None }).unwrap();
+        let gaps: Vec<f32> = marks.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).collect();
+        let (lo, hi) = gaps.iter().fold((f32::MAX, 0.0f32), |(a, b), &g| (a.min(g), b.max(g)));
+        assert!(gaps.len() > 8 && lo > 0.8 * hi, "{gaps:?}");
+    }
+
+    #[test]
+    fn columns_measured_up_and_down_are_a_path() {
+        let names = ["V (V)".to_string(), "I (A)".to_string()];
+        let up: Vec<f64> = (0..50).map(|i| i as f64 * 0.1).collect();
+        let xs: Vec<f64> = up.iter().chain(up.iter().rev()).copied().collect();
+        let ys: Vec<f64> = xs.iter().enumerate().map(|(i, v)| v * v + if i < 50 { 0.0 } else { 0.5 }).collect();
+        let mut fig = from_columns(&names, &[xs.clone(), ys.clone()], "loop").unwrap();
+        assert!(fig.traces[0].path && fig.traces[0].data.x == xs);
+        // its axis has its name: no legend beside it, but one for two of them
+        assert_eq!((fig.y_label.as_str(), fig.legend_at()), ("I", Place::Off));
+        assert!(!render(&fig, &Look::light()).hits.iter().any(|h| h.item == Item::Legend));
+        fig.traces.push(fig.traces[0].clone());
+        assert!(render(&fig, &Look::light()).hits.iter().any(|h| h.item == Item::Legend));
+        // points listed in any order are not, nor what goes over time
+        let mixed: Vec<f64> = (0..100).map(|i| ((i * 37) % 100) as f64).collect();
+        let fig = from_columns(&names, &[mixed.clone(), mixed], "points").unwrap();
+        assert!(!fig.traces[0].path && fig.traces[0].data.x.windows(2).all(|w| w[0] < w[1]));
+        let fig = from_columns(&["Time (s)".to_string(), "V (V)".to_string()], &[xs, ys], "record").unwrap();
+        assert!(!fig.traces[0].path);
+    }
+
+    #[test]
+    fn a_filled_trace_goes_down_to_zero() {
+        let mut fig = Figure { style: Style::Plot, x_label: "Voltage".into(), x_unit: "V".into(), y_label: "Samples".into(), y_unit: "%".into(), ..Figure::default() };
+        // two bars and a gap between them
+        let data = Samples { x: vec![0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0], y: vec![0.0, 5.0, 5.0, 0.0, f64::NAN, 0.0, 8.0, 8.0, 0.0] };
+        fig.traces.push(Trace { name: "CH1".into(), unit: "%".into(), area: true, data: Arc::new(data), ..Trace::default() });
+        fig.fit();
+        let areas = |fig: &Figure| {
+            let scene = render(fig, &Look::light());
+            let all: Vec<(Vec<[f32; 2]>, f32)> =
+                scene.prims.iter().filter_map(|p| if let Prim::Area { pts, base, .. } = p { Some((pts.clone(), *base)) } else { None }).collect();
+            (all, scene)
+        };
+        let (all, scene) = areas(&fig);
+        assert_eq!(all.len(), 2, "one for each bar");
+        assert!(all.iter().all(|(_, base)| (base - scene.frame.py(0.0)).abs() < 0.01));
+        // no dots on the corners of the bars
+        assert!(!scene.prims.iter().any(|p| matches!(p, Prim::Marks { .. })));
+        assert!(svg(&scene).matches("<polygon").count() >= 2);
+        assert!(crate::pdf::write(&scene, "bars", 16.0).starts_with(b"%PDF"));
+        // levels have no zero to stand on: down to the plot's bottom
+        fig.traces[0].unit = "dBV".into();
+        let (all, scene) = areas(&fig);
+        assert!(all.iter().all(|(_, base)| *base == scene.frame.plot.y1));
+    }
+
+    #[test]
+    fn counts_have_whole_numbers() {
+        let mut fig = Figure { style: Style::Plot, x_label: "Code".into(), x_unit: String::new(), y_label: "Records".into(), y_unit: String::new(), ..Figure::default() };
+        let data = Samples { x: vec![0.0, 1.0, 2.0, 3.0], y: vec![0.0, 2.0, 1.0, 3.0] };
+        fig.traces.push(Trace { data: Arc::new(data), unit: String::new(), ..Trace::default() });
+        fig.fit();
+        let numbers = |fig: &Figure| texts(&render(fig, &Look::light())).into_iter().filter(|t| t.parse::<f64>().is_ok()).collect::<Vec<_>>();
+        assert!(numbers(&fig).iter().all(|t| !t.contains('.')), "{:?}", numbers(&fig));
+        // with a value between them, the axis has the halves again
+        fig.traces[0].data = Arc::new(Samples { x: vec![0.0, 1.0, 2.0, 3.0], y: vec![0.0, 2.5, 1.0, 3.0] });
+        assert!(numbers(&fig).iter().any(|t| t.contains('.')), "{:?}", numbers(&fig));
     }
 
     #[test]

@@ -28,7 +28,7 @@ struct Scale {
 impl Scale {
     fn new(a: &Axis, target: f32, look: &Look) -> Scale {
         // the unit goes in the title, where there is one
-        let mut t = chart::axis_ticks(a.min, a.max, &a.unit, target as f64, a.log, !a.label.is_empty());
+        let mut t = chart::axis_ticks(a, target as f64, !a.label.is_empty());
         Scale { title: chart::axis_title(&a.label, &t.unit), minor: std::mem::take(&mut t.minor), major: t.labels(look).collect() }
     }
 
