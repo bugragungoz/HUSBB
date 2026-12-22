@@ -50,6 +50,16 @@ pub fn primary(ui: &mut Ui, icon: Option<Icon>, label: &str, enabled: bool) -> R
     draw_button(ui, icon, label, enabled, false, Kind::Primary)
 }
 
+/// How wide [`button`] is with this icon and label.
+pub fn width_of_button(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
+    button_width(ui, icon, label).0
+}
+
+/// How wide [`segmented`] is with these labels.
+pub fn width_of_segmented(ui: &Ui, labels: &[&str]) -> f32 {
+    labels.iter().map(|l| ui.painter().layout_no_wrap((*l).to_string(), font(), theme::p().ink).size().x + SEG_PAD).sum()
+}
+
 fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> (f32, std::sync::Arc<egui::Galley>) {
     let t = theme::p();
     // no colour of its own: the painter gives it the colour of the state (disabled, on accent)
@@ -263,6 +273,9 @@ pub fn segmented_icons<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &
     segmented_with(ui, value, &segs, None)
 }
 
+/// Room beside the text of a segment, both sides together.
+const SEG_PAD: f32 = 22.0;
+
 #[derive(Clone, Copy)]
 pub enum Seg<'a> {
     Text(&'a str),
@@ -281,7 +294,7 @@ fn segmented_sized<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T,
     let widths: Vec<f32> = items
         .iter()
         .map(|(_, s)| match s {
-            Seg::Text(s) => text_w(s) + 22.0,
+            Seg::Text(s) => text_w(s) + SEG_PAD,
             Seg::Colored(s, _) => text_w(s) + 32.0,
             Seg::Icon(..) => 32.0,
         })

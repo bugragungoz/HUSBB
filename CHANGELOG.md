@@ -187,6 +187,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   goes to the corner where it hides the least, the mean of a histogram and the σ lines of a
   distribution show on the screen as they do in the file, and statistics at the markers have
   their columns once there are markers.
+- **Graphs hold together in a small window.** As a graph narrows, its header moves the actions
+  into a menu, then calls the channels 1, 2 and M, then moves the settings of the graph into the
+  menu too, and the toolbar does likewise; before, controls ran over one another or off the edge.
+  The columns of the statistics keep inside the graph and never show half a number, and a legend
+  that would cover a good part of a small graph leaves the names to the table under it.
 - **Trends and distributions in the channels' colours**, and in the theme's for more of them,
   on screen, in files and in figures alike. A trend is named after what it shows (Trend of
   Frequency), its statistics have the digits to tell the values apart (999.60 Hz to 1.0008 kHz),
@@ -234,6 +239,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - A passive filter whose gain wavers about 0 dB in its pass band was given a phase margin; there
   is one now only where the gain has risen above 0 dB.
 - A trend's first record was at 0.3 µs or so instead of 0 s.
+- The message at the end of a Bode sweep lay over the frequency axis; in the Bode view the line
+  beside the start button says it.
 - On the light themes, the channels in the Graphs view were darker than everywhere else.
 - HUSBB read through all the fonts of the computer at the start; exported images no longer need
   them.

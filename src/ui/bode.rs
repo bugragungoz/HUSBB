@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use super::icons::Icon;
 use super::plot::{self, PlotView, Tool};
-use super::{APP_NAME, HusbbApp, MODEL, controls, theme, widgets};
+use super::{APP_NAME, HusbbApp, MODEL, ViewMode, controls, theme, widgets};
 
 /// The sweep and the two graph views, kept while the app runs.
 #[derive(Default)]
@@ -68,7 +68,10 @@ pub fn tick(app: &mut HusbbApp, shared: &Shared, ready: bool) {
             finished = Some(sweep.status.clone());
         }
     }
-    if let Some(msg) = finished {
+    // in this view the line beside the start button says it
+    if let Some(msg) = finished
+        && app.prefs.view != ViewMode::Bode
+    {
         app.snack(msg);
     }
 }
@@ -109,7 +112,7 @@ pub fn view(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) -> Re
     let top = Rect::from_min_max(area.min, pos2(area.right(), mid));
     let bottom = Rect::from_min_max(pos2(area.left(), mid + 1.0), area.max);
     ui.painter().line_segment([pos2(area.left(), mid), pos2(area.right(), mid)], Stroke::new(1.0, t.line));
-    let opts = plot::Opts { tool: Tool::Pointer, grid: true, legend: false, points: true, hover: !app.ephemeral, focused: false, left: app.bode.left };
+    let opts = plot::Opts { tool: Tool::Pointer, grid: true, legend: false, legend_part: 1.0, points: true, hover: !app.ephemeral, focused: false, left: app.bode.left };
     let o1 = plot::show(ui, top.shrink2(vec2(8.0, 6.0)), ui.scope_id().with("bode_gain"), &gain, &mut app.bode.views[0], &opts);
     let o2 = plot::show(ui, bottom.shrink2(vec2(8.0, 6.0)), ui.scope_id().with("bode_phase"), &phase, &mut app.bode.views[1], &opts);
     let left = o1.left.max(o2.left);

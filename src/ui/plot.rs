@@ -151,6 +151,8 @@ pub struct Opts {
     pub tool: Tool,
     pub grid: bool,
     pub legend: bool,
+    /// The largest part of the plot the legend may take; a larger one is left out.
+    pub legend_part: f32,
     /// Dots on the samples.
     pub points: bool,
     /// Pointer readout (off for automated screenshots).
@@ -421,11 +423,11 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             out.action = Some(Action::ToFigure);
             ui.close();
         }
-        if ui.button("Export graph...").clicked() {
+        if ui.button("Export this graph...").clicked() {
             out.action = Some(Action::Export);
             ui.close();
         }
-        if ui.button("Copy as image").clicked() {
+        if ui.button("Copy as an image").clicked() {
             out.action = Some(Action::CopyImage);
             ui.close();
         }
@@ -533,7 +535,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
     p.add(Shape::Text(TextShape::new(pos2(outer.left() + 2.0, plot.center().y + gw / 2.0), g, theme::p().muted).with_angle(-std::f32::consts::FRAC_PI_2)));
 
     if opts.legend {
-        legend(&p, plot, chart, (&xa, &ya), &mut view.corner);
+        legend(&p, plot, chart, (&xa, &ya), &mut view.corner, opts.legend_part);
     }
 
     // pointer readout
@@ -724,7 +726,7 @@ fn draw_note(p: &egui::Painter, at: Pos2, text: &str) {
 /// The names of the traces in the `corner` of the plot (top right, top left, bottom right, bottom
 /// left) where they hide the least of them. They change it only for one that is clearly better,
 /// so that a live signal does not send them to and fro.
-fn legend(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis), corner: &mut usize) {
+fn legend(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis), corner: &mut usize, part: f32) {
     let named: Vec<&Series> = chart.series.iter().filter(|s| !s.name.is_empty()).collect();
     if named.is_empty() {
         return;
@@ -732,6 +734,9 @@ fn legend(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis)
     let font = FontId::proportional(11.5);
     let w = named.iter().map(|s| p.layout_no_wrap(s.name.clone(), font.clone(), theme::p().ink).size().x).fold(0.0, f32::max) + 38.0;
     let h = 8.0 + 17.0 * named.len() as f32;
+    if w * h > part * plot.area() {
+        return;
+    }
     let place = |k: usize| {
         let x = if k.is_multiple_of(2) { plot.right() - w - 8.0 } else { plot.left() + 8.0 };
         let y = if k < 2 { plot.top() + 8.0 } else { plot.bottom() - h - 8.0 };

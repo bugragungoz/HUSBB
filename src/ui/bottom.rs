@@ -623,11 +623,11 @@ fn thin(pts: &[[f64; 2]], t0: f64, t1: f64, columns: usize) -> Vec<[f64; 2]> {
 
 fn elapsed(t: f64) -> String {
     if t < 120.0 {
-        format!("{t:.0} s")
+        format!("{t:.0}s")
     } else if t < 7200.0 {
         format!("{:.0}:{:02.0}", (t / 60.0).floor(), t % 60.0)
     } else {
-        format!("{:.1} h", t / 3600.0)
+        format!("{:.1}h", t / 3600.0)
     }
 }
 

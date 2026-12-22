@@ -16,7 +16,7 @@ use husbb::{fonts, graph_page};
 
 use super::analysis::{Derived, MeasItem, Pipeline, Source, format_sig, format_value};
 use super::brand::{self, Branding};
-use super::icons::Icon;
+use super::icons::{self, Icon};
 use super::plot::{self, Action, PlotView, Tool};
 use super::{APP_NAME, HusbbApp, MODEL, figure_view, theme, widgets};
 
@@ -747,6 +747,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
     let w = ui.available_width();
     let compact = w < 1180.0;
     let tight = w < 960.0;
+    let tiny = w < 800.0;
     let gp = &mut app.prefs.graph;
     let tools: Vec<(Tool, Icon, &str)> = Tool::ALL.iter().map(|t| (*t, t.icon(), t.tip())).collect();
     widgets::segmented_icons(ui, &mut gp.tool, &tools);
@@ -777,7 +778,8 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
     ];
     if compact {
         let on = switches.iter().filter(|(_, f, _)| **f).count();
-        let resp = widgets::button(ui, Some(Icon::Caret), &format!("Show ({on})")).on_hover_text("Grid, legend, dots and statistics");
+        let (icon, label) = if tiny { (Icon::Eye, String::new()) } else { (Icon::Caret, format!("Show ({on})")) };
+        let resp = widgets::button(ui, Some(icon), &label).on_hover_text("Show or hide: grid, legend, dots and statistics");
         egui::Popup::menu(&resp).width(250.0).show(|ui| {
             for (label, flag, tip) in switches {
                 widgets::check(ui, flag, label).on_hover_text(tip);
@@ -790,22 +792,33 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, window: Window,
             }
         }
     }
-    widgets::divider(ui, 22.0);
-    widgets::segmented_icons(
-        ui,
-        &mut gp.arrange,
-        &[
-            (Arrange::One, Icon::LayoutOne, "One graph"),
-            (Arrange::Rows, Icon::LayoutRows, "Two graphs, one above the other"),
-            (Arrange::Columns, Icon::LayoutCols, "Two graphs side by side"),
-            (Arrange::Grid, Icon::LayoutGrid, "Four graphs"),
-        ],
-    );
+    let layouts = [
+        (Arrange::One, Icon::LayoutOne, "One graph"),
+        (Arrange::Rows, Icon::LayoutRows, "Two graphs, one above the other"),
+        (Arrange::Columns, Icon::LayoutCols, "Two graphs side by side"),
+        (Arrange::Grid, Icon::LayoutGrid, "Four graphs"),
+    ];
+    if tiny {
+        let now = layouts.iter().find(|(a, ..)| *a == gp.arrange).map_or(Icon::LayoutOne, |(_, icon, _)| *icon);
+        let resp = widgets::button(ui, Some(now), "").on_hover_text("How many graphs, and where");
+        egui::Popup::menu(&resp).width(230.0).show(|ui| {
+            for (a, _, label) in layouts {
+                if ui.selectable_label(gp.arrange == a, label).clicked() {
+                    gp.arrange = a;
+                }
+            }
+        });
+    } else {
+        widgets::divider(ui, 22.0);
+        widgets::segmented_icons(ui, &mut gp.arrange, &layouts);
+    }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if widgets::button(ui, Some(Icon::Export), if compact { "Export..." } else { "Export graph..." })
-            .on_hover_text("PNG, SVG, PDF or CSV of the selected graph or of all of them")
-            .clicked()
-        {
+        let label = match (tiny, compact) {
+            (true, _) => "",
+            (_, true) => "Export...",
+            _ => "Export graph...",
+        };
+        if widgets::button(ui, Some(Icon::Export), label).on_hover_text("PNG, SVG, PDF or CSV of the selected graph or of all of them").clicked() {
             app.graph.export_open = true;
         }
         if widgets::button(ui, Some(Icon::Figure), if compact { "" } else { "To figure" }).on_hover_text(TO_FIGURE_TIP).clicked() {
@@ -912,7 +925,10 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     let need = 12.0 + if head { 17.0 } else { 0.0 } + if cols { 15.0 + 17.0 * rows as f32 } else { 0.0 };
     let stats_h = if app.prefs.graph.stats { need.clamp(30.0, (r.height() * 0.42).max(30.0)) } else { 0.0 };
     let plot_rect = Rect::from_min_max(pos2(r.left(), header.bottom()), pos2(r.right(), r.bottom() - stats_h));
-    let opts = plot::Opts { tool: app.prefs.graph.tool, grid: built.chart.grid, legend: built.chart.legend, points: app.prefs.graph.points, hover, focused, left: 0.0 };
+    // the table under a small graph has the names and their colours: no legend over a good part of it
+    let legend_part = if stats_h > 0.0 && cols { 0.07 } else { 1.0 };
+    let gp = &app.prefs.graph;
+    let opts = plot::Opts { tool: gp.tool, grid: built.chart.grid, legend: built.chart.legend, legend_part, points: gp.points, hover, focused, left: 0.0 };
     let id = ui.scope_id().with(("graph", i));
     let out = plot::show(ui, plot_rect.shrink2(vec2(6.0, 4.0)), id, &built.chart, &mut app.graph.views[i], &opts);
     if out.pressed || out.hovered && ui.input(|inp| inp.pointer.any_pressed()) {
@@ -972,157 +988,266 @@ fn panel(app: &mut HusbbApp, ui: &mut Ui, i: usize, r: Rect, d: Option<&Derived>
     out.x_changed
 }
 
-/// The kind selector, the sources and the options of one graph.
+/// Room between two controls of a header.
+const GAP: f32 = 6.0;
+
+/// How far the header of a graph gives way to its width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fold {
+    /// Everything in the row.
+    Open,
+    /// The actions in a menu.
+    Actions,
+    /// And the sources as 1, 2 and M.
+    Names,
+    /// And the settings of the graph's kind in the menu.
+    Settings,
+}
+
+impl Fold {
+    /// The first that fits a header `room` wide, for the widths of its parts: the kind selector,
+    /// the sources with their names and without, the settings, the actions and the menu.
+    fn of(room: f32, kind: f32, named: f32, short: f32, settings: f32, actions: f32, menu: f32) -> Fold {
+        [(Fold::Open, kind + named + settings + actions), (Fold::Actions, kind + named + settings + menu), (Fold::Names, kind + short + settings + menu)]
+            .into_iter()
+            .find(|(_, w)| *w <= room)
+            .map_or(Fold::Settings, |(f, _)| f)
+    }
+}
+
+const KIND_W: f32 = 112.0;
+const BINS: [usize; 7] = [16, 32, 40, 64, 128, 256, 512];
+const BINS_W: f32 = 82.0;
+const ITEM_W: f32 = 170.0;
+const ACTION: f32 = 24.0;
+
+fn short_name(s: Source) -> &'static str {
+    match s {
+        Source::Ch1 => "1",
+        Source::Ch2 => "2",
+        Source::Math => "M",
+    }
+}
+
+/// The kind selector, the sources, the settings and the actions of one graph.
 fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
-    ui.spacing_mut().item_spacing.x = 6.0;
+    ui.spacing_mut().item_spacing.x = GAP;
     let mut action = None;
-    let n_snaps = app.graph.snapshots.len();
+    let snaps = !app.graph.snapshots.is_empty();
     let items = app.prefs.items.clone();
     let cfg = &mut app.prefs.graph.panels[i];
     let kinds: Vec<(Kind, String)> = Kind::ALL.iter().map(|k| (*k, k.label().to_string())).collect();
     let before = cfg.kind;
-    widgets::combo(ui, &format!("graph_kind_{i}"), &mut cfg.kind, 112.0, &kinds);
+    let room = ui.available_width();
+    widgets::combo(ui, &format!("graph_kind_{i}"), &mut cfg.kind, KIND_W, &kinds);
     if cfg.kind != before {
         *cfg = PanelCfg { sources: cfg.sources, snapshots: cfg.snapshots, ..PanelCfg::of(cfg.kind) };
         app.graph.views[i] = PlotView::default();
     }
-    let cfg = &mut app.prefs.graph.panels[i];
-    if cfg.kind.uses_sources() {
-        for src in Source::ALL {
+    let view = &mut app.graph.views[i];
+    let marked = view.markers.iter().any(Option::is_some) || !view.notes.is_empty();
+    let sources = if cfg.kind.uses_sources() { &Source::ALL[..] } else { &[] };
+    let snaps = snaps && !matches!(cfg.kind, Kind::Trend | Kind::Distribution);
+    let fold = {
+        let chips = |name: fn(Source) -> &'static str| sources.iter().map(|s| chip_width(ui, name(*s), true) + GAP).sum::<f32>();
+        let named = chips(Source::label) + if snaps { chip_width(ui, "Snapshots", false) + GAP } else { 0.0 };
+        let short = chips(short_name) + if snaps { ICON_CHIP + GAP } else { 0.0 };
+        let actions = if marked { 5.0 } else { 4.0 } * (ACTION + GAP) - GAP;
+        Fold::of(room, KIND_W + GAP, named, short, settings_width(ui, cfg, &items), actions, ACTION)
+    };
+    for src in sources {
+        if fold < Fold::Names {
             chip(ui, src.label(), Some(src.color()), &mut cfg.sources[src.index()]);
+        } else {
+            chip(ui, short_name(*src), Some(src.color()), &mut cfg.sources[src.index()]).on_hover_text(src.label());
         }
     }
-    if n_snaps > 0 && cfg.kind != Kind::Trend && cfg.kind != Kind::Distribution {
+    if snaps && fold < Fold::Names {
         chip(ui, "Snapshots", None, &mut cfg.snapshots);
+    } else if snaps {
+        icon_chip(ui, Icon::Camera, "Snapshots", &mut cfg.snapshots);
     }
+    if fold < Fold::Settings {
+        settings(ui, cfg, view, i, &items);
+    }
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let clear = |v: &mut PlotView| {
+            v.markers = [None, None];
+            v.notes.clear();
+        };
+        if fold == Fold::Open {
+            if widgets::icon_button(ui, Icon::Export, "Export this graph...", ACTION).clicked() {
+                action = Some(Action::Export);
+            }
+            if widgets::icon_button(ui, Icon::Figure, TO_FIGURE_TIP, ACTION).clicked() {
+                action = Some(Action::ToFigure);
+            }
+            if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", ACTION).clicked() {
+                action = Some(Action::CopyImage);
+            }
+            if widgets::icon_button(ui, Icon::Fit, "Fit to data (double-click the graph)", ACTION).clicked() {
+                view.fit();
+            }
+            if marked && widgets::icon_button(ui, Icon::Close, "Clear the markers and notes", ACTION).clicked() {
+                clear(view);
+            }
+            return;
+        }
+        let more = widgets::icon_button(ui, Icon::Caret, if fold == Fold::Settings { "Settings and actions of this graph" } else { "Graph actions" }, ACTION);
+        let menu = egui::Popup::menu(&more).width(if fold == Fold::Settings { 300.0 } else { 210.0 });
+        menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            if fold == Fold::Settings && settings_menu(ui, cfg, view, &items) {
+                ui.separator();
+            }
+            for (label, tip, what) in [
+                ("Send to figure", TO_FIGURE_TIP, Action::ToFigure),
+                ("Export this graph...", "PNG, SVG, PDF or CSV", Action::Export),
+                ("Copy as an image", "The graph as it shows, to paste into a document", Action::CopyImage),
+            ] {
+                if ui.button(label).on_hover_text(tip).clicked() {
+                    action = Some(what);
+                    ui.close();
+                }
+            }
+            if ui.button("Fit to data").clicked() {
+                view.fit();
+                ui.close();
+            }
+            if marked && ui.button("Clear the markers and notes").clicked() {
+                clear(view);
+                ui.close();
+            }
+        });
+    });
+    action
+}
+
+/// How wide [`settings`] is.
+fn settings_width(ui: &Ui, cfg: &PanelCfg, items: &[MeasItem]) -> f32 {
+    let row = |w: &[f32]| w.iter().map(|w| w + GAP).sum::<f32>();
+    const DIVIDER: f32 = 13.0;
     match cfg.kind {
+        Kind::Spectrum => row(&[DIVIDER, widgets::width_of_segmented(ui, &["dBV", "Vrms"]), chip_width(ui, "Log f", false)]),
+        Kind::Histogram => row(&[DIVIDER, BINS_W]),
+        Kind::Distribution => row(&[DIVIDER, BINS_W, ITEM_W]),
+        Kind::Trend => row(&[widgets::width_of_button(ui, None, &shown_label(cfg, items)), widgets::width_of_segmented(ui, &["Values", "Deviation %"])]),
+        Kind::Waveform | Kind::Xy => 0.0,
+    }
+}
+
+/// The measurements a trend shows.
+fn shown_items(cfg: &PanelCfg, items: &[MeasItem]) -> Vec<MeasItem> {
+    trend_items(cfg, items, &|it: &MeasItem| it.kind.unit(if it.source == Source::Math { "" } else { "V" }))
+}
+
+fn shown_label(cfg: &PanelCfg, items: &[MeasItem]) -> String {
+    format!("Measurements ({})", shown_items(cfg, items).len())
+}
+
+/// What a graph of its kind has to set, in the row of its header.
+fn settings(ui: &mut Ui, cfg: &mut PanelCfg, view: &mut PlotView, i: usize, items: &[MeasItem]) {
+    match cfg.kind {
+        Kind::Waveform | Kind::Xy => {}
         Kind::Spectrum => {
             widgets::divider(ui, 18.0);
-            let mut unit = cfg.db;
-            if widgets::segmented(ui, &mut unit, &[(true, "dBV"), (false, "Vrms")]) {
-                cfg.db = unit;
-                app.graph.views[i].y = None;
-            }
-            let mut log = cfg.log_x;
-            if chip(ui, "Log f", None, &mut log).changed() {
-                cfg.log_x = log;
-                app.graph.views[i].x = None;
+            level_unit(ui, cfg, view);
+            if chip(ui, "Log f", None, &mut cfg.log_x).changed() {
+                view.x = None;
             }
         }
         Kind::Histogram | Kind::Distribution => {
             widgets::divider(ui, 18.0);
-            let bins: Vec<(usize, String)> = [16usize, 32, 40, 64, 128, 256, 512].iter().map(|&b| (b, format!("{b} bins"))).collect();
-            widgets::combo(ui, &format!("graph_bins_{i}"), &mut cfg.bins, 82.0, &bins);
+            let bins: Vec<(usize, String)> = BINS.iter().map(|&b| (b, format!("{b} bins"))).collect();
+            widgets::combo(ui, &format!("graph_bins_{i}"), &mut cfg.bins, BINS_W, &bins);
+            if cfg.kind == Kind::Distribution {
+                let list: Vec<(Option<MeasItem>, String)> = items.iter().map(|it| (Some(*it), it.label())).collect();
+                cfg.item = cfg.item.or(items.first().copied());
+                widgets::combo(ui, &format!("graph_item_{i}"), &mut cfg.item, ITEM_W, &list);
+            }
         }
-        _ => {}
-    }
-    if cfg.kind == Kind::Distribution {
-        let list: Vec<(Option<MeasItem>, String)> = items.iter().map(|it| (Some(*it), it.label())).collect();
-        if cfg.item.is_none() {
-            cfg.item = items.first().copied();
-        }
-        widgets::combo(ui, &format!("graph_item_{i}"), &mut cfg.item, 170.0, &list);
-    }
-    if cfg.kind == Kind::Trend {
-        let unit_of = |it: &MeasItem| it.kind.unit(if it.source == Source::Math { "" } else { "V" });
-        let current = trend_items(cfg, &items, &unit_of);
-        let b = widgets::button(ui, None, &format!("Measurements ({})", current.len()));
-        egui::Popup::menu(&b).width(240.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            if cfg.items.is_empty() {
-                cfg.items = current.clone();
-            }
-            for it in &items {
-                let mut on = cfg.items.contains(it);
-                if widgets::check(ui, &mut on, &it.label()).changed() {
-                    if on {
-                        cfg.items.push(*it);
-                    } else {
-                        cfg.items.retain(|x| x != it);
-                    }
-                }
-            }
-            if items.is_empty() {
-                widgets::caption(ui, "Add measurements in the Measure tab.");
-            }
-        });
-        let mut rel = cfg.relative;
-        if widgets::segmented(ui, &mut rel, &[(false, "Values"), (true, "Deviation %")]) {
-            cfg.relative = rel;
-            app.graph.views[i].y = None;
+        Kind::Trend => {
+            let b = widgets::button(ui, None, &shown_label(cfg, items));
+            egui::Popup::menu(&b).width(240.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| trend_list(ui, cfg, items));
+            deviation(ui, cfg, view);
         }
     }
-    let marked = {
-        let v = &app.graph.views[i];
-        v.markers.iter().any(Option::is_some) || !v.notes.is_empty()
+}
+
+/// The same, one under the other in the menu of a narrow graph. False where there is nothing.
+fn settings_menu(ui: &mut Ui, cfg: &mut PanelCfg, view: &mut PlotView, items: &[MeasItem]) -> bool {
+    let bins = |ui: &mut Ui, bins: &mut usize| {
+        widgets::caption(ui, "Bins");
+        let names = BINS.map(|b| b.to_string());
+        let list: Vec<(usize, &str)> = BINS.iter().zip(&names).map(|(b, n)| (*b, n.as_str())).collect();
+        widgets::segmented(ui, bins, &list);
     };
-    // the icons need about 130 px; in a narrow graph they fold into one menu
-    let roomy = ui.available_width() >= if marked { 154.0 } else { 126.0 };
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if roomy {
-            if widgets::icon_button(ui, Icon::Export, "Export this graph...", 24.0).clicked() {
-                action = Some(Action::Export);
+    match cfg.kind {
+        Kind::Waveform | Kind::Xy => return false,
+        Kind::Spectrum => {
+            level_unit(ui, cfg, view);
+            if widgets::check(ui, &mut cfg.log_x, "Logarithmic frequency axis").changed() {
+                view.x = None;
             }
-            if widgets::icon_button(ui, Icon::Figure, TO_FIGURE_TIP, 24.0).clicked() {
-                action = Some(Action::ToFigure);
-            }
-            if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", 24.0).clicked() {
-                action = Some(Action::CopyImage);
-            }
-            if widgets::icon_button(ui, Icon::Fit, "Fit to data (double-click the graph)", 24.0).clicked() {
-                app.graph.views[i].fit();
-            }
-            if marked && widgets::icon_button(ui, Icon::Close, "Clear the markers and notes", 24.0).clicked() {
-                let v = &mut app.graph.views[i];
-                v.markers = [None, None];
-                v.notes.clear();
-            }
-        } else {
-            let more = widgets::icon_button(ui, Icon::Caret, "Graph actions", 24.0);
-            egui::Popup::menu(&more).width(210.0).show(|ui| {
-                if ui.button("Send to figure").on_hover_text(TO_FIGURE_TIP).clicked() {
-                    action = Some(Action::ToFigure);
-                }
-                if ui.button("Export this graph...").clicked() {
-                    action = Some(Action::Export);
-                }
-                if ui.button("Copy as an image").clicked() {
-                    action = Some(Action::CopyImage);
-                }
-                if ui.button("Fit to data").clicked() {
-                    app.graph.views[i].fit();
-                }
-                if marked && ui.button("Clear the markers and notes").clicked() {
-                    let v = &mut app.graph.views[i];
-                    v.markers = [None, None];
-                    v.notes.clear();
+        }
+        Kind::Histogram => bins(ui, &mut cfg.bins),
+        Kind::Distribution => {
+            bins(ui, &mut cfg.bins);
+            widgets::caption(ui, "Measurement");
+            cfg.item = cfg.item.or(items.first().copied());
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                for it in items {
+                    if ui.selectable_label(cfg.item == Some(*it), it.label()).clicked() {
+                        cfg.item = Some(*it);
+                    }
                 }
             });
         }
-    });
-    action
+        Kind::Trend => {
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| trend_list(ui, cfg, items));
+            deviation(ui, cfg, view);
+        }
+    }
+    true
+}
+
+fn level_unit(ui: &mut Ui, cfg: &mut PanelCfg, view: &mut PlotView) {
+    if widgets::segmented(ui, &mut cfg.db, &[(true, "dBV"), (false, "Vrms")]) {
+        view.y = None;
+    }
+}
+
+fn deviation(ui: &mut Ui, cfg: &mut PanelCfg, view: &mut PlotView) {
+    if widgets::segmented(ui, &mut cfg.relative, &[(false, "Values"), (true, "Deviation %")]) {
+        view.y = None;
+    }
+}
+
+/// The measurements a trend can show, those it shows ticked.
+fn trend_list(ui: &mut Ui, cfg: &mut PanelCfg, items: &[MeasItem]) {
+    if cfg.items.is_empty() {
+        cfg.items = shown_items(cfg, items);
+    }
+    for it in items {
+        let mut on = cfg.items.contains(it);
+        if widgets::check(ui, &mut on, &it.label()).changed() {
+            if on {
+                cfg.items.push(*it);
+            } else {
+                cfg.items.retain(|x| x != it);
+            }
+        }
+    }
+    if items.is_empty() {
+        widgets::caption(ui, "Add measurements in the Measure tab.");
+    }
 }
 
 /// An on/off chip, e.g. a source of the graph. On: filled with the source's dot; off: an outline
 /// with a hollow dot.
 fn chip(ui: &mut Ui, label: &str, color: Option<Color32>, on: &mut bool) -> egui::Response {
     let t = theme::p();
-    let font = FontId::new(11.5, theme::medium());
-    let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.ink);
-    let pad = if color.is_some() { 26.0 } else { 18.0 };
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(g.size().x + pad, 22.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
+    let (rect, resp) = chip_frame(ui, chip_width(ui, label, color.is_some()), on);
     let p = ui.painter();
-    let fill = if *on {
-        t.seg_on
-    } else if resp.hovered() {
-        t.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect(rect, theme::ctl_radius(22.0), fill, Stroke::new(1.0, if *on { t.line_strong } else { t.line }), StrokeKind::Inside);
     let mut x = rect.left() + 9.0;
     if let Some(c) = color {
         let center = pos2(x + 3.5, rect.center().y);
@@ -1133,8 +1258,78 @@ fn chip(ui: &mut Ui, label: &str, color: Option<Color32>, on: &mut bool) -> egui
         }
         x += 12.0;
     }
-    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, if *on { t.seg_on_ink } else { t.muted });
+    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, chip_font(), if *on { t.seg_on_ink } else { t.muted });
     resp
+}
+
+/// The same with an icon in place of the words.
+fn icon_chip(ui: &mut Ui, icon: Icon, tip: &str, on: &mut bool) -> egui::Response {
+    let (rect, resp) = chip_frame(ui, ICON_CHIP, on);
+    let ink = if *on { theme::p().seg_on_ink } else { theme::p().muted };
+    icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), icon, ink);
+    resp.on_hover_text(tip)
+}
+
+const ICON_CHIP: f32 = 30.0;
+
+fn chip_font() -> FontId {
+    FontId::new(11.5, theme::medium())
+}
+
+fn chip_width(ui: &Ui, label: &str, dot: bool) -> f32 {
+    ui.painter().layout_no_wrap(label.to_string(), chip_font(), theme::p().ink).size().x + if dot { 26.0 } else { 18.0 }
+}
+
+fn chip_frame(ui: &mut Ui, width: f32, on: &mut bool) -> (Rect, egui::Response) {
+    let t = theme::p();
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let fill = if *on {
+        t.seg_on
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect(rect, theme::ctl_radius(22.0), fill, Stroke::new(1.0, if *on { t.line_strong } else { t.line }), StrokeKind::Inside);
+    (rect, resp)
+}
+
+/// Where the columns of a table end, for columns as wide as `w` in `room`: well apart, closer
+/// together in a narrow graph, then with the names cut short, though not so far that "Frequency
+/// CH1" and "Frequency CH2" read the same. A column there is still no room for is left out, as
+/// half a number reads as another one.
+fn column_ends(w: &[f32], room: f32) -> Vec<f32> {
+    const GAP: f32 = 22.0;
+    const NEAR: f32 = 11.0;
+    const NAME: f32 = 92.0;
+    let all: f32 = w.iter().sum();
+    // the gap after the names is a little wider than the others
+    let lead = 1.25;
+    let gaps = (w.len() as f32 - 2.0).max(0.0) + lead;
+    let gap = ((room - all) / gaps).clamp(NEAR, GAP);
+    let over = (all + gaps * gap - room).max(0.0);
+    let mut x = 0.0;
+    let ends = w.iter().enumerate().map(|(k, wk)| {
+        let wk = if k == 0 { (wk - over).max(NAME.min(*wk)) } else { *wk };
+        x += match k {
+            0 => wk,
+            1 => lead * gap + wk,
+            _ => gap + wk,
+        };
+        x
+    });
+    ends.enumerate().take_while(|(k, x)| *k == 0 || *x <= room + 0.5).map(|(_, x)| x).collect()
+}
+
+/// A line of text, cut with an ellipsis where it is wider than `width`.
+fn shortened(text: &str, font: FontId, ink: Color32, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width + 0.5);
+    job
 }
 
 fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
@@ -1144,8 +1339,15 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     let inner = r.shrink2(vec2(14.0, 6.0));
     let mut y = inner.top();
     if !t.header.is_empty() {
-        let r = p.text(pos2(inner.left(), y), Align2::LEFT_TOP, &t.header, theme::mono(11.0), theme::p().muted);
-        p.text(pos2(r.right() + 20.0, y), Align2::LEFT_TOP, &t.hint, theme::mono(11.0), theme::p().faint);
+        // the hint only where there is room for all of it
+        let font = theme::mono(11.0);
+        let line = p.layout_job(shortened(&t.header, font.clone(), theme::p().muted, inner.width()));
+        let hint = p.layout_no_wrap(t.hint.clone(), font, theme::p().faint);
+        let at = inner.left() + line.size().x + 20.0;
+        p.galley(pos2(inner.left(), y), line, theme::p().muted);
+        if at + hint.size().x <= inner.right() + 4.0 {
+            p.galley(pos2(at, y), hint, theme::p().faint);
+        }
         y += 17.0;
     }
     if t.cols.is_empty() {
@@ -1164,16 +1366,10 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
         }
     }
     w[0] = w[0].min(220.0);
-    let gap = 22.0;
-    let mut right = Vec::with_capacity(n);
-    let mut x = inner.left() + 10.0;
-    for (k, wk) in w.iter().enumerate() {
-        x += wk;
-        right.push(x);
-        x += if k == 0 { gap + 6.0 } else { gap };
-    }
     let left0 = inner.left() + 10.0;
-    for (k, c) in t.cols.iter().enumerate() {
+    let right: Vec<f32> = column_ends(&w, inner.right() - left0).into_iter().map(|x| left0 + x).collect();
+    let n = right.len();
+    for (k, c) in t.cols.iter().enumerate().take(n) {
         let (pos, align) = if k == 0 { (pos2(left0, y), Align2::LEFT_TOP) } else { (pos2(right[k], y), Align2::RIGHT_TOP) };
         p.text(pos, align, c, head.clone(), theme::p().muted);
     }
@@ -1186,9 +1382,8 @@ fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
         p.rect_filled(Rect::from_min_size(pos2(inner.left(), y + 2.0), vec2(3.0, 12.0)), CornerRadius::ZERO, plot::c32(*color));
         for (k, c) in row.iter().enumerate().take(n) {
             if k == 0 {
-                let g = p.layout_no_wrap(c.clone(), cell.clone(), theme::p().ink);
-                let clip = p.with_clip_rect(Rect::from_min_max(pos2(left0, y), pos2(right[0], y + 16.0)));
-                clip.galley(pos2(left0, y), g, theme::p().ink);
+                let name = shortened(c, cell.clone(), theme::p().ink, right[0] - left0);
+                p.galley(pos2(left0, y), p.layout_job(name), theme::p().ink);
             } else {
                 p.text(pos2(right[k], y), Align2::RIGHT_TOP, c, cell.clone(), theme::p().ink);
             }
@@ -1264,7 +1459,7 @@ fn to_figure(app: &HusbbApp, cfg: &PanelCfg, b: &Built, view: Option<&PlotView>,
             line: match (s.style, s.dashed) {
                 (Style::Points, _) => LineStyle::Off,
                 (_, true) => LineStyle::Dashed,
-                _ => LineStyle::Solid,
+                _ => LineStyle::Auto,
             },
             area: s.style == Style::Bars,
             path: !s.sorted,
@@ -1696,6 +1891,38 @@ mod tests {
         assert_eq!(digits(1000.0, 3e-3), 7);
         assert_eq!(digits(-3.3, 1.0), 4);
         assert_eq!((digits(3.3, 0.0), digits(0.0, 1.0)), (4, 4));
+    }
+
+    #[test]
+    fn a_table_fits_a_narrow_graph() {
+        let w = [120.0, 50.0, 50.0, 50.0];
+        // with room to spare the columns stand apart, the names a little more
+        let wide = column_ends(&w, 600.0);
+        assert_eq!(wide, [120.0, 197.5, 269.5, 341.5]);
+        // with less they move together and still end inside
+        let close = column_ends(&w, 315.0);
+        assert!((close[3] - 315.0).abs() < 0.1 && close[1] - close[0] > 60.0, "{close:?}");
+        // then the names give way
+        let short = column_ends(&w, 290.0);
+        assert!(short[3] <= 290.1 && short[0] < 120.0 && short[0] >= 92.0, "{short:?}");
+        // and at last whole columns, never a part of one
+        let few = column_ends(&w, 230.0);
+        assert_eq!(few.len(), 3);
+        assert!(few[2] <= 230.0, "{few:?}");
+        assert_eq!(column_ends(&w, 10.0).len(), 1);
+    }
+
+    #[test]
+    fn a_header_folds_step_by_step() {
+        let of = |room: f32| Fold::of(room, 118.0, 250.0, 150.0, 180.0, 114.0, 24.0);
+        assert_eq!(of(700.0), Fold::Open);
+        assert_eq!(of(662.0), Fold::Open);
+        assert_eq!(of(661.0), Fold::Actions);
+        assert_eq!(of(571.0), Fold::Names);
+        assert_eq!(of(472.0), Fold::Names);
+        assert_eq!(of(471.0), Fold::Settings);
+        assert_eq!(of(100.0), Fold::Settings);
+        assert!(Fold::Open < Fold::Actions && Fold::Actions < Fold::Names && Fold::Names < Fold::Settings);
     }
 
     #[test]
