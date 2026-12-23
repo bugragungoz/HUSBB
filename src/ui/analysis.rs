@@ -16,7 +16,7 @@ use husbb::dsp::{self, MathOp, Stats};
 use husbb::harmonics::{self, About, Harmonics};
 use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
 use husbb::protocol::COUNTS_PER_DIV;
-use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window};
+use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window, db};
 
 use super::theme;
 
@@ -221,9 +221,18 @@ impl FftCfg {
         of(self) == of(other)
     }
 
-    /// The sources whose harmonics the screen shows; the main one always, for its figures.
+    /// The sources whose harmonics are wanted: those shown as bars, and the main one always, for
+    /// its fundamental and its THD.
     pub fn harmonics_of(&self) -> [bool; 3] {
-        Source::ALL.map(|s| self.harmonics.on && (self.show[s.index()] || s == self.main))
+        Source::ALL.map(|s| s == self.main || self.harmonics.on && self.show[s.index()])
+    }
+
+    /// What the view shows of what `there` is (spectra, or harmonics): of the sources switched
+    /// on, or of the main one when that is nothing.
+    pub fn shown<'a, T>(&self, there: &'a [(Source, T)]) -> Vec<&'a (Source, T)> {
+        let of = |f: &dyn Fn(Source) -> bool| there.iter().filter(|(s, _)| f(*s)).collect::<Vec<_>>();
+        let on = of(&|s| self.show[s.index()]);
+        if on.is_empty() { of(&|s| s == self.main) } else { on }
     }
 }
 
@@ -811,7 +820,8 @@ pub struct Derived {
     pub cycles: HashMap<Source, Cycles>,
     pub pair: PairMeasurements,
     pub spectra: Vec<(Source, Spectrum)>,
-    pub distortion: Option<Distortion>,
+    /// What the lines of the main source's spectrum say of it: its noise against its harmonics.
+    distortion: Option<Distortion>,
     /// The fundamental of the spectrum's main source, when it has a line clear of its noise.
     pub tone: Option<f64>,
     /// The harmonics of the sources asked for that repeat, combined over records like the
@@ -834,6 +844,29 @@ pub struct Derived {
     pub cfg: ProcCfg,
 }
 
+/// How far the main source of the spectrum is from a pure sine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Purity<'a> {
+    pub f0: f64,
+    /// RMS of the fundamental.
+    pub rms: f64,
+    /// Total harmonic distortion as a ratio.
+    pub thd: f64,
+    /// Noise alone would make as much: the THD is somewhere below that.
+    pub hidden: bool,
+    /// The second harmonic and those after it, in dB over the fundamental.
+    pub dbc: Vec<f64>,
+    /// The noise of a wave near a sine, with periods enough on the screen to tell the two apart.
+    pub noise: Option<&'a Distortion>,
+}
+
+impl Purity<'_> {
+    /// Close enough to a sine that its noise and its number of bits mean something.
+    pub fn is_sine(&self) -> bool {
+        self.thd < 0.1
+    }
+}
+
 /// The fundamental behind the lines of `s`: the measured frequency when the strongest line is
 /// one of its harmonics, else that line's own; none without a line clear of the noise.
 fn fundamental(s: &Spectrum, measured: Option<f64>) -> Option<f64> {
@@ -850,11 +883,35 @@ impl Derived {
         self.traces.iter().find(|t| t.source == s)
     }
 
-    /// Reads the distortion and the fundamental off the spectrum of the main source.
+    /// Reads the fundamental and its distortion off the spectrum of the main source, once its
+    /// harmonics are known.
     fn read_main_spectrum(&mut self) {
         let main = self.spectra.iter().find(|(s, _)| *s == self.cfg.fft.main);
-        self.distortion = main.and_then(|(_, s)| s.distortion());
-        self.tone = main.and_then(|(src, s)| fundamental(s, self.meas.get(src).and_then(|m| m.freq)));
+        let found = self.main_harmonics().map(|h| h.f0);
+        self.tone = found.or_else(|| main.and_then(|(src, s)| fundamental(s, self.meas.get(src).and_then(|m| m.freq))));
+        self.distortion = main.and_then(|(_, s)| s.distortion(Some(self.tone?)));
+    }
+
+    /// The harmonics of the main source, where they are those of its spectrum: of the whole
+    /// record, with a fundamental that is there.
+    fn main_harmonics(&self) -> Option<&Harmonics> {
+        let (_, h) = self.harmonics.iter().find(|(s, _)| *s == self.cfg.fft.main)?;
+        (self.cfg.gate.is_none() && h.base().order == 1).then_some(h)
+    }
+
+    /// The fundamental, the THD and the noise of the spectrum's main source. The first two are
+    /// those of its harmonics, the numbers that their view and the measurements have; where the
+    /// signal does not repeat they are read off the lines of the spectrum.
+    pub fn purity(&self) -> Option<Purity<'_>> {
+        let lines = self.distortion.as_ref();
+        let (f0, rms, thd, hidden, levels): (f64, f64, f64, bool, Vec<f64>) = match (self.main_harmonics(), lines) {
+            (Some(h), _) => (h.f0, h.lines[0].rms, h.thd()?, h.is_pure(), h.lines[1..].iter().map(|l| l.rms).collect()),
+            (None, Some(d)) => (d.f0, d.fundamental, d.thd, false, d.harmonic_levels.clone()),
+            (None, None) => return None,
+        };
+        let dbc = levels.iter().map(|v| db(*v) - db(rms)).collect();
+        let p = Purity { f0, rms, thd, hidden, dbc, noise: None };
+        Some(Purity { noise: lines.filter(|_| p.is_sine()), ..p })
     }
 
     pub fn time(&self, i: f64) -> f64 {
@@ -1335,7 +1392,6 @@ impl Pipeline {
                 }
             }
             new.spectra_averaged = d.spectra_averaged;
-            new.read_main_spectrum();
             if cfg.fft.harmonics.f0 == had.fft.harmonics.f0 && cfg.gate == had.gate {
                 for (s, h) in new.harmonics.iter_mut().filter(|(s, _)| math || *s != Source::Math) {
                     if let Some((_, old)) = d.harmonics.iter().find(|(o, _)| o == s) {
@@ -1343,6 +1399,7 @@ impl Pipeline {
                     }
                 }
             }
+            new.read_main_spectrum();
         }
         Some(new)
     }
@@ -1403,7 +1460,6 @@ impl Pipeline {
                 count = count.max(self.spec_avg[i].count());
             }
             d.spectra_averaged = count;
-            d.read_main_spectrum();
             for (s, h) in &mut d.harmonics {
                 let a = &mut self.harm_avg[s.index()];
                 if advance {
@@ -1412,6 +1468,7 @@ impl Pipeline {
                     *h = last.clone();
                 }
             }
+            d.read_main_spectrum();
         }
         if advance
             && cfg.need_fft
@@ -1533,7 +1590,6 @@ impl Pipeline {
             measured: span,
             cfg: *cfg,
         };
-        d.read_main_spectrum();
         // the harmonics, those of the main source first
         let mut order = Source::ALL;
         order.sort_by_key(|s| *s != cfg.fft.main);
@@ -1543,6 +1599,7 @@ impl Pipeline {
             d.harmonics.extend(found.map(|h| (s, h)));
         }
         d.harmonics.sort_by_key(|(s, _)| s.index());
+        d.read_main_spectrum();
         d
     }
 
@@ -1844,6 +1901,41 @@ pub(super) mod tests {
         asked.fft.harmonics.f0 = Some(500.0);
         let d = pipe.derive_raw(&f, &asked);
         assert_eq!(d.harmonics.iter().map(|(_, h)| h.base().order).collect::<Vec<_>>(), [2, 6]);
+    }
+
+    #[test]
+    fn there_is_one_fundamental_and_one_thd() {
+        // four periods, the 3rd harmonic of which is stronger than the fundamental
+        let f = waves(|t| 0.5 * sine(1000.0, 1.0)(t) + sine(3000.0, 1.0)(t), square(1000.0, 2.0));
+        let mut asked = ProcCfg { need_fft: true, ..cfg(MathOp::Off, "", "V") };
+        asked.harmonics = asked.fft.harmonics_of();
+        assert_eq!(asked.harmonics, [true, false, false]);
+        let of = |asked: &ProcCfg| {
+            let d = Pipeline::default().derive_raw(&f, asked);
+            let measured = d.value(&MeasItem::new(MeasKind::Thd, asked.fft.main));
+            let x = d.purity().unwrap();
+            assert!((100.0 * x.thd - measured.unwrap()).abs() < 1e-9, "{x:?} and {measured:?} measured");
+            assert!((x.f0 - 1000.0).abs() < 0.2 && (d.tone.unwrap() - x.f0).abs() < 1e-9 && x.noise.is_none() && !x.is_sine(), "{x:?}");
+            (x.thd, x.dbc.clone())
+        };
+        let (thd, dbc) = of(&asked);
+        assert!((thd - 2.0).abs() < 0.01 && (dbc[1] - 6.02).abs() < 0.05 && dbc[0] < -30.0, "{thd} {dbc:?}");
+        asked.fft.main = Source::Ch2;
+        asked.harmonics = asked.fft.harmonics_of();
+        assert!((of(&asked).0 - 0.47).abs() < 0.01);
+        // a sine: its noise too, once there are periods enough to tell it from its harmonics
+        for (freq, noise) in [(1000.0, false), (5000.0, true)] {
+            let f = waves(sine(freq, 2.0), |_| 0.0);
+            asked.fft.main = Source::Ch1;
+            asked.harmonics = asked.fft.harmonics_of();
+            let d = Pipeline::default().derive_raw(&f, &asked);
+            let x = d.purity().unwrap();
+            assert!(x.is_sine() && x.thd < 0.01 && x.noise.is_some() == noise, "{x:?}");
+            assert!(x.noise.is_none_or(|n| n.thd_n > x.thd && n.enob > 6.0), "{x:?}");
+        }
+        // with nothing but steps of the converter there is nothing to say
+        let d = Pipeline::default().derive_raw(&waves(|_| 0.0, |_| 0.0), &asked);
+        assert!(d.tone.is_none() && d.purity().is_none());
     }
 
     #[test]

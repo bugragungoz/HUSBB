@@ -676,6 +676,24 @@ impl HusbbApp {
         }
     }
 
+    /// `d` with the spectra of the sources `show`, which are only worked out where a view needs
+    /// them.
+    fn with_spectra(&mut self, d: &Derived, show: [bool; 3]) -> Derived {
+        let mut cfg = self.proc_cfg();
+        (cfg.need_fft, cfg.fft.show) = (true, show);
+        cfg.harmonics[cfg.fft.main.index()] = true;
+        self.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
+    }
+
+    /// `d` with the harmonics of the sources `show`, and those of the main one: the others are
+    /// taken apart at its fundamental.
+    fn with_harmonics(&mut self, d: &Derived, show: [bool; 3]) -> Derived {
+        let mut cfg = self.proc_cfg();
+        cfg.harmonics = show;
+        cfg.harmonics[cfg.fft.main.index()] = true;
+        self.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
+    }
+
     /// Brings the time span `(a, b)` (seconds) onto the time screen, centred: keeps the zoom when
     /// the span takes a twelfth to a half of the screen at it, else zooms so it takes a sixth.
     fn show_on_screen(&mut self, d: &Derived, (a, b): (f64, f64)) {
@@ -826,11 +844,11 @@ impl HusbbApp {
                 let beside = |what: &str| dir.join(format!("{}_{what}.csv", file_stem()));
                 match matches!(self.prefs.view, ViewMode::Split | ViewMode::Fft).then_some(self.prefs.fft.harmonics.on) {
                     Some(true) if !d.harmonics.is_empty() => {
-                        write_harmonics_csv(&beside("harmonics"), d, self.prefs.show, &self.prefs.csv)?;
+                        write_harmonics_csv(&beside("harmonics"), d, &self.prefs)?;
                         saved.push("harmonics CSV");
                     }
                     Some(false) if !d.spectra.is_empty() => {
-                        write_spectrum_csv(&beside("fft"), d, self.prefs.show, &self.prefs.csv)?;
+                        write_spectrum_csv(&beside("fft"), d, &self.prefs)?;
                         saved.push("spectrum CSV");
                     }
                     _ => {}
@@ -1155,26 +1173,28 @@ fn csv_comments(d: &Derived, show: [bool; 3]) -> Vec<String> {
     out
 }
 
-/// The spectra of a record in dBV against frequency, written as Settings say.
-fn write_spectrum_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat) -> std::io::Result<()> {
-    let Some((_, first)) = d.spectra.first() else { return Err(std::io::Error::other("no spectrum")) };
+/// The spectra the FFT view shows of a record, in dBV against frequency, written as Settings say.
+fn write_spectrum_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Result<()> {
+    let shown = prefs.fft.shown(&d.spectra);
+    let Some((_, first)) = shown.first() else { return Err(std::io::Error::other("no spectrum")) };
     let freq: Vec<f64> = (0..first.len()).map(|i| i as f64 * first.df).collect();
-    let levels: Vec<Vec<f64>> = d.spectra.iter().map(|(_, s)| (0..first.len()).map(|i| s.vrms.get(i).map_or(f64::NAN, |v| db(*v))).collect()).collect();
+    let levels: Vec<Vec<f64>> = shown.iter().map(|(_, s)| (0..first.len()).map(|i| s.vrms.get(i).map_or(f64::NAN, |v| db(*v))).collect()).collect();
     let mut names = vec!["freq_Hz".to_string()];
-    names.extend(d.spectra.iter().map(|(s, _)| format!("{}_dBV", s.label().to_lowercase())));
+    names.extend(shown.iter().map(|(s, _)| format!("{}_dBV", s.label().to_lowercase())));
     let mut columns: Vec<&[f64]> = vec![&freq];
     columns.extend(levels.iter().map(Vec::as_slice));
-    Table { names, columns }.write_csv(path, fmt, &csv_comments(d, show))
+    Table { names, columns }.write_csv(path, &prefs.csv, &csv_comments(d, prefs.show))
 }
 
-/// The harmonics of a record, a line for each order, written as Settings say.
-fn write_harmonics_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat) -> std::io::Result<()> {
-    if d.harmonics.is_empty() {
+/// The harmonics the FFT view shows of a record, a line for each order, written as Settings say.
+fn write_harmonics_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Result<()> {
+    let shown = prefs.fft.shown(&d.harmonics);
+    if shown.is_empty() {
         return Err(std::io::Error::other("no harmonics"));
     }
-    let (names, columns) = harmonics_view::columns(d, husbb::harmonics::ORDERS);
-    let comments: Vec<String> = csv_comments(d, show).into_iter().chain(harmonics_view::summary(d)).collect();
-    Table { names, columns: columns.iter().map(Vec::as_slice).collect() }.write_csv(path, fmt, &comments)
+    let (names, columns) = harmonics_view::columns(d, &shown, husbb::harmonics::ORDERS);
+    let comments: Vec<String> = csv_comments(d, prefs.show).into_iter().chain(harmonics_view::summary(d, &shown)).collect();
+    Table { names, columns: columns.iter().map(Vec::as_slice).collect() }.write_csv(path, &prefs.csv, &comments)
 }
 
 fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
@@ -1773,22 +1793,28 @@ impl HusbbApp {
             }
             ui.close();
         }
-        let has_fft = d.is_some_and(|d| !d.spectra.is_empty());
-        if ui.add_enabled(has_fft, egui::Button::new("Spectrum as CSV...")).clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_fft.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
-            {
-                self.report(write_spectrum_csv(&path, d, self.prefs.show, &self.prefs.csv), &path);
+        // (worked out now where the view in front does without them)
+        let spectrum = ui.add_enabled(have, egui::Button::new("Spectrum as CSV..."));
+        if spectrum.on_hover_text("dBV against frequency, of the traces the FFT view shows").clicked() {
+            if let Some(d) = d {
+                let d = self.with_spectra(d, self.prefs.fft.show);
+                if self.prefs.fft.shown(&d.spectra).is_empty() {
+                    self.snack("Error: no spectrum: the traces of the FFT view are off");
+                } else if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_fft.csv", file_stem())).add_filter("CSV", &["csv"]).save_file() {
+                    self.report(write_spectrum_csv(&path, &d, &self.prefs), &path);
+                }
             }
             ui.close();
         }
-        let has_bars = d.is_some_and(|d| !d.harmonics.is_empty());
-        let bars = ui.add_enabled(has_bars, egui::Button::new("Harmonics as CSV...")).on_disabled_hover_text("Once the FFT view shows Harmonics");
+        let bars = ui.add_enabled(have, egui::Button::new("Harmonics as CSV..."));
         if bars.on_hover_text("Order, frequency, RMS, percent of the fundamental and phase, up to the 50th").clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_harmonics.csv", file_stem())).add_filter("CSV", &["csv"]).save_file()
-            {
-                self.report(write_harmonics_csv(&path, d, self.prefs.show, &self.prefs.csv), &path);
+            if let Some(d) = d {
+                let d = self.with_harmonics(d, self.prefs.fft.show);
+                if self.prefs.fft.shown(&d.harmonics).is_empty() {
+                    self.snack(figure_view::NO_HARMONICS);
+                } else if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_harmonics.csv", file_stem())).add_filter("CSV", &["csv"]).save_file() {
+                    self.report(write_harmonics_csv(&path, &d, &self.prefs), &path);
+                }
             }
             ui.close();
         }
@@ -2294,7 +2320,7 @@ impl HusbbApp {
             ScreenAction::Copy => self.copy_screen(ctx, false),
             ScreenAction::CopyHarmonics => {
                 let orders = self.prefs.fft.harmonics.orders;
-                match clipboard_text(harmonics_view::as_text(d, orders)) {
+                match clipboard_text(harmonics_view::as_text(d, &self.prefs.fft.shown(&d.harmonics), orders)) {
                     Ok(()) => self.snack(format!("Copied the harmonics up to the {orders}th: paste into a spreadsheet or a document")),
                     Err(e) => self.snack(format!("Error: clipboard: {e}")),
                 }

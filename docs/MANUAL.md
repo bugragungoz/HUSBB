@@ -264,8 +264,9 @@ All in the **Analysis** tab; none of it changes the scope.
   marker to move the math trace; **Auto** fits its scale again.
 - **Spectrum (FFT)**: **Show** the spectrum or the **harmonics** as bars (below); window
   (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces, peaks of a chosen trace,
-  averaging or peak hold, linear or log frequency, a **spectrogram** and a **peak list** with THD
-  and THD+N, and for sine waves SNR, SINAD and ENOB. **Span** is what the view
+  averaging or peak hold, linear or log frequency, a **spectrogram** and a **peak list** with the
+  fundamental, its THD (that of the harmonics below) and for sine waves THD+N, SNR, SINAD and ENOB,
+  which take about 7 periods on the screen. **Span** is what the view
   shows by itself: *Harmonics* follows the signal of that trace and shows it up to its tenth
   harmonic; *Whole* shows everything up to half the sample rate. The list names the harmonics (H1,
   H3...), and a peak outside the span is grey there, with an arrow at the edge of the view. On the
@@ -368,7 +369,8 @@ opens the Export menu:
 - **Image**: **Send to figure** (section 11), the screen as PNG, the **report as PDF** (the screen,
   the settings and the measurements on one page), **Copy screen** (also inverted, for printing) and
   **the DSO2D15's own screen** (the scope's LCD as an image);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy, and the spectrum or the harmonics as CSV;
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy, and the spectrum or the harmonics of the FFT view's
+  traces as CSV, whichever view is in front;
 - **Open export folder** and **Export settings...**.
 
 Every exported image carries the title band on top and the signature at the bottom, in the style of

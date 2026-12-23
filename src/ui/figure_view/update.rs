@@ -95,21 +95,6 @@ fn channels(fig: &Figure) -> [bool; 3] {
     Source::ALL.map(|s| fig.traces.iter().any(|t| t.role == role_of(s) && t.given.is_some()))
 }
 
-/// `d` with the spectra of the channels `show`, which are only worked out where a view needs them.
-pub fn with_spectra(app: &mut HusbbApp, d: &Derived, show: [bool; 3]) -> Derived {
-    let mut cfg = app.proc_cfg();
-    cfg.need_fft = true;
-    cfg.fft.show = show;
-    app.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
-}
-
-/// `d` with the harmonics of the channels `show`.
-pub fn with_harmonics(app: &mut HusbbApp, d: &Derived, show: [bool; 3]) -> Derived {
-    let mut cfg = app.proc_cfg();
-    cfg.harmonics = show;
-    app.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
-}
-
 /// What the scope has now of what `fig` shows, as a figure.
 pub(super) fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) -> Result<Figure, String> {
     let of = part(fig).ok_or_else(|| format!("the figure is over {}, which the scope does not measure along", fig.x_label))?;
@@ -119,17 +104,17 @@ pub(super) fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) ->
     let mut new = match &of {
         Origin::Bode => super::super::bode::figure(app).ok_or("no sweep yet: start one in the Bode view")?,
         Origin::Spectrum => {
-            let d = with_spectra(app, record?, show);
+            let d = app.with_spectra(record?, show);
             spectrum(app, &d, show, span).ok_or("the scope has none of the figure's channels on")?
         }
         Origin::Harmonics => {
-            let d = with_harmonics(app, record?, show);
+            let d = app.with_harmonics(record?, show);
             harmonics::again(app, &d, fig, show).ok_or("the channels of the figure are off, or do not repeat in this record")?
         }
         Origin::Xy => graph::xy_figure(app, record?).ok_or("XY needs CH1 and CH2 on")?,
         Origin::Graph(settings) => {
             let d = match graph::spectra_of(settings) {
-                Some(show) => with_spectra(app, record?, show),
+                Some(show) => app.with_spectra(record?, show),
                 None => record?.clone(),
             };
             graph::figure_again(app, settings, span, &d).ok_or("the graph is still empty")?

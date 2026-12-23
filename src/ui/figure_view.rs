@@ -597,18 +597,24 @@ pub fn spectrum_line(d: &Derived, sp: &husbb::spectrum::Spectrum) -> String {
     sub.join("  \u{b7}  ")
 }
 
-/// The distortion figures of the FFT view's main source.
+pub const NO_HARMONICS: &str = "Error: no harmonics: the channels of the FFT view are off, or do not repeat in this record";
+
+/// The distortion figures of the FFT view's main source; those of its noise when it is near a
+/// sine.
 pub fn distortion_rows(app: &HusbbApp, d: &Derived) -> Vec<Row> {
-    let Some(x) = &d.distortion else { return Vec::new() };
+    let Some(x) = d.purity() else { return Vec::new() };
     let row = |name: &str, value: String| Row { name: name.into(), value, role: Some(role_of(app.prefs.fft.main)), ..Row::default() };
-    vec![
-        row("Fundamental", format!("{}  {}", si(x.f0, "Hz"), si(x.fundamental, "Vrms"))),
-        row("THD", format!("{:.3} %", x.thd * 100.0)),
-        row("THD+N", format!("{:.3} %", x.thd_n * 100.0)),
-        row("SNR", format!("{:.1} dB", x.snr_db)),
-        row("SINAD", format!("{:.1} dB  ENOB {:.2}", x.sinad_db, x.enob)),
-        row("SFDR", format!("{:.1} dB", x.sfdr_db)),
-    ]
+    let percent = super::harmonics_view::thd_percent;
+    let mut out = vec![row("Fundamental", format!("{}  {}", si(x.f0, "Hz"), si(x.rms, "Vrms"))), row("THD", percent(x.thd, x.hidden))];
+    if let Some(n) = x.noise {
+        out.extend([
+            row("THD+N", percent(n.thd_n, false)),
+            row("SNR", format!("{:.1} dB", n.snr_db)),
+            row("SINAD", format!("{:.1} dB  ENOB {:.2}", n.sinad_db, n.enob)),
+            row("SFDR", format!("{:.1} dB", n.sfdr_db)),
+        ]);
+    }
+    out
 }
 
 /// The spectrum as on the FFT view: dBV against frequency (in decades when the view's axis is
@@ -3405,21 +3411,16 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         },
         Act::FromSpectrum => {
             let show = app.prefs.fft.show;
-            let worked_out = d.filter(|d| d.spectra.is_empty()).map(|d| update::with_spectra(app, d, show));
-            match worked_out.as_ref().or(d).and_then(|d| from_spectrum(app, d)) {
+            match d.map(|d| app.with_spectra(d, show)).and_then(|d| from_spectrum(app, &d)) {
                 Some(fig) => open(app, fig, "The spectrum"),
                 None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
             }
         }
         Act::FromHarmonics => {
-            let worked_out = d.map(|d| {
-                let mut show = app.prefs.fft.show;
-                show[app.prefs.fft.main.index()] = true;
-                if d.harmonics.is_empty() { update::with_harmonics(app, d, show) } else { d.clone() }
-            });
-            match worked_out.and_then(|d| harmonics::from_harmonics(app, &d)) {
+            let show = app.prefs.fft.show;
+            match d.map(|d| app.with_harmonics(d, show)).and_then(|d| harmonics::from_harmonics(app, &d)) {
                 Some(fig) => open(app, fig, "The harmonics"),
-                None => app.snack("Error: no harmonics: the channels of the FFT view are off, or do not repeat in this record"),
+                None => app.snack(NO_HARMONICS),
             }
         }
         Act::FromXy => match d.and_then(|d| super::graph::xy_figure(app, d)) {

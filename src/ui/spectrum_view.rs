@@ -8,7 +8,8 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sens
 use husbb::measure::{ceil_125, si};
 use husbb::spectrum::{Combine, Spectrum, Window, db};
 
-use super::analysis::{Derived, FftCfg, FftSpan};
+use super::analysis::{Derived, FftCfg, FftSpan, Purity};
+use super::harmonics_view::thd_percent;
 use super::overview::{self, Strip};
 use super::screen::{self, ScreenAction, text_panel};
 use super::theme;
@@ -149,6 +150,42 @@ pub(super) fn combine_menu(ui: &mut egui::Ui, cfg: &mut FftCfg) {
             }
         }
     });
+}
+
+/// The lines of the list on how pure the main source is, of which the record holds so many
+/// `periods`; `least` of them tell noise from harmonics. `told` is a fundamental set by hand.
+/// Priorities as in [`show`].
+fn purity_lines(x: Option<&Purity>, told: Option<f64>, periods: f64, least: usize) -> Vec<(u8, String, Color32)> {
+    let t = theme::p();
+    let Some(x) = x else {
+        return match told {
+            // (the record holds no whole period of it, or nothing there)
+            Some(f) => vec![(4, format!("f0     {}  (set)", si(f, "Hz")), t.muted), (2, "THD    --".to_string(), t.ink)],
+            // (a period and a half show that it repeats)
+            None => vec![(4, format!("THD: show {} periods or more", if periods < 1.5 { 2 } else { least }), t.faint)],
+        };
+    };
+    let thd = thd_percent(x.thd, x.hidden);
+    // (where all harmonics are noise, their levels are too)
+    let (level, clear) = if x.hidden { (String::new(), 0) } else { (format!("  ({:.1}dB)", db(x.thd)), 4) };
+    let mut lines = vec![(4, format!("f0     {}", si(x.f0, "Hz")), t.muted), (2, format!("THD    {thd}{level}"), t.ink)];
+    let dbc: Vec<String> = x.dbc.iter().take(clear).enumerate().map(|(k, v)| format!("H{} {v:.0}", k + 2)).collect();
+    for (k, two) in dbc.chunks(2).enumerate() {
+        let two: String = two.iter().map(|s| format!("{s:<8}")).collect();
+        lines.push((5, format!("{:<7}{}", if k == 0 { "dBc" } else { "" }, two.trim_end()), t.muted));
+    }
+    match x.noise {
+        Some(n) => lines.extend([
+            (4, format!("THD+N  {}", thd_percent(n.thd_n, false)), t.ink),
+            (5, format!("SFDR   {:.1}dB", n.sfdr_db), t.ink),
+            (5, format!("SNR    {:.1}dB", n.snr_db), t.ink),
+            (5, format!("SINAD  {:.1}dB", n.sinad_db), t.ink),
+            (5, format!("ENOB   {:.2} bit", n.enob), t.ink),
+        ]),
+        None if x.is_sine() => lines.push((5, format!("SNR: show {least} periods or more"), t.faint)),
+        None => lines.push((5, "SNR, ENOB: for sine waves".to_string(), t.faint)),
+    }
+    lines
 }
 
 /// The right-click menu of the spectrum; returns what the app has to do (copy, export).
@@ -417,31 +454,13 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             let order = d.tone.and_then(|f| harmonic(pk.freq, f, s.resolution())).map_or(String::new(), |h| format!("H{h}"));
             lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1}dBV  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
         }
-        if d.distortion.is_none() && !peaks.is_empty() {
-            lines.push((4, String::new(), ink));
-            lines.push((4, format!("THD: show {} periods or more", s.min_periods()), theme::p().faint));
-        }
-        if let Some(dist) = &d.distortion {
+        // (noise has no fundamental, and so no distortion)
+        if !peaks.is_empty()
+            && let Some(f0) = d.tone
+        {
             lines.push((2, String::new(), ink));
-            lines.push((4, format!("f0     {}", si(dist.f0, "Hz")), theme::p().muted));
-            lines.push((2, format!("THD    {:.3}%  ({:.1}dB)", 100.0 * dist.thd, 20.0 * dist.thd.max(1e-12).log10()), ink));
-            let dbc: Vec<String> = dist.harmonic_levels.iter().take(4).enumerate().map(|(k, h)| format!("H{} {:.0}", k + 2, db(*h) - db(dist.fundamental))).collect();
-            for (k, two) in dbc.chunks(2).enumerate() {
-                lines.push((
-                    5,
-                    format!("{:<7}{}", if k == 0 { "dBc" } else { "" }, two.iter().map(|s| format!("{s:<8}")).collect::<String>().trim_end()),
-                    theme::p().muted,
-                ));
-            }
-            if dist.thd < 0.1 {
-                lines.push((4, format!("THD+N  {:.3}%", 100.0 * dist.thd_n), ink));
-                lines.push((5, format!("SFDR   {:.1}dB", dist.sfdr_db), ink));
-                lines.push((5, format!("SNR    {:.1}dB", dist.snr_db), ink));
-                lines.push((5, format!("SINAD  {:.1}dB", dist.sinad_db), ink));
-                lines.push((5, format!("ENOB   {:.2} bit", dist.enob), ink));
-            } else {
-                lines.push((5, "SNR, ENOB: for sine waves".to_string(), theme::p().faint));
-            }
+            let told = cfg.harmonics.f0.filter(|_| d.cfg.gate.is_none());
+            lines.extend(purity_lines(d.purity().as_ref(), told, f0 * d.dt * d.points() as f64, s.min_periods()));
         }
     }
     // over the plot it covers no more than about two thirds of the height

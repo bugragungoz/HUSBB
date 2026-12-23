@@ -34,23 +34,29 @@ impl Window {
         }
     }
 
-    pub fn coefficients(self, n: usize) -> Vec<f64> {
-        let cos_sum = |a: &[f64]| -> Vec<f64> {
-            (0..n)
-                .map(|i| {
-                    let x = std::f64::consts::TAU * i as f64 / n as f64;
-                    a.iter().enumerate().map(|(k, &ak)| (if k % 2 == 0 { ak } else { -ak }) * (k as f64 * x).cos()).sum()
-                })
-                .collect()
-        };
+    /// All of them are a mean and a few cosines, with every other sign turned.
+    fn terms(self) -> &'static [f64] {
         match self {
-            Window::Rectangular => vec![1.0; n],
-            Window::Hann => cos_sum(&[0.5, 0.5]),
-            Window::Hamming => cos_sum(&[0.54, 0.46]),
-            Window::BlackmanHarris => cos_sum(&[0.35875, 0.48829, 0.14128, 0.01168]),
+            Window::Rectangular => &[1.0],
+            Window::Hann => &[0.5, -0.5],
+            Window::Hamming => &[0.54, -0.46],
+            Window::BlackmanHarris => &[0.35875, -0.48829, 0.14128, -0.01168],
             // HFT-style 5-term flat top (as in common instrument software)
-            Window::FlatTop => cos_sum(&[0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368]),
+            Window::FlatTop => &[0.21557895, -0.41663158, 0.277263158, -0.083578947, 0.006947368],
         }
+    }
+
+    pub fn coefficients(self, n: usize) -> Vec<f64> {
+        let turn = std::f64::consts::TAU / n as f64;
+        (0..n).map(|i| self.terms().iter().enumerate().map(|(k, a)| a * (k as f64 * turn * i as f64).cos()).sum()).collect()
+    }
+
+    /// How high the side lobes of a line may stand `d` bins of the unpadded record away from it,
+    /// beyond its main lobe, as a share of the line.
+    fn side_lobe(self, d: f64) -> f64 {
+        let a = self.terms();
+        let sum: f64 = a.iter().enumerate().map(|(k, a)| a * d / (d * d - (k * k) as f64)).sum();
+        (sum / (std::f64::consts::PI * a[0])).abs()
     }
 
     /// Half width of the main lobe in bins of the unpadded record.
@@ -216,7 +222,8 @@ impl Spectrum {
         Peak { freq: at * self.df, vrms: level * 10f64.powf(-0.25 * (a - c) * p / 20.0) }
     }
 
-    /// Up to `max` peaks, strongest first, at least `min_db` dBV and one main lobe apart.
+    /// Up to `max` peaks, strongest first, at least `min_db` dBV and one main lobe apart. What may
+    /// be a side lobe of stronger ones is not among them.
     pub fn peaks(&self, max: usize, min_db: f64) -> Vec<Peak> {
         let lobe = self.lobe_bins();
         let least = 10f64.powf(min_db / 20.0);
@@ -224,16 +231,22 @@ impl Spectrum {
             .filter(|&i| self.vrms[i] >= least && self.vrms[i] >= self.vrms[i - 1] && self.vrms[i] > self.vrms[i + 1])
             .collect();
         cands.sort_by(|&a, &b| self.vrms[b].total_cmp(&self.vrms[a]));
-        let mut out: Vec<usize> = Vec::new();
+        let mut out: Vec<(usize, Peak)> = Vec::new();
         for i in cands {
-            if out.iter().all(|&j| i.abs_diff(j) > lobe) {
-                out.push(i);
-                if out.len() >= max {
-                    break;
-                }
+            if out.len() >= max {
+                break;
+            }
+            // (each line has another one mirrored at 0 Hz)
+            let side = |p: &Peak| {
+                let (x, at) = (i as f64, p.freq / self.df);
+                p.vrms * (self.window.side_lobe((x - at).abs() / self.oversample) + self.window.side_lobe((x + at) / self.oversample))
+            };
+            let apart = out.iter().all(|&(j, _)| i.abs_diff(j) > lobe);
+            if apart && self.vrms[i] > 1.25 * out.iter().map(|(_, p)| side(p)).sum::<f64>() {
+                out.push((i, self.refine(i)));
             }
         }
-        out.into_iter().map(|i| self.refine(i)).collect()
+        out.into_iter().map(|(_, p)| p).collect()
     }
 
     /// The strongest peak, when it stands clear of the noise: 20 dB over the spectrum's median
@@ -252,21 +265,27 @@ impl Spectrum {
         ((2 * self.lobe_bins() + 1) as f64 / self.oversample).ceil() as usize
     }
 
-    /// Fundamental (the strongest peak), THD over harmonics 2..=10, SNR, SINAD and ENOB. `None`
-    /// without a tone, or when it is too close to DC to separate its harmonics (`min_periods`).
-    pub fn distortion(&self) -> Option<Distortion> {
+    /// THD over harmonics 2..=10, SNR, SINAD and ENOB of the fundamental near `f0`, or of the
+    /// strongest peak when nothing says which line that is (a harmonic can be stronger than its
+    /// fundamental). `None` without a tone, or when it is too close to DC to separate its
+    /// harmonics (`min_periods`).
+    pub fn distortion(&self, f0: Option<f64>) -> Option<Distortion> {
         let lobe = self.lobe_bins();
         let n = self.vrms.len();
         if n < 4 * lobe {
             return None;
         }
         let dc = self.dc_bins();
-        let k0 = (dc..n).max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
+        let around = |k: usize| k.saturating_sub(lobe)..(k + lobe + 1);
+        let near = f0.map_or(dc..n, |f| {
+            let r = around((f / self.df).round() as usize);
+            r.start.max(dc)..r.end.min(n)
+        });
+        let k0 = near.max_by(|&a, &b| self.vrms[a].total_cmp(&self.vrms[b]))?;
         let f0 = self.refine(k0).freq;
         if f0 < (2 * lobe + 1) as f64 * self.df {
             return None;
         }
-        let around = |k: usize| k.saturating_sub(lobe)..(k + lobe + 1);
         let p1 = self.power(around(k0));
         if p1 <= 0.0 {
             return None;
@@ -419,6 +438,31 @@ mod tests {
     }
 
     #[test]
+    fn side_lobes_are_not_taken_for_lines() {
+        let (rate, n) = (1e6, 3850);
+        for w in Window::ALL {
+            // a sine has one line, however few periods of it there are
+            for periods in [2.6, 3.08, 5.5, 11.3, 40.7] {
+                let f = periods * rate / n as f64;
+                let s = Spectrum::compute(&tone(f, 1.0, rate, n), rate, w).unwrap();
+                let p = s.peaks(10, -90.0);
+                assert_eq!(p.len(), 1, "{w:?}, {periods} periods: {p:?}");
+                // (closer to 0 Hz it runs into its own mirror image)
+                assert!(periods < 1.2 * w.lobe() || (p[0].freq / f - 1.0).abs() < 0.03, "{w:?}, {periods} periods: {p:?}");
+            }
+            // a square wave has all of its own
+            let f = 8.3 * rate / n as f64;
+            let v: Vec<f64> = (0..n).map(|i| if (f * i as f64 / rate).fract() < 0.5 { 1.0 } else { -1.0 }).collect();
+            let orders: Vec<f64> = Spectrum::compute(&v, rate, w).unwrap().peaks(6, -90.0).iter().map(|p| (p.freq / f).round()).collect();
+            assert_eq!(orders, [1.0, 3.0, 5.0, 7.0, 9.0, 11.0], "{w:?}");
+        }
+        // a weak line beside a strong one, where the window lets it show
+        let (a, b) = (tone(12.2 * rate / n as f64, 1.0, rate, n), tone(24.4 * rate / n as f64, 0.001, rate, n));
+        let v: Vec<f64> = a.iter().zip(&b).map(|(a, b)| a + b).collect();
+        assert_eq!(Spectrum::compute(&v, rate, Window::BlackmanHarris).unwrap().peaks(10, -90.0).len(), 2);
+    }
+
+    #[test]
     fn a_mean_of_part_periods_leaves_no_line_at_dc() {
         // 6.3 periods on 2 V of DC: the plain mean is off the DC by the odd part of a period
         let (rate, n) = (1e6, 6300);
@@ -467,7 +511,8 @@ mod tests {
             })
             .collect();
         let s = Spectrum::compute(&x, rate, Window::BlackmanHarris).unwrap();
-        let d = s.distortion().unwrap();
+        let d = s.distortion(None).unwrap();
+        assert_eq!(s.distortion(Some(5_010.0)), Some(d.clone()));
         assert!((d.f0 - 5000.0).abs() < 50.0, "{d:?}");
         assert!((d.thd - 0.1118).abs() < 0.01, "{d:?}");
         assert!((d.fundamental - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.03, "{d:?}");
@@ -486,14 +531,31 @@ mod tests {
         let rate = 1e6;
         let square = |f: f64| (0..3850).map(|i| if (f * i as f64 / rate).fract() < 0.5 { 1.0 } else { -1.0 }).collect::<Vec<f64>>();
         let s = Spectrum::compute(&square(5_000.0), rate, Window::Hann).unwrap();
-        let d = s.distortion().unwrap();
+        let d = s.distortion(None).unwrap();
         assert!((d.thd - 0.4288).abs() < 0.01, "{d:?}");
         // even harmonics are absent: at least 25 dB below the fundamental
         assert!(20.0 * (d.harmonic_levels[0] / d.fundamental).log10() < -25.0, "{d:?}");
         // three periods on screen: the 2nd harmonic would fall in the fundamental's lobe
         let s = Spectrum::compute(&square(800.0), rate, Window::Hann).unwrap();
-        assert!(s.distortion().is_none());
+        assert!(s.distortion(None).is_none());
         assert!((6..=12).contains(&s.min_periods()), "{}", s.min_periods());
+    }
+
+    #[test]
+    fn a_harmonic_stronger_than_its_fundamental_is_not_taken_for_it() {
+        // 0.5 V at 5 kHz with 1 V at its 4th harmonic: THD = 200 % when the fundamental is known
+        let rate = 1e6;
+        let x: Vec<f64> = tone(5_000.0, 0.5, rate, 3850).into_iter().zip(tone(20_000.0, 1.0, rate, 3850)).map(|(a, b)| a + b).collect();
+        let s = Spectrum::compute(&x, rate, Window::Hann).unwrap();
+        assert!((s.distortion(None).unwrap().f0 - 20_000.0).abs() < 50.0);
+        let d = s.distortion(Some(5_020.0)).unwrap();
+        assert!((d.f0 - 5_000.0).abs() < 50.0, "{d:?}");
+        assert!((d.thd - 2.0).abs() < 0.02, "{d:?}");
+        assert!((20.0 * (d.harmonic_levels[2] / d.fundamental).log10() - 6.02).abs() < 0.2, "{d:?}");
+        // the strongest other line is above it
+        assert!((d.sfdr_db + 6.02).abs() < 0.2, "{d:?}");
+        // near DC there is nothing to tell apart
+        assert!(s.distortion(Some(300.0)).is_none());
     }
 
     #[test]
@@ -511,7 +573,7 @@ mod tests {
         let sigma = 0.01; // uniform noise in ±a has RMS a/sqrt(3)
         let a = sigma * 3f64.sqrt();
         let x: Vec<f64> = tone(10_000.0, 1.0, rate, n).into_iter().map(|v| v + a * rnd()).collect();
-        let d = Spectrum::compute(&x, rate, Window::Hann).unwrap().distortion().unwrap();
+        let d = Spectrum::compute(&x, rate, Window::Hann).unwrap().distortion(None).unwrap();
         let truth = 10.0 * (0.5 / (sigma * sigma)).log10();
         assert!((d.snr_db - truth).abs() < 1.5, "snr {} vs {truth}", d.snr_db);
     }

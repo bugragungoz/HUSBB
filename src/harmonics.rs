@@ -39,6 +39,9 @@ pub struct Harmonics {
     pub rms: f64,
     /// A line lower than this may be noise, and its phase says nothing.
     pub floor: f64,
+    /// The part of `floor` that is the same in every record: harmonics that come of the steps of
+    /// the converter.
+    steps: f64,
     /// Where the fundamental rises through zero for the first time, in seconds from the first
     /// sample.
     pub zero: f64,
@@ -167,6 +170,17 @@ fn wrapped(degrees: f64) -> f64 {
     if a > 180.0 { a - 360.0 } else { a }
 }
 
+/// The highest harmonic that rounding to steps of `lsb` gives a pure sine of this `amplitude`
+/// (99 of 100 are lower): a quarter of a step at an amplitude of one, and less by the root of it.
+/// `noise`, a variance with that of the rounding in it, blurs the steps.
+fn steps_line(amplitude: f64, lsb: f64, noise: f64) -> f64 {
+    if !(lsb > 0.0 && amplitude > 0.0) {
+        return 0.0;
+    }
+    let own = (noise / (lsb * lsb) - 1.0 / 12.0).max(0.0);
+    0.25 * lsb * (lsb / amplitude).sqrt().min(1.0) * (-2.0 * PI * PI * own).exp()
+}
+
 impl Harmonics {
     /// The harmonics of `volts`, sampled at `rate` in steps of `lsb` (0 when these are not known).
     /// `None` when the record does not hold a whole period, or does not repeat at all.
@@ -225,17 +239,9 @@ impl Harmonics {
         // from the next is noise alone
         let left = (rms * rms - lines.iter().map(|l| l.rms * l.rms).sum::<f64>()).max(0.0);
         let noise = off.map_or(left, |d| left.min(d / 2.0));
-        // the steps of the converter make harmonics of their own, each a small part of a step
-        let steps = 0.05 * lsb.max(0.0);
-        let h = Harmonics {
-            f0: rate / t,
-            periods: periods as usize,
-            dc,
-            rms,
-            floor: 3.0 * (2.0 * noise / len).sqrt() + steps,
-            zero: (-first).rem_euclid(TAU) / TAU * t / rate,
-            lines,
-        };
+        let steps = steps_line(SQRT_2 * lines[0].rms, lsb.max(0.0), noise);
+        let floor = 3.0 * (2.0 * noise / len).sqrt() + steps.max(0.05 * lsb);
+        let h = Harmonics { f0: rate / t, periods: periods as usize, dc, rms, floor, steps, zero: (-first).rem_euclid(TAU) / TAU * t / rate, lines };
         // (told a fundamental, noise is taken apart as well)
         h.is_clear(h.base()).then_some(h)
     }
@@ -269,6 +275,12 @@ impl Harmonics {
     /// Total harmonic distortion over the fundamental; none without one.
     pub fn thd(&self) -> Option<f64> {
         (self.base().order == 1).then(|| self.distorting() / self.lines[0].rms)
+    }
+
+    /// No harmonic stands clear of the noise: the distortion is somewhere below what
+    /// [`Harmonics::thd`] makes of it.
+    pub fn is_pure(&self) -> bool {
+        !self.lines[1..].iter().any(|l| self.is_clear(l))
     }
 
     /// The same over the RMS of all harmonics with the fundamental, which never exceeds 1.
@@ -324,7 +336,7 @@ impl Averager {
                     }
                     (out.f0, out.dc) = (between(h.f0, was.f0), between(h.dc, was.dc));
                     out.rms = between(h.rms * h.rms, was.rms * was.rms).sqrt();
-                    out.floor = h.floor * k.sqrt();
+                    out.floor = h.steps + (h.floor - h.steps) * k.sqrt();
                     out.lines.iter_mut().for_each(|l| l.freq = l.order as f64 * out.f0);
                 }
                 Combine::PeakHold => {
@@ -504,9 +516,19 @@ mod tests {
             assert!(h.lines[1..].iter().filter(|l| h.is_clear(l)).count() <= 1, "{:?}", h.lines);
             assert!(h.is_clear(&h.lines[0]) && h.share(&Harmonic { rms: h.floor, ..h.lines[1] }) < 4e-3, "{}", h.floor);
         }
+        // a second harmonic that goes under in it leaves the sine a pure one
+        for (second, pure) in [(0.0, true), (0.0005, true), (0.01, false), (0.1, false)] {
+            let f = |p: f64| sine(p) + second * sine(2.0 * p);
+            let v: Vec<f64> = record(N, 1234.5, 0.4, f).iter().zip(noise(N, 0.02)).map(|(a, b)| a + b).collect();
+            let h = guessed(&v, 1234.5, 5.0);
+            assert_eq!(h.is_pure(), pure, "{second}: {:?}, floor {}", h.lines[1], h.floor);
+            // (the noise of a line is 6e-4 of the fundamental)
+            assert!(h.thd().unwrap() > second - 2e-3, "{second}: {:?}", h.thd());
+        }
         // as strong as the signal: the period still comes out
         let v: Vec<f64> = record(N, 240.0, 0.4, square).iter().zip(noise(N, 0.7)).map(|(a, b)| a + b).collect();
         let h = guessed(&v, 240.0, 2.0);
+        assert!(!h.is_pure());
         assert!((h.f0 * 240.0 / RATE - 1.0).abs() < 3e-3, "{}", h.f0 * 240.0 / RATE);
         assert!((h.share(&h.lines[2]) - 1.0 / 3.0).abs() < 0.06, "{:?}", h.lines[2]);
         // noise alone has no harmonics, nor has a flat line
@@ -517,6 +539,31 @@ mod tests {
         assert_eq!(Harmonics::of(&[1.0; N], RATE, 0.0, About::Told(1e3)), None);
         // nor a record of a handful of samples to a period
         assert_eq!(Harmonics::of(&record(N, 3.7, 0.0, sine), RATE, 0.0, About::Guess(RATE / 3.7)), None);
+    }
+
+    #[test]
+    fn the_steps_of_the_converter_are_not_taken_for_harmonics() {
+        // sines of 2 to 50 steps, with little noise and with none
+        for amplitude in [2.0, 5.0, 12.0, 50.0] {
+            for rms in [0.0, 0.15] {
+                let mut wrong = 0;
+                let mut mean = Averager::default();
+                let noise = noise(N, rms);
+                for i in 0..6 {
+                    let x = i as f64 * 0.618_034;
+                    let period = 1100.0 + 180.0 * (3.0 * x).fract();
+                    let v = record(N, period, x, |p| amplitude * sine(p) + 0.37);
+                    let v: Vec<f64> = v.iter().zip(noise.iter().cycle().skip(131 * i)).map(|(a, b)| (a + b).round()).collect();
+                    let h = Harmonics::of(&v, RATE, 1.0, About::Guess(RATE / period)).unwrap();
+                    wrong += usize::from(!h.is_pure());
+                    let h = Harmonics { f0: 1000.0, ..h };
+                    wrong += usize::from(!mean.push(&h, Combine::Average(16)).is_pure());
+                }
+                assert!(wrong <= 1, "{amplitude} steps, noise of {rms}: {wrong} of 12");
+            }
+        }
+        // where the steps are not known there is nothing to say about them
+        assert_eq!(steps_line(1.0, 0.0, 0.1), 0.0);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 
 use husbb::harmonics::{Harmonic, Harmonics};
-use husbb::measure::{ceil_125, si, si_sig};
+use husbb::measure::{ceil_125, si, si_sig, typeset};
 
 use super::analysis::{Derived, FftCfg, Level, Source};
 use super::screen::{self, ScreenAction, text_panel};
@@ -34,6 +34,31 @@ pub fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
         Level::Rms => l.rms,
         Level::Db => 20.0 * h.share(l).max(1e-9).log10(),
     }
+}
+
+/// A distortion, a ratio, as its number of percent: three digits, no more than three of them
+/// after the point.
+fn thd_text(ratio: f64) -> String {
+    let v = 100.0 * ratio;
+    let decimals = [99.95, 9.995, 0.9995].iter().filter(|least| v < **least).count();
+    format!("{v:.decimals$}")
+}
+
+/// A distortion in percent. Where noise alone would make as much (`hidden`) it is no more than a
+/// bound, two digits rounded up: "<0.44%".
+pub fn thd_percent(ratio: f64, hidden: bool) -> String {
+    if !hidden || ratio <= 0.0 {
+        return format!("{}%", thd_text(ratio));
+    }
+    let v = 100.0 * ratio;
+    let decimals = (1 - v.log10().floor() as i32).clamp(0, 3);
+    let step = 10f64.powi(-decimals);
+    format!("<{:.*}%", decimals as usize, (v / step - 1e-9).ceil() * step)
+}
+
+/// The THD of `h` in percent.
+pub fn thd_of(h: &Harmonics) -> String {
+    h.thd().map_or("--".to_string(), |v| thd_percent(v, h.is_pure()))
 }
 
 /// A share as its number of percent: with two decimals where these are small, or `fine`.
@@ -135,9 +160,10 @@ fn stepped(steps: &[f64], now: f64, by: i32) -> f64 {
     steps[(at + by).clamp(0, steps.len() as i32 - 1) as usize]
 }
 
-/// The harmonics as text for a spreadsheet: a line for each order, tabs between the values.
-pub fn as_text(d: &Derived, orders: usize) -> String {
-    let (names, columns) = columns(d, orders);
+/// The harmonics `of` some sources as text for a spreadsheet: a line for each order, tabs between
+/// the values.
+pub fn as_text(d: &Derived, of: &[Of], orders: usize) -> String {
+    let (names, columns) = columns(d, of, orders);
     let mut out = names.join("\t");
     for i in 0..columns.first().map_or(0, Vec::len) {
         out.push('\n');
@@ -147,38 +173,39 @@ pub fn as_text(d: &Derived, orders: usize) -> String {
     out
 }
 
-/// The harmonics up to `orders` as columns with their names: the order, the frequency, and for
-/// each source the RMS level, the share of the fundamental in percent and the phase in degrees.
-pub fn columns(d: &Derived, orders: usize) -> (Vec<String>, Vec<Vec<f64>>) {
-    let lines = d.harmonics.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(orders);
-    let f0 = d.harmonics.iter().find(|(s, _)| *s == d.cfg.fft.main).or(d.harmonics.first()).map_or(0.0, |(_, h)| h.f0);
+/// The harmonics `of` some sources up to `orders` as columns with their names: the order, the
+/// frequency, and for each source the RMS level, the share of the fundamental in percent and the
+/// phase in degrees.
+pub fn columns(d: &Derived, of: &[Of], orders: usize) -> (Vec<String>, Vec<Vec<f64>>) {
+    let lines = of.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(orders);
+    let f0 = of.iter().find(|(s, _)| *s == d.cfg.fft.main).or(of.first()).map_or(0.0, |(_, h)| h.f0);
     let mut names = vec!["harmonic".to_string(), "freq_Hz".to_string()];
     let mut columns = vec![(1..=lines).map(|k| k as f64).collect::<Vec<f64>>(), (1..=lines).map(|k| k as f64 * f0).collect()];
-    for (s, h) in &d.harmonics {
+    for (s, h) in of {
         let name = s.label().to_lowercase();
         let unit = d.trace(*s).map_or("V", |t| t.unit);
-        let of = |f: &dyn Fn(&Harmonic) -> f64| (1..=lines).map(|k| h.line(k).map_or(f64::NAN, f)).collect::<Vec<f64>>();
+        let each = |f: &dyn Fn(&Harmonic) -> f64| (1..=lines).map(|k| h.line(k).map_or(f64::NAN, f)).collect::<Vec<f64>>();
         // (a source with a fundamental of its own)
         if (h.f0 / f0 - 1.0).abs() > 1e-3 {
             names.push(format!("{name}_freq_Hz"));
-            columns.push(of(&|l| l.freq));
+            columns.push(each(&|l| l.freq));
         }
         names.extend([format!("{name}_{}rms", if unit.is_empty() { String::new() } else { unit.to_string() }), format!("{name}_percent"), format!("{name}_phase_deg")]);
-        columns.extend([of(&|l| l.rms), of(&|l| 100.0 * h.share(l)), of(&|l| l.phase)]);
+        columns.extend([each(&|l| l.rms), each(&|l| 100.0 * h.share(l)), each(&|l| l.phase)]);
     }
     (names, columns)
 }
 
 /// What was taken apart, a line for each source: for the head of a file.
-pub fn summary(d: &Derived) -> Vec<String> {
+pub fn summary(d: &Derived, of: &[Of]) -> Vec<String> {
     let line = |(s, h): Of| {
         let unit = d.trace(*s).map_or("V", |t| t.unit);
-        let thd = h.thd().map_or(String::new(), |v| format!("  THD {:.2} %", 100.0 * v));
+        let thd = h.thd().map_or(String::new(), |_| format!("  THD {}", typeset(&thd_of(h))));
         let count = format!("{} period{}", h.periods, if h.periods == 1 { "" } else { "s" });
         format!("Harmonics of {}: fundamental {}  {} RMS{thd}  DC {}  over {count}", s.label(), si(h.f0, "Hz"), si(h.lines[0].rms, unit), si(h.dc, unit))
     };
     let combined = (d.spectra_averaged > 1).then(|| format!("Harmonics: {} records combined", d.spectra_averaged));
-    d.harmonics.iter().map(line).chain(combined).collect()
+    of.iter().copied().map(line).chain(combined).collect()
 }
 
 /// The right-click menu of the bars; returns what the app has to do.
@@ -254,11 +281,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let mut action = None;
     resp.context_menu(|ui| action = context_menu(ui, d, cfg, with.update_figure));
 
-    // what the settings show; the main source when that is nothing
-    let mut shown: Vec<Of> = d.harmonics.iter().filter(|(s, _)| cfg.show[s.index()]).collect();
-    if shown.is_empty() {
-        shown = d.harmonics.iter().filter(|(s, _)| *s == cfg.main).collect();
-    }
+    let shown: Vec<Of> = cfg.shown(&d.harmonics);
     let Some(first) = shown.iter().find(|(s, _)| *s == cfg.main).or(shown.first()).copied() else {
         st.pointed = None;
         nothing(&p, full, d, cfg);
@@ -343,14 +366,8 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         table.paint(&p, column, &rows, [pointed, st.kept]);
     } else {
         // the main figures over the corner the bars leave free
-        let lines: Vec<(String, Color32)> = shown
-            .iter()
-            .zip(&units)
-            .map(|((s, x), unit)| {
-                let thd = x.thd().map_or("--".to_string(), |v| format!("{:.1}%", 100.0 * v));
-                (format!("{:<4} THD {thd:>6}  H1 {}", s.display(), si(x.lines[0].rms, unit)), s.color())
-            })
-            .collect();
+        let lines: Vec<(String, Color32)> =
+            shown.iter().zip(&units).map(|((s, x), unit)| (format!("{:<4} THD {:>6}  H1 {}", s.display(), thd_of(x), si(x.lines[0].rms, unit)), s.color())).collect();
         text_panel(&p, plot.right_top() + vec2(-6.0, 6.0), Align2::RIGHT_TOP, &lines);
     }
 
@@ -704,15 +721,14 @@ impl Table<'_> {
         if one {
             let (s, h) = self.shown[0];
             text(pos2(left, y), Align2::LEFT_TOP, s.display(), &bold(12.5), s.color());
-            let thd = h.thd().map_or("--".to_string(), |v| format!("{:.1} %", 100.0 * v));
-            let r = p.text(pos2(left, y + NAMES - 3.0), Align2::LEFT_TOP, thd, bold(18.0), t.ink);
+            let r = p.text(pos2(left, y + NAMES - 3.0), Align2::LEFT_TOP, typeset(&thd_of(h)), bold(18.0), t.ink);
             text(pos2(r.right() + 8.0, r.bottom() - 3.0), Align2::LEFT_BOTTOM, "THD".into(), &small, t.muted);
         } else {
             text(pos2(left, y + NAMES + 4.0), Align2::LEFT_TOP, "THD".into(), &small, t.muted);
             for (i, (s, h)) in self.shown.iter().enumerate() {
                 let g = p.layout_no_wrap(clipped(&s.display(), if n == 2 { 11 } else { 7 }), bold(12.5), s.color());
                 p.galley(pos2(edge(i) - g.size().x, y), g, s.color());
-                let thd = h.thd().map_or("--".to_string(), |v| format!("{:.1}%", 100.0 * v));
+                let thd = thd_of(h);
                 text(pos2(edge(i), y + NAMES), Align2::RIGHT_TOP, thd, &bold(if n == 2 { 15.0 } else { 13.0 }), t.ink);
             }
         }
@@ -823,6 +839,30 @@ mod tests {
                 assert!(s.y(t[0]) - s.y(t[1]) > 24.0, "{top} {h}: {t:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_distortion_has_three_digits() {
+        let of = |hidden: bool| [1.4, 0.9999, 0.46983, 0.1, 0.09999, 0.01352, 0.003521, 0.00052, 0.0].map(|v| thd_percent(v, hidden));
+        assert_eq!(of(false), ["140%", "100%", "47.0%", "10.0%", "10.0%", "1.35%", "0.352%", "0.052%", "0.000%"]);
+        assert_eq!(of(true), ["<140%", "<100%", "<47%", "<10%", "<10.0%", "<1.4%", "<0.36%", "<0.052%", "0.000%"]);
+    }
+
+    #[test]
+    fn a_file_has_the_sources_the_view_shows() {
+        use super::super::analysis::tests::{sine, square, taken_apart};
+        let d = taken_apart(sine(1000.0, 1.0), square(1000.0, 2.0), husbb::dsp::MathOp::Sub);
+        let of = |show: [bool; 3], main: Source| {
+            let cfg = FftCfg { show, main, ..FftCfg::default() };
+            let shown = cfg.shown(&d.harmonics);
+            assert_eq!(summary(&d, &shown).len(), shown.len());
+            columns(&d, &shown, 10).0.join(" ")
+        };
+        assert_eq!(d.harmonics.len(), 3);
+        assert_eq!(of([false, true, false], Source::Ch1), "harmonic freq_Hz ch2_Vrms ch2_percent ch2_phase_deg");
+        assert_eq!(of([true, false, true], Source::Ch1), "harmonic freq_Hz ch1_Vrms ch1_percent ch1_phase_deg math_Vrms math_percent math_phase_deg");
+        // the main one when none is switched on
+        assert_eq!(of([false; 3], Source::Ch2), "harmonic freq_Hz ch2_Vrms ch2_percent ch2_phase_deg");
     }
 
     #[test]

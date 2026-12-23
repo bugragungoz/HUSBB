@@ -472,6 +472,10 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::row(ui, "Height", |ui| {
                 widgets::segmented(ui, &mut h.level, &[(Level::Percent, "%"), (Level::Rms, "RMS"), (Level::Db, "dB")]);
             });
+        }
+        // (the spectrum's list and the THD measured go by one that is told as well)
+        if bars || p.fft.harmonics.f0.is_some() {
+            let h = &mut p.fft.harmonics;
             widgets::row(ui, "Fundamental", |ui| {
                 let found = d.and_then(|d| d.harmonics.iter().find(|(s, _)| *s == d.cfg.fft.main)).map(|(_, h)| h.f0);
                 if let Some(f) = super::controls::num_entry(ui, "f0", h.f0.or(found), "Hz", 84.0, true).filter(|f| *f > 0.0) {
@@ -481,6 +485,8 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     h.f0 = None;
                 }
             });
+        }
+        if bars {
             widgets::caption(
                 ui,
                 "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again.",

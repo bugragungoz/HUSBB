@@ -274,8 +274,9 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
   **Auto** ölçeğini yeniden sığdırır.
 - **Spectrum (FFT)**: **Show** ile spektrum ya da çubuklar halinde **harmonikler** (aşağıda); pencere
   (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen bir izin tepeleri, ortalama
-  veya tepe tutma, doğrusal veya logaritmik frekans, bir **spektrogram** ve THD, THD+N ile sinüs
-  dalgaları için SNR, SINAD ve ENOB içeren bir **tepe listesi**. **Span**, görünümün kendiliğinden
+  veya tepe tutma, doğrusal veya logaritmik frekans, bir **spektrogram** ve temel frekansı, THD'yi
+  (aşağıdaki harmoniklerinki), sinüs dalgaları için de ekranda yaklaşık 7 periyot isteyen THD+N, SNR,
+  SINAD ve ENOB değerlerini içeren bir **tepe listesi**. **Span**, görünümün kendiliğinden
   gösterdiği aralıktır: *Harmonics* o izin sinyalini
   izler ve onuncu harmoniğine kadar gösterir; *Whole* örnekleme hızının yarısına kadar her şeyi
   gösterir. Liste harmonikleri adlandırır (H1, H3...); aralığın dışında kalan bir tepe listede
@@ -382,7 +383,8 @@ vardır. Export'un yanındaki ok Export menüsünü açar:
 - **Image**: **Send to figure** (bölüm 11), ekranı PNG olarak kaydetme, **Report as PDF** (ekran,
   ayarlar ve ölçümler tek sayfada), **Copy screen** (yazdırma için ters renkli olarak da) ve **The
   DSO2D15's own screen** (osiloskobun kendi ekranının görüntüsü);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve CSV olarak spektrum ya da harmonikler;
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve hangi görünüm açık olursa olsun FFT görünümündeki
+  izlerin spektrumu ya da harmonikleri CSV olarak;
 - **Open export folder** ve **Export settings...**.
 
 Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın

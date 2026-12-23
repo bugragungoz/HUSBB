@@ -224,7 +224,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   file (Export, or E).
 - **THD as a measurement**, in the table with the others: the 2nd to the 50th harmonic together, in
   percent of the fundamental, with statistics, limits, trend and log like any other, the periods it
-  is taken over marked on the screen, and `:MEASure:THD? CH1` for scripts.
+  is taken over marked on the screen, and `:MEASure:THD? CH1` for scripts. The spectrum's list and its
+  figure give this same number now, from a period and a half on the screen on.
 - **Harmonics in a figure, and the theory beside them.** *Send to figure* in that view makes a bar
   chart for a report: the orders under the bars, the values over them, THD, fundamental and RMS in
   the table. A theory - a square wave by its duty cycle, a triangle, a sawtooth, a rectified sine, a
@@ -264,6 +265,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   axis, the length of the peak list.
 - **Limits set by hand stay** when a trace is added to a figure, as long as it shows within them.
 - The first column of a CSV has whole numbers when it counts something, such as the harmonics.
+- **The spectrum and the harmonics go to a CSV file from every view**, not only while the FFT view
+  shows them.
 - **A figure's cursor read-out in textbook form.** t_A, t_B, Δt and 1/Δt for the time cursors,
   f_A, f_B and Δf over frequency (with their ratio on a log axis), V_A, V_B and ΔV for levels, each
   trace's value beside its name and a fitted curve's beside *Fit*, all lined up at the "=". Where no
@@ -319,8 +322,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Levels in the spectrum are right wherever a tone falls.** A tone between two of the record's
   own frequencies read up to 1.4 dB low with the Hann window and 3.9 dB with the rectangular one;
   each peak is now read at its top, within a few hundredths of a dB. The curve is drawn with 16
-  times as many points, so a close look shows round lobes, and THD needs 7 periods on the screen
-  instead of 9 (Hann window).
+  times as many points, so a close look shows round lobes, and SNR, SINAD and ENOB need 7 periods on
+  the screen instead of 9 (Hann window).
 - **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
   the PDF report, Copy, an inverted copy for print, the scope's own screen) and Data (CSV, TXT,
   WAV, JSON, NumPy, spectrum CSV), then the export folder and the export settings. Sessions and
@@ -345,6 +348,15 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 ### Fixed
 - **The FFT view of a held record said there was no spectrum** when the record had been taken in
   another view.
+- The spectrum's list took the strongest line for the fundamental, whatever the harmonics were named
+  after: of a pulse whose 4th harmonic is the strongest it gave f0 as 4 kHz instead of 1 kHz, and a
+  THD to match. Noise alone no longer gets a THD.
+- *Harmonics* in the Figure view's *From screen* list took only the channel whose THD was being
+  measured when the FFT view was not in front.
+- Side lobes of the window are not listed as peaks any more: with 3 periods on the screen, a clean
+  sine had a line at 2.11 times its frequency, named H2.
+- **The THD of a clean sine is a bound**, *<0.41 %*, where no harmonic stands clear of the noise,
+  and the steps of the converter are not taken for harmonics of a small signal.
 - **Labels that could not be read in the Hantek theme**: the tags over the spectrum and the notes of a
   graph were white on white, the cursors' times nearly so. A test now measures how every text stands
   out from its ground, in all the themes; CH1 in Paper and the faint text of Lab are a little stronger

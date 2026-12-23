@@ -3,7 +3,7 @@
 
 use super::super::Prefs;
 use super::super::analysis::Level;
-use super::super::harmonics_view::{HEAD, ORDERS, full_height, level_of};
+use super::super::harmonics_view::{HEAD, ORDERS, full_height, level_of, thd_of};
 use super::*;
 use husbb::harmonics::{Harmonic, Harmonics};
 
@@ -15,9 +15,8 @@ const ROWS: usize = 8;
 /// The harmonics as the FFT view shows them; none where nothing repeats.
 pub fn from_harmonics(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let cfg = &app.prefs.fft;
-    // (without a source switched on the view shows the main one)
-    let some = d.harmonics.iter().any(|(s, _)| cfg.show[s.index()]);
-    let show = if some { cfg.show } else { Source::ALL.map(|s| s == cfg.main) };
+    let shown = cfg.shown(&d.harmonics);
+    let show = Source::ALL.map(|s| shown.iter().any(|(o, _)| *o == s));
     figure(&app.prefs, d, show, cfg.harmonics.level, cfg.harmonics.orders, &[])
 }
 
@@ -124,7 +123,7 @@ fn rows(d: &Derived, shown: &[Of], orders: usize, kept: &[Row]) -> Vec<Row> {
     let percent = |v: f64| format!("{}%", chart::plain(100.0 * v, 3));
     let volts = |v: f64, s: Source| format_sig(Some(v), unit(s), 3);
 
-    let mut out: Vec<Row> = shown.iter().map(|(s, h)| row("THD", *s, h.thd().map_or("--".into(), percent), false)).collect();
+    let mut out: Vec<Row> = shown.iter().map(|(s, h)| row("THD", *s, thd_of(h), false)).collect();
     // (one for all where they have the same)
     let common = several && alike(shown);
     out.extend(shown.iter().map(|(s, h)| row("Fundamental", *s, format_sig(Some(h.f0), "Hz", 4), common)));
