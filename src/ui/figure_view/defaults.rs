@@ -32,14 +32,14 @@ impl Settable {
             stats: !trend && fig.table.iter().any(|r| !r.stats.is_empty()),
             info: !fig.info.is_empty(),
             legend: fig.visible().nth(1).is_some(),
-            curves: !matches!(from, Origin::Spectrum | Origin::Bode),
+            curves: !matches!(from, Origin::Spectrum | Origin::Harmonics | Origin::Bode),
             file: *from == Origin::File,
         }
     }
 
     /// The setting for curves is for trace `t`.
     fn curve(&self, t: &Trace) -> bool {
-        self.curves && !t.is_calculated() && !(self.file && t.curve == Curve::Lines)
+        self.curves && !t.is_calculated() && !t.has_bars() && !(self.file && t.curve == Curve::Lines)
     }
 }
 

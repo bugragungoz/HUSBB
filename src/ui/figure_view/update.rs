@@ -39,6 +39,7 @@ pub(super) fn ready(fig: &Figure, record: bool) -> bool {
 fn called(part: &Origin) -> String {
     match part {
         Origin::Spectrum => "the spectrum".into(),
+        Origin::Harmonics => "the harmonics".into(),
         Origin::Xy => "the XY view".into(),
         Origin::Bode => "the Bode sweep".into(),
         Origin::Graph(settings) => format!("the {} graph", graph::kind_of(settings).map_or("same", graph::Kind::name)),
@@ -84,6 +85,11 @@ pub fn spectra(ed: &FigureEditor) -> Option<[bool; 3]> {
     }
 }
 
+/// The channels whose harmonics the open figure is of, kept up in the same way.
+pub fn harmonics_of(ed: &FigureEditor) -> Option<[bool; 3]> {
+    ed.fig.as_ref().filter(|f| f.made.from == Origin::Harmonics).map(channels)
+}
+
 /// The channels `fig` has the data of.
 fn channels(fig: &Figure) -> [bool; 3] {
     Source::ALL.map(|s| fig.traces.iter().any(|t| t.role == role_of(s) && t.given.is_some()))
@@ -97,8 +103,15 @@ pub fn with_spectra(app: &mut HusbbApp, d: &Derived, show: [bool; 3]) -> Derived
     app.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
 }
 
+/// `d` with the harmonics of the channels `show`.
+pub fn with_harmonics(app: &mut HusbbApp, d: &Derived, show: [bool; 3]) -> Derived {
+    let mut cfg = app.proc_cfg();
+    cfg.harmonics = show;
+    app.pipe.derive_again(d, &cfg).unwrap_or_else(|| d.clone())
+}
+
 /// What the scope has now of what `fig` shows, as a figure.
-fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) -> Result<Figure, String> {
+pub(super) fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) -> Result<Figure, String> {
     let of = part(fig).ok_or_else(|| format!("the figure is over {}, which the scope does not measure along", fig.x_label))?;
     let record = d.ok_or("no record on the screen yet");
     // where the figure looks is worked out closely
@@ -108,6 +121,10 @@ fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) -> Result<Fig
         Origin::Spectrum => {
             let d = with_spectra(app, record?, show);
             spectrum(app, &d, show, span).ok_or("the scope has none of the figure's channels on")?
+        }
+        Origin::Harmonics => {
+            let d = with_harmonics(app, record?, show);
+            harmonics::again(app, &d, fig, show).ok_or("the channels of the figure are off, or do not repeat in this record")?
         }
         Origin::Xy => graph::xy_figure(app, record?).ok_or("XY needs CH1 and CH2 on")?,
         Origin::Graph(settings) => {
@@ -123,6 +140,24 @@ fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) -> Result<Fig
         measure_missing(app, d, fig, &mut new);
     }
     Ok(new)
+}
+
+/// What the scope has for a figure to be laid over what it has: more of the same, but over time
+/// all that is on the screen. And what that is called.
+pub(super) fn lay_over(app: &mut HusbbApp, fig: &Figure, d: &Derived) -> Result<(Figure, String), String> {
+    match part(fig).filter(|of| *of != Origin::Screen) {
+        Some(of) => Ok((of_scope(app, fig, Some(d))?, called(&of))),
+        None => Ok((from_record(app, d), "the screen".into())),
+    }
+}
+
+/// Its name in a menu: "the screen's traces", "the spectrum on the scope".
+pub(super) fn laid_over(fig: &Figure) -> String {
+    match part(fig).filter(|of| *of != Origin::Screen) {
+        Some(Origin::Bode) => "the last Bode sweep".into(),
+        Some(of) => format!("{} on the scope", called(&of)),
+        None => "the screen's traces".into(),
+    }
 }
 
 /// The measurements in the table of `fig` that are in the list no more are taken all the same.
@@ -235,8 +270,8 @@ pub fn takes(ed: &FigureEditor, view: ViewMode) -> bool {
     let Some(of) = ed.fig.as_ref().and_then(part) else { return false };
     match view {
         ViewMode::Time => of == Origin::Screen,
-        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum),
-        ViewMode::Fft => of == Origin::Spectrum,
+        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum | Origin::Harmonics),
+        ViewMode::Fft => matches!(of, Origin::Spectrum | Origin::Harmonics),
         ViewMode::Xy => of == Origin::Xy,
         ViewMode::Bode => of == Origin::Bode,
         ViewMode::Graphs => matches!(of, Origin::Graph(_)),

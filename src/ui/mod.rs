@@ -653,6 +653,13 @@ impl HusbbApp {
         for it in self.prefs.items.iter().filter(|it| it.kind == analysis::MeasKind::Thd) {
             harmonics[it.source.index()] = true;
         }
+        if self.prefs.view == ViewMode::Figure
+            && let Some(need) = figure_view::harmonics_of(&self.figure)
+        {
+            for (h, n) in harmonics.iter_mut().zip(need) {
+                *h |= n;
+            }
+        }
         let formula = self.prefs.math.op == husbb::dsp::MathOp::Formula;
         ProcCfg {
             gate: self.gate_span(),
@@ -2295,7 +2302,10 @@ impl HusbbApp {
             ScreenAction::Export => self.export_now(ctx, Some(d)),
             ScreenAction::Autoset => undo::autoset(self),
             ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
-            ScreenAction::SpectrumToFigure => figure_view::run(self, figure_view::Act::FromSpectrum, Some(d)),
+            ScreenAction::SpectrumToFigure => {
+                let act = if self.prefs.fft.harmonics.on { figure_view::Act::FromHarmonics } else { figure_view::Act::FromSpectrum };
+                figure_view::run(self, act, Some(d));
+            }
             ScreenAction::UpdateFigure => figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Screen), Some(d)),
         }
     }

@@ -23,12 +23,12 @@ const TABLE: f32 = 236.0;
 /// The widest bar.
 const WIDEST: f32 = 34.0;
 /// Room over the scale for the tallest bar's value, as a part of the scale.
-const HEAD: f32 = 0.08;
+pub const HEAD: f32 = 0.08;
 
 type Of<'a> = &'a (Source, Harmonics);
 
 /// The level of a line as the bars show it.
-fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
+pub fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
     match kind {
         Level::Percent => 100.0 * h.share(l),
         Level::Rms => l.rms,
@@ -82,7 +82,7 @@ impl Scale {
 
 /// Full height of a scale that holds `most`: the one it had, `was`, while that still suits, so
 /// that a level that wavers does not move the scale.
-fn full_height(most: f64, was: f64) -> f64 {
+pub fn full_height(most: f64, was: f64) -> f64 {
     if most <= was * 1.03 && most >= was * 0.36 { was } else { ceil_125(most) }
 }
 

@@ -647,6 +647,8 @@ pub struct AxisTicks {
     /// What the title has to say of the unit: all of it, with the prefix of the numbers ("ms"),
     /// or nothing where every label carries it.
     pub unit: String,
+    /// What the labels are divided by, for the prefix they share; none where each has its own.
+    pub scale: Option<f64>,
 }
 
 /// About `target` ticks of an axis; `bare`, as plain numbers under a title with the unit.
@@ -700,7 +702,13 @@ pub fn label_ticks(t: Ticks, axis: &Axis, bare: bool) -> AxisTicks {
     let prefix = common.map_or("", |c| c.1);
     let major = t.major.iter().map(|&v| (v, label(v))).collect();
     let plain = bare || !with_prefix;
-    AxisTicks { major, minor: t.minor, plain, unit: if plain { format!("{prefix}{unit}") } else { String::new() } }
+    let scale = match (plain, axis.log) {
+        (true, _) => common.map(|c| c.0),
+        (false, true) => None,
+        (false, false) if unit == "s" && t.magnitude >= 1000.0 => Some(1.0),
+        (false, false) => Some(si_prefix(t.magnitude.max(t.step), unit).0),
+    };
+    AxisTicks { major, minor: t.minor, plain, unit: if plain { format!("{prefix}{unit}") } else { String::new() }, scale }
 }
 
 /// "Time (ms)": the unit once, unless the title was typed with one.
@@ -738,7 +746,7 @@ pub fn fmt_value(v: f64, unit: &str, sig: usize) -> String {
 }
 
 /// `v` to `sig` digits without a prefix: a ratio of 0.01234, a count of 128.
-fn plain(v: f64, sig: usize) -> String {
+pub fn plain(v: f64, sig: usize) -> String {
     if v.fract() == 0.0 && v.abs() < 1e9 {
         return format!("{v:.0}");
     }

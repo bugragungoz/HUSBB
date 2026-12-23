@@ -30,10 +30,11 @@ use husbb::fit::Model;
 
 mod curves;
 mod defaults;
+mod harmonics;
 mod table;
 mod update;
 pub use curves::auto as curve_auto;
-pub use update::{Fresh, from_file as update_from, spectra, takes};
+pub use update::{Fresh, from_file as update_from, harmonics_of, spectra, takes};
 
 // --- settings ----------------------------------------------------------------------------------
 
@@ -1082,18 +1083,24 @@ impl FigureEditor {
                 }
             }
             Item::Cursor(i) => {
-                if let Some(c) = fig.cursors.get_mut(i) {
-                    c.at = if c.axis == CursorAxis::X { f.x_at(f.px(c.at) + dx) } else { f.y_at(f.py(c.at) + dy) };
-                }
+                let Some(c) = fig.cursors.get(i) else { return };
+                let at = match c.axis {
+                    // to the bar beside it
+                    CursorAxis::X if fig.is_of_bars() => fig.next_bar(c.at, dx as i32, None),
+                    CursorAxis::X => f.x_at(f.px(c.at) + dx),
+                    CursorAxis::Y => f.y_at(f.py(c.at) + dy),
+                };
+                fig.cursors[i].at = at;
             }
             Item::Dot(i) => {
-                if let Some(d) = fig.dots.get_mut(i) {
-                    match fig.traces.get(d.trace) {
-                        // to the samples before or after, up and right being on
-                        Some(t) if t.path => d.x = (d.x + (dx - dy) as f64).round().clamp(0.0, t.len().saturating_sub(1) as f64),
-                        _ => d.x = f.x_at(f.px(d.x) + dx),
-                    }
-                }
+                let Some(d) = fig.dots.get(i) else { return };
+                let x = match fig.traces.get(d.trace) {
+                    // to the samples before or after, up and right being on
+                    Some(t) if t.path => (d.x + (dx - dy) as f64).round().clamp(0.0, t.len().saturating_sub(1) as f64),
+                    Some(t) if t.has_bars() => fig.next_bar(d.x, dx as i32, Some(d.trace)),
+                    _ => f.x_at(f.px(d.x) + dx),
+                };
+                fig.dots[i].x = x;
             }
             _ => {}
         });
@@ -1504,6 +1511,9 @@ fn nearest_trace(fig: &Figure, f: &figure::Frame, c: [f32; 2]) -> Option<usize> 
             if t.path {
                 return fig.nearest_sample(t, f, c).map(|(_, d)| (i, d));
             }
+            if t.has_bars() {
+                return fig.far_from_bar(i, f, c).map(|d| (i, d));
+            }
             let v = t.value_on(x, fig.log_x())?;
             let py = if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) };
             Some((i, (py - c[1]).abs()))
@@ -1553,6 +1563,7 @@ pub enum Act {
     /// sweep in the Bode view, the selected graph in the Graphs view, else the record.
     FromScreen,
     FromSpectrum,
+    FromHarmonics,
     FromXy,
     FromBode,
     /// A graph of the Graphs view.
@@ -1767,6 +1778,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             for (a, label, tip, on) in [
                 (Act::FromScreen, "Scope screen", "The record with its cursors, markers and measurements", have_record),
                 (Act::FromSpectrum, "Spectrum (FFT)", "dBV against frequency, the peaks and the distortion", have_record),
+                (Act::FromHarmonics, "Harmonics", "A bar for each harmonic: its share of the fundamental, with the THD", have_record),
                 (Act::FromXy, "XY", "CH2 against CH1: a Lissajous figure, a characteristic", have_record),
                 (Act::FromBode, "Bode sweep", "Gain and phase against frequency, the -3 dB points and the margins", true),
             ] {
@@ -1776,7 +1788,8 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 }
             }
             ui.separator();
-            if ui.add_enabled(has_fig && have_record, egui::Button::new("Add the screen's traces to this figure")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+            let of = ed.fig.as_ref().map_or_else(|| "the screen's traces".into(), update::laid_over);
+            if ui.add_enabled(has_fig && have_record, egui::Button::new(format!("Add {of} to this figure"))).on_hover_text(ADD_SCREEN_TIP).clicked() {
                 act = Some(Act::AddScreen);
                 ui.close();
             }
@@ -1784,7 +1797,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if main.on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements").clicked() && have_record {
             act = Some(Act::FromScreen);
         }
-        caret.on_hover_text("From the spectrum, the XY view or the Bode sweep");
+        caret.on_hover_text("From the spectrum, the harmonics, the XY view or the Bode sweep");
         if ed.fig.is_some() {
             let name = ed.name().unwrap_or_else(|| "Untitled figure".to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
@@ -1942,8 +1955,9 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
                         }
                     }
                     Item::Cursor(i) => {
+                        let along = fig.on_a_bar(f.x_at(c[0]));
                         if let Some(cu) = fig.cursors.get_mut(i) {
-                            cu.at = if cu.axis == CursorAxis::X { f.x_at(c[0]) } else { f.y_at(c[1]) };
+                            cu.at = if cu.axis == CursorAxis::X { along } else { f.y_at(c[1]) };
                         }
                     }
                     Item::Dot(i) => {
@@ -2222,9 +2236,9 @@ fn add_note(ed: &mut FigureEditor, n: Note) -> usize {
 fn add_cursor(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> usize {
     let axis = if ed.tool == Tool::CursorY { CursorAxis::Y } else { CursorAxis::X };
     let trace = ed.fig.as_ref().and_then(|fig| nearest_trace(fig, f, c)).unwrap_or(0);
-    let at = if axis == CursorAxis::X { f.x_at(c[0]) } else { f.y_at(c[1]) };
     let mut i = 0;
     ed.edit(None, |fig| {
+        let at = if axis == CursorAxis::X { fig.on_a_bar(f.x_at(c[0])) } else { f.y_at(c[1]) };
         fig.cursors.push(Cursor { axis, at, trace, ..Cursor::default() });
         i = fig.cursors.len() - 1;
     });
@@ -2385,7 +2399,7 @@ fn status(ed: &FigureEditor, ui: &Ui, r: Rect, page: Rect, at: Option<[f32; 2]>,
         let label = if chart::names_unit(label) { label.rsplit_once([' ', '\t']).map_or(label, |l| l.0) } else { label }.trim();
         if label.is_empty() { or.to_string() } else { label.to_string() }
     };
-    let x = f.x_at(c[0]);
+    let x = fig.on_a_bar(f.x_at(c[0]));
     let mut values = vec![(title(&fig.x_label, if fig.x_unit == "s" { "Time" } else { "x" }), x, fig.x_unit.as_str())];
     values.extend(fig.visible().filter_map(|(_, tr)| Some((tr.name.clone(), tr.value_on(x, fig.log_x())?, tr.unit.as_str()))));
     if fig.style == Style::Plot && fig.visible().any(|(_, t)| t.path) {
@@ -2591,7 +2605,7 @@ fn selection(
 ) {
     let title = match item {
         Item::Note(i) => fig.notes.get(i).map_or("Note", |n| n.kind.label()).to_string(),
-        Item::Cursor(i) => format!("Cursor {}{}", fig.cursor_name(i), if fig.cursors[i].axis == CursorAxis::X { " (time)" } else { " (level)" }),
+        Item::Cursor(i) => format!("Cursor {} ({})", fig.cursor_name(i), cursor_place(fig, fig.cursors[i].axis)),
         Item::Dot(_) | Item::DotLabel(_) => "Tracking dot".into(),
         Item::Legend => "Legend".into(),
         Item::Readout => "Cursor read-out".into(),
@@ -2710,7 +2724,8 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
     let names: Vec<(usize, String)> = fig.traces.iter().enumerate().map(|(k, t)| (k, t.name.clone())).collect();
     let id = ui.make_persistent_id(("fig-cursor-at", i));
     let mut new_at = None;
-    widgets::row(ui, if c.axis == CursorAxis::X { "Time" } else { "Level" }, |ui| {
+    let place = widgets::capital(cursor_place(fig, c.axis));
+    widgets::row(ui, &place, |ui| {
         if let Some(v) = si_field(ui, id, value, &unit) {
             new_at = Some(v);
         }
@@ -2718,7 +2733,7 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
     if let Some(v) = new_at {
         // a level in the units of the trace it reads (the right axis's for a trace on it)
         let at = match c.axis {
-            CursorAxis::X => v,
+            CursorAxis::X => fig.on_a_bar(v),
             CursorAxis::Y => fig.traces.get(c.trace).map_or(v, |t| fig.height_of(t, v)),
         };
         fig.cursors[i].at = at;
@@ -2740,6 +2755,16 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
         ch.run(true, "cursor-colour", i);
     }
     widgets::caption(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
+}
+
+/// What a cursor on `axis` marks.
+fn cursor_place(fig: &Figure, axis: CursorAxis) -> &'static str {
+    match (axis, fig.x_unit.as_str()) {
+        (CursorAxis::Y, _) => "level",
+        (_, "s") => "time",
+        (_, "Hz") => "frequency",
+        _ => "place",
+    }
 }
 
 fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus_text: &mut bool) {
@@ -2890,7 +2915,7 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &Figur
     act
 }
 
-const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nValues, cursors and dots always read the samples themselves.";
+const CURVE_TIP: &str = "As sampled: straight lines between the samples.\nSin(x)/x: the band-limited curve through the samples, as the scope draws a fast record.\nSmoothed: for the eye, without the 8-bit steps and with less noise.\nBars: one from zero up to each sample, for amounts such as harmonics or counts; those of several traces stand side by side.\nValues, cursors and dots always read the samples themselves.";
 
 /// A row that explains itself while the mouse is on it.
 fn tip_row(ui: &mut Ui, label: &str, tip: &str, body: impl FnOnce(&mut Ui)) {
@@ -2930,9 +2955,27 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, lo
     clicked
 }
 
-/// How a trace is drawn: its line, the marks on its samples and what goes between them.
-fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, ch: &mut Changes) {
+/// How a trace is drawn: what goes between its samples, its line and the marks on them. Returns
+/// the curve that was chosen.
+fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, ch: &mut Changes) -> Option<Curve> {
     const COMBO: f32 = 124.0;
+    let mut curve = tr.curve;
+    tip_row(ui, "Curve", CURVE_TIP, |ui| {
+        let bars = (!tr.path && !tr.is_calculated()).then_some(Curve::Bars);
+        let items: Vec<(Curve, String)> = Curve::LINES.iter().copied().chain(bars).map(|c| (c, c.label().to_string())).collect();
+        widgets::combo(ui, &format!("fig-curve-{i}"), &mut curve, COMBO, &items);
+        if curve == Curve::Smooth {
+            let r = ui
+                .add(egui::DragValue::new(&mut tr.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" smp"))
+                .on_hover_text("How many samples wide the smoothing is: wider hides more of the steps and the noise, and rounds the edges more");
+            ch.run(r.changed(), "trace-smooth", i);
+        }
+    });
+    let chosen = Some(curve).filter(|c| *c != tr.curve);
+    if tr.has_bars() {
+        ch.step_if(widgets::check(ui, &mut tr.values, "Values over the bars").on_hover_text(VALUES_TIP).changed());
+        return chosen;
+    }
     tip_row(ui, "Line", "Auto: solid; in black and white a pattern or a grey of its own, so the traces stay apart", |ui| {
         let auto = |l: LineStyle| inked.filter(|_| l == LineStyle::Auto).map(|t| format!("Auto: {}", t.line.label().to_lowercase()));
         let items: Vec<(LineStyle, String)> = LineStyle::ALL.iter().map(|l| (*l, auto(*l).unwrap_or_else(|| l.label().to_string()))).collect();
@@ -2960,20 +3003,13 @@ fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, ch: 
             ch.run(r.changed(), "trace-marks", i);
         }
     });
-    tip_row(ui, "Curve", CURVE_TIP, |ui| {
-        let items: Vec<(Curve, String)> = Curve::ALL.iter().map(|c| (*c, c.label().to_string())).collect();
-        ch.step_if(widgets::combo(ui, &format!("fig-curve-{i}"), &mut tr.curve, COMBO, &items));
-        if tr.curve == Curve::Smooth {
-            let r = ui
-                .add(egui::DragValue::new(&mut tr.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" smp"))
-                .on_hover_text("How many samples wide the smoothing is: wider hides more of the steps and the noise, and rounds the edges more");
-            ch.run(r.changed(), "trace-smooth", i);
-        }
-    });
     if !tr.path {
         ch.step_if(widgets::check(ui, &mut tr.area, "Filled to zero").on_hover_text(AREA_TIP).changed());
     }
+    chosen
 }
+
+const VALUES_TIP: &str = "What each bar stands for, above it. Where they do not all have room, the highest bars have theirs; the axis and the table tell the rest";
 
 const AREA_TIP: &str = "The area under the trace in a light tint of its colour, as in a histogram; to the bottom of the plot for decibels and on a log axis";
 
@@ -2994,6 +3030,7 @@ fn traces_section(
     let style = fig.style;
     let mut to_right: Vec<(usize, bool)> = Vec::new();
     let mut line_up: Option<usize> = None;
+    let mut drawn: Option<(usize, Curve)> = None;
     // a trace from elsewhere (a simulation, another record) can be moved along a linear axis
     let span = fig.view.x1 - fig.view.x0;
     let (x_unit, log_x) = (fig.x_unit.clone(), fig.log_x());
@@ -3032,7 +3069,9 @@ fn traces_section(
             if let Some(a) = curves::props(ui, tr, i, told[i], &names, &x_unit, asked.is_some_and(|a| a.1), ch) {
                 *ask = Some(a);
             }
-            trace_line(ui, tr, inked.get(i), i, ch);
+            if let Some(c) = trace_line(ui, tr, inked.get(i), i, ch) {
+                drawn = Some((i, c));
+            }
             if style == Style::Plot {
                 tip_row(ui, "Axis", "A trace in other units (the phase beside the gain) reads best on an axis of its own at the right", |ui| {
                     let mut right = tr.right;
@@ -3056,7 +3095,7 @@ fn traces_section(
             }
             // (a fitted curve is where it was fitted)
             let fitted = tr.calc.as_ref().is_some_and(|c| c.fit.is_some());
-            if !log_x && !tr.path && !fitted && (tr.shift != 0.0 || Some(home(tr)) != first) {
+            if !log_x && !tr.path && !fitted && !tr.has_bars() && (tr.shift != 0.0 || Some(home(tr)) != first) {
                 widgets::row(ui, "Shift", |ui| {
                     let mut s = tr.shift;
                     let unit = x_unit.clone();
@@ -3111,7 +3150,7 @@ fn traces_section(
                     *ask = Some(Act::AddFile);
                     ui.close();
                 }
-                if ui.add_enabled(from.record, egui::Button::new("The screen's traces")).on_hover_text(ADD_SCREEN_TIP).clicked() {
+                if ui.add_enabled(from.record, egui::Button::new(widgets::capital(&update::laid_over(fig)))).on_hover_text(ADD_SCREEN_TIP).clicked() {
                     *ask = Some(Act::AddScreen);
                     ui.close();
                 }
@@ -3134,6 +3173,10 @@ fn traces_section(
         fig.set_right(i, right);
         ch.step();
     }
+    if let Some((i, c)) = drawn {
+        fig.set_curve(i, c);
+        ch.step();
+    }
     if let Some(i) = line_up
         && let Some((d, _)) = figure::align_shift(fig, i, i..i + 1)
     {
@@ -3146,14 +3189,14 @@ fn traces_section(
 const FIT_TIP: &str = "A time constant, a frequency, a corner frequency or a slope out of the measurement: the curve goes over the trace, its values into its settings and, with a click, onto the figure";
 
 const ADD_FILE_TIP: &str = "Adds the traces of a CSV or TXT file - an LTspice export (File > Export data as text), another program's data or another HUSBB record - to this figure, to compare: a simulation goes on dashed, each trace in a colour of its own";
-const ADD_SCREEN_TIP: &str = "Adds the record on the screen to this figure, beside the one it has: before and after a change, with and without a load";
+const ADD_SCREEN_TIP: &str = "What the scope has now, beside what the figure has: before and after a change, with and without a load. A figure of a spectrum or of harmonics gets the present ones";
 const SHIFT_TIP: &str = "Moves the trace along the time axis, to line it up with the others (a simulation that starts at 0, a record triggered elsewhere). Drag, or type a value such as 1.5m";
 
 fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut Changes) {
     widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
         place_row(ui, "Legend", &mut fig.legend, &Place::LEGEND, ch);
         if fig.legend_at() != fig.legend {
-            widgets::caption(ui, "One trace, and its axis has its name: no legend beside it.");
+            widgets::caption(ui, "One trace, and its axis or the title has its name: no legend beside it.");
         }
         place_row(ui, "Read-out", &mut fig.readout, &Place::READOUT, ch);
         if !fig.table.is_empty() {
@@ -3312,7 +3355,7 @@ pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(St
         ("Update the figure: new data, its words and looks stay".into(), "U", Act::Update(Fresh::Again), update::ready(fig, have_record)),
         ("Update the figure from a file (CSV, TXT, LTspice)...".into(), "", Act::Update(Fresh::File), true),
         ("Add traces from a file (CSV, TXT, LTspice)...".into(), "", Act::AddFile, true),
-        ("Add the screen's traces to the figure".into(), "", Act::AddScreen, have_record),
+        (format!("Add {} to the figure", update::laid_over(fig)), "", Act::AddScreen, have_record),
         ("Figure: black and white, or in colour".into(), "B", Act::Ink, true),
         ("Figure: save its settings as the default for new figures".into(), "", Act::SaveDefaults, other),
         ("Figure: use the default settings of new figures".into(), "", Act::UseDefaults, other),
@@ -3329,6 +3372,7 @@ pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(St
 
 pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
     let act = match (act, app.prefs.view) {
+        (Act::FromScreen, ViewMode::Fft) if app.prefs.fft.harmonics.on => Act::FromHarmonics,
         (Act::FromScreen, ViewMode::Fft) => Act::FromSpectrum,
         (Act::FromScreen, ViewMode::Xy) => Act::FromXy,
         (Act::FromScreen, ViewMode::Bode) => Act::FromBode,
@@ -3351,6 +3395,17 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             match worked_out.as_ref().or(d).and_then(|d| from_spectrum(app, d)) {
                 Some(fig) => open(app, fig, "The spectrum"),
                 None => app.snack("Error: no spectrum yet: turn on a channel in the FFT view"),
+            }
+        }
+        Act::FromHarmonics => {
+            let worked_out = d.map(|d| {
+                let mut show = app.prefs.fft.show;
+                show[app.prefs.fft.main.index()] = true;
+                if d.harmonics.is_empty() { update::with_harmonics(app, d, show) } else { d.clone() }
+            });
+            match worked_out.and_then(|d| harmonics::from_harmonics(app, &d)) {
+                Some(fig) => open(app, fig, "The harmonics"),
+                None => app.snack("Error: no harmonics: the channels of the FFT view are off, or do not repeat in this record"),
             }
         }
         Act::FromXy => match d.and_then(|d| super::graph::xy_figure(app, d)) {
@@ -3378,14 +3433,16 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         }
         Act::Update(how) => update::run(app, how, d),
         Act::SaveDefaults | Act::UseDefaults => defaults::run(app, act),
-        Act::AddScreen => match d {
-            Some(d) if app.figure.fig.is_some() => {
-                let other = from_record(app, d);
-                let tag = chrono::Local::now().format("%H:%M:%S").to_string();
-                add_figure(app, other, &tag, false, "the screen");
-            }
-            Some(d) => open(app, from_record(app, d), "The screen"),
-            None => app.snack("Error: no record on the screen yet"),
+        Act::AddScreen => match (d, app.figure.fig.clone()) {
+            (Some(d), Some(fig)) => match update::lay_over(app, &fig, d) {
+                Ok((other, what)) => {
+                    let tag = chrono::Local::now().format("%H:%M:%S").to_string();
+                    add_figure(app, other, &tag, false, &what);
+                }
+                Err(e) => app.snack(format!("Error: nothing to add: {e}")),
+            },
+            (Some(d), None) => open(app, from_record(app, d), "The screen"),
+            (None, _) => app.snack("Error: no record on the screen yet"),
         },
         Act::Save | Act::SaveAs => save(app, act == Act::SaveAs),
         Act::Ink => app.figure.toggle_mono(),
@@ -3658,7 +3715,11 @@ pub fn cursors_auto(ed: &mut FigureEditor, v: &str) {
         let unit = fig.x_unit.clone();
         for (axis, list) in [CursorAxis::X, CursorAxis::Y].into_iter().zip(v.split(':')) {
             let unit = if axis == CursorAxis::X { unit.as_str() } else { "" };
-            fig.cursors.extend(list.split(',').filter_map(|s| parse_si(s, unit)).map(|at| Cursor { axis, at, ..Cursor::default() }));
+            let mut at: Vec<f64> = list.split(',').filter_map(|s| parse_si(s, unit)).collect();
+            if axis == CursorAxis::X {
+                at.iter_mut().for_each(|x| *x = fig.on_a_bar(*x));
+            }
+            fig.cursors.extend(at.into_iter().map(|at| Cursor { axis, at, ..Cursor::default() }));
         }
     });
 }

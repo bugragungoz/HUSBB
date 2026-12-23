@@ -137,7 +137,11 @@ impl Figure {
         let many_scales = self.style == Style::Scope && scales.windows(2).any(|w| w[0] != w[1]);
         [CursorAxis::X, CursorAxis::Y].map(|axis| {
             let list: Vec<(usize, &Cursor)> = self.cursors.iter().enumerate().filter(|(_, c)| c.axis == axis).collect();
-            let (on_scope, other) = if axis == CursorAxis::X { ("X", "x") } else { ("Y", "y") };
+            let (on_scope, other) = match axis {
+                CursorAxis::X if self.counts() => ("n", "n"),
+                CursorAxis::X => ("X", "x"),
+                CursorAxis::Y => ("Y", "y"),
+            };
             let symbol = |unit: &str| if mixed { other } else { letter(unit, other) };
             let at = |i: usize, value: f64, unit: &str| {
                 let name = self.cursor_name(i);

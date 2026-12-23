@@ -9,9 +9,10 @@ pub enum Origin {
     /// Not noted (a figure put together from parts).
     #[default]
     Unknown,
-    /// The record on the scope screen, its spectrum, one channel against the other.
+    /// The record on the scope screen, its spectrum, its harmonics, one channel against the other.
     Screen,
     Spectrum,
+    Harmonics,
     Xy,
     /// A frequency response.
     Bode,
@@ -76,10 +77,10 @@ fn nearest(free: impl Iterator<Item = f64>, at: f64, log: bool) -> Option<usize>
 
 /// Whether the limits of a view follow the data: across, up over what shows along the axis, and up
 /// over the whole record (as when it was zoomed later).
-struct Follows {
-    x: bool,
-    y: bool,
-    y_of_all: bool,
+pub(super) struct Follows {
+    pub x: bool,
+    pub y: bool,
+    pub y_of_all: bool,
     /// Not as [`Figure::fit`] has them, but as the figure was made: across, up.
     made: [bool; 2],
 }
@@ -186,7 +187,7 @@ impl Figure {
         self.visible().any(|(_, t)| t.path)
     }
 
-    fn follows(&self) -> Follows {
+    pub(super) fn follows(&self) -> Follows {
         let v = self.view;
         let across = |w: &View| alike((v.x0, v.x1), (w.x0, w.x1));
         let up = |w: &View| alike((v.y0, v.y1), (w.y0, w.y1)) && (!self.has_right() || alike((v.r0, v.r1), (w.r0, w.r1)));

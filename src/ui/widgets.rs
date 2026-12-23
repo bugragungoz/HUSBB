@@ -651,6 +651,12 @@ fn header(ui: &Ui, rect: Rect, resp: &Response, title: &str, summary: Option<&st
     }
 }
 
+/// `text` with a capital at its beginning.
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+}
+
 pub const LABEL_W: f32 = 86.0;
 
 /// `label   content` with a fixed label column.

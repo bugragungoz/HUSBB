@@ -1641,7 +1641,7 @@ fn too_coarse(samples_per_bit: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #[test]
     fn trace_names_are_trimmed_cut_and_optional() {
         let names = ["  Vin ".to_string(), String::new(), "A very long name for the math trace".to_string()];
@@ -1806,13 +1806,18 @@ mod tests {
         Frame { acq: Arc::new(Acquisition { header: f.acq.header.clone(), traces }), ..f }
     }
 
-    fn sine(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
+    pub fn sine(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
         move |t| amplitude * (std::f64::consts::TAU * f * t).sin()
     }
 
-    fn square(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
+    pub fn square(f: f64, amplitude: f64) -> impl Fn(f64) -> f64 {
         // (its edges between two samples)
         move |t| if (f * (t + 0.5e-6)).fract() < 0.5 { amplitude } else { -amplitude }
+    }
+
+    /// A record of these two waves with the harmonics of its traces, for what shows them.
+    pub fn taken_apart(a: impl Fn(f64) -> f64, b: impl Fn(f64) -> f64, math: MathOp) -> Derived {
+        Pipeline::default().derive_raw(&waves(a, b), &ProcCfg { harmonics: [true; 3], ..cfg(math, "", "V") })
     }
 
     #[test]

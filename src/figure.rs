@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use crate::chart::{self, Axis, AxisTicks, Ticks, axis_ticks, axis_title, label_ticks, names_unit};
 pub use crate::fonts::Face;
 use crate::fonts::{self, Font};
-use crate::measure::{ceil_125, si, si_step, typeset_with};
+use crate::measure::{ceil_125, si, si_sig, si_step, typeset_with};
 
+mod bars;
 mod curves;
 mod readout;
 mod renew;
+use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
 use readout::{ReadoutAt, Strip, readout, readout_size};
 pub use renew::{Given, Made, Origin};
@@ -364,16 +366,20 @@ pub enum Curve {
     Sinc,
     /// Smoothed for the eye (a Gaussian `smooth` samples wide): no 8-bit steps, less noise.
     Smooth,
+    /// No line: a bar at each sample, from zero up to its value (in decibels from the bottom).
+    Bars,
 }
 
 impl Curve {
-    pub const ALL: [Curve; 3] = [Curve::Lines, Curve::Sinc, Curve::Smooth];
+    /// The lines, which suit any trace.
+    pub const LINES: [Curve; 3] = [Curve::Lines, Curve::Sinc, Curve::Smooth];
 
     pub fn label(self) -> &'static str {
         match self {
             Curve::Lines => "As sampled",
             Curve::Sinc => "Sin(x)/x",
             Curve::Smooth => "Smoothed",
+            Curve::Bars => "Bars",
         }
     }
 }
@@ -536,6 +542,8 @@ pub struct Trace {
     /// How; chosen as the figure is drawn.
     #[serde(skip)]
     pub shade: Shade,
+    /// Bars have their values over them, as many as there is room for.
+    pub values: bool,
     /// The samples in their order are a path - one channel against another, a characteristic up
     /// and down - and not values over an ascending axis.
     pub path: bool,
@@ -570,6 +578,7 @@ impl Default for Trace {
             shift: 0.0,
             area: false,
             shade: Shade::Tint,
+            values: false,
             path: false,
             data: Arc::default(),
             calc: None,
@@ -640,9 +649,13 @@ impl Trace {
         self.value_on(x, false)
     }
 
-    /// [`Trace::value_at`], interpolated as the line is drawn: in decades on a log axis.
+    /// [`Trace::value_at`], interpolated as the line is drawn: in decades on a log axis. Of bars
+    /// that of the bar there.
     pub fn value_on(&self, x: f64, log: bool) -> Option<f64> {
         let d = &self.data;
+        if self.has_bars() {
+            return self.bar_at(x, log).map(|i| d.y[i]).filter(|v| v.is_finite());
+        }
         let (x0, x1) = self.x_range()?;
         if self.path || !(x >= x0 && x <= x1) {
             return None;
@@ -1097,11 +1110,12 @@ impl Figure {
         self.visible().any(|(_, t)| self.on_right(t))
     }
 
-    /// Where the legend goes: placed "Auto", nowhere where the only trace has its name on its axis.
+    /// Where the legend goes: placed "Auto", nowhere where the only trace has its name on its axis,
+    /// or is one of bars, which the title tells about.
     pub fn legend_at(&self) -> Place {
         let mut shown = self.visible().map(|(_, t)| t);
         let alone = shown.next().filter(|_| shown.next().is_none() && self.style == Style::Plot && self.legend == Place::Auto);
-        let named = alone.is_some_and(|t| t.name.trim() == if t.right { &self.right_label } else { &self.y_label }.trim());
+        let named = alone.is_some_and(|t| t.has_bars() || t.name.trim() == if t.right { &self.right_label } else { &self.y_label }.trim());
         if named { Place::Off } else { self.legend }
     }
 
@@ -1127,10 +1141,13 @@ impl Figure {
         axis_value(axis_frac(y, w.y0, w.y1, self.log_y()), w.r0, w.r1, self.log_right())
     }
 
-    /// Time span of all the traces (on a log axis, from the first time above zero).
+    /// Time span of all the traces (on a log axis, from the first time above zero), with some room
+    /// beside the first and the last bar.
     pub fn data_x(&self) -> Option<(f64, f64)> {
         let log = self.log_x();
-        self.traces.iter().filter_map(|t| t.x_span(log)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        let room = 0.75 * self.bar_step().unwrap_or(0.0);
+        let of = |t: &Trace| t.x_span(log).map(|(a, b)| if room > 0.0 && t.has_bars() { (moved(a, -room, log), moved(b, room, log)) } else { (a, b) });
+        self.traces.iter().filter_map(of).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     /// Vertical extent of the visible traces of the left (or right) axis over the view's time
@@ -1213,9 +1230,14 @@ impl Figure {
             return chart::pad(self.data_y(right).unwrap_or((0.1, 10.0)), 0.05, true);
         }
         let (lo, hi) = self.data_y(right).unwrap_or((-1.0, 1.0));
+        // bars stand on zero, at the edge of the plot where none goes below it; over the highest
+        // one there is room for its value
+        let bars: Vec<&Trace> = self.visible().map(|(_, t)| t).filter(|t| t.has_bars() && self.on_right(t) == right).collect();
+        let zero = self.style == Style::Plot && bars.iter().any(|t| t.has_zero());
+        let (lo, hi) = if zero { (lo.min(0.0), hi.max(0.0)) } else { (lo, hi) };
         let (lo, hi) = if hi - lo > 0.0 { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
-        let m = (hi - lo) * 0.08;
-        (lo - m, hi + m)
+        let m = (hi - lo) * if bars.iter().any(|t| t.values) { 0.12 } else { 0.08 };
+        (if zero && lo == 0.0 { lo } else { lo - m }, if zero && hi == 0.0 { hi } else { hi + m })
     }
 
     /// Turns the logarithmic axes on or off (time, left, right); an axis that changes shows all of
@@ -1351,11 +1373,23 @@ impl Figure {
         }
     }
 
-    /// The point a dot marks, in view coordinates, and the value there.
+    /// The point a dot marks, in view coordinates, and the value there. On a bar it is in the
+    /// middle of its end.
     pub fn dot_point(&self, d: &Dot) -> Option<(f64, f64, f64)> {
         let t = self.traces.get(d.trace)?;
-        let (x, v) = if t.path { t.sample_at(d.x)? } else { (d.x, t.value_on(d.x, self.log_x())?) };
+        let (x, v) = self.dot_reads(d)?;
+        let x = if t.has_bars() { Bars::of(self)?.middle(d.trace, x)? } else { x };
         Some((x, self.height_of(t, v), v))
+    }
+
+    /// What a dot reads: the place along the axis and the value there.
+    pub fn dot_reads(&self, d: &Dot) -> Option<(f64, f64)> {
+        let t = self.traces.get(d.trace)?;
+        if t.path {
+            return t.sample_at(d.x);
+        }
+        let x = if t.has_bars() { t.data.x[t.bar_at(d.x, self.log_x())?] } else { d.x };
+        Some((x, t.value_on(x, self.log_x())?))
     }
 
     /// From `frac` of the view (of the samples on a path) before dot `d` to as far after it.
@@ -1371,7 +1405,10 @@ impl Figure {
     pub fn place_on(&self, trace: usize, f: &Frame, c: [f32; 2]) -> f64 {
         match self.traces.get(trace) {
             Some(t) if t.path => self.nearest_sample(t, f, c).map_or(0.0, |(i, _)| i as f64),
-            Some(t) => t.x_range().map_or(f.x_at(c[0]), |(lo, hi)| f.x_at(c[0]).clamp(lo, hi)),
+            Some(t) => {
+                let x = t.x_range().map_or(f.x_at(c[0]), |(lo, hi)| f.x_at(c[0]).clamp(lo, hi));
+                t.bar_at(x, self.log_x()).filter(|_| t.has_bars()).map_or(x, |i| t.data.x[i])
+            }
             None => f.x_at(c[0]),
         }
     }
@@ -1389,7 +1426,7 @@ impl Figure {
     /// Puts dot `i` on another trace, where it stays at its horizontal place.
     pub fn move_dot(&mut self, i: usize, trace: usize) {
         let (Some(d), Some(to)) = (self.dots.get(i), self.traces.get(trace)) else { return };
-        let x = self.dot_point(d).map_or(d.x, |p| p.0);
+        let x = self.dot_reads(d).map_or(d.x, |p| p.0);
         let place = if to.path {
             let far = |i: &usize| (to.data.x[*i] - x).abs();
             (0..to.len()).filter(|i| far(i).is_finite()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0) as f64
@@ -2045,6 +2082,9 @@ fn square_ticks(v: &View, t: Ticks, axis: &Axis, bare: bool) -> AxisTicks {
 /// The ticks of the axis across, `bare`: without the unit. With equal scales they are as far
 /// apart as those of the left axis, so that the grid is one of squares.
 fn x_ticks(fig: &Figure, f: &Frame, k: f32, bare: bool) -> AxisTicks {
+    if let Some(t) = Bars::of(fig).and_then(|b| b.ticks(fig, f, k, bare)) {
+        return t;
+    }
     let axis = x_axis(fig, &f.view);
     let left = || y_axes(fig, &f.view, grid_lines(f.plot.h(), k)).0.major;
     let step = |t: Vec<(f64, String)>| t.get(1).zip(t.first()).and_then(|(b, a)| chart::round_step(b.0 - a.0, &fig.y_unit));
@@ -2204,7 +2244,7 @@ pub fn trace_points(t: &Trace, x0: f64, x1: f64, columns: usize, log: bool) -> V
     }
     let d = &t.data;
     let n = d.x.len().min(d.y.len());
-    if t.curve == Curve::Lines || n < 4 {
+    if matches!(t.curve, Curve::Lines | Curve::Bars) || n < 4 {
         return decimate(t, x0, x1, columns, log);
     }
     let sigma = t.smooth.clamp(0.5, 60.0) as f64;
@@ -2391,9 +2431,10 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         let t = &fig.traces[i];
         let (restless, apart) = drawn_like(fig, t);
         let inks = &INKS[usize::from(under.contains(&i))..];
+        let shaded = t.area && !t.path || t.has_bars();
         let offered: Vec<(LineStyle, Rgba)> = match t.line {
             // (a filled one is told by its shade)
-            LineStyle::Auto if bands || t.area => vec![(LineStyle::Solid, inks[0])],
+            LineStyle::Auto if bands || t.area || shaded => vec![(LineStyle::Solid, inks[0])],
             LineStyle::Auto if restless => inks.iter().map(|c| (LineStyle::Solid, *c)).collect(),
             LineStyle::Auto => inks[..2].iter().flat_map(|c| LINES.map(|l| (l, *c))).collect(),
             line => inks.iter().map(|c| (line, *c)).collect(),
@@ -2402,7 +2443,7 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         lines.push(pick);
         let o = &mut out.traces[i];
         (o.line, o.color) = (pick.0, Some(pick.1));
-        if t.area && !t.path {
+        if shaded {
             o.shade = [Shade::Tint, Shade::Rising, Shade::Falling][filled % 3];
             filled += 1;
         }
@@ -2411,7 +2452,7 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
             o.width *= 1.25;
         }
         if t.marker == Marker::Auto && shown.len() > 1 && !bands {
-            let free = MARKS.iter().find(|m| !marks.contains(m)).filter(|_| apart && !t.area);
+            let free = MARKS.iter().find(|m| !marks.contains(m)).filter(|_| apart && !t.area && !shaded);
             if let Some(m) = free {
                 (o.marker, o.hollow) = *m;
                 marks.push(*m);
@@ -2434,6 +2475,9 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
 /// dashes would not show (noise, many periods, a path round and round), and whether its samples
 /// stand far enough apart for a mark on each.
 fn drawn_like(fig: &Figure, t: &Trace) -> (bool, bool) {
+    if t.has_bars() {
+        return (false, false);
+    }
     let v = fig.drawn_view();
     let (k, _) = page_scale(fig.width, fig.height, 1.0);
     // about the plot's size at k = 1
@@ -3018,6 +3062,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     p.rect(plot, Some(look.plot), None, 0.0);
     p.out.push(Prim::Clip(Some(plot)));
     grid(&mut p, fig, &frame);
+    let bars = Bars::of(fig).filter(|b| b.are_apart(&frame));
+    let each_bar = bars.as_ref().map_or(Vec::new(), |b| b.on(fig, &frame));
+    let values = bars.as_ref().map_or(Vec::new(), |b| b.values(fig, &frame, look, &each_bar));
+    // no line of the grid through a number
+    values.iter().for_each(|v| p.rect(v.r, Some(look.plot), None, 0.0));
     for (i, n) in fig.notes.iter().enumerate() {
         if n.kind == NoteKind::Band {
             band_body(&mut p, &frame, i, n);
@@ -3034,7 +3083,20 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         // the black ones over the greys
         order.sort_by(|a, b| look.trace(b.1).luma().total_cmp(&look.trace(a.1).luma()));
     }
+    // the bars first; with too many of them to be seen one by one they are an area, below
+    for b in &each_bar {
+        let t = &fig.traces[b.trace];
+        b.draw(&mut p.out, t.shade, look.trace(t), look, k);
+        b.cover([4.0 * k; 2], &mut crowd);
+    }
+    for Value { r, .. } in &values {
+        along(&[[r.x0, r.center()[1]], [r.x1, r.center()[1]]], 4.0 * k, &mut crowd);
+    }
+    let lines_from = crowd.len();
     for (nth, t) in order {
+        if bars.is_some() && t.has_bars() {
+            continue;
+        }
         let c = look.trace(t);
         let right = fig.on_right(t);
         let log_v = if right { log_r } else { log_y };
@@ -3051,13 +3113,20 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
                 _ => {}
             }
         }
+        if t.has_bars() {
+            let base = ground(fig, t, &frame);
+            for r in runs.iter().filter(|r| r.len() > 1) {
+                p.out.push(if t.shade == Shade::Tint { Prim::Area { pts: r.clone(), base, fill: c } } else { area_under(r, base, t.shade, c, k) });
+                along(r, 4.0 * k, &mut crowd);
+            }
+            continue;
+        }
         marked.extend(trace_marks(t, nth, c, look, &frame, &runs, place));
         if t.marker == Marker::Auto && !t.area && sparse(t, k, &runs) {
             p.dotted.push(nth);
         }
         if t.area && !t.path {
-            let zero = if log_v || t.unit.starts_with("dB") { None } else { Some(t.y_of(fig.style, 0.0)) };
-            let base = zero.map_or(plot.y1, |z| if right { frame.py_r(z) } else { frame.py(z) }).clamp(plot.y0, plot.y1);
+            let base = ground(fig, t, &frame);
             p.out.extend(runs.iter().filter(|r| r.len() > 1).map(|r| area_under(r, base, t.shade, c, k)));
         }
         let pen = t.line.pen(t.width.max(0.3) * k, c);
@@ -3132,17 +3201,25 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     for (i, c) in fig.cursors.iter().enumerate() {
         cursor(&mut p, fig, &frame, i, c, flags[i]);
     }
+    // the values over the bars stand clear of the lines that run through them, and not under a
+    // cursor's flag: the read-out has that one
+    let flagged = |r: &Bx| fig.cursors.iter().zip(&flags).any(|(c, y)| c.axis == CursorAxis::X && overlap(flag_box(&frame, c, *y), *r) > 0.0);
+    for v in values.iter().filter(|v| !flagged(&v.r)) {
+        let crossed = crowd[lines_from..].iter().any(|q| v.r.contains(*q)) || fig.cursors.iter().any(|c| overlap(cursor_line(&frame, c), v.r) > 0.0);
+        if crossed {
+            p.rect(v.r, Some(look.plot), None, 0.0);
+        }
+        v.draw(&mut p);
+    }
     for (i, n) in fig.notes.iter().enumerate() {
         note(&mut p, fig, &frame, i, n);
     }
     // the dots first, so no label covers another dot, nor the notes' text or a box
     let mut taken = dot_marks;
     taken.extend(boxes);
+    taken.extend(values.iter().map(|v| v.r));
     taken.extend(fig.notes.iter().filter(|n| !n.text.trim().is_empty()).map(|n| note_text_box(n, &frame)));
-    taken.extend(fig.cursors.iter().zip(&flags).filter(|(c, _)| c.axis == CursorAxis::X).map(|(c, y)| {
-        let x = frame.px(c.at);
-        Bx::new(x - 11.0 * k, *y, x + 11.0 * k, y + FLAG_H * k)
-    }));
+    taken.extend(fig.cursors.iter().zip(&flags).filter(|(c, _)| c.axis == CursorAxis::X).map(|(c, y)| flag_box(&frame, c, *y)));
     if !fig.dots.is_empty() {
         // the labels keep off the traces, and off the arrows and the cursors' lines
         let mut lines: Vec<[f32; 2]> = Vec::new();
@@ -3588,7 +3665,9 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
                 let py = at(y);
                 p.seg([r.x0, py], [r.x1, py], minor);
             }
-            for (x, _) in xt.major {
+            // (bars mark their places themselves)
+            let across = Bars::of(fig).is_none_or(|b| !b.are_apart(f));
+            for (x, _) in xt.major.into_iter().filter(|_| across) {
                 let px = f.px(x);
                 p.seg([px, r.y0], [px, r.y1], decades(f.x_log));
             }
@@ -3901,9 +3980,19 @@ impl AxisLabels {
 /// Height of a cursor's flag at k = 1.
 const FLAG_H: f32 = 20.0;
 
-/// Where vertical cursor `c` crosses the traces: the trace and the height on the page.
+/// The heights at which vertical cursor `c` crosses the traces. (Which bar it is at is plain to
+/// see, and what that stands for is written there.)
 fn crossings<'a>(fig: &'a Figure, f: &'a Frame, c: &'a Cursor) -> impl Iterator<Item = (&'a Trace, f32)> {
-    fig.visible().filter_map(move |(_, t)| t.value_on(c.at, fig.log_x()).map(|v| (t, if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) })))
+    fig.visible().filter(|(_, t)| !t.has_bars()).filter_map(move |(_, t)| {
+        let v = t.value_on(c.at, fig.log_x())?;
+        Some((t, if fig.on_right(t) { f.py_r(v) } else { f.py(t.y_of(fig.style, v)) }))
+    })
+}
+
+/// The flag of vertical cursor `c` with its top at `y`.
+fn flag_box(f: &Frame, c: &Cursor, y: f32) -> Bx {
+    let (x, half) = (f.px(c.at), 11.0 * f.k);
+    Bx::new(x - half, y, x + half, y + FLAG_H * f.k)
 }
 
 /// The top of each vertical cursor's flag: along the plot's top edge, or along its bottom edge
@@ -4047,8 +4136,11 @@ const DOT_GAP: f32 = 10.0;
 impl DotLabel {
     fn new(fig: &Figure, d: &Dot, t: &Trace, v: f64, look: &Look, k: f32) -> DotLabel {
         let number = |v: f64, unit: &str| look.number(chart::fmt_value(v, unit, 4));
-        let x = fig.dot_point(d).map_or(d.x, |p| p.0);
+        let x = fig.dot_reads(d).map_or(d.x, |p| p.0);
         let (name, mut value, mut at) = (d.name.trim().to_string(), number(v, &t.unit), number(x, &fig.x_unit));
+        if fig.counts() {
+            at = format!("n = {at}");
+        }
         if t.path {
             let pair = format!("({at}, {value})");
             (value, at) = if name.is_empty() { (pair, String::new()) } else { (String::new(), pair) };
@@ -4273,7 +4365,13 @@ impl Occupancy {
         let unit = Bx::new(0.0, 0.0, 1.0, 1.0);
         let (view, f) = (frame.view, Frame { canvas: unit, plot: unit, ..*frame });
         let mut o = Occupancy { cells: vec![0.0; OCC_X * OCC_Y], total: 0.0 };
-        for (_, t) in fig.visible() {
+        let bars = Bars::of(fig).filter(|b| b.are_apart(frame));
+        let mut covered: Vec<[f32; 2]> = Vec::new();
+        for b in bars.iter().flat_map(|b| b.on(fig, &f)) {
+            b.cover([0.5 / OCC_X as f32, 0.5 / OCC_Y as f32], &mut covered);
+        }
+        covered.into_iter().for_each(|q| o.mark(q, 1.0));
+        for (_, t) in fig.visible().filter(|(_, t)| bars.is_none() || !t.has_bars()) {
             let right = fig.on_right(t);
             let mut last: Option<[f32; 2]> = None;
             for (x, v) in trace_points(t, view.x0, view.x1, 2 * OCC_X, frame.x_log) {
@@ -4668,6 +4766,16 @@ pub fn legend_sample(t: &Trace, look: &Look) -> Vec<Prim> {
 fn sample_line(p: &mut Painter, x: f32, cy: f32, t: &Trace) {
     let (k, look) = (p.k, p.look);
     let c = look.trace(t);
+    if t.has_bars() {
+        let r = Bx::new(x + 3.0 * k, cy - 6.0 * k, x + (LEGEND_SAMPLE - 3.0) * k, cy + 6.0 * k);
+        if t.shade == Shade::Tint {
+            p.rect(r, Some(c), None, 0.0);
+        } else {
+            p.out.push(area_under(&[[r.x0, r.y0], [r.x1, r.y0]], r.y1, t.shade, c, k));
+            p.rect(r, None, Some(Pen::new(1.5 * k, c)), 0.0);
+        }
+        return;
+    }
     if t.area && !t.path {
         // a filled one as a small bar
         let r = Bx::new(x, cy - 6.0 * k, x + LEGEND_SAMPLE * k, cy + 6.0 * k);
