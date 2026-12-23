@@ -106,10 +106,11 @@ logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
   **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
   için beyaz) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
   üstündeki **genel bakış şeridi** (bölüm 4) ve kanalların adları.
-- **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, boyut, baskı
+- **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, stil, boyut, baskı
   genişliği, eksen etiketleri, PNG çözünürlüğü, SVG dosyalarındaki metin, yazı tipi, birimler,
   ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
-  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle.
+  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle. Bir figür kendi
+  ayarlarını buraya tek tıkla verebilir (bölüm 11).
 - **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
   önizlemeli **CSV biçimi**.
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
@@ -190,7 +191,7 @@ değişiklikler de hemen geri okunur.
 
 ### Ekleme ve kaldırma
 
-- **Measure** sekmesi, iz başına 39 ölçümü ve kanallar arası iki ölçümü listeler; her birinde
+- **Measure** sekmesi, iz başına 40 ölçümü ve kanallar arası iki ölçümü listeler; her birinde
   kaynak başına (CH1, CH2, MATH) bir onay kutusu vardır.
 - Tablonun üstündeki **+ Add** aynı listeyi açar.
 - Osiloskop ekranına sağ tıklayın: **Measure**, işaretçinin altındaki iz için ölçüm ekler.
@@ -242,6 +243,9 @@ doluluk oranı, yükselmesi ve düşmesi sayılır; böylece min, max ve σ dön
   düşen kenarlardan).
 - **Yükselme ve düşme süreleri**, base'den top'a %10 ile %90 arasıdır ve kayıttaki kenarların
   ortalamasıdır.
+- **THD**, 2'nciden 50'nciye kadar bütün harmoniklerin toplamının temel bileşene oranıdır, yüzde
+  olarak; kayıttaki tam periyotlar üzerinden alınır (bölüm 7, *Harmonikler*) ve ekran onları
+  işaretler.
 - Yaklaşık iki örnekten kısa süreler çözünürlük sınırındadır: daha hızlı bir time/div kullanın.
 
 ### Trend ve günlük
@@ -268,10 +272,11 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
   `(ch1 - ch2) / 1.6k`, dB cinsinden `db(ch2 / ch1)`; **Examples** başka örnekler verir, sayılar
   `p n u m k M G` öneklerini alır. Matematik izini kaydırmak için **M** işaretçisini sürükleyin;
   **Auto** ölçeğini yeniden sığdırır.
-- **Spectrum (FFT)**: pencere (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen
-  bir izin tepeleri, ortalama veya tepe tutma, doğrusal veya logaritmik frekans, bir
-  **spektrogram** ve THD, THD+N ile sinüs dalgaları için SNR, SINAD ve ENOB içeren bir **tepe
-  listesi**. **Span**, görünümün kendiliğinden gösterdiği aralıktır: *Harmonics* o izin sinyalini
+- **Spectrum (FFT)**: **Show** ile spektrum ya da çubuklar halinde **harmonikler** (aşağıda); pencere
+  (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen bir izin tepeleri, ortalama
+  veya tepe tutma, doğrusal veya logaritmik frekans, bir **spektrogram** ve THD, THD+N ile sinüs
+  dalgaları için SNR, SINAD ve ENOB içeren bir **tepe listesi**. **Span**, görünümün kendiliğinden
+  gösterdiği aralıktır: *Harmonics* o izin sinyalini
   izler ve onuncu harmoniğine kadar gösterir; *Whole* örnekleme hızının yarısına kadar her şeyi
   gösterir. Liste harmonikleri adlandırır (H1, H3...); aralığın dışında kalan bir tepe listede
   gridir ve görünümün kenarında bir okla gösterilir. Spektrumda tekerlek frekansı yakınlaştırır,
@@ -290,6 +295,39 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
 - **Reference waveforms**: bir izi referans 1 veya 2 olarak saklayın, bir CSV yükleyin (s cinsinden
   zaman, değer), gösterin veya gizleyin, CSV olarak kaydedin. Referanslar kendi zaman ve voltaj
   ölçeklerini korur.
+
+### Harmonikler
+
+**FFT** ve **Time + FFT** görünümlerinin üstündeki **Spectrum | Harmonics** düğmesi, bir sinyalin
+kaçıncı harmonikten ne kadar içerdiğini bir enerji analizörü gibi gösterir: her harmonik için bir
+çubuk, üstünde değeriyle.
+
+![Bir kare dalganın (CH2) ve RC alçak geçiren filtreden sonra kalanın (CH1) 25'inciye kadar harmonikleri; 5'inci seçili olduğu için izlerin üstünde H1'den H5'e kadarki toplam çizili (demo modu)](screenshot-harmonics.png)
+
+- **Çubukların anlattığı**: temel bileşenin yüzdesi, RMS değeri ya da temel bileşenin kaç desibel
+  altında olduğu (**Height**); 10'uncu, 25'inci ya da 50'nci harmoniğe kadar (**Up to**); CH1, CH2 ve
+  MATH yan yana. Yanlarında her birinin **THD**'si (2'nciden 50'nciye kadar hepsi birlikte), temel
+  frekansı f₀, onun RMS değeri H1, ortalaması DC ve en güçlü harmoniklerin tablosu durur.
+- **Yakından bakma**: tekerlek küçük harmonikleri büyütür, çift tık bütün ölçeği geri getirir. Bir
+  çubuğun ya da tablodaki bir satırın üzerine gelince frekansı, yüzdesi, RMS değeri ve fazı okunur.
+- **Harmoniklerin dalgayı kurması**: bir çubuğa tıklayın, seçili kalsın. Time + FFT görünümünde izin
+  üstüne o harmoniğe kadarki hepsinin toplamı, kesikli olarak da yalnızca o harmonik çizilir. Yeniden
+  tıklamak seçimi kaldırır.
+- **Nasıl hesaplanır**: tam sayıda periyot üzerinden, böylece hiçbir harmonik öbürüne karışmaz ve bir
+  kare dalga her zaman tabanında %33,3, %20,0, %14,3 değerlerini verir. Ekranda bir buçuk periyot
+  yeter, fazlası sonucu keskinleştirir; çubuklar örnekleme hızının yettiği yere kadar gider. Periyodu
+  HUSBB kayıttan bulur. Bulamadığı bir sinyal için ya da şebekeye sabitlemek için **Fundamental**
+  değerini verin (Analysis sekmesinden ya da sağ tık menüsünden 50 Hz, 60 Hz ya da başka bir
+  frekans); **Find** yeniden aramaya döner.
+- **Birkaç kayıt birlikte**: **Combine** 4, 16 ya da 64 kaydın ortalamasını alır ya da en yüksek
+  değerleri tutar.
+- **Dışarı alma**: hesap tablosu için **Copy the table** (sağ tık); sıra, frekans, RMS, yüzde ve fazı
+  50'nciye kadar içeren bir dosya için **Export** (E ya da menüsündeki *Harmonics as CSV*); rapor için
+  **Send to figure** (bölüm 11).
+
+Sinyal ekran yüksekliğinin çoğunu kaplasın (V/div): küçük harmonikler osiloskobun 8 bitinin tamamını
+ister. Osiloskobun dönüştürücüsü de kendinden biraz bozulma ekler; ne kadar olduğunu temiz bir
+sinüsün harmonikleri gösterir.
 
 ## 8. Sinyal üreteci
 
@@ -331,11 +369,12 @@ logunda da aynı düğme vardır.
 ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i için), bilimsel ya da düz sayılar,
 4-12 anlamlı basamak, s, ms ya da µs cinsinden zaman ve sütunların üstünde osiloskobun ayarlarını
 içeren `#` satırları. HUSBB'nin yazdığı her CSV bu biçimi izler - dışa aktarmalar, kayıtlar, log,
-grafikler, Bode taramaları ve spektrumlar - ve HUSBB bu biçimlerin hepsini geri okur (Open,
+grafikler, Bode taramaları, spektrumlar - ve HUSBB bu biçimlerin hepsini geri okur (Open,
 referanslar, figürler); ms, µs ya da mV ile adlandırılmış sütunlar saniye ve volt olarak okunur.
 
 **Dışa aktarma**: Settings'te bir **export folder** seçin; sonra **E** veya Export düğmesi geçerli
-görünümü tek tıkla kaydeder (PNG, CSV, WAV, spektrum CSV - Settings'te seçildiği gibi), adı
+görünümü tek tıkla kaydeder (PNG, CSV, WAV - Settings'te seçildiği gibi; FFT görünümleri CSV ile
+birlikte spektrumlarını ya da harmoniklerini de kaydeder), adı
 `HUSBB_DSO2D15_<tarih>_<saat>` olur (başı Settings'ten değiştirilebilir); bunu bildiren mesajda,
 kaydedilen her dosyanın mesajında olduğu gibi, klasörü açan bir **Show in folder** bağlantısı
 vardır. Export'un yanındaki ok Export menüsünü açar:
@@ -343,7 +382,7 @@ vardır. Export'un yanındaki ok Export menüsünü açar:
 - **Image**: **Send to figure** (bölüm 11), ekranı PNG olarak kaydetme, **Report as PDF** (ekran,
   ayarlar ve ölçümler tek sayfada), **Copy screen** (yazdırma için ters renkli olarak da) ve **The
   DSO2D15's own screen** (osiloskobun kendi ekranının görüntüsü);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve spektrum CSV;
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve CSV olarak spektrum ya da harmonikler;
 - **Open export folder** ve **Export settings...**.
 
 Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın
@@ -389,7 +428,8 @@ dağılım olabilir.
   figürü yapar: kazanç sol eksende, faz kendi sağ ekseninde, frekans on katlık dilimlerle; her
   -3 dB noktasında bir imleç; tepe, -3 dB noktaları ve paylar tabloda. FFT görünümündeki **Send to
   figure** spektrumu gösterdiği frekanslarla getirir: tepeleri etiketli noktalar (harmonikler
-  adlarıyla: H1, H3...), bozulma değerleri (THD, SNR, SINAD, ENOB, SFDR) tabloda.
+  adlarıyla: H1, H3...), bozulma değerleri (THD, SNR, SINAD, ENOB, SFDR) tabloda. Görünüm
+  harmonikleri gösteriyorsa onların çubuk grafiğini yapar (aşağıda *Figürde harmonikler*).
 - XY görünümündeki **Send to figure** CH2'yi CH1'e karşı çizer - bir Lissajous şekli, bir
   karakteristik eğri; bir voltun boyu yatayda ve düşeyde aynıdır. Graphs görünümündeki **To figure**
   seçili grafiği alır (bölüm 10).
@@ -399,6 +439,15 @@ dağılım olabilir.
 histerezis çevrimi, artan ve azalan yönde ölçülmüş bir diyot) noktalarını sırasıyla birleştiren bir
 eğri olur. Yalnızca bazı satırlarında değer olan bir sütun - hesaplanan bir eğrinin yanında elle
 ölçülmüş 24 nokta gibi - çizgisiz noktalarla çizilir.
+
+**Bitmiş figüre yeni veri**: ölçüm bir kez daha yapıldığında figürü baştan hazırlamak gerekmez.
+**Update** (**U** ya da sayfanın üstündeki düğme) ekrandaki yeni kaydı eskisinin yerine koyar; Export
+menüsündeki ve görünümlerin sağ tık menülerindeki **Update the figure** de aynı işi yapar. Spektrum,
+harmonik, XY, Bode ya da Graphs figürü verisini kendi görünümünden alır; dosyadan açılmış bir figür o
+dosyayı yeniden okur; Traces bölümündeki *Update* başka bir dosyayı da kabul eder. Başlık, notlar,
+imleçler, adlar, renkler, boyut ve zoom olduğu gibi kalır. Ölçümler, ayar satırı, HUSBB'nin bulduğu
+noktalar (-3 dB noktası, bir tepe) ve uydurulan eğriler yeni veriyi izler. Yeni veride bulunmayanlar
+çıkarılır ve mesaj bunu söyler. Tek bir Ctrl+Z ya da mesajdaki **Undo** hepsini geri getirir.
 
 **Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **Open**
 menüsünde) başka bir dosyanın izlerini figürün üstüne ekler; **Add the screen's traces** (**From
@@ -430,9 +479,13 @@ da çizer. Eğri, figürün gösterdiği kısma uydurulur; üstel eğri ise tek 
 sağ tıkladığınız yerdekine. İki **zaman imleci** (X) başka bir kısmı işaretler, **Fit again** eğriyi
 ona uydurur. Her değerin yanında standart hatası durur - 160.2 **±** 0.3 µs - yani noktaların
 saçılmasının o değeri ne kadar belirsiz bıraktığı; osiloskobun kendi doğruluğu bunun üstüne gelir.
-**R²**, eğrinin izdeki değişimin ne kadarını açıkladığını söyler; 1 hepsi demektir. **Put on the
-figure** denklemi ve değerleri, hiçbir izi örtmediği bir yere not olarak yazar; en iyi okunduğu yere
-sürükleyin.
+**R²**, eğrinin izdeki değişimin ne kadarını açıkladığını söyler; 1 hepsi demektir.
+
+**On the figure**, okuyanın değerleri nerede bulacağını seçer: **Note** onları denklemle birlikte
+eğrinin yanına, hiçbir izi örtmediği bir yere yazar (en iyi okunduğu yere sürükleyin); **Table** figürün
+tablosuna ekler; **±** standart hatalarıyla verir. Eğri yeniden uydurulduğunda hepsi onu izler.
+
+![Bir RC alçak geçirenin boşalmasına uydurulan üstel eğri, değerleri tabloda (demo modu)](figure-fit.png)
 
 **Ölçümün üstünde kuram**: **Theory** (aynı menülerde ve **Add traces** altında) bir formül çizer: RC
 dolma ve boşalma, girişinde kare dalga olan RC alçak geçiren, RL ve RLC basamak yanıtı, sinüs ve
@@ -452,6 +505,21 @@ vardır. Formülün altındaki satır, figürden neleri kullanabileceğini yazar
 `x` olarak, izleri `ch1` ve `ch2`, dosyadan açılan bir figürde `y1`, `y2` olarak - `(ch2 - ch1)/1.6k`,
 ikisi arasındaki bir direncin akımıdır. **From, to** eğriyi bir kısımla sınırlar. Kaydedilen bir figür
 formülü saklar ve eğriyi yeniden hesaplar.
+
+**Figürde harmonikler**: harmonik görünümündeki **Send to figure** ya da **From screen** listesindeki
+**Harmonics** bir çubuk grafiği yapar: kanalların çubukları yan yana, altlarında sıra numaraları, yer
+oldukça üstlerinde değerleri (izin ayarlarında **Values over the bars**), tabloda THD, temel frekans,
+onun RMS değeri ve ortalama. En güçlü harmonikler de tablonun satırlarıdır; **Table** bölümünden
+açılana kadar gizli dururlar. İmleçler ve noktalar çubuklara oturur (n_A = 3).
+
+Eğri düğmesi (**C**) burada bir dalganın nelerden oluşması gerektiğini listeler: doluluk oranıyla kare
+dalga, yükselme payıyla üçgen, testere dişi, doğrultulmuş sinüs, RC alçak geçirenden geçmiş kare dalga
+ya da sıra numarası `n` ile kendi formülünüz. Her çubuğun bitmesi gereken yeri bir çizgi işaretler;
+doluluk oranı `D`, frekans `f1` ve birinci harmoniğin düzeyi, kurama en çok uyan ölçülmüş dalgadan
+alınır. **Curve: Bars** ile kuram ölçümün yanında kendi çubukları olarak durur, bir çizgi seçilirse
+zarf eğrisi olur.
+
+![Bir kare dalganın RC alçak geçirenden önceki ve sonraki harmonikleri, ikisinin de kuramıyla (demo modu)](figure-harmonics.png)
 
 **Sayfada** (araçlar üstte; tuşlar parantez içinde)
 
@@ -479,18 +547,22 @@ formülü saklar ve eğriyi yeniden hesaplar.
   ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); **mürekkep** (**Ink**,
   aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut, baskıdaki genişlik
   ve etiketlerin boyutu (aşağıda *Baskı için*); yazı tipi (**Sans**, ya da Times ile dizilmiş
-  raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandı ve imza.
+  raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandı ve imza. **Save as
+  default** yeni figürleri bu ayarlarla başlatır, **Use default** yeni figürlerin ayarlarını bu figüre
+  verir; böylece bir rapordaki bütün figürler aynı görünür.
 - **Traces**: her iz için bir satır - göz simgesi onu gösterir ya da gizler, adı değiştirilebilir, ok
   geri kalanı açar: renk, çizgi, noktalar, kalınlık, eğri, **Filled to zero** (izin altında açık bir
   dolgu), Scope stilinde volt/bölme ve konum, Plot stilinde **eksen** (**Axis**: Left ya da Right).
-- **Legend and read-outs**: lejantın, imleç okumasının ve ölçüm tablosunun yeri (en uygun yer, bir
-  köşe, çizimin yanı ya da altı - ya da sürükleyin), tablonun ortalama, en küçük ve en büyük
-  sütunları ve osiloskobun ayar satırı. En uygun yer, hiçbir izi ve notu örtmeyen bir köşedir; öyle
-  bir köşe yoksa lejant çizimin altında bir satır, okuma da orada yassı bir şerit olur.
-  **Measurements** tablodan satır çıkarır.
+- **Table**: her satır için bir çizgi. Adın ya da değerin üstüne yazın, satırı renk işaretinden tutup
+  başka yere sürükleyin, göz simgesiyle bir ölçümü dışarıda bırakın. **Add a row** kendi satırınızı
+  ekler: bir elemanın değeri, beklenen sonuç, ölçümün ondan ne kadar saptığı.
+- **Legend and read-outs**: lejantın, imleç okumasının ve tablonun yeri (en uygun yer, bir köşe,
+  çizimin yanı ya da altı - ya da sürükleyin), tablonun ortalama, en küçük ve en büyük sütunları ve
+  osiloskobun ayar satırı. En uygun yer, hiçbir izi ve notu örtmeyen bir köşedir; öyle bir köşe yoksa
+  lejant çizimin altında bir satır, okuma da orada yassı bir şerit olur.
 - **Axes** (Plot stili): adları, birimleri ve sınırları; logaritmik frekans ya da dikey eksen; başka
-  birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise bir
-  daireyi yuvarlak gösteren **Equal scales**.
+  birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise
+  **Equal scales**: zoom yapılsa da sınırlar yazılsa da daire yuvarlak, ızgara kare kalır.
 
 **Birimler**: *In the title* (Axes bölümünde) birimi bir kez, eksen başlığında yazar - 0.5, 1.0, 1.5
 üstünde "Time (ms)" - dergilerin ve SI kurallarının istediği gibi; *On the labels* onu osiloskoptaki
@@ -502,7 +574,8 @@ karakter için süslü parantez kullanın: `V_out`, `f_c`, `R_1C_1`, `10^-6`, `V
 sonundaki **Ω**, örnekleriyle birlikte bir simge paleti açar (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...).
 
 **Çizgiler ve noktalar**: bir iz düz, kesikli, noktalı ya da nokta-çizgi olabilir ya da çizgisiz;
-üstüne içi dolu ya da boş, istenen boyda daire, kare, üçgen, baklava, çarpı ya da artı konabilir.
+üstüne içi dolu ya da boş, istenen boyda daire, kare, üçgen, baklava, çarpı, artı ya da kısa çizgi
+konabilir.
 *Auto* düz çizgi çizer ve az sayıda, birbirinden uzak örneklere birer nokta koyar. Seçilen bir şekil
 kısa bir tablonun her örneğini işaretler, uzun bir kayıtta çizgi boyunca eşit aralıklarla durur.
 
@@ -518,8 +591,9 @@ getirir.
 **Örnekler arasındaki eğriler**: **As sampled** düz çizgiler çizer. **Sin(x)/x** örneklerden geçen
 bant sınırlı eğriyi çizer, osiloskobun hızlı bir kayıtta yaptığı gibi; periyot başına az örneği olan
 bir sinüs yuvarlak görünür. **Smoothed** seçilen sayıda örnek üzerinden ortalama alır: 8-bit
-basamakları ve gürültü kaybolur, genişledikçe kenarlar yuvarlaklaşır. Değerler, imleçler ve noktalar
-her zaman örneklerin kendisini okur.
+basamakları ve gürültü kaybolur, genişledikçe kenarlar yuvarlaklaşır. **Bars** sıfırdan her örneğe bir
+çubuk çizer, harmonik ya da sayım gibi miktarlar için; birkaç izin çubukları yan yana durur. Değerler,
+imleçler ve noktalar her zaman örneklerin kendisini okur.
 
 **Baskı için**: **Size** ayarını figürün gideceği yere göre seçin - **Page width** (16 cm, bir A4
 sayfasının yazı genişliği), **Medium** (12 cm), **Column** (8,5 cm, iki sütunlu makaleler için) ya da

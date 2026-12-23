@@ -21,9 +21,16 @@
 
 HUSBB, **Hantek DSO2D15** osiloskobu için yazılmış yerel bir Windows uygulamasıdır (Rust, wgpu
 üzerinde egui). İki kanalı USB üzerinden aynı edinimden okur, osiloskobun çizdiği gibi çizer ve
-osiloskobun yapamadıklarını da yapar: spektrum analizi, math kanalı, ölçüm istatistikleri ve
-trendleri, persistence, geriye doğru gezilebilen kayıt geçmişi ve sürekli kayıt - Hantek'in PC
-yazılımına gerek kalmadan. Yalnızca DSO2D15 için yazıldı ve yalnızca DSO2D15 üzerinde denendi.
+osiloskobun yapamadıklarını da yapar: spektrum ve harmonik analizi, math kanalı, ölçüm istatistikleri
+ve trendleri, geriye doğru gezilebilen kayıt geçmişi, sürekli kayıt ve üzerine eğri uydurulabilen,
+rapora hazır figürler - Hantek'in PC yazılımına gerek kalmadan. Yalnızca DSO2D15 için yazıldı ve
+yalnızca DSO2D15 üzerinde denendi.
+
+<p align="center">
+  <img src="docs/figure-fit.png" width="49%" alt="HUSBB ile hazırlanmış bir figür: bir RC alçak geçirenin boşalması, üzerine uydurulmuş üstel eğri ve tabloda 120.3 µs'lik zaman sabiti">
+  <img src="docs/figure-harmonics.png" width="49%" alt="HUSBB ile hazırlanmış bir figür: bir kare dalganın RC alçak geçirenden önceki ve sonraki harmonikleri çubuklarla, ikisinin de kuramıyla">
+</p>
+<p align="center"><i>HUSBB'den çıktığı haliyle iki figür: bir boşalmaya uydurulmuş zaman sabiti ve kuramının yanında harmonikler (demo modu)</i></p>
 
 ## Neden var
 
@@ -77,6 +84,10 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   **THD, THD+N, SFDR, SNR, SINAD ve ENOB**, dBc cinsinden harmonik seviyeleri ve **spektrogram**.
   Görünüm **sinyalin ilk on harmoniğiyle** açılır, onları tepe listesinde adlandırır ve frekans
   değişince izler; tüm aralık için çift tıklayın.
+- **Enerji analizörlerindeki gibi çubuklarla harmonikler**: bir sinyalin kaçıncı harmonikten ne kadar
+  içerdiği; 10'uncu, 25'inci ya da 50'nci harmoniğe kadar, yüzde, RMS ya da dB olarak, CH1, CH2 ve
+  math yan yana, **THD** ile. Tam periyotlar üzerinden hesaplanır; bir kare dalga her zaman tabanında
+  %33,3, %20,0, %14,3 verir. Bir harmoniğe tıklayınca ona kadarkilerin toplamı izin üstüne çizilir.
 - Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
   çizimde gösterilen **-3 dB bant genişliği, faz ve kazanç payı**; PNG, SVG, PDF ya da CSV olarak
@@ -105,11 +116,11 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   kısmının olduğunu gösterir, çerçevesi sürüklenerek kayıt boyunca gezilir.
 
 **Ölçümler**
-- İz başına 39 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, **±eğim
+- İz başına 40 ölçüm - frekans, periyot, ±doluluk, ±genişlik, yükselme ve düşme süresi, **±eğim
   hızı (slew rate)**, tepe-tepe, maks, min, üst, taban, üst seviye (%90), orta, alt seviye (%10),
   genlik, ortalama, RMS, AC RMS, periyot ortalaması ve RMS'i, **alan ve periyot alanı**, aşım, ön
-  aşım, **tepe faktörü**, **maks ve min anı**, **burst genişliği**, **±darbe ve kenar sayısı**,
-  dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
+  aşım, **tepe faktörü**, **THD**, **maks ve min anı**, **burst genişliği**, **±darbe ve kenar
+  sayısı**, dBV / dBu cinsinden RMS, 50 Ω'da dBm güç - ve CH1 → CH2 **gecikme ve faz**.
 - **İstatistikli** tablo (değer, ortalama, min, maks, σ, sayı) ve her satırda küçük trend çizgisi;
   herhangi bir ölçümün **trend** grafiği; gerçek örneklere oturan **zaman ve gerilim imleçleri**;
   işaretçiler. Tablo (ya da tek satırı) hesap tablosuna **kopyalanır**: biçimli değerler ya da
@@ -145,12 +156,16 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 **Raporlar için figürler** - Figure görünümü bir kaydı rapora konacak bir grafiğe dönüştürür
 - **Send to figure** (ekran menüsü, Export menüsü) ekranda görüneni alır: izler, referanslar,
   zoom, imleçler, işaretler, o ana kadarki ortalama, en küçük ve en büyük değerleriyle ölçümler ve
-  osiloskobun ayarları. Spektrum, **Lissajous (XY) eğrisi**, Bode çizimi ve Graphs görünümündeki
-  her grafik de oraya gider. Bir CSV ya da TXT dosyası (dışa aktarma, kayıt, ölçüm logu, başka bir
-  programın verisi) veya kaydedilmiş bir figür (`.husbbfig`) da aynı şekilde açılır.
+  osiloskobun ayarları. Spektrum, **harmonikler**, **Lissajous (XY) eğrisi**, Bode çizimi ve Graphs
+  görünümündeki her grafik de oraya gider. Bir CSV ya da TXT dosyası (dışa aktarma, kayıt, ölçüm
+  logu, başka bir programın verisi) veya kaydedilmiş bir figür (`.husbbfig`) da aynı şekilde açılır.
+- **Bitmiş figüre yeni veri** (U): ölçümü bir kez daha mı yaptınız? Yeni kayıt eskisinin yerine
+  geçer; başlık, notlar, imleçler, adlar, renkler ve boyut kalır, ölçümler, uydurulan eğriler ve
+  bulunan noktalar yeni veriyi izler.
 - **Not ekleme**: yazı, ok, çizgi, kutu, elips ve vurgulanmış aralıklar; dalga biçiminin üzerine
-  yerleştikleri için zoom yapınca onunla birlikte kalırlar. Okumalı **zaman ve seviye imleçleri**;
-  bir izi takip edip değerini gösteren **takip noktaları** (istenirse tepe ya da çukura oturur).
+  yerleştikleri için zoom yapınca onunla birlikte kalırlar. Okuması ders kitaplarındaki gibi yazılan
+  **zaman ve seviye imleçleri** (t_A, Δt, 1/Δt, V_A, ΔV); bir izi takip edip değerini gösteren
+  **takip noktaları** (istenirse tepe ya da çukura oturur).
 - Varsayılan olarak **temanın renkleri**; her renk, kalınlık, çizgi (düz, kesikli, noktalı,
   nokta-çizgi) ve **veri noktası** (daire, kare, üçgen...) değiştirilebilir. İz başına volt/bölme ve
   konum, bantlarda her ize kendi ölçeği; **eğriler** örneklendiği gibi, **sin(x)/x** ya da
@@ -169,6 +184,18 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 - **Ölçüm ve simülasyon bir arada**: bir figüre LTspice çıktısı (transient, dB ve fazıyla AC
   taraması, `.step` koşuları) ya da başka bir kayıt ekleyin. Ölçümle kendiliğinden hizalanır,
   onun ölçeğini alır, kendi renginde kesik çizgiyle çizilir; *Shift* ve *Line up* onu kaydırır.
+- **Eğri uydurma**: bir ize uydurulan eğriden devrenin değerlerini okuyun: köşe frekansı ve yükselme
+  süresiyle birlikte bir zaman sabiti, bir sinüs, bir çınlama (frekans, ζ, Q), bir köşe frekansı,
+  ikinci dereceden bir filtre, bir eğim ya da direnç - her değer standart hatasıyla, eğri R²'siyle;
+  denklem ve değerler bir tıkla figürde. Ya da ölçümün üstüne **kuramı** çizin: RC, RL ve RLC
+  devreleri, filtreler, bir op-amp katı, bir diyot ya da kendi formülünüz
+  (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`). Harmoniklerde her çubuğun bitmesi gereken yeri bir
+  çizgi gösterir: doluluk oranıyla kare dalga, üçgen, doğrultulmuş sinüs, RC filtreden geçmiş kare.
+- **İstediğiniz gibi bir tablo**: ölçülenleri yeniden adlandırın, gizleyin, sıralayın; kendi
+  satırlarınızı ekleyin (bir elemanın değeri, beklenen sonuç); uydurulan eğrinin değerleri de ± ile
+  birlikte oraya yazılabilir.
+- **Bütün raporda tek görünüm**: *Save as default* yeni figürleri bu figürün ayarlarıyla başlatır,
+  *Use default* eski bir figürü onlara uydurur.
 - **Baskı için**: **santimetre** cinsinden sayfalar (sayfa boyunca, orta boy, makale sütunu ya da
   istediğiniz genişlik) ve **punto** cinsinden etiketler; PNG, SVG ve PDF dosyaları bu genişliği
   taşır, figür kendi boyutunda gelir. Times New Roman genişliklerinde **serif yazı tipi**, Bode
@@ -190,8 +217,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   sekme; ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i), bilimsel ya da düz sayılar,
   4-12 basamak, s, ms ya da µs cinsinden zaman ve en üstte `#` satırlarıyla osiloskobun ayarları.
   HUSBB bu biçimlerin hepsini geri okur.
-- Tek tıkla **dışa aktarma** (PNG, CSV, WAV, spektrum CSV); Save as ile **TXT (Excel), JSON, NumPy**,
-  tek sayfalık **PDF rapor** veya **ekranı panoya kopyalama** (yazdırmak için ters renkli de).
+- Tek tıkla **dışa aktarma** (PNG, CSV, WAV, CSV olarak spektrum ya da harmonikler); Save as ile
+  **TXT (Excel), JSON, NumPy**, tek sayfalık **PDF rapor** veya **ekranı panoya kopyalama**
+  (yazdırmak için ters renkli de).
 - **Kurulum dosyaları:** analiz ayarları ile osiloskobun kanal, zaman tabanı, tetik, örnekleme ve
   jeneratör ayarları tek bir metin dosyasında; tezgâhı bilinen bir duruma geri getirir (geri
   yüklenen kurulum jeneratör çıkışını asla açmaz).
@@ -235,6 +263,8 @@ işareti geri alır; ekranın altındaki onay mesajında da bir **Undo** (geri a
 ![Grafikler: A ve B işaretçili ve notlu dalga şekli, spektrum, histogram ve frekans trendi; her birinde bir anlık görüntü ve istatistikleri (demo modu)](docs/screenshot-graphs.png)
 
 ![Zaman ve spektrum: tepeler, THD, math ve FFT ayarları (demo modu)](docs/screenshot-fft.png)
+
+![Çubuklarla harmonikler: bir kare dalga (CH2) ve RC alçak geçirenden sonra kalanı (CH1), iki izin de üstünde ilk beş harmoniğin toplamı (demo modu)](docs/screenshot-harmonics.png)
 
 ![Zarf, persistence, histogram ve bir ölçümün trendi (demo modu)](docs/screenshot-analysis.png)
 
@@ -296,7 +326,9 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Grafikler: V Z M N | inceleme, kutu zoom, A/B işaretçileri, not |
 | Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
 | Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
+| Harmonikler: tekerlek, çubuğa tık | küçükleri büyüt; ona kadarkilerin toplamını izin üstüne çiz |
 | Figür: V Z, T A L R O H, X Y D | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası |
+| Figür: C, U | eğri uydur ya da kuram çiz; figüre yeni veri koy |
 | Figür: F, B, E, Ctrl+S | tüm kayıt, siyah-beyaz ve geri, PNG kaydet, figürü kaydet |
 
 ## Derleme ve çalıştırma
@@ -322,16 +354,21 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 ```
 --demo                       simüle osiloskop, USB'ye hiçbir şey gönderilmez
 --resource <VISA adı>        ilk bulunan yerine bu osiloskobu kullan
---view time|split|fft|xy|graphs|bode|editor
-                             bu görünümle başla
+--view time|split|fft|xy|graphs|bode|figure|editor
+                             bu görünümle başla (split: zaman + FFT, editor: dalga editörü)
 --dock scope|analysis|measure|generator|record
                              yan panelin bu sekmesiyle başla
 --bottom measurements|trend|decode
                              ekranın altındaki bu sekmeyle başla
 --cursors track|voltage      imleçler açık başla
 --screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
---set theme=bugra|bugra-light|lab
+<dosya>                      bir oturum (.husbb), kurulum (.ron), figür (.husbbfig) ya da veri (CSV,
+                             TXT, LTspice çıktısı) aç ("Birlikte aç" gibi)
+--set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              bu temayla başla
+--set harmonics=on           FFT görünümleri harmonikleri çubuklarla göstersin; nasıl olacağını
+                             --set orders=10|25|50, --set harmlevel=percent|rms|db ve
+                             --set f0=<Hz>|auto söyler
 --set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)
 --set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
 --set limit=<satır>:<alt>:<üst>
@@ -339,7 +376,6 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set remote=on|<port>       bu bilgisayardaki betiklerin HUSBB'yi TCP ile kontrol etmesine izin ver (docs/REMOTE.md)
 --set mathf=<formül>         formülden math kanalı, ör. "ch1 * ch2"
 --set mathunit=<birim>       birimi: V, A, W, Ω, V², V/V, dB, °, %
-<dosya>                      bir oturum (.husbb) veya kurulum (.ron) aç ("Birlikte aç" gibi)
 --set bode=run               frekans yanıtı taramasını başlat
 --set link=off               canlı bağlantı kapalı başla (osiloskoba hiçbir şey gönderilmez)
 --set name1=<ad>             CH1 için bir ad (name2, namem: CH2, MATH)
@@ -392,17 +428,21 @@ cargo test
 | `src/session.rs` | oturum dosyaları: geçmişteki kayıtlar ayarlarıyla, sıkıştırılmış |
 | `src/remote.rs` | uzaktan kontrol: SCPI komutları, yerel TCP sunucusu |
 | `src/formats.rs` | CSV biçimleri, TXT, JSON, NumPy ve PDF çıktısı |
-| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figürler: model, yerleşim, SVG / PNG çizici, yazı tipleri gömülü vektör PDF, eğriler, başlık ve imza bantları |
+| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figürler: model, yerleşim, SVG / PNG çizici, yazı tipleri gömülü vektör PDF, başlık ve imza bantları |
+| `src/figure/` | parçaları: çubuklar, uydurulan eğriler ve kuramlar, imleç okuması, bitmiş figüre yeni veri |
+| `src/graph_page.rs` | figürler gibi çizilen sayfalar olarak grafikler ve Bode çizimleri |
+| `src/fit.rs` | eğri uydurma: üstel, sinüs, çınlama, doğru, filtreler; standart hatalar ve R² |
 | `src/spice.rs` | LTspice metin çıktıları: transient, AC taraması (kazanç ve faz), `.step` koşuları |
 | `src/measure.rs` | ölçümler, gecikme ve faz, sayı biçimlendirme |
 | `src/spectrum.rs` | FFT, pencereler, tepeler, THD / SNR / SINAD / ENOB |
+| `src/harmonics.rs` | tam periyotlar üzerinden harmonikler: örneğin yüzde birine kadar periyot, seviyeler, fazlar, THD |
 | `src/dsp.rs` | math kanalı, alçak geçiren filtre, sin(x)/x, istatistik |
 | `src/record.rs` | kayıt, ölçüm logu, WAV, referans dosyaları |
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
-| `src/ui/` | pencere, ekranlar (zaman, FFT, XY), paneller, ölçüm tablosu, trend |
+| `src/ui/` | pencere, ekranlar (zaman, FFT, harmonikler, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları, uzaktan komutlar |
-| `src/ui/figure_view.rs`, `brand.rs` | figür editörü ve dışa aktarılan her görüntüdeki bantlar |
+| `src/ui/figure_view.rs`, `figure_view/`, `brand.rs` | figür editörü ve dışa aktarılan her görüntüdeki bantlar |
 | `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Ayarlar, uygulama menüsü, komut arama |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | temalar, ikon seti ve kontroller |
 | `installer/`, `tools/build_msi.ps1` | Windows kurulum paketi (WiX) |
