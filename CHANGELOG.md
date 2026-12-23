@@ -209,11 +209,61 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   spectrum sent to a figure show the same frequencies, and dragging moves along a log axis too.
 - **Named points in figures.** A tracking dot takes a name ("Vmax", "-3 dB") that its label
   carries; the peaks of a spectrum come named after their harmonics.
-
 - **The command search (Ctrl+K) knows the open figure**: every fit and theory by its name ("vout
   expo", "theory rc"), adding traces, black and white, PNG, SVG and PDF, and its undo.
+- **Harmonics as bars, the way a power analyser shows them.** *Spectrum | Harmonics*, at the top of
+  the FFT and the Time + FFT view, puts a bar for each multiple of the fundamental in place of the
+  spectrum: up to the 10th, 25th or 50th, in percent of the fundamental, as RMS or in decibels, side
+  by side for CH1, CH2 and MATH, each with its value over it. The THD, the fundamental, its RMS value
+  and the mean of each source stand above them, a table of the strongest beside them. They are taken
+  over whole periods, whose length HUSBB finds to a hundredth of a sample, so a square wave has its
+  33.3 %, 20.0 %, 14.3 % at any time base; the fundamental can also be told (50 Hz, 60 Hz, any other).
+  The wheel makes small harmonics larger and pointing at a bar reads it. A click keeps one, and in
+  Time + FFT the sum of the harmonics up to it is drawn over the trace: how a square wave is put
+  together, on the record itself. The table goes to a spreadsheet through the clipboard, or to a CSV
+  file (Export, or E).
+- **THD as a measurement**, in the table with the others: the 2nd to the 50th harmonic together, in
+  percent of the fundamental, with statistics, limits, trend and log like any other, the periods it
+  is taken over marked on the screen, and `:MEASure:THD? CH1` for scripts.
+- **Harmonics in a figure, and the theory beside them.** *Send to figure* in that view makes a bar
+  chart for a report: the orders under the bars, the values over them, THD, fundamental and RMS in
+  the table. A theory - a square wave by its duty cycle, a triangle, a sawtooth, a rectified sine, a
+  square wave behind an RC low-pass, or a formula in n of one's own - marks with a dash where each bar
+  should end, and takes the duty cycle, the frequency and the first harmonic from the measurement.
+- **Bars and dashes for any trace of a figure.** *Curve: Bars* draws a bar from zero to each sample,
+  those of several traces side by side, with the values over them where there is room; *Dashes* is a
+  new shape of point, for a level.
+- **New data in a finished figure.** *Update* (U, or the button in the figure's toolbar) puts a new
+  record, spectrum, sweep, graph or file into a figure that is done already, as when a measurement is
+  made once more. Its title, notes, cursors, names, colours and size stay; the measurements, the
+  settings line, the points found in the data (-3 dB, peaks) and the fitted curves follow. One Ctrl+Z
+  takes all of it back.
+- **A figure's table, to be edited.** The new *Table* section takes rows of one's own (*R measured*,
+  *τ expected*, *Error*) beside the measured ones; every row can be renamed, hidden and dragged to
+  another place. A fit puts its values there or in a note, with their standard errors or without, and
+  they follow when it is fitted again.
+- **One look for all the figures of a report.** *Save as default*, at the end of a figure's settings,
+  makes new figures start with the settings of this one, and *Use default* gives them to an older one.
+  Figures of a CSV or an LTspice file start with them too, and Settings, Images and figures has the
+  style and the place of the table besides.
+- **Circles that stay round.** *Equal scales* keeps a unit as long across as it is up, on a grid of
+  squares, whatever is added to the page, through zooming and typed limits; XY figures made from a
+  file have it as well.
 
 ### Changed
+- **Nothing hides behind a box.** The spectrum's list of peaks has a column of its own beside the
+  plot, where it lay over it, and a trend's mean, σ and count stand in the line above it, where they
+  hid the newest points. The letters of the time cursors go to the bottom when a trace runs along the
+  top, and with the Hantek theme the trigger marker hangs from the top line, as on the scope.
+- **Volts along both axes of the XY view**, with the names of the two channels.
+- **A record on hold follows the settings.** A view, a window, a formula or a decoder chosen while a
+  record is held, or shown from the history, is worked out for that record.
+- **Pictures of the screen show the measurement alone**, without messages, switches and what the mouse
+  points at.
+- **Averaged spectra keep their average** when only the picture changes: the dB scale, the span, the
+  axis, the length of the peak list.
+- **Limits set by hand stay** when a trace is added to a figure, as long as it shows within them.
+- The first column of a CSV has whole numbers when it counts something, such as the harmonics.
 - **A figure's cursor read-out in textbook form.** t_A, t_B, Δt and 1/Δt for the time cursors,
   f_A, f_B and Δf over frequency (with their ratio on a log axis), V_A, V_B and ΔV for levels, each
   trace's value beside its name and a fitted curve's beside *Fit*, all lined up at the "=". Where no
@@ -293,6 +343,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   the scope's yellow and green) instead of one dark palette.
 
 ### Fixed
+- **The FFT view of a held record said there was no spectrum** when the record had been taken in
+  another view.
+- **Labels that could not be read in the Hantek theme**: the tags over the spectrum and the notes of a
+  graph were white on white, the cursors' times nearly so. A test now measures how every text stands
+  out from its ground, in all the themes; CH1 in Paper and the faint text of Lab are a little stronger
+  for it.
 - **Undo in a figure stopped at a selected text.** The slider of its size rounded the size on every
   frame, each time as a change to undo, so Ctrl+Z went no further back.
 - The command search kept its full height under a short list of hits.
