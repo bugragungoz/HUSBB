@@ -132,6 +132,11 @@ impl Figure {
     /// formula, how far the others go, a trace that is in it. One whose formula has a mistake
     /// stays as it was. What the figure says of the fitted ones follows.
     pub fn calculate(&mut self) {
+        self.work_out();
+        self.tell_taken();
+    }
+
+    fn work_out(&mut self) {
         self.tell_fits();
         if self.traces.iter().all(|t| !t.is_calculated()) {
             return;
@@ -263,7 +268,8 @@ impl Figure {
             c.of = c.of.filter(|k| *k != i).map(|k| k - usize::from(k > i));
         }
         let told = self.notes.iter_mut().filter_map(|n| n.fit.as_mut()).map(|f| &mut f.curve);
-        let rows = self.table.iter_mut().filter_map(|r| if let RowSource::Fit { curve, .. } = &mut r.source { Some(curve) } else { None });
+        self.table.retain(|r| !matches!(r.source, RowSource::Trace { trace, .. } if trace == i));
+        let rows = self.table.iter_mut().filter_map(|r| r.source.trace());
         told.chain(rows).for_each(|k| *k -= usize::from(*k > i));
         self.dots.retain(|d| d.trace != i);
         for k in self.dots.iter_mut().map(|d| &mut d.trace).chain(self.cursors.iter_mut().map(|c| &mut c.trace)) {

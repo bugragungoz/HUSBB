@@ -2,9 +2,10 @@
 //! anew or moved to another place, and others can be typed in beside them.
 
 use super::*;
-use husbb::figure::RowSource;
+use husbb::figure::{RowSource, Taken};
 use husbb::fonts::Font;
 
+const TAKE_TIP: &str = "Values of any trace - a simulation's, a file's, a theory's too - measured over all of it, in rows that follow its data";
 const OWN_TIP: &str = "A row of your own: a component's value, what was to be expected, how far off the measurement is";
 const ROW_H: f32 = 27.0;
 /// What the values get of a row's width, and the button at its end.
@@ -117,7 +118,17 @@ pub(super) fn rows(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes)
         None => d.remove::<usize>(dragged),
     });
     ui.add_space(4.0);
-    if widgets::button(ui, Some(Icon::Plus), "Add a row").on_hover_text(OWN_TIP).clicked() || another {
+    let (add, asked) = ui
+        .horizontal(|ui| {
+            let add = widgets::button(ui, Some(Icon::Plus), "Add a row").on_hover_text(OWN_TIP).clicked();
+            (add, measure_button(ui, fig, None))
+        })
+        .inner;
+    if let Some((i, q, on)) = asked {
+        fig.take(i, q, on);
+        ch.step();
+    }
+    if add || another {
         // one that was left empty is taken again
         if fig.table.last().is_none_or(|r| !is_empty(r)) {
             fig.open_table();
@@ -126,6 +137,57 @@ pub(super) fn rows(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes)
         }
         ui.memory_mut(|m| m.request_focus(field("name", fig.table.len() - 1)));
     }
+}
+
+/// What can be measured on trace `i`, each to be put into the table or taken out.
+pub(super) fn quantities(ui: &mut Ui, fig: &Figure, i: usize) -> Option<(usize, Taken, bool)> {
+    let mut asked = None;
+    ui.set_width(170.0);
+    for &q in fig.can_take(i) {
+        let mut on = fig.takes(i, q);
+        if widgets::check(ui, &mut on, q.name()).changed() {
+            asked = Some((i, q, on));
+        }
+    }
+    asked
+}
+
+/// The button that measures on trace `of`, or on one to be chosen.
+pub(super) fn measure_button(ui: &mut Ui, fig: &Figure, of: Option<usize>) -> Option<(usize, Taken, bool)> {
+    let some: Vec<usize> = fig.visible().map(|(i, _)| i).filter(|i| of.is_none_or(|of| of == *i) && !fig.can_take(*i).is_empty()).collect();
+    if some.is_empty() {
+        return None;
+    }
+    let button = widgets::button(ui, Some(Icon::Markers), "Measure").on_hover_text(TAKE_TIP);
+    let stays = egui::PopupCloseBehavior::CloseOnClickOutside;
+    let shown = egui::Popup::menu(&button).close_behavior(stays).show(|ui| match some[..] {
+        [i] => quantities(ui, fig, i),
+        _ => {
+            let mut asked = None;
+            ui.set_width(200.0);
+            for i in some {
+                let name = curves::in_words(fig.traces[i].name.trim());
+                let name = if name.is_empty() { format!("Trace {}", i + 1) } else { name };
+                egui::containers::menu::SubMenuButton::new(name)
+                    .config(egui::containers::menu::MenuConfig::new().close_behavior(stays))
+                    .ui(ui, |ui| asked = quantities(ui, fig, i).or(asked));
+            }
+            asked
+        }
+    });
+    shown.and_then(|r| r.inner)
+}
+
+/// Rows measured on traces for screenshots: "1:RMS,Rise time" for the second trace.
+pub fn take_auto(ed: &mut FigureEditor, v: &str) {
+    let Some((i, list)) = v.split_once(':').and_then(|(i, list)| Some((i.parse::<usize>().ok()?, list))) else { return };
+    ed.edit(None, |fig| {
+        for name in list.split(',') {
+            if let Some(q) = fig.can_take(i).iter().find(|q| q.name() == name) {
+                fig.take(i, *q, true);
+            }
+        }
+    });
 }
 
 /// A row of one's own with nothing in it yet; the figure does without it.

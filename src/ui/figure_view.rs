@@ -32,6 +32,7 @@ mod curves;
 mod defaults;
 mod harmonics;
 mod table;
+pub use table::take_auto;
 mod update;
 pub use curves::auto as curve_auto;
 pub use update::{Fresh, from_file as update_from, harmonics_of, spectra, takes};
@@ -1587,6 +1588,8 @@ pub enum Act {
     /// PNG into the export folder (or Save as when there is none).
     QuickExport,
     Copy,
+    /// The words for under the figure in a report.
+    CopyCaption,
     /// A curve fitted to trace `of`: to the part of it nearest to `near` along the axis.
     Fit {
         of: usize,
@@ -1745,6 +1748,10 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 ui.separator();
                 if ui.add(egui::Button::new("Copy image").shortcut_text("Ctrl+C")).clicked() {
                     act = Some(Act::Copy);
+                    ui.close();
+                }
+                if ui.button("Copy caption").on_hover_text(CAPTION_TIP).clicked() {
+                    act = Some(Act::CopyCaption);
                     ui.close();
                 }
             });
@@ -2332,6 +2339,10 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
     }
     if ui.add(egui::Button::new("Copy image").shortcut_text("Ctrl+C")).clicked() {
         act = Some(Act::Copy);
+        ui.close();
+    }
+    if ui.button("Copy caption").on_hover_text(CAPTION_TIP).clicked() {
+        act = Some(Act::CopyCaption);
         ui.close();
     }
     if ui.add(egui::Button::new("Export PNG").shortcut_text("E")).clicked() {
@@ -3053,6 +3064,9 @@ fn traces_section(
     let told: Vec<[bool; 2]> = (0..n).map(|i| fig.fit_told(i)).collect();
     let counts = fig.counts();
     let mut renamed: Option<(usize, String)> = None;
+    // (its traces share their samples: a copy to read from while they are changed costs nothing)
+    let whole = fig.clone();
+    let mut taken = None;
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
@@ -3137,7 +3151,8 @@ fn traces_section(
                     }
                 });
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                taken = table::measure_button(ui, &whole, Some(i)).or(taken);
                 if !tr.is_calculated() {
                     let fit = widgets::button(ui, Some(Icon::Curve), "Fit a curve").on_hover_text(FIT_TIP);
                     egui::Popup::menu(&fit).width(236.0).show(|ui| {
@@ -3189,6 +3204,10 @@ fn traces_section(
     if let Some((i, was)) = renamed {
         fig.follow_name(i, &was);
     }
+    if let Some((i, q, on)) = taken {
+        fig.take(i, q, on);
+        ch.step();
+    }
     for (i, right) in to_right {
         fig.set_right(i, right);
         ch.step();
@@ -3209,6 +3228,7 @@ fn traces_section(
 const FIT_TIP: &str = "A time constant, a frequency, a corner frequency or a slope out of the measurement: the curve goes over the trace, its values into its settings and, with a click, onto the figure";
 
 const ADD_FILE_TIP: &str = "Adds the traces of a CSV or TXT file - an LTspice export (File > Export data as text), another program's data or another HUSBB record - to this figure, to compare: a simulation goes on dashed, each trace in a colour of its own";
+const CAPTION_TIP: &str = "Words for under the figure in a report: its title, the traces with their scales and the values of its table";
 const ADD_SCREEN_TIP: &str = "What the scope has now, beside what the figure has: before and after a change, with and without a load. A figure of a spectrum or of harmonics gets the present ones";
 const SHIFT_TIP: &str = "Moves the trace along the time axis, to line it up with the others (a simulation that starts at 0, a record triggered elsewhere). Drag, or type a value such as 1.5m";
 
@@ -3384,6 +3404,7 @@ pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(St
         ("Figure: save as PDF...".into(), "", Act::Export(Out::Pdf), true),
         ("Figure: PNG into the export folder".into(), "E", Act::QuickExport, true),
         ("Figure: copy the image".into(), "Ctrl+C", Act::Copy, true),
+        ("Figure: copy a caption for the report".into(), "", Act::CopyCaption, true),
         ("Figure: save (.husbbfig)".into(), "Ctrl+S", Act::Save, true),
         ("Figure: save under another name...".into(), "", Act::SaveAs, true),
     ]);
@@ -3488,6 +3509,16 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             });
             match r {
                 Ok(()) => app.snack("Figure copied as an image"),
+                Err(e) => app.snack(format!("Error: {e}")),
+            }
+        }
+        Act::CopyCaption => {
+            let text = app.figure.fig.as_ref().map(|f| curves::in_words(&f.caption())).unwrap_or_default();
+            if text.is_empty() {
+                return app.snack("Error: the figure has no title, named traces or values for a caption");
+            }
+            match super::clipboard_text(text) {
+                Ok(()) => app.snack("Caption copied: the title, the traces and the values of the table"),
                 Err(e) => app.snack(format!("Error: {e}")),
             }
         }
@@ -3615,7 +3646,7 @@ pub fn add_path(app: &mut HusbbApp, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     match read_figure(app, path) {
         Ok((other, sim)) => {
-            let tag = if sim { "sim".to_string() } else { path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() };
+            let tag = if sim { "sim".to_string() } else { path.file_stem().map(|s| figure::file_tag(&s.to_string_lossy())).unwrap_or_default() };
             add_figure(app, other, &tag, sim, &name);
         }
         Err(e) => app.snack(format!("Error: {name}: {e}")),
@@ -3930,6 +3961,7 @@ mod tests {
             fig.add_fit_note(fit, &Look::light());
             fig.add_fit_rows(fit);
             fig.table.push(Row { source: figure::RowSource::Own, ..Row::default() });
+            fig.take(0, figure::Taken::Rms, true);
             fig.add_theory(None, &Look::light());
             for kind in [NoteKind::Text, NoteKind::Arrow, NoteKind::Line, NoteKind::Rect, NoteKind::Ellipse, NoteKind::Band] {
                 // sizes in pixels that come out between two tenths of a point

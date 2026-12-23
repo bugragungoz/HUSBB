@@ -24,10 +24,12 @@ mod bars;
 mod curves;
 mod readout;
 mod renew;
+mod taken;
 use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
 use readout::{ReadoutAt, Strip, readout, readout_size};
 pub use renew::{Given, Made, Origin};
+pub use taken::Taken;
 
 pub const BRAND: &str = "HUSBB";
 pub const BRAND_LONG: &str = "HantekUSBBridge";
@@ -952,8 +954,20 @@ pub enum RowSource {
     Measured,
     /// A fitted curve: its place in the list of traces, and what the value is called.
     Fit { curve: usize, value: String },
+    /// Measured on a trace of the figure: its place in the list, and what the value is called.
+    Trace { trace: usize, value: String },
     /// Typed in.
     Own,
+}
+
+impl RowSource {
+    /// The trace in the list that the value is of.
+    fn trace(&mut self) -> Option<&mut usize> {
+        match self {
+            RowSource::Fit { curve: i, .. } | RowSource::Trace { trace: i, .. } => Some(i),
+            RowSource::Measured | RowSource::Own => None,
+        }
+    }
 }
 
 impl Row {
@@ -1087,7 +1101,7 @@ impl Figure {
     /// The colour of the mark before a row of the table.
     pub fn row_colour(&self, r: &Row, look: &Look) -> Rgba {
         match (&r.source, r.role) {
-            (RowSource::Fit { curve, .. }, _) if *curve < self.traces.len() => look.trace(&self.traces[*curve]),
+            (RowSource::Fit { curve: i, .. } | RowSource::Trace { trace: i, .. }, _) if *i < self.traces.len() => look.trace(&self.traces[*i]),
             (_, Some(role)) => self.role_colour(role, look),
             _ => look.muted,
         }
@@ -4945,7 +4959,7 @@ const TABLE_HEAD: [&str; 5] = ["Measurement", "Value", "Mean", "Min", "Max"];
 const MIXED_HEAD: &str = "Quantity";
 
 fn table_head(fig: &Figure, column: usize) -> &'static str {
-    let mixed = column == 0 && fig.table.iter().any(|r| r.source != RowSource::Measured);
+    let mixed = column == 0 && fig.table.iter().any(|r| !matches!(r.source, RowSource::Measured | RowSource::Trace { .. }));
     if mixed { MIXED_HEAD } else { TABLE_HEAD[column] }
 }
 /// Between two groups of the table's rows, at k = 1.
@@ -5720,6 +5734,24 @@ pub fn from_columns(names: &[String], cols: &[Vec<f64>], title: &str) -> Option<
     Some(fig)
 }
 
+/// What a legend calls the traces of a file by: the time of day of one that HUSBB has named
+/// (`HUSBB_DSO2D15_20261223_172509`), the start of any other long name.
+pub fn file_tag(stem: &str) -> String {
+    const LONGEST: usize = 18;
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = stem.rsplitn(3, '_');
+    if let (Some(time), Some(date), Some(_)) = (parts.next(), parts.next(), parts.next())
+        && digits(time, 6)
+        && digits(date, 8)
+    {
+        return format!("{}:{}:{}", &time[..2], &time[2..4], &time[4..]);
+    }
+    match stem.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}\u{2026}", stem[..end].trim_end_matches([' ', '_', '-'])),
+        None => stem.to_string(),
+    }
+}
+
 /// Adds the traces of `other` (a simulation, another record) to `fig`, to compare them: measured
 /// against simulated, before against after. Each gets a colour of its own and, on a clash, its
 /// name followed by `tag`; on the scope style it takes the scale and position of the trace it is
@@ -6088,6 +6120,14 @@ mod tests {
         fig.traces.push(Trace { name: "CH2".into(), role: Role::Ch2, per_div: 2.0, offset: -2.0, data: Arc::new(Samples { x, y: y2 }), ..Trace::default() });
         fig.fit();
         fig
+    }
+
+    #[test]
+    fn files_have_short_names_in_the_legend() {
+        assert_eq!(file_tag("HUSBB_DSO2D15_20261223_172509"), "17:25:09");
+        assert_eq!(file_tag("rc filter"), "rc filter");
+        assert_eq!(file_tag("Ölçüm_filtre_çıkışı_deneme_3"), "Ölçüm_filtre_çıkış\u{2026}");
+        assert_eq!(file_tag("a_2026_172509"), "a_2026_172509");
     }
 
     #[test]

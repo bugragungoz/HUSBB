@@ -29,6 +29,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
     plot under the measurement table, or wherever they are dragged.
   Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
   and export PNG (1x, 2x, 4x), SVG or PDF, or copy the image; E saves a PNG in one key.
+- **Any trace of a figure measured.** *Measure*, beside a trace and under the table, puts the
+  peak-peak, RMS, frequency, rise time and more of any trace - a simulation's, a file's, a
+  theory's too - into the table, in rows that follow its data.
+- **A caption to copy.** *Copy caption* in a figure's Export menu gives the words for under it in a
+  report: the title, the traces with their scales, and the values of the table.
 - **Any graph as a figure.** *To figure* in the Graphs view (and *Send to figure* in a graph's
   menu) opens the graph in the figure editor as it shows: its zoom, markers as cursors, notes as
   arrows, its statistics as the table. A histogram comes with filled bars and its mean as a
@@ -353,6 +358,8 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   THD to match. Noise alone no longer gets a THD.
 - *Harmonics* in the Figure view's *From screen* list took only the channel whose THD was being
   measured when the FFT view was not in front.
+- Traces added to a figure from a file with a long name get a short one: those of a HUSBB export go
+  by its time, *CH1 (17:25:09)*.
 - A figure's table goes by the names of its traces: with CH2 renamed to Vout, its rows read *THD
   Vout*, also after new data have come in.
 - The plot of a figure keeps its width as cursors come and go: the read-out goes to a free corner or

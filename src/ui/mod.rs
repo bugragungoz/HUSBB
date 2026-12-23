@@ -2463,6 +2463,7 @@ impl HusbbApp {
                 "figstyle" if let Some(fig) = &mut self.figure.fig => fig.set_style(if v == "plot" { husbb::figure::Style::Plot } else { husbb::figure::Style::Scope }),
                 "figtitle" if self.figure.fig.is_some() => figure_view::title_auto(&mut self.figure, v),
                 "figrow" if self.figure.fig.is_some() => figure_view::row_auto(&mut self.figure, v),
+                "figtake" if self.figure.fig.is_some() => figure_view::take_auto(&mut self.figure, v),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "figtrace" if self.figure.fig.is_some() => figure_view::style_auto(&mut self.figure, v),
                 "figcursors" if self.figure.fig.is_some() => figure_view::cursors_auto(&mut self.figure, v),
@@ -3076,7 +3077,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
 }
 
 /// The keys of `--set` that wait for a record or a figure, or for the picture at the end.
-const WHILE_RUNNING: [&str; 26] = [
+const WHILE_RUNNING: [&str; 27] = [
     "snap",
     "markers",
     "note",
@@ -3092,6 +3093,7 @@ const WHILE_RUNNING: [&str; 26] = [
     "figstyle",
     "figtitle",
     "figrow",
+    "figtake",
     "figexport",
     "figsel",
     "figtrace",

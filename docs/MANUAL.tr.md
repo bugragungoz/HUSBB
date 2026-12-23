@@ -557,7 +557,9 @@ zarf eğrisi olur.
   dolgu), Scope stilinde volt/bölme ve konum, Plot stilinde **eksen** (**Axis**: Left ya da Right).
 - **Table**: her satır için bir çizgi. Adın ya da değerin üstüne yazın, satırı renk işaretinden tutup
   başka yere sürükleyin, göz simgesiyle bir ölçümü dışarıda bırakın. **Add a row** kendi satırınızı
-  ekler: bir elemanın değeri, beklenen sonuç, ölçümün ondan ne kadar saptığı.
+  ekler: bir elemanın değeri, beklenen sonuç, ölçümün ondan ne kadar saptığı. **Measure** (burada ve
+  her izin yanında) her izde ölçer, simülasyondan ya da dosyadan gelende de: tepeden tepeye değeri,
+  RMS'i, frekansı, yükselme süresini vb. işaretleyin. Değerler izin tamamınındır ve verisini izler.
 - **Legend and read-outs**: lejantın, imleç okumasının ve tablonun yeri (en uygun yer, bir köşe,
   çizimin yanı ya da altı - ya da sürükleyin), tablonun ortalama, en küçük ve en büyük sütunları ve
   osiloskobun ayar satırı. En uygun yer, hiçbir izi ve notu örtmeyen bir köşedir; öyle bir köşe yoksa
@@ -565,6 +567,9 @@ zarf eğrisi olur.
 - **Axes** (Plot stili): adları, birimleri ve sınırları; logaritmik frekans ya da dikey eksen; başka
   birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise
   **Equal scales**: zoom yapılsa da sınırlar yazılsa da daire yuvarlak, ızgara kare kalır.
+
+**Şekil altı yazısı**: Export menüsündeki *Copy caption*, figürün altına konacak yazıyı panoya koyar:
+başlığı, ölçekleriyle izler ve tablodaki değerler.
 
 **Birimler**: *In the title* (Axes bölümünde) birimi bir kez, eksen başlığında yazar - 0.5, 1.0, 1.5
 üstünde "Time (ms)" - dergilerin ve SI kurallarının istediği gibi; *On the labels* onu osiloskoptaki

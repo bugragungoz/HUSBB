@@ -547,7 +547,9 @@ envelope.
   Plot style.
 - **Table**: a line for each row. Type over a name or a value, drag a row by its colour mark to another
   place, and leave a measurement out with the eye. **Add a row** takes one of your own: a component's
-  value, what was to be expected, how far off the measurement is.
+  value, what was to be expected, how far off the measurement is. **Measure** (here and beside each
+  trace) measures on any trace, a simulation's or a file's too: tick peak-peak, RMS, frequency, rise
+  time and so on. The values are of the whole trace and follow its data.
 - **Legend and read-outs**: where the legend, the cursor read-out and the table go (the best place, a
   corner, beside or below the plot - or drag them), the table's mean, min and max and the line with
   the scope's settings. The best place is a corner that hides none of the traces and notes; without
@@ -555,6 +557,9 @@ envelope.
 - **Axes** (Plot style): their names, units and limits; a logarithmic frequency or vertical axis; a
   right axis for traces in other units, on the grid lines of the left one; and on an XY curve
   **Equal scales**, which keeps a circle round and the grid square through zooming and typed limits.
+
+**Caption**: *Copy caption* in the Export menu puts words for under the figure on the clipboard: its
+title, the traces with their scales and the values of the table.
 
 **Units**: *In the title* (Axes section) names the unit once - "Time (ms)" over 0.5, 1.0, 1.5 - the
 way journals and the SI ask for it; *On the labels* puts it at every number, as on a scope.
