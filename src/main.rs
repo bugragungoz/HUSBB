@@ -23,15 +23,17 @@ Usage: HUSBB [options] [file]
                                data (CSV, TXT, an LTspice export), as \"Open with\" does
   --demo                       simulated scope, nothing sent over USB
   --resource <VISA name>       use this scope instead of the first one found
-  --view time|split|fft|xy|graphs|bode|editor
-                               start in this view
+  --view time|split|fft|xy|graphs|bode|figure|editor
+                               start in this view (split: time + FFT, editor: the wave editor)
   --dock scope|analysis|measure|generator|record
                                start with this side panel tab
   --bottom measurements|trend|decode
                                start with this tab under the screen
   --cursors track|voltage      start with cursors shown
   --set key=value              start with a setting, for example
-                                 theme=bugra|bugra-light|lab
+                                 theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
+                                 harmonics=on, orders=10|25|50, f0=<Hz>
+                                 harmlevel=percent|rms|db
                                  setup=<file.ron>, session=<file.husbb>
                                  remote=on|<port>   (scripts over TCP, see docs/REMOTE.md)
                                  mathf=<formula>, mathunit=<unit>

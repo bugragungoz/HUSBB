@@ -21,9 +21,16 @@
 
 HUSBB is a native Windows app (Rust, egui on wgpu) for the **Hantek DSO2D15** oscilloscope. It
 reads both channels from the same acquisition over USB, draws them like the scope does, and then
-does what the scope cannot: spectrum analysis, a math channel, measurement statistics and trends,
-persistence, a browsable record history and continuous recording - without Hantek's PC software.
+does what the scope cannot: spectrum and harmonic analysis, a math channel, measurement statistics
+and trends, a browsable record history, continuous recording, and figures ready for a report, with
+curves fitted to them - without Hantek's PC software.
 It was written for and tested on the DSO2D15 only.
+
+<p align="center">
+  <img src="docs/figure-fit.png" width="49%" alt="A figure made with HUSBB: the discharge of an RC low-pass with an exponential fitted to it, its time constant of 120.3 µs in the table">
+  <img src="docs/figure-harmonics.png" width="49%" alt="A figure made with HUSBB: the harmonics of a square wave before and behind an RC low-pass as bars, with the theory for each">
+</p>
+<p align="center"><i>Two figures as HUSBB exports them: a time constant fitted to a discharge, and harmonics beside their theory (demo mode)</i></p>
 
 ## Why it exists
 
@@ -74,6 +81,11 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   SFDR, SNR, SINAD and ENOB**, harmonic levels in dBc, and a **spectrogram**. It opens on **the
   signal's first ten harmonics**, names them in the peak list and follows them; double-click for the
   whole span.
+- **Harmonics as bars, the way a power analyser shows them**: how much of each multiple of its
+  fundamental a signal is made of, up to the 10th, 25th or 50th, in percent, RMS or dB, for CH1, CH2
+  and math side by side, with the **THD**. Taken over whole periods, so a square wave has its 33.3 %,
+  20.0 %, 14.3 % at any time base. Click a harmonic, and the sum of all up to it is drawn over the
+  trace.
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
   **-3 dB bandwidth, phase and gain margins** drawn on the plots, saved as PNG, SVG, PDF or CSV.
@@ -99,10 +111,10 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   that shows which part is on the screen; drag its frame to move along the record.
 
 **Measurements**
-- 39 per trace - frequency, period, ±duty, ±width, rise and fall time, **±slew rate**, peak-peak,
+- 40 per trace - frequency, period, ±duty, ±width, rise and fall time, **±slew rate**, peak-peak,
   max, min, top, base, upper (90 %), middle, lower (10 %), amplitude, mean, RMS, AC RMS, cycle mean
-  and RMS, **area and cycle area**, overshoot, preshoot, **crest factor**, **time of max and min**,
-  **burst width**, **±pulse and edge counts**, RMS in dBV / dBu, power in dBm at 50 Ω - plus
+  and RMS, **area and cycle area**, overshoot, preshoot, **crest factor**, **THD**, **time of max and
+  min**, **burst width**, **±pulse and edge counts**, RMS in dBV / dBu, power in dBm at 50 Ω - plus
   CH1 → CH2 **delay and phase**.
 - A table with **statistics** (value, mean, min, max, σ, count) and a sparkline per row; a **trend**
   chart of any measurement; **time and voltage cursors** on real samples; markers. **Copy the
@@ -136,9 +148,12 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 **Figures for reports** - the Figure view turns a record into a graphic for a report
 - **Send to figure** (screen menu, Export menu) takes what the screen shows - traces, references,
   zoom, cursors, markers, the measurements with their mean, min and max so far, and the scope's
-  settings. The spectrum, a **Lissajous (XY) curve**, a Bode plot and any graph of the Graphs view
-  go there too. Open a CSV or TXT file (an export, a recording, a measurement log, another
-  program's data) or a saved figure (`.husbbfig`) the same way.
+  settings. The spectrum, the **harmonics**, a **Lissajous (XY) curve**, a Bode plot and any graph of
+  the Graphs view go there too. Open a CSV or TXT file (an export, a recording, a measurement log,
+  another program's data) or a saved figure (`.husbbfig`) the same way.
+- **New data in a finished figure** (U): measured once more? The new record takes the place of the
+  old one; the title, notes, cursors, names, colours and size stay, and the measurements, fitted
+  curves and found points follow.
 - **Annotate**: text, arrows, lines, boxes, ellipses and highlighted spans, placed on the waveform
   so they stay with it when zooming; **time and level cursors** with a read-out in textbook form
   (t_A, Δt, 1/Δt, V_A, ΔV); **tracking dots** that follow a trace and show its value (snapped to a
@@ -165,7 +180,12 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   filter, a slope or a resistance - each value with its standard error, the curve with its R², the
   equation and the values on the figure with a click. Or draw the **theory** over the measurement:
   RC, RL and RLC circuits, filters, an op-amp stage, a diode, or a formula of your own
-  (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`).
+  (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`). Harmonics get a dash where each bar should end: a
+  square wave by its duty cycle, a triangle, a rectified sine, what an RC low-pass leaves of a square.
+- **The table as you want it**: rename, hide and reorder what was measured, add rows of your own (a
+  component's value, what was to be expected), and let a fit put its values there, ± included.
+- **One look for a whole report**: *Save as default* makes new figures start like this one, *Use
+  default* brings an older one into line.
 - **Made for print**: pages in **centimetres** (across the page, medium, a paper's column, or any
   width) with the labels in **points**, carried by the PNG, SVG and PDF files, so a figure comes
   in at its size; a **serif face** with the widths of Times New Roman; log axes and a right axis
@@ -186,8 +206,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   a decimal point or a decimal comma (Turkish and European Excel), scientific or plain numbers,
   4 to 12 digits, time in s, ms or µs, and the scope's settings as `#` lines on top. HUSBB reads
   all of these forms back.
-- One-click **export** (PNG, CSV, WAV, spectrum CSV), and Save as **TXT (Excel), JSON, NumPy**,
-  a one-page **PDF report**, or **copy the screen** (also inverted, for printing).
+- One-click **export** (PNG, CSV, WAV, the spectrum or the harmonics as CSV), and Save as **TXT
+  (Excel), JSON, NumPy**, a one-page **PDF report**, or **copy the screen** (also inverted, for
+  printing).
 - **Setup files:** the analysis settings and the scope's channels, timebase, trigger, acquisition
   and generator in one text file, to bring a bench back to a known state (a recalled setup never
   switches the generator output on).
@@ -229,6 +250,8 @@ away; the confirmation at the bottom of the screen has an **Undo** button as wel
 ![Graphs: waveform with markers A and B and a note, spectrum, histogram and frequency trend, each with a snapshot and its statistics (demo mode)](docs/screenshot-graphs.png)
 
 ![Time and spectrum: peaks, THD, math and FFT settings (demo mode)](docs/screenshot-fft.png)
+
+![Harmonics as bars: a square wave (CH2) and what an RC low-pass leaves of it (CH1), with the sum of the first five harmonics drawn over both traces (demo mode)](docs/screenshot-harmonics.png)
 
 ![Envelope, persistence, histogram and the trend of a measurement (demo mode)](docs/screenshot-analysis.png)
 
@@ -289,7 +312,9 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Graphs: V Z M N | inspect, zoom box, markers A/B, note |
 | Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
 | Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
+| Harmonics: wheel, click a bar | look closer at the small ones; draw the sum up to it over the trace |
 | Figure: V Z, T A L R O H, X Y D | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot |
+| Figure: C, U | fit a curve or draw a theory; put new data into the figure |
 | Figure: F, B, E, Ctrl+S | whole record, black and white and back, save a PNG, save the figure |
 
 ## Build and run
@@ -315,16 +340,20 @@ Command-line options, mainly for automation:
 ```
 --demo                       simulated scope, nothing sent over USB
 --resource <VISA name>       use this scope instead of the first one found
---view time|split|fft|xy|graphs|bode|editor
-                             start in this view
+--view time|split|fft|xy|graphs|bode|figure|editor
+                             start in this view (split: time + FFT, editor: the wave editor)
 --dock scope|analysis|measure|generator|record
                              start with this side panel tab
 --bottom measurements|trend|decode
                              start with this tab under the screen
 --cursors track|voltage      start with cursors shown
 --screenshot <file.png>      save the window after --after seconds (default 8) and quit
---set theme=bugra|bugra-light|lab
+--set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              start with this theme
+--set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
+                             --set harmlevel=percent|rms|db and --set f0=<Hz>|auto say how
+<file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig) or data
+                             (CSV, TXT, an LTspice export), as "Open with" does
 --set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)
 --set session=<file.husbb>   open a saved session
 --set limit=<row>:<low>:<high>
@@ -332,7 +361,6 @@ Command-line options, mainly for automation:
 --set remote=on|<port>       let scripts on this computer control HUSBB over TCP (docs/REMOTE.md)
 --set mathf=<formula>        math channel from a formula, e.g. "ch1 * ch2"
 --set mathunit=<unit>        its unit: V, A, W, Ω, V², V/V, dB, °, %
-<file>                       open a session (.husbb) or a setup (.ron), as "Open with" does
 --set bode=run               start a frequency response sweep
 --set link=off               start with the live link off (nothing is sent to the scope)
 --set name1=<name>           a name for CH1 (name2, namem: CH2, MATH)
@@ -385,17 +413,21 @@ cargo test
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
-| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figures: model, layout, renderer to SVG / PNG, vector PDF with embedded fonts, curves, title and signature bands |
+| `src/figure.rs`, `fonts.rs`, `pdf.rs` | figures: model, layout, renderer to SVG / PNG, vector PDF with embedded fonts, title and signature bands |
+| `src/figure/` | their parts: bars, fitted curves and theories, the cursor read-out, new data in a finished figure |
+| `src/graph_page.rs` | the graphs and Bode plots as pages, drawn like the figures |
+| `src/fit.rs` | curve fitting: exponential, sine, ringing, line, filters, with standard errors and R² |
 | `src/spice.rs` | LTspice text exports: transients, AC sweeps (gain and phase), `.step` runs |
 | `src/measure.rs` | measurements, delay and phase, number formatting |
 | `src/spectrum.rs` | FFT, windows, peaks, THD / SNR / SINAD / ENOB |
+| `src/harmonics.rs` | harmonics over whole periods: the period to a hundredth of a sample, levels, phases, THD |
 | `src/dsp.rs` | math channel, low-pass filter, sin(x)/x, statistics |
 | `src/record.rs` | recording, measurement log, WAV, reference files |
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
-| `src/ui/` | window, screens (time, FFT, XY), docks, measurement table, trend |
+| `src/ui/` | window, screens (time, FFT, harmonics, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode view, mask test, limits, setup and session files, remote commands |
-| `src/ui/figure_view.rs`, `brand.rs` | the figure editor, and the bands on every exported image |
+| `src/ui/figure_view.rs`, `figure_view/`, `brand.rs` | the figure editor, and the bands on every exported image |
 | `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Settings, the app menu, command search |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |
