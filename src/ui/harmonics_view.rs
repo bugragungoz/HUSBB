@@ -80,6 +80,15 @@ impl Scale {
     }
 }
 
+/// How many decimals numbers `step` apart need to be told right: 2.5 one, 0.25 two.
+fn decimals(step: f64) -> usize {
+    let whole = |d: &i32| {
+        let s = step * 10f64.powi(*d);
+        (s - s.round()).abs() < 1e-6 && s > 0.5
+    };
+    (0..4).find(whole).unwrap_or(3) as usize
+}
+
 /// Full height of a scale that holds `most`: the one it had, `was`, while that still suits, so
 /// that a level that wavers does not move the scale.
 pub fn full_height(most: f64, was: f64) -> f64 {
@@ -327,10 +336,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         }
     }
     paint_bars(&p, &bars, &scale, h.level, &shown);
-    // (of several sources only where the numbers of an order have room side by side)
-    if shown.len() == 1 || bars.pitch() / shown.len() as f32 > 26.0 {
-        values(&p, &bars, &scale, h.level, &shown, &units);
-    }
+    values(&p, &bars, &scale, h.level, &shown, &units);
     orders(&p, &bars, pointed.or(st.kept), seen(&first.1));
 
     if beside {
@@ -408,8 +414,7 @@ fn grid(p: &egui::Painter, scale: &Scale, kind: Level, unit: &str) {
     let r = scale.plot;
     let font = theme::mono(10.5);
     let ticks = scale.ticks();
-    let step = if ticks.len() > 1 { ticks[1] - ticks[0] } else { 1.0 };
-    let decimals = (-(step + 1e-12).log10().floor()).clamp(0.0, 3.0) as usize;
+    let decimals = decimals(if ticks.len() > 1 { ticks[1] - ticks[0] } else { 1.0 });
     for v in &ticks {
         let y = scale.y(*v);
         if *v > scale.lo {
@@ -488,8 +493,66 @@ fn paint_bars(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown:
     p.line_segment([pos2(scale.plot.left(), bottom), pos2(scale.plot.right(), bottom)], Stroke::new(1.0, t.muted));
 }
 
-/// The levels over the bars, the strongest first, where they cover neither a bar nor each other;
-/// for an order either those of all its bars or none.
+/// Finds room for the labels `at` over the bars of one order, from left to right: each where it
+/// is, or as little aside as clears its neighbours and what is not `free`, with the middle of its
+/// bar still under it. `None` when one of them has none.
+fn side_by_side(mut at: Vec<Rect>, free: impl Fn(Rect) -> bool) -> Option<Vec<Rect>> {
+    const APART: f32 = 4.0;
+    let over: Vec<f32> = at.iter().map(|r| r.center().x).collect();
+    // two at about one height give way to each other
+    for _ in 0..3 {
+        for n in 1..at.len() {
+            let (a, b) = (at[n - 1], at[n]);
+            let close = a.right() + APART - b.left();
+            if close > 0.0 && a.y_range().intersects(b.y_range()) {
+                at[n - 1] = a.translate(vec2(-close / 2.0, 0.0));
+                at[n] = b.translate(vec2(close / 2.0, 0.0));
+            }
+        }
+    }
+    let mut out: Vec<Rect> = Vec::new();
+    for (r, over) in at.into_iter().zip(over) {
+        let aside = (0..=r.width() as i32).flat_map(|n| [n as f32 * 0.5, n as f32 * -0.5]);
+        let clear = |r: &Rect| r.x_range().contains(over) && free(*r) && !out.iter().any(|o| o.expand2(vec2(APART - 1.0, 0.0)).intersects(*r));
+        let r = aside.map(|d| r.translate(vec2(d, 0.0))).find(clear)?;
+        out.push(r);
+    }
+    Some(out)
+}
+
+/// A level written over the bar it is the one of, or beside one that runs off the top.
+#[derive(Clone, Debug, PartialEq)]
+struct Label {
+    bar: (f32, f32),
+    r: Rect,
+    text: String,
+    cut: bool,
+}
+
+/// Room for the labels of one order, from left to right: for all of them, or else for the highest
+/// alone. Equal ones at one height are one.
+fn over_bars(labels: Vec<Label>, free: impl Fn(Rect) -> bool) -> Vec<Label> {
+    let mut all: Vec<Label> = Vec::new();
+    for l in labels {
+        match all.last_mut() {
+            Some(a) if a.text == l.text && a.cut == l.cut && (a.r.top() - l.r.top()).abs() < 2.0 => {
+                let bar = (a.bar.0, l.bar.1);
+                let r = if l.cut { l.r } else { l.r.translate(vec2((bar.0 + bar.1) / 2.0 - l.r.center().x, 0.0)) };
+                *a = Label { bar, r, ..l };
+            }
+            _ => all.push(l),
+        }
+    }
+    let highest: Vec<Label> = all.iter().min_by(|a, b| a.r.top().total_cmp(&b.r.top())).cloned().into_iter().collect();
+    for labels in [all, highest] {
+        if let Some(at) = side_by_side(labels.iter().map(|l| l.r).collect(), &free) {
+            return labels.into_iter().zip(at).map(|(l, r)| Label { r, ..l }).collect();
+        }
+    }
+    Vec::new()
+}
+
+/// The levels over the bars, the strongest first, where they cover neither a bar nor each other.
 fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[Of], units: &[&str]) {
     let t = theme::p();
     let font = theme::mono(10.0);
@@ -512,7 +575,7 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[O
     let mut order: Vec<usize> = (1..=last).filter(|k| height(*k).is_finite()).collect();
     order.sort_by(|a, b| height(*b).total_cmp(&height(*a)));
     for k in order {
-        let labels: Vec<(Rect, std::sync::Arc<egui::Galley>)> = (0..shown.len())
+        let labels: Vec<Label> = (0..shown.len())
             .filter_map(|i| {
                 let (v, _) = top_of(k, i)?;
                 let text = match kind {
@@ -521,30 +584,27 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[O
                     Level::Rms => si(v, units[i]),
                     Level::Db => format!("{:.0}", v.round() + 0.0),
                 };
-                let g = p.layout_no_wrap(text, font.clone(), t.ink);
+                let size = p.layout_no_wrap(text.clone(), font.clone(), t.ink).size();
                 let (l, r) = bars.bar(k, i);
-                let mut at = Align2::CENTER_BOTTOM.anchor_size(pos2((l + r) / 2.0, scale.y(v) - 1.0), g.size());
-                if scale.cuts(v) {
+                let cut = scale.cuts(v);
+                let mut at = Align2::CENTER_BOTTOM.anchor_size(pos2((l + r) / 2.0, scale.y(v) - 1.0), size);
+                if cut {
                     // beside a bar that runs off the top
-                    at = Align2::LEFT_TOP.anchor_size(pos2(r + 3.0, scale.plot.top() + 2.0), g.size());
+                    at = Align2::LEFT_TOP.anchor_size(pos2(r + 3.0, scale.plot.top() + 2.0), size);
                 }
                 // (the first and the last one may stand a little to the side)
                 let aside = (scale.plot.left() + 1.0 - at.left()).max(0.0) - (at.right() - scale.plot.right() + 1.0).max(0.0);
-                Some((at.translate(vec2(aside, 0.0)), g))
+                Some(Label { bar: (l, r), r: at.translate(vec2(aside, 0.0)), text, cut })
             })
             .collect();
-        let free = |i: usize| {
-            let r = labels[i].0.expand2(vec2(1.0, 0.0));
-            r.left() >= scale.plot.left()
-                && r.right() <= scale.plot.right()
-                && !taken.iter().any(|o| o.intersects(r))
-                && !labels[..i].iter().any(|(o, _)| o.intersects(r))
+        let free = |r: Rect| {
+            let r = r.expand2(vec2(1.0, 0.0));
+            r.left() >= scale.plot.left() && r.right() <= scale.plot.right() && !taken.iter().any(|o| o.intersects(r))
         };
-        if (0..labels.len()).all(free) {
-            for (r, g) in labels {
-                p.galley(r.min, g, t.ink);
-                taken.push(r);
-            }
+        let placed = over_bars(labels, free);
+        for l in placed {
+            p.text(l.r.min, Align2::LEFT_TOP, l.text, font.clone(), t.ink);
+            taken.push(l.r);
         }
     }
 }
@@ -766,6 +826,11 @@ mod tests {
     }
 
     #[test]
+    fn the_numbers_of_the_scale_are_written_in_full() {
+        assert_eq!([20.0, 10.0, 5.0, 2.5, 2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.025, 0.01].map(decimals), [0, 0, 0, 1, 0, 0, 1, 2, 1, 2, 3, 2]);
+    }
+
+    #[test]
     fn a_bar_that_wavers_does_not_move_the_scale() {
         assert_eq!(full_height(1.8, 0.0), 2.0);
         assert_eq!([full_height(1.97, 2.0), full_height(2.05, 2.0), full_height(0.8, 2.0)], [2.0; 3]);
@@ -803,6 +868,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_values_of_two_bars_stand_side_by_side() {
+        let label = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(24.0, 12.0));
+        let all = |_: Rect| true;
+        // at one height they give way to each other, at two they stay over their bars
+        let at = side_by_side(vec![label(10.0, 50.0), label(29.0, 50.0)], all).unwrap();
+        assert!(at[1].left() - at[0].right() >= 3.0 && (at[0].center().x + at[1].center().x) / 2.0 == 19.5, "{at:?}");
+        assert_eq!(side_by_side(vec![label(10.0, 50.0), label(29.0, 20.0)], all).unwrap(), [label(10.0, 50.0), label(29.0, 20.0)]);
+        // beside a higher bar the lower one's goes to its free side, and only so far
+        let bar = |x: f32| move |r: Rect| r.right() <= x;
+        let at = side_by_side(vec![label(10.0, 50.0)], bar(19.0)).unwrap();
+        assert!(at[0].right() <= 19.0 && at[0].right() > 18.0, "{at:?}");
+        assert!(side_by_side(vec![label(10.0, 50.0)], bar(9.0)).is_none());
+        // three of them, or none
+        assert!(side_by_side(vec![label(10.0, 50.0), label(29.0, 50.0), label(48.0, 50.0)], all).is_some());
+        assert!(side_by_side(vec![label(10.0, 50.0), label(14.0, 50.0), label(18.0, 50.0)], all).is_none());
+    }
+
+    #[test]
+    fn equal_values_are_written_once_and_the_highest_before_none() {
+        let label = |x: f32, top: f32, text: &str| Label {
+            bar: (x - 5.0, x + 5.0),
+            r: Rect::from_min_size(pos2(x - 12.0, top), vec2(24.0, 12.0)),
+            text: text.into(),
+            cut: false,
+        };
+        let texts = |l: &[Label]| l.iter().map(|l| (l.text.clone(), l.r.center().x)).collect::<Vec<_>>();
+        // three of 100 % are one over the middle one, two with other values in between are not
+        let same = over_bars(vec![label(20.0, 10.0, "100"), label(32.0, 10.0, "100"), label(44.0, 11.0, "100")], |_| true);
+        assert_eq!((texts(&same), same[0].bar), (vec![("100".to_string(), 32.0)], (15.0, 49.0)));
+        let two = over_bars(vec![label(20.0, 10.0, "33.3"), label(60.0, 10.0, "16.9"), label(100.0, 10.0, "33.3")], |_| true);
+        assert_eq!(two.len(), 3);
+        // no room to the left of the higher bar: the higher one alone
+        let one = over_bars(vec![label(20.0, 50.0, "1.19V"), label(32.0, 10.0, "1.49V")], |r| r.top() < 20.0);
+        assert_eq!(texts(&one), [("1.49V".to_string(), 32.0)]);
+        assert!(over_bars(vec![label(20.0, 50.0, "1.19V")], |_| false).is_empty() && over_bars(Vec::new(), |_| true).is_empty());
     }
 
     #[test]
