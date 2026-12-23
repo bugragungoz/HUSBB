@@ -128,9 +128,9 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   per decade, the growth of a diode's current. It goes to what the figure shows, an exponential to
   the one charge or discharge that was clicked on, or to what two time cursors mark. Each value has
   its standard error (160.2 ± 0.3 µs) and the curve its R²; a fit to a gain draws the phase that
-  goes with it over the measured one. *Put on the figure* writes the equation and the values into a
-  note, set as a textbook has them, where it hides none of the traces; *Fit again* follows the
-  cursors, and Ctrl+Z takes any of it back.
+  goes with it over the measured one. *On the figure: Note* writes the equation and the values as a
+  textbook has them, where they hide none of the traces; *Fit again* follows the cursors, and Ctrl+Z
+  takes any of it back.
 - **The theory over the measurement.** *Theory*, in the same menus and under *Add traces*, draws a
   formula over the traces: RC charge and discharge, an RC low-pass with a square wave in, RL and RLC
   steps, sines and rectified sines; over frequency RC and RLC filters and an op-amp stage, gain and

@@ -103,10 +103,11 @@ has run (click it for the Record tab).
   **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
   **Paper** (white, for print) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
   **overview strip** over a zoomed screen (section 4) and names for the channels.
-- **Images and figures**: what every new figure starts with (ink, theme, size, print width, axis
-  labels, PNG resolution, text in SVG files, font, units, grid, curves, where the legend, the cursor
-  read-out and the measurement table go) and the **title band and signature** on exported images,
-  with a preview of the record on the screen.
+- **Images and figures**: what every new figure starts with (ink, theme, style, size, print width,
+  axis labels, PNG resolution, text in SVG files, font, units, grid, curves, where the legend, the
+  cursor read-out and the measurement table go) and the **title band and signature** on exported
+  images, with a preview of the record on the screen. A figure can hand its own settings over in one
+  click (section 11).
 - **Export and files**: the export folder, what E saves, the start of file names and the **CSV
   format**, with a preview.
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
@@ -185,7 +186,7 @@ sample rate come with every record either way, and changes made in HUSBB are rea
 
 ### Adding and removing
 
-- The **Measure** tab lists 39 measurements per trace and two between the channels, each with a
+- The **Measure** tab lists 40 measurements per trace and two between the channels, each with a
   tick per source (CH1, CH2, MATH).
 - **+ Add** above the table opens the same list.
 - Right-click the scope screen: **Measure** adds one for the trace under the pointer.
@@ -234,6 +235,8 @@ cycle to cycle).
 - **Edges** are crossings of 50 % between base and top, with 10 % hysteresis against noise.
   Period and frequency use rising edges (falling ones when there is only one rising edge).
 - **Rise and fall times** are 10 % to 90 % of base to top, averaged over the edges in the record.
+- **THD** is the 2nd to the 50th harmonic together in percent of the fundamental, taken over the
+  whole periods in the record (*Harmonics* in section 7); the screen marks them.
 - Times shorter than about two samples are at the resolution limit: use a faster time/div.
 
 ### Trend and log
@@ -259,9 +262,10 @@ All in the **Analysis** tab; none of it changes the scope.
   own unit - `ch1 * ch2` in W, `(ch1 - ch2) / 1.6k` in A through a resistor between them,
   `db(ch2 / ch1)` in dB; **Examples** has more, and numbers take `p n u m k M G`. Drag the **M**
   marker to move the math trace; **Auto** fits its scale again.
-- **Spectrum (FFT)**: window (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces,
-  peaks of a chosen trace, averaging or peak hold, linear or log frequency, a **spectrogram** and a
-  **peak list** with THD and THD+N, and for sine waves SNR, SINAD and ENOB. **Span** is what the view
+- **Spectrum (FFT)**: **Show** the spectrum or the **harmonics** as bars (below); window
+  (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces, peaks of a chosen trace,
+  averaging or peak hold, linear or log frequency, a **spectrogram** and a **peak list** with THD
+  and THD+N, and for sine waves SNR, SINAD and ENOB. **Span** is what the view
   shows by itself: *Harmonics* follows the signal of that trace and shows it up to its tenth
   harmonic; *Whole* shows everything up to half the sample rate. The list names the harmonics (H1,
   H3...), and a peak outside the span is grey there, with an arrow at the edge of the view. On the
@@ -279,6 +283,39 @@ All in the **Analysis** tab; none of it changes the scope.
   reset pulse (a low of about 480 µs).
 - **Reference waveforms**: store a trace as reference 1 or 2, load a CSV (time in s, value), show
   or hide, save as CSV. References keep their own time and voltage scale.
+
+### Harmonics
+
+**Spectrum | Harmonics**, at the top of the **FFT** and the **Time + FFT** view, shows how much of
+each multiple of its fundamental a signal is made of, the way a power analyser does: a bar for each
+harmonic, with its value over it.
+
+![Harmonics of a square wave (CH2) and of what an RC low-pass leaves of it (CH1), up to the 25th; the 5th is kept, so the traces have the sum of H1 to H5 over them (demo mode)](screenshot-harmonics.png)
+
+- **What the bars say**: percent of the fundamental, the RMS value, or decibels under the
+  fundamental (**Height**), up to the 10th, 25th or 50th harmonic (**Up to**), for CH1, CH2 and MATH
+  side by side. Beside them stand the **THD** of each - the 2nd to the 50th together -, the
+  fundamental f₀, its RMS value H1, the mean DC, and a table of the strongest harmonics.
+- **Looking closer**: the wheel makes the small harmonics larger and a double-click shows the whole
+  scale again. Point at a bar or a line of the table to read its frequency, share, RMS value and
+  phase.
+- **How the harmonics make the wave**: click a bar to keep it. In Time + FFT the trace then has the
+  sum of all harmonics up to that one drawn over it, and that harmonic alone, dashed. Click it again
+  to let go.
+- **How it is taken**: over a whole number of periods, so that no harmonic runs into the next and a
+  square wave shows its 33.3 %, 20.0 %, 14.3 % at any time base. A period and a half on the screen
+  will do, more make it more exact, and the bars go as far as the sample rate reaches. HUSBB finds
+  the period in the record. For a signal it cannot find one in, or to hold it to the mains, set
+  **Fundamental** (50 Hz, 60 Hz or any other in the Analysis tab or the right-click menu); **Find**
+  goes back to looking for it.
+- **Several records**: **Combine** averages 4, 16 or 64 of them, or holds the highest.
+- **Taking it along**: **Copy the table** (right-click) for a spreadsheet, **Export** (E, or
+  *Harmonics as CSV* in its menu) for a file with order, frequency, RMS, percent and phase up to the
+  50th, **Send to figure** for a report (section 11).
+
+Let the signal take most of the height of the screen (V/div): small harmonics need all of the scope's
+8 bits. Its converter also adds some distortion of its own; the harmonics of a clean sine show how
+much.
 
 ## 8. The generator
 
@@ -317,12 +354,13 @@ sets the folder, the same export folder as in Settings; the measurement log has 
 **CSV format** (Settings > Export and files): a comma, semicolon or tab between columns, a decimal
 point or a decimal comma (for Turkish and European Excel), scientific or plain numbers, 4 to 12
 significant digits, time in s, ms or µs, and `#` lines with the scope's settings above the columns.
-Every CSV HUSBB writes follows it - exports, recordings, the log, graphs, Bode sweeps and spectra -
+Every CSV HUSBB writes follows it - exports, recordings, the log, graphs, Bode sweeps, spectra -
 and HUSBB reads all of these forms back (Open, references, figures); columns named in ms, µs or mV
 are read in seconds and volts.
 
 **Export**: choose an **export folder** in Settings, then **E** or the Export button saves the
-current view in one click (PNG, CSV, WAV, spectrum CSV - as set in Settings), named
+current view in one click (PNG, CSV, WAV - as set in Settings; with the CSV, the FFT views save
+their spectrum or their harmonics), named
 `HUSBB_DSO2D15_<date>_<time>` (the start can be changed in Settings); the message that confirms
 it has a **Show in folder** link, as every message about a saved file has. The arrow next to Export
 opens the Export menu:
@@ -330,7 +368,7 @@ opens the Export menu:
 - **Image**: **Send to figure** (section 11), the screen as PNG, the **report as PDF** (the screen,
   the settings and the measurements on one page), **Copy screen** (also inverted, for printing) and
   **the DSO2D15's own screen** (the scope's LCD as an image);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy and the spectrum as CSV;
+- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy, and the spectrum or the harmonics as CSV;
 - **Open export folder** and **Export settings...**.
 
 Every exported image carries the title band on top and the signature at the bottom, in the style of
@@ -375,7 +413,8 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
   each -3 dB point, and the peak, the -3 dB points and the margins in the table. **Send to figure**
   in the FFT view brings the spectrum over the frequencies it shows, with its peaks as labelled dots
   (the harmonics by their names, H1, H3...) and its distortion figures (THD, SNR, SINAD, ENOB, SFDR)
-  in the table.
+  in the table; while it shows the harmonics, it makes a bar chart of them (*Harmonics in a figure*
+  below).
 - **Send to figure** in the XY view draws CH2 against CH1 - a Lissajous figure, a characteristic -
   with one volt as long across as it is up. **To figure** in the Graphs view takes the selected
   graph (section 10).
@@ -385,6 +424,16 @@ and `Vout (V)` give a time axis and a trace in volts. A first column that runs t
 hysteresis loop, a diode measured up and down) makes a curve through its points in their order. A
 column with a value only here and there, such as 24 points measured by hand beside a computed curve,
 is drawn as points without a line.
+
+**New data in a finished figure**: when a measurement is made once more, the figure need not be.
+**Update** (**U**, or the button above the page) puts the record now on the screen in the place of the
+old one; **Update the figure** in the Export menu and in the right-click menus of the views does the
+same. A figure of the spectrum, the harmonics, the XY view, a sweep or a graph gets its data from
+there, one of a file reads that file again, and *Update* in the Traces section takes any other file.
+The title, the notes, the cursors, the names, the colours, the size and the zoom stay. The
+measurements, the line of settings, the points HUSBB found (a -3 dB point, a peak) and the fitted
+curves follow the new data. What these do not have is taken out, and the message says so. One Ctrl+Z,
+or **Undo** in the message, brings all of it back.
 
 **Measured against simulated**: **Add traces** (at the end of the Traces section in the
 inspector, or under **Open**) lays the traces of another file over the figure; **Add the screen's
@@ -417,9 +466,14 @@ the phase that goes with it as well. A curve goes to what the figure shows, and 
 charge or discharge: the one you right-clicked. Two **time cursors** (X) mark another part;
 **Fit again** takes it. Each value stands with its standard error - 160.2 **±** 0.3 µs - which is how
 far the scatter of the points leaves it open; how exact the scope itself is comes on top of that.
-**R²** says how much of what the trace does the curve accounts for, 1 being all of it. **Put on the
-figure** writes the equation and the values into a note, where it hides none of the traces; drag it
-to where it reads best.
+**R²** says how much of what the trace does the curve accounts for, 1 being all of it.
+
+**On the figure** says where a reader finds the values: **Note** writes them with the equation beside
+the curve, where they hide none of the traces (drag the note to where it reads best), **Table** adds
+them to the figure's table, and **±** gives them with their standard errors. They follow when the
+curve is fitted again.
+
+![An exponential fitted to the discharge of an RC low-pass, its values in the table (demo mode)](figure-fit.png)
 
 **The theory over the measurement**: **Theory** (in the same menus, and under **Add traces**) draws a
 formula: RC charge and discharge, an RC low-pass with a square wave in, RL and RLC steps, sines and
@@ -439,6 +493,22 @@ decibels. The line under the formula names what it can use of the figure: the ax
 or `x`, and the traces as `ch1` and `ch2`, or `y1`, `y2` in a figure made from a file - so
 `(ch2 - ch1)/1.6k` is the current through a resistor between the two. **From, to** limits a curve to a
 part. A saved figure keeps the formula and works the curve out again.
+
+**Harmonics in a figure**: **Send to figure** in the harmonics view, or **Harmonics** in the list of
+**From screen**, makes a bar chart: the bars of the channels side by side, their orders under them,
+the values over them where there is room (**Values over the bars** in the trace's settings), and the
+THD, the fundamental, its RMS value and the mean in the table. The strongest harmonics are rows of
+the table too, hidden until you turn them on in the **Table** section. Cursors and dots keep to the
+bars (n_A = 3).
+
+The curve button (**C**) then lists what a wave should be made of: a square wave by its duty cycle, a
+triangle by the share it rises, a sawtooth, a rectified sine, a square wave behind an RC low-pass, or a
+formula of your own in `n`, the order. A dash marks where each bar should end; the duty cycle `D`, the
+frequency `f1` and the level of the first harmonic come from the measured wave it suits best. With
+**Curve: Bars** the theory stands beside the measurement as bars of its own, and with a line it is an
+envelope.
+
+![Harmonics of a square wave before and behind an RC low-pass, with the theory for both (demo mode)](figure-harmonics.png)
 
 **On the page** (the tools above it; keys in brackets)
 
@@ -467,19 +537,22 @@ part. A saved figure keeps the formula and works the curve out again.
   (see *Black and white* below) and the theme (like the app, or any of the seven); the size, the
   width in print and the size of the labels (see *For print* below); the font (**Sans**, or
   **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the title band
-  and the signature.
+  and the signature. **Save as default** makes new figures start with these settings, **Use default**
+  gives those of new figures to this one: so the figures of a report look alike.
 - **Traces**: a line for each - the eye shows or hides it, its name can be changed, and the arrow
   opens the rest: colour, line, points, width, curve, **Filled to zero** (a light tint under the
   trace), volts per division and position in the Scope style, or its **axis**, Left or Right, in the
   Plot style.
-- **Legend and read-outs**: where the legend, the cursor read-out and the measurement table go (the
-  best place, a corner, beside or below the plot - or drag them), the table's mean, min and max and
-  the line with the scope's settings. The best place is a corner that hides none of the traces and
-  notes; without one, the legend is a line under the plot and the read-out a flat strip there.
-  **Measurements** leaves rows out of the table.
+- **Table**: a line for each row. Type over a name or a value, drag a row by its colour mark to another
+  place, and leave a measurement out with the eye. **Add a row** takes one of your own: a component's
+  value, what was to be expected, how far off the measurement is.
+- **Legend and read-outs**: where the legend, the cursor read-out and the table go (the best place, a
+  corner, beside or below the plot - or drag them), the table's mean, min and max and the line with
+  the scope's settings. The best place is a corner that hides none of the traces and notes; without
+  one, the legend is a line under the plot and the read-out a flat strip there.
 - **Axes** (Plot style): their names, units and limits; a logarithmic frequency or vertical axis; a
   right axis for traces in other units, on the grid lines of the left one; and on an XY curve
-  **Equal scales**, which makes a circle round.
+  **Equal scales**, which keeps a circle round and the grid square through zooming and typed limits.
 
 **Units**: *In the title* (Axes section) names the unit once - "Time (ms)" over 0.5, 1.0, 1.5 - the
 way journals and the SI ask for it; *On the labels* puts it at every number, as on a scope.
@@ -490,7 +563,7 @@ inside the other too: `e^{-t/τ_1}`. For a plain `_` or `^` write `\_` or `\^`. 
 a text field opens a palette of symbols (µ, Ω, °, τ, φ, ω, ±, ≈, √, ∥, →...) with examples.
 
 **Lines and points**: a trace takes a solid, dashed, dotted or dash-dot line, or none, and circles,
-squares, triangles, diamonds, crosses or plus signs, filled or open, in any size. *Auto* draws a
+squares, triangles, diamonds, crosses, plus signs or dashes, filled or open, in any size. *Auto* draws a
 solid line, with a dot on each sample where they are few and far apart. A shape marks every sample
 of a short table and stands at even places along the line of a long record.
 
@@ -506,8 +579,9 @@ not lost: one more click brings them back.
 **Curves** between the samples: **As sampled** draws straight lines. **Sin(x)/x** draws the
 band-limited curve through the samples, as the scope does on a fast record, so a sine with few
 samples per period looks round. **Smoothed** averages over a chosen number of samples: the 8-bit
-steps and the noise go, and edges get rounder as it widens. Values, cursors and dots always read
-the samples themselves.
+steps and the noise go, and edges get rounder as it widens. **Bars** draws one from zero to each
+sample, for amounts such as harmonics or counts; the bars of several traces stand side by side.
+Values, cursors and dots always read the samples themselves.
 
 **For print**: choose the **Size** for where the figure goes - **Page width** (16 cm, the text width
 of an A4 page), **Medium** (12 cm), **Column** (8.5 cm, for a paper in two columns) or **Slide** -

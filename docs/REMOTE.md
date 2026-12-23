@@ -169,6 +169,7 @@ are always from CH1 to CH2.
 | `REDGes` | `REDG` | Rising edges |
 | `FEDGes` | `FEDG` | Falling edges |
 | `BWIDth` | `BWID` | Burst width |
+| `THD` | `THD` | Total harmonic distortion, % |
 
 ### Waveforms
 
