@@ -21,10 +21,15 @@
 
 HUSBB es una aplicación nativa de Windows (Rust, egui sobre wgpu) para el osciloscopio **Hantek
 DSO2D15**. Lee los dos canales de la misma adquisición por USB, los dibuja como el osciloscopio y
-luego hace lo que el osciloscopio no puede: análisis espectral, un canal matemático, estadísticas y
-tendencias de las mediciones, persistencia, un historial de registros que se puede recorrer y
-grabación continua, sin el software de PC de Hantek. Está escrita para el DSO2D15 y solo se ha
-probado con él.
+luego hace lo que el osciloscopio no puede: análisis espectral y de armónicos, un canal matemático,
+estadísticas y tendencias de las mediciones, un historial de registros que se puede recorrer,
+grabación continua y figuras listas para un informe, con curvas ajustadas, sin el software de PC de
+Hantek. Está escrita para el DSO2D15 y solo se ha probado con él.
+
+<p align="center">
+  <img src="docs/figure-fit.png" width="49%" alt="Figura hecha con HUSBB: la descarga de un filtro RC paso bajo con una exponencial ajustada y su constante de tiempo en la tabla">
+  <img src="docs/figure-harmonics.png" width="49%" alt="Figura hecha con HUSBB: los armónicos de una onda cuadrada antes y después de un filtro RC paso bajo, en barras, con la teoría">
+</p>
 
 ## Por qué existe
 
@@ -76,6 +81,11 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   retención de picos, lista de picos, **THD, THD+N, SFDR, SNR, SINAD y ENOB**, niveles de armónicos
   en dBc y un **espectrograma**. Se abre con **los diez primeros armónicos de la señal**, los nombra
   en la lista de picos y los sigue; con doble clic se ve todo el rango.
+- **Armónicos en barras, como en un analizador de energía**: cuánto hay de cada múltiplo de la
+  fundamental, hasta el 10.º, 25.º o 50.º, en porcentaje, valor eficaz o dB, con CH1, CH2 y el canal
+  matemático lado a lado y el **THD**. Se calculan sobre periodos completos: una onda cuadrada tiene
+  su 33,3 %, 20,0 % y 14,3 % con cualquier base de tiempo. Un clic en un armónico dibuja sobre la
+  traza la suma de todos hasta él.
 - **Respuesta en frecuencia (diagrama de Bode)** con el generador integrado: barrido senoidal
   logarítmico con base de tiempo y V/div ajustados en cada frecuencia, ganancia y fase de los dos
   canales, **ancho de banda a -3 dB, márgenes de fase y de ganancia** en el gráfico, exportación
@@ -106,12 +116,12 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   superior muestra qué parte se ve, y su marco se arrastra para recorrerlo.
 
 **Mediciones**
-- 39 por traza - frecuencia, periodo, ±ciclo de trabajo, ±ancho, tiempos de subida y bajada, pico a
+- 40 por traza - frecuencia, periodo, ±ciclo de trabajo, ±ancho, tiempos de subida y bajada, pico a
   pico, máximo, mínimo, alto, base, medio, amplitud, media, RMS, RMS AC, media y RMS de un ciclo,
   sobreimpulso, preimpulso, RMS en dBV / dBu, potencia en dBm a 50 Ω - y además **retardo y fase**
   CH1 → CH2.
 - Nuevas: **±velocidad de subida (slew rate)**, nivel superior (90 %) e inferior (10 %), **área y
-  área de ciclo**, **factor de cresta**, **instante del máximo y del mínimo**, **ancho de ráfaga**,
+  área de ciclo**, **factor de cresta**, **THD**, **instante del máximo y del mínimo**, **ancho de ráfaga**,
   **número de ±pulsos y flancos**.
 - Una tabla con **estadísticas** (valor, media, mín, máx, σ, cuenta) y una minigráfica por fila; un
   gráfico de **tendencia** de cualquier medición; **cursores de tiempo y tensión** sobre muestras
@@ -160,6 +170,13 @@ Detalles: [docs/PROTOCOL.md](docs/PROTOCOL.md) (en inglés).
   discontinua, de puntos, de trazo y punto) y **punto de medida** (círculo, cuadrado, triángulo...);
   voltios por división y posición por traza; curvas tal como se muestrearon, **sin(x)/x** o
   **suavizadas**. Exporta **PNG (1x, 2x, 4x), SVG o PDF**, o copia la imagen.
+- **Ajuste de curvas**: una constante de tiempo, un seno, una oscilación amortiguada (frecuencia, ζ,
+  Q), una frecuencia de corte, un filtro de segundo orden, una pendiente o una resistencia, cada valor
+  con su error estándar y la curva con su R²; o la **teoría** sobre la medición, también con una
+  fórmula propia (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`). En los armónicos, un trazo marca
+  dónde debe acabar cada barra.
+- **Datos nuevos en una figura terminada** (U): el título, las notas, los cursores, los nombres, los
+  colores y el tamaño se quedan; las mediciones y las curvas ajustadas siguen al nuevo registro.
 - **Compuestas como en un artículo**: la unidad una sola vez en el título del eje, *Time (ms)*, o en
   cada número como en el osciloscopio; **subíndices y superíndices** (V_out, 10^-6) y una paleta de
   símbolos (Ω, µ, τ, φ, ±...).
@@ -226,6 +243,8 @@ también tiene un botón **Undo** (deshacer).
 ![Gráficas: forma de onda con marcadores A y B y una nota, espectro, histograma y tendencia de frecuencia, cada una con una instantánea y sus estadísticas (modo demo)](docs/screenshot-graphs.png)
 
 ![Tiempo y espectro: picos, THD, ajustes de matemáticas y FFT (modo demo)](docs/screenshot-fft.png)
+
+![Armónicos en barras: una onda cuadrada (CH2) y lo que deja de ella un filtro RC paso bajo (CH1), con la suma de los cinco primeros armónicos encima (modo demo)](docs/screenshot-harmonics.png)
 
 ![Envolvente, persistencia, histograma y la tendencia de una medición (modo demo)](docs/screenshot-analysis.png)
 
@@ -310,7 +329,7 @@ Opciones de línea de comandos, sobre todo para automatización:
 ```
 --demo                       osciloscopio simulado, no se envía nada por USB
 --resource <nombre VISA>     usar este osciloscopio en lugar del primero encontrado
---view time|split|fft|xy|graphs|bode|editor
+--view time|split|fft|xy|graphs|bode|figure|editor
                              empezar en esta vista
 --dock scope|analysis|measure|generator|record
                              empezar con esta pestaña del panel lateral
@@ -318,8 +337,9 @@ Opciones de línea de comandos, sobre todo para automatización:
                              empezar con esta pestaña bajo la pantalla
 --cursors track|voltage      empezar con los cursores visibles
 --screenshot <archivo.png>   guardar la ventana tras --after segundos (8 por defecto) y salir
---set theme=bugra|bugra-light|lab
+--set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              empezar con este tema
+--set harmonics=on           las vistas FFT muestran los armónicos en barras
 --set setup=<archivo.ron>    abrir un archivo de configuración (la parte del osciloscopio se envía al conectar)
 --set session=<archivo.husbb> abrir una sesión guardada
 --set limit=<fila>:<mín>:<máx>

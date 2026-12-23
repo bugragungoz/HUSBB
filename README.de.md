@@ -21,9 +21,15 @@
 
 HUSBB ist eine native Windows-App (Rust, egui auf wgpu) für das Oszilloskop **Hantek DSO2D15**.
 Sie liest beide Kanäle aus derselben Erfassung über USB, zeichnet sie wie das Oszilloskop selbst
-und kann dann, was das Oszilloskop nicht kann: Spektralanalyse, einen Mathe-Kanal, Statistik und
-Trends der Messungen, Nachleuchten, einen durchblätterbaren Verlauf der Datensätze und
-Daueraufzeichnung - ganz ohne Hantek-PC-Software. Geschrieben für und getestet nur mit dem DSO2D15.
+und kann dann, was das Oszilloskop nicht kann: Spektral- und Oberwellenanalyse, einen Mathe-Kanal,
+Statistik und Trends der Messungen, einen durchblätterbaren Verlauf der Datensätze,
+Daueraufzeichnung und fertige Abbildungen für Berichte mit angepassten Kurven - ganz ohne
+Hantek-PC-Software. Geschrieben für und getestet nur mit dem DSO2D15.
+
+<p align="center">
+  <img src="docs/figure-fit.png" width="49%" alt="Mit HUSBB erstellte Abbildung: Entladung eines RC-Tiefpasses mit angepasster Exponentialkurve und Zeitkonstante in der Tabelle">
+  <img src="docs/figure-harmonics.png" width="49%" alt="Mit HUSBB erstellte Abbildung: Harmonische eines Rechtecks vor und hinter einem RC-Tiefpass als Balken, mit der Theorie">
+</p>
 
 ## Warum es das gibt
 
@@ -74,6 +80,11 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   Peak-Liste, **THD, THD+N, SFDR, SNR, SINAD und ENOB**, Oberwellenpegel in dBc sowie ein
   **Spektrogramm**. Die Ansicht zeigt von selbst **die ersten zehn Harmonischen des Signals**,
   benennt sie in der Peak-Liste und folgt ihnen; ein Doppelklick zeigt den ganzen Bereich.
+- **Harmonische als Balken, wie an einem Netzanalysator**: wie viel von jedem Vielfachen der
+  Grundfrequenz im Signal steckt, bis zur 10., 25. oder 50., in Prozent, als Effektivwert oder in dB,
+  für CH1, CH2 und Mathe nebeneinander, mit dem **THD**. Über ganze Perioden berechnet: ein Rechteck
+  hat seine 33,3 %, 20,0 % und 14,3 % bei jeder Zeitbasis. Ein Klick auf eine Harmonische zeichnet die
+  Summe aller bis zu ihr über die Kurve.
 - **Frequenzgang (Bode-Diagramm)** mit dem eingebauten Generator: logarithmischer Sinus-Sweep,
   Zeitbasis und V/div für jede Frequenz automatisch, Verstärkung und Phase aus beiden Kanälen,
   **-3-dB-Bandbreite, Phasen- und Amplitudenreserve** im Diagramm, Export als PNG, SVG, PDF oder
@@ -101,13 +112,13 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   oberen Rand zeigt, welcher Teil zu sehen ist, und sein Rahmen lässt sich ziehen.
 
 **Messungen**
-- 39 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
+- 40 pro Kurve - Frequenz, Periode, ±Tastgrad, ±Breite, Anstiegs- und Abfallzeit, Spitze-Spitze,
   Maximum, Minimum, Dach, Basis, Mitte, Amplitude, Mittelwert, RMS, AC-RMS, Mittelwert und RMS einer
   Periode, Überschwingen, Vorschwingen, RMS in dBV / dBu, Leistung in dBm an 50 Ω - dazu CH1 → CH2
   **Verzögerung und Phase**.
 - Neu: **±Anstiegsrate (Slew Rate)**, oberer (90 %) und unterer (10 %) Pegel, **Fläche und
-  Periodenfläche**, **Crest-Faktor**, **Zeitpunkt von Max. und Min.**, **Burst-Breite**, **±Puls- und
-  Flankenanzahl**.
+  Periodenfläche**, **Crest-Faktor**, **THD**, **Zeitpunkt von Max. und Min.**, **Burst-Breite**,
+  **±Puls- und Flankenanzahl**.
 - Eine Tabelle mit **Statistik** (Wert, Mittel, Min, Max, σ, Anzahl) und Mini-Kurve pro Zeile; ein
   **Trend**-Diagramm jeder Messung; **Zeit- und Spannungscursor** auf echten Abtastwerten; Marker.
   Die **Tabelle kopieren** (oder eine Zeile) für eine Tabellenkalkulation, formatiert oder als
@@ -157,6 +168,13 @@ berechnet. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (Englisch).
   gestrichelt, gepunktet, strichpunktiert) und jeder **Messpunkt** (Kreis, Quadrat, Dreieck...) frei
   wählbar; Volt pro Teilung und Position je Kurve; Kurven wie abgetastet, **sin(x)/x** oder
   **geglättet**. Export als **PNG (1x, 2x, 4x), SVG oder PDF** oder in die Zwischenablage.
+- **Kurven anpassen**: Zeitkonstante, Sinus, Ausschwingen (Frequenz, ζ, Q), Eckfrequenz, Filter
+  zweiter Ordnung, Steigung oder Widerstand, jeder Wert mit seinem Standardfehler, die Kurve mit R²;
+  oder die **Theorie** über die Messung zeichnen, auch als eigene Formel
+  (`R = 1.6k; C = 100n; 3.3*(1 - exp(-t/(R*C)))`). Bei Harmonischen zeigt ein Strich, wo jeder Balken
+  enden soll.
+- **Neue Daten in einer fertigen Abbildung** (U): Titel, Notizen, Cursor, Namen, Farben und Größe
+  bleiben; Messwerte und angepasste Kurven folgen der neuen Aufzeichnung.
 - **Gesetzt wie in einem Artikel**: die Einheit einmal im Achsentitel, *Time (ms)*, oder an jeder
   Zahl wie am Oszilloskop; **tief- und hochgestellte Zeichen** (V_out, 10^-6) und eine Palette mit
   Symbolen (Ω, µ, τ, φ, ±...).
@@ -223,6 +241,8 @@ Schaltfläche **Undo**.
 ![Grafiken: Kurvenform mit Markern A und B und einer Notiz, Spektrum, Histogramm und Frequenztrend, jeweils mit Schnappschuss und Statistik (Demo-Modus)](docs/screenshot-graphs.png)
 
 ![Zeit und Spektrum: Peaks, THD, Mathe- und FFT-Einstellungen (Demo-Modus)](docs/screenshot-fft.png)
+
+![Harmonische als Balken: ein Rechteck (CH2) und was ein RC-Tiefpass davon übrig lässt (CH1), darüber die Summe der ersten fünf Harmonischen (Demo-Modus)](docs/screenshot-harmonics.png)
 
 ![Hüllkurve, Nachleuchten, Histogramm und der Trend einer Messung (Demo-Modus)](docs/screenshot-analysis.png)
 
@@ -307,7 +327,7 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
 ```
 --demo                       simuliertes Oszilloskop, nichts wird über USB gesendet
 --resource <VISA-Name>       dieses Oszilloskop statt des ersten gefundenen verwenden
---view time|split|fft|xy|graphs|bode|editor
+--view time|split|fft|xy|graphs|bode|figure|editor
                              in dieser Ansicht starten
 --dock scope|analysis|measure|generator|record
                              mit diesem Tab der Seitenleiste starten
@@ -315,8 +335,9 @@ Kommandozeilenoptionen, vor allem für Automatisierung:
                              mit diesem Tab unter dem Bildschirm starten
 --cursors track|voltage      mit eingeblendeten Cursorn starten
 --screenshot <datei.png>     Fenster nach --after Sekunden (Standard 8) speichern und beenden
---set theme=bugra|bugra-light|lab
+--set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              mit diesem Theme starten
+--set harmonics=on           die FFT-Ansichten zeigen die Harmonischen als Balken
 --set setup=<datei.ron>      Setup-Datei öffnen (der Oszilloskop-Teil wird nach dem Verbinden gesendet)
 --set session=<datei.husbb>  eine gespeicherte Sitzung öffnen
 --set limit=<zeile>:<unten>:<oben>
