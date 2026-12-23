@@ -286,9 +286,19 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
     app.snack(said);
 }
 
+/// Gives `name` another value where the formula has it as `R = 1.6k`.
+fn set_value(formula: &mut String, name: &str, value: &str) {
+    let given = format!("{name} = ");
+    let begins = |i: usize| i == 0 || formula[..i].ends_with([' ', '\n', ';']);
+    let Some(from) = formula.match_indices(&given).map(|m| m.0).find(|i| begins(*i)).map(|i| i + given.len()) else { return };
+    let to = formula[from..].find([';', '\n']).map_or(formula.len(), |n| from + n);
+    formula.replace_range(from..to, value);
+}
+
 /// A curve for screenshots: `exponential:0` fitted to the first trace, with `:note` its values on
 /// the figure as well, with `:rows` in its table, and with `:errors` how far off they may be;
-/// `theory:0` the first theory there is, `=sin(2*pi*1k*t)` a formula.
+/// `theory:0` the first theory there is, with `:R=1.2k` a value of one's own in it,
+/// `=sin(2*pi*1k*t)` a formula.
 pub fn auto(app: &mut HusbbApp, v: &str) {
     if let Some(formula) = v.strip_prefix('=') {
         run(app, Act::Theory(None));
@@ -302,7 +312,16 @@ pub fn auto(app: &mut HusbbApp, v: &str) {
     let mut it = v.split(':');
     let (what, of) = (it.next().unwrap_or_default(), it.next().and_then(|i| i.parse().ok()).unwrap_or(0));
     if what == "theory" {
-        return run(app, Act::Theory(Some(of)));
+        run(app, Act::Theory(Some(of)));
+        let values: Vec<(&str, &str)> = it.filter_map(|s| s.split_once('=')).collect();
+        if !values.is_empty() {
+            app.figure.edit(None, |fig| {
+                if let Some(c) = fig.traces.last_mut().and_then(|t| t.calc.as_mut()) {
+                    values.iter().for_each(|(name, value)| set_value(&mut c.formula, name, value));
+                }
+            });
+        }
+        return;
     }
     let Some(model) = Model::ALL.into_iter().find(|m| m.key() == what) else { return };
     let i = app.figure.fig.as_ref().map_or(0, |f| f.traces.len());

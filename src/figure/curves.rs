@@ -298,6 +298,22 @@ impl Figure {
         (best.unwrap_or_else(|| Role::Other(self.next_other())), LineStyle::Dashed)
     }
 
+    /// A name that no trace has: `base`, or that with a number.
+    pub(super) fn free_name(&self, base: String) -> String {
+        let free = |n: &String| self.traces.iter().all(|t| t.name != *n);
+        std::iter::once(base.clone()).chain((2..).map(|k| format!("{base} {k}"))).find(free).unwrap_or(base)
+    }
+
+    /// Trace `i` was called `was`: a theory that is called after it goes along.
+    pub fn follow_name(&mut self, i: usize, was: &str) {
+        let Some(now) = self.traces.get(i).map(|t| t.name.clone()) else { return };
+        for t in self.traces.iter_mut().filter(|t| t.is_calculated()) {
+            if let Some(rest) = t.name.strip_prefix(was).filter(|rest| rest.starts_with(THEORY_OF)) {
+                t.name = format!("{now}{rest}");
+            }
+        }
+    }
+
     /// The measured trace that calculated trace `i` lies over: the one it was fitted to, or else
     /// the one in its unit that it is most like.
     pub(super) fn lies_over(&self, i: usize) -> Option<usize> {
@@ -608,6 +624,7 @@ impl Figure {
         }
         // the axes are in the same unit: it cannot fail
         let _ = add_traces(self, other, "", true);
+        let several = self.traces[..at].iter().filter(|t| t.visible && !t.is_calculated() && t.has_bars()).count() > 1;
         for i in at..self.traces.len() {
             let unit = &self.traces[i].unit;
             let first = || self.traces[..at].iter().position(|t| t.visible && !t.is_calculated() && t.unit == *unit);
@@ -615,12 +632,19 @@ impl Figure {
                 let (role, line) = self.dress(over, Some(i), look);
                 self.traces[i].role = role;
                 self.traces[i].line = if levels { LineStyle::Off } else { line };
+                // beside several waves it says of which it is the theory
+                if levels && several {
+                    self.traces[i].name = self.free_name(format!("{}{THEORY_OF}", self.traces[over].name));
+                }
             }
         }
         self.calculate();
         at
     }
 }
+
+/// What comes after the name of the trace whose theory it is.
+const THEORY_OF: &str = ", theory";
 
 /// In how many columns the values of a fit can stand in a note.
 const COLUMNS: [usize; 3] = [1, 2, 3];
@@ -1076,6 +1100,34 @@ mod tests {
         assert!(
             formula("Square wave, duty", "%", &[&noisy(0.5)]).starts_with("D = 0.5\n") && formula("Square wave, duty", "%", &[&noisy(0.48)]).starts_with("D = 0.48\n")
         );
+    }
+
+    #[test]
+    fn the_theories_of_several_waves_are_told_apart_by_name() {
+        let filtered = |n: f64| pulse(0.5)(n) / (1.0 + (n * 0.75).powi(2)).sqrt() * 1.25;
+        let mut fig = harmonics(25, "%", &[&filtered, &pulse(0.5)]);
+        let add = |fig: &mut Figure, label: &str| {
+            let theory = Theory::suited(fig).into_iter().find(|t| t.label.starts_with(label));
+            assert!(theory.is_some());
+            let i = fig.add_theory(theory, &Look::light());
+            fig.traces[i].name.clone()
+        };
+        let (a, b) = (fig.traces[0].name.clone(), fig.traces[1].name.clone());
+        assert_eq!(add(&mut fig, "Square wave behind"), format!("{a}, theory"));
+        assert_eq!(add(&mut fig, "Square wave, duty"), format!("{b}, theory"));
+        assert_eq!(add(&mut fig, "Square wave, duty"), format!("{b}, theory 2"));
+        // they go along with the names of the waves, also through an empty one
+        for now in ["", "V_in"] {
+            let was = std::mem::replace(&mut fig.traces[1].name, now.into());
+            fig.follow_name(1, &was);
+        }
+        assert_eq!(fig.traces.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), [a.as_str(), "V_in", &format!("{a}, theory"), "V_in, theory", "V_in, theory 2"]);
+        // a name of one's own stays, and so does that of a single wave's theory
+        fig.traces[3].name = "V_in, as it should be".into();
+        fig.traces[1].name = "V_1".into();
+        fig.follow_name(1, "V_in");
+        assert_eq!((fig.traces[3].name.as_str(), fig.traces[4].name.as_str()), ("V_in, as it should be", "V_1, theory 2"));
+        assert_eq!(add(&mut harmonics(25, "%", &[&pulse(0.5)]), "Square wave, duty"), "Theory");
     }
 
     #[test]

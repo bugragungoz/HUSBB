@@ -5751,15 +5751,9 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
             t.line = LineStyle::Dashed;
         }
         // a name of its own
-        let taken = |n: &str, fig: &Figure| fig.traces.iter().any(|o| o.name == n);
-        if taken(&t.name, fig) {
+        if fig.traces.iter().any(|o| o.name == t.name) {
             let base = if tag.is_empty() { t.name.clone() } else { format!("{} ({tag})", t.name) };
-            t.name = base.clone();
-            let mut k = 2;
-            while taken(&t.name, fig) {
-                t.name = format!("{base} {k}");
-                k += 1;
-            }
+            t.name = fig.free_name(base);
         }
         match fig.style {
             Style::Scope => {

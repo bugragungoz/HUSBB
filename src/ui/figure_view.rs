@@ -3046,6 +3046,7 @@ fn traces_section(
     let marked = fig.marked_span().is_some();
     let told: Vec<[bool; 2]> = (0..n).map(|i| fig.fit_told(i)).collect();
     let counts = fig.counts();
+    let mut renamed: Option<(usize, String)> = None;
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
@@ -3061,9 +3062,13 @@ fn traces_section(
                 ui.separator();
             }
             let top = ui.cursor().top();
+            let was = tr.name.clone();
             if trace_header(ui, tr, inked.get(i), i, look, open, ch) {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            if tr.name != was {
+                renamed = Some((i, was));
             }
             above = open;
             if !open {
@@ -3175,6 +3180,9 @@ fn traces_section(
             });
         });
     });
+    if let Some((i, was)) = renamed {
+        fig.follow_name(i, &was);
+    }
     for (i, right) in to_right {
         fig.set_right(i, right);
         ch.step();
