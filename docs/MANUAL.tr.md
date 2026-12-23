@@ -568,6 +568,14 @@ zarf eğrisi olur.
   birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise
   **Equal scales**: zoom yapılsa da sınırlar yazılsa da daire yuvarlak, ızgara kare kalır.
 
+**Bir sayfada birkaç figür**: Export menüsündeki *Page of panels...* figürleri yan yana ya da alt alta,
+tek bir şeklin (a), (b), ... panelleri olarak, tek başlık bandı ve tek imzayla bir sayfaya koyar. *Add
+to the page of panels* açık figürü sayfaya ekler; sonra bir başkasını hazırlayıp onu da ekleyin, ya da
+*From files...* ile kayıtlı figürleri ve veri dosyalarını alın. Sayfa ilk panelin renklerini ve yazı
+tipini kullanır; tablolar ve osiloskop ayarları dışarıda bırakılabilir, etiketler genişliğin izin
+verdiği ölçüde ayarlanan boyda basılır. Bir panel düzenleyicide açılıp geri konabilir. Sayfa HUSBB
+kapanana kadar durur: yeniden kurabilmek için figürlerin kendilerini kaydedin.
+
 **Şekil altı yazısı**: Export menüsündeki *Copy caption*, figürün altına konacak yazıyı panoya koyar:
 başlığı, ölçekleriyle izler ve tablodaki değerler.
 

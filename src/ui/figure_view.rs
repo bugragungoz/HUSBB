@@ -31,10 +31,12 @@ use husbb::fit::Model;
 mod curves;
 mod defaults;
 mod harmonics;
+mod sheet;
 mod table;
 pub use table::take_auto;
 mod update;
 pub use curves::auto as curve_auto;
+pub use sheet::auto as sheet_auto;
 pub use update::{Fresh, from_file as update_from, harmonics_of, spectra, takes};
 
 // --- settings ----------------------------------------------------------------------------------
@@ -879,6 +881,8 @@ pub struct FigureEditor {
     curves_key: bool,
     /// Where the context menu was opened, in canvas pixels.
     menu_at: Option<[f32; 2]>,
+    /// Several figures on one page.
+    panels: sheet::Panels,
 }
 
 impl FigureEditor {
@@ -1590,6 +1594,9 @@ pub enum Act {
     Copy,
     /// The words for under the figure in a report.
     CopyCaption,
+    /// The window with several figures on one page, and this one onto it.
+    Panels,
+    ToPanels,
     /// A curve fitted to trace `of`: to the part of it nearest to `near` along the axis.
     Fit {
         of: usize,
@@ -1655,6 +1662,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
     if let Some(a) = act {
         run(app, a, d);
     }
+    sheet::window(app, ui.ctx());
     page
 }
 
@@ -1752,6 +1760,15 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 }
                 if ui.button("Copy caption").on_hover_text(CAPTION_TIP).clicked() {
                     act = Some(Act::CopyCaption);
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Page of panels...").on_hover_text(sheet::TIP).clicked() {
+                    act = Some(Act::Panels);
+                    ui.close();
+                }
+                if ui.button("Add to the page of panels").on_hover_text("This figure as the next panel; then make another and add that").clicked() {
+                    act = Some(Act::ToPanels);
                     ui.close();
                 }
             });
@@ -3405,6 +3422,8 @@ pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(St
         ("Figure: PNG into the export folder".into(), "E", Act::QuickExport, true),
         ("Figure: copy the image".into(), "Ctrl+C", Act::Copy, true),
         ("Figure: copy a caption for the report".into(), "", Act::CopyCaption, true),
+        ("Figure: page of panels (a), (b), ...".into(), "", Act::Panels, true),
+        ("Figure: add it to the page of panels".into(), "", Act::ToPanels, true),
         ("Figure: save (.husbbfig)".into(), "Ctrl+S", Act::Save, true),
         ("Figure: save under another name...".into(), "", Act::SaveAs, true),
     ]);
@@ -3512,6 +3531,11 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
                 Err(e) => app.snack(format!("Error: {e}")),
             }
         }
+        Act::Panels => {
+            app.prefs.view = ViewMode::Figure;
+            sheet::open(app);
+        }
+        Act::ToPanels => sheet::add_open_figure(app),
         Act::CopyCaption => {
             let text = app.figure.fig.as_ref().map(|f| curves::in_words(&f.caption())).unwrap_or_default();
             if text.is_empty() {

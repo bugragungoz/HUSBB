@@ -24,11 +24,13 @@ mod bars;
 mod curves;
 mod readout;
 mod renew;
+mod sheet;
 mod taken;
 use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
 use readout::{ReadoutAt, Strip, readout, readout_size};
 pub use renew::{Given, Made, Origin};
+pub use sheet::{Sheet, letter};
 pub use taken::Taken;
 
 pub const BRAND: &str = "HUSBB";
@@ -1691,16 +1693,22 @@ fn hatching(pts: &[[f32; 2]], base: f32, step: f32, rising: bool) -> Vec<[[f32; 
 
 impl Prim {
     /// Itself, `dy` further down.
-    fn down(mut self, dy: f32) -> Prim {
+    fn down(self, dy: f32) -> Prim {
+        self.shifted(0.0, dy)
+    }
+
+    /// Itself, `dx` further to the right and `dy` further down.
+    fn shifted(mut self, dx: f32, dy: f32) -> Prim {
+        let by = |q: &mut [f32; 2]| *q = [q[0] + dx, q[1] + dy];
         match &mut self {
-            Prim::Rect { r, .. } | Prim::Clip(Some(r)) => (r.y0, r.y1) = (r.y0 + dy, r.y1 + dy),
-            Prim::Line { pts, .. } | Prim::Poly { pts, .. } | Prim::Dots { pts, .. } | Prim::Marks { at: pts, .. } => pts.iter_mut().for_each(|q| q[1] += dy),
-            Prim::Strokes { segs, .. } => segs.iter_mut().flatten().for_each(|q| q[1] += dy),
+            Prim::Rect { r, .. } | Prim::Clip(Some(r)) => *r = Bx { x0: r.x0 + dx, y0: r.y0 + dy, x1: r.x1 + dx, y1: r.y1 + dy },
+            Prim::Line { pts, .. } | Prim::Poly { pts, .. } | Prim::Dots { pts, .. } | Prim::Marks { at: pts, .. } => pts.iter_mut().for_each(by),
+            Prim::Strokes { segs, .. } => segs.iter_mut().flatten().for_each(by),
             Prim::Area { pts, base, .. } => {
-                pts.iter_mut().for_each(|q| q[1] += dy);
+                pts.iter_mut().for_each(by);
                 *base += dy;
             }
-            Prim::Ellipse { c: at, .. } | Prim::Text(Text { at, .. }) => at[1] += dy,
+            Prim::Ellipse { c: at, .. } | Prim::Text(Text { at, .. }) => by(at),
             Prim::Clip(None) => {}
         }
         self

@@ -558,6 +558,14 @@ envelope.
   right axis for traces in other units, on the grid lines of the left one; and on an XY curve
   **Equal scales**, which keeps a circle round and the grid square through zooming and typed limits.
 
+**Several figures on one page**: *Page of panels...* in the Export menu puts figures side by side or
+one below the other as (a), (b), ... of one figure, with one title band and one signature. *Add to
+the page of panels* puts the open figure on it; make the next one and add that too, or take saved
+figures and data files with *From files...*. The page follows the colours and the font of its first
+panel; tables and the scope's settings can be left out, and the labels print at the size set as far
+as the width allows. A panel can be opened in the editor and put back. The page stays until HUSBB is
+closed: save the figures themselves to put it together again.
+
 **Caption**: *Copy caption* in the Export menu puts words for under the figure on the clipboard: its
 title, the traces with their scales and the values of the table.
 

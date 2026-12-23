@@ -29,6 +29,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
     plot under the measurement table, or wherever they are dragged.
   Zoom with the wheel or a box, pan with the right or middle button, undo and redo every change,
   and export PNG (1x, 2x, 4x), SVG or PDF, or copy the image; E saves a PNG in one key.
+- **Several figures on one page.** *Page of panels* in a figure's Export menu puts up to eight
+  figures - the open one, saved ones, data files - on one page as (a), (b), ... with their titles
+  below, one title band and one signature. One or two in a row, each laid out anew for the size it
+  prints at; PNG, SVG, PDF, the clipboard, and a caption that goes through the panels.
 - **Any trace of a figure measured.** *Measure*, beside a trace and under the table, puts the
   peak-peak, RMS, frequency, rise time and more of any trace - a simulation's, a file's, a
   theory's too - into the table, in rows that follow its data.
