@@ -2,6 +2,7 @@
 //! and what was read from the data is read again.
 
 use super::*;
+use std::borrow::Cow;
 
 /// Where the data of a figure are from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +132,35 @@ impl Figure {
             t.given = Some(Given { name: t.name.clone(), per_div, offset });
         }
         self
+    }
+
+    /// What the table calls `r`: a measurement of a channel that has another name in this figure
+    /// goes by that name too, unless the row has got one of its own.
+    pub fn row_name<'a>(&self, r: &'a Row) -> Cow<'a, str> {
+        let own = r.source != RowSource::Measured || r.was.is_some();
+        let renamed = |t: &'_ &Trace| is_channel(t.role) && !called(t).trim().is_empty() && !t.name.trim().is_empty() && called(t) != t.name;
+        let renamed: Vec<&Trace> = if own { Vec::new() } else { self.traces.iter().filter(renamed).collect() };
+        if renamed.is_empty() {
+            return Cow::Borrowed(&r.name);
+        }
+        // whole words, and all of them at once: two channels may have changed names
+        let in_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let (mut out, mut rest) = (String::with_capacity(r.name.len()), r.name.as_str());
+        while let Some(c) = rest.chars().next() {
+            let starts = !in_word(out.chars().next_back());
+            let here = |t: &&&Trace| rest.strip_prefix(called(t).trim()).is_some_and(|after| !in_word(after.chars().next()));
+            match renamed.iter().filter(|_| starts).filter(here).max_by_key(|t| called(t).len()) {
+                Some(t) => {
+                    out.push_str(t.name.trim());
+                    rest = &rest[called(t).trim().len()..];
+                }
+                None => {
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+        }
+        Cow::Owned(out)
     }
 
     /// Notes of a figure made just now ([`Figure::made_from`]) whether its limits across and up are
@@ -369,7 +399,9 @@ impl Figure {
         let measured = |r: &Row| r.source == RowSource::Measured;
         let mut gone = Vec::new();
         let mut used = vec![false; new.table.len()];
+        let mut names = self.table.iter().map(|r| self.row_name(r).into_owned()).collect::<Vec<_>>().into_iter();
         self.table.retain_mut(|r| {
+            let shown = names.next().unwrap_or_default();
             if !measured(r) {
                 return true;
             }
@@ -377,7 +409,7 @@ impl Figure {
             let same = |n: &Row| if r.item.is_empty() || n.item.is_empty() { n.name == *called } else { n.item == r.item };
             let Some(k) = new.table.iter().zip(&used).position(|(n, used)| !used && measured(n) && same(n)) else {
                 if r.shows() {
-                    gone.push(r.name.clone());
+                    gone.push(shown);
                 }
                 return false;
             };
@@ -518,6 +550,32 @@ mod tests {
 
     fn at(t: &Trace, x: f64) -> f64 {
         t.value_at(x).unwrap()
+    }
+
+    #[test]
+    fn rows_go_by_the_names_of_their_channels() {
+        let mut fig = record(3.0, 100e-6);
+        fig.table.push(row("PHASe CH1 CH2", "Phase CH1\u{2192}CH2", "-36\u{b0}"));
+        fig.table.push(Row { source: RowSource::Own, ..row("", "R at CH1", "1.6 k\u{3a9}") });
+        let names = |fig: &Figure| fig.table.iter().map(|r| fig.row_name(r).into_owned()).collect::<Vec<_>>().join(", ");
+        assert_eq!(names(&fig), "Rise time CH1, Peak-peak CH1, Phase CH1\u{2192}CH2, R at CH1");
+        fig.traces[0].name = "V_out".into();
+        assert_eq!(names(&fig), "Rise time V_out, Peak-peak V_out, Phase V_out\u{2192}CH2, R at CH1");
+        // on the page too
+        let words: Vec<String> = render(&fig, &Look::light()).prims.iter().filter_map(|p| if let Prim::Text(t) = p { Some(t.text.clone()) } else { None }).collect();
+        assert!(words.iter().any(|w| w == "Rise time V_out") && !words.iter().any(|w| w == "Rise time CH1"), "{words:?}");
+        // names that changed places, one that is part of a longer word, a row with a name of its own
+        (fig.traces[0].name, fig.traces[1].name) = ("CH2".into(), "CH1".into());
+        fig.table[1] = Row { was: Some("Peak-peak CH1".into()), name: "Swing of CH1".into(), ..fig.table[1].clone() };
+        fig.table[0].name = "Rise time CH1 to CH11".into();
+        assert_eq!(names(&fig), "Rise time CH2 to CH11, Swing of CH1, Phase CH2\u{2192}CH1, R at CH1");
+        // a new record brings the rows with the names of the scope: they are called as before
+        fig.table[0].name = "Rise time CH1".into();
+        fig.renew(record(2.0, 50e-6)).unwrap();
+        assert_eq!(names(&fig), "Rise time CH2, Swing of CH1, R at CH1");
+        // nothing to go by: the scope's own names
+        fig.traces[0].name.clear();
+        assert_eq!(fig.row_name(&fig.table[0]), "Rise time CH1");
     }
 
     #[test]

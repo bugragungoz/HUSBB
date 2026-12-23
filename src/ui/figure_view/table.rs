@@ -29,9 +29,10 @@ pub(super) fn rows(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes)
     let (mut out, mut another) = (None, false);
     let mut lines: Vec<Rect> = Vec::new();
     let colours: Vec<Rgba> = fig.table.iter().map(|r| fig.row_colour(r, look)).collect();
+    let mut names: Vec<String> = fig.table.iter().map(|r| fig.row_name(r).into_owned()).collect();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
-        for (k, r) in fig.table.iter_mut().enumerate() {
+        for ((k, r), words) in fig.table.iter_mut().enumerate().zip(&mut names) {
             let line = ui.horizontal(|ui| {
                 let (grip, resp) = ui.allocate_exact_size(vec2(GRIP_W, ROW_H), Sense::DRAG);
                 let mark = Rect::from_center_size(grip.center() - vec2(2.0, 0.0), vec2(3.0, 14.0));
@@ -47,13 +48,14 @@ pub(super) fn rows(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes)
                 dropped |= resp.drag_stopped();
                 resp.on_hover_cursor(CursorIcon::Grab).on_hover_text("Drag the row to another place");
                 let ink = if r.hidden { t.faint } else { t.ink };
-                let names = ui.available_width() - VALUE_W - BUTTON_W - 2.0 * ui.spacing().item_spacing.x;
-                let was = r.name.clone();
+                let width = ui.available_width() - VALUE_W - BUTTON_W - 2.0 * ui.spacing().item_spacing.x;
+                let set = words.clone();
                 // (the key is spent: the box that gets the keyboard would take it for its own)
                 let entered = |ui: &Ui, resp: &egui::Response| resp.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                let name = symbols::quiet(ui, field("name", k), &mut r.name, &was, "Name", names, Font::Regular, egui::Align2::LEFT_CENTER, ink);
+                let name = symbols::quiet(ui, field("name", k), words, &set, "Name", width, Font::Regular, egui::Align2::LEFT_CENTER, ink);
                 if name.changed() {
                     // (the value of one that was measured or fitted goes on to follow)
+                    let was = std::mem::replace(&mut r.name, std::mem::take(words));
                     if r.source != RowSource::Own {
                         r.was.get_or_insert(was);
                     }

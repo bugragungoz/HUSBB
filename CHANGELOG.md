@@ -353,6 +353,10 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   THD to match. Noise alone no longer gets a THD.
 - *Harmonics* in the Figure view's *From screen* list took only the channel whose THD was being
   measured when the FFT view was not in front.
+- A figure's table goes by the names of its traces: with CH2 renamed to Vout, its rows read *THD
+  Vout*, also after new data have come in.
+- The plot of a figure keeps its width as cursors come and go: the read-out goes to a free corner or
+  under the plot where it would be wider than the table.
 - Side lobes of the window are not listed as peaks any more: with 3 periods on the screen, a clean
   sine had a line at 2.11 times its frequency, named H2.
 - **The THD of a clean sine is a bound**, *<0.41 %*, where no harmonic stands clear of the noise,

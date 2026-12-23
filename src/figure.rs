@@ -2623,6 +2623,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let mut set = fig.clone();
     set.table.retain(Row::shows);
     for r in &mut set.table {
+        r.name = fig.row_name(r).into_owned();
         for v in std::iter::once(&mut r.value).chain(&mut r.stats) {
             *v = look.value(std::mem::take(v));
         }
@@ -2879,6 +2880,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     };
     // a legend and a read-out find room under the plot, so they need not lie on a trace
     let off_traces = |over: f32| if over > 0.01 { over + 0.06 } else { over };
+    // under the table beside the plot, the read-out would take more of the plot's width: it would
+    // get narrower and wider again as cursors come and go
+    let widens = |stats: bool| readout_titled.iter().all(|r| r[0] > pick(stats, k, 1).width());
     let weigh = |mut fit: Fit| -> Weighed {
         let rows = fit.info_rows as f32;
         let column_h = avail_h - if show_info && fit.info { (info_h * rows + INFO_ROW_GAP * k * (rows - 1.0)) * fit.info_scale + 14.0 * k } else { 0.0 };
@@ -2971,8 +2975,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             let s = corner_scale(wh, plot, k, READOUT_SHARE, floor);
             hidden += wh[0] * wh[1] * s.powi(2);
             let over = corner_hides([wh[0] * s, wh[1] * s], plot, fig.readout, &mut used);
-            // (beside a table there is no strip to weigh it against)
-            hides += if readout_auto && fit.table != Place::Right { off_traces(over) } else { over };
+            // (where there is a place under a table, no strip is weighed against it)
+            hides += if readout_auto && (fit.table != Place::Right || widens(!fit.lean)) { off_traces(over) } else { over };
         }
         let small = |s: f32| if s < floor { (s / floor).powi(3) } else { 1.0 };
         // one channel against another needs no more width than height
@@ -2995,12 +2999,12 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let search = |info: bool| -> Option<Weighed> {
         let mut best: Option<Weighed> = None;
         for &(table, stats, groups) in &tables {
-            // the read-out under the table that is beside the plot; without one in a corner, or
-            // under the plot, which costs less of it than a column at its side
-            let readout_at: &[ReadoutAt] = match (readout_auto, table == Place::Right) {
-                (false, _) => &[start.readout],
-                (true, true) => &[ReadoutAt::Beside, ReadoutAt::Corner, ReadoutAt::Below],
-                (true, false) => &[ReadoutAt::Corner, ReadoutAt::Below, ReadoutAt::Beside],
+            // the read-out under the table that is beside the plot, where there is room; else in
+            // a corner, or under the plot, which costs less of it than a wider column at its side
+            let readout_at: &[ReadoutAt] = match readout_auto {
+                false => &[start.readout],
+                true if table == Place::Right && !widens(stats) => &[ReadoutAt::Beside, ReadoutAt::Corner, ReadoutAt::Below],
+                true => &[ReadoutAt::Corner, ReadoutAt::Below, ReadoutAt::Beside],
             };
             let legends: &[LegendAt] = match legend_auto {
                 true if info && named.is_some() => &[LegendAt::Corner, LegendAt::Settings, LegendAt::Below],
