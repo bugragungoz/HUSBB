@@ -454,10 +454,13 @@ pub enum Marker {
     Diamond,
     Cross,
     Plus,
+    /// A level: across the bars where there are any.
+    Dash,
 }
 
 impl Marker {
-    pub const ALL: [Marker; 8] = [Marker::Auto, Marker::None, Marker::Circle, Marker::Square, Marker::Triangle, Marker::Diamond, Marker::Cross, Marker::Plus];
+    pub const ALL: [Marker; 9] =
+        [Marker::Auto, Marker::None, Marker::Circle, Marker::Square, Marker::Triangle, Marker::Diamond, Marker::Cross, Marker::Plus, Marker::Dash];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -469,6 +472,7 @@ impl Marker {
             Marker::Diamond => "Diamonds",
             Marker::Cross => "Crosses",
             Marker::Plus => "Plus signs",
+            Marker::Dash => "Dashes",
         }
     }
 
@@ -493,10 +497,14 @@ impl Marker {
             Marker::Diamond => vec![vec![at(0.0, -1.25), at(1.25, 0.0), at(0.0, 1.25), at(-1.25, 0.0)]],
             Marker::Cross => vec![vec![at(-0.85, -0.85), at(0.85, 0.85)], vec![at(-0.85, 0.85), at(0.85, -0.85)]],
             Marker::Plus => vec![vec![at(-1.15, 0.0), at(1.15, 0.0)], vec![at(0.0, -1.15), at(0.0, 1.15)]],
+            Marker::Dash => vec![vec![at(-DASH, 0.0), at(DASH, 0.0)]],
             Marker::Auto | Marker::None | Marker::Circle => Vec::new(),
         }
     }
 }
+
+/// Half the length of a dash, for a radius of 1.
+const DASH: f32 = 1.4;
 
 /// How the area under a filled trace is drawn: in a tint of its colour, or hatched, which tells one
 /// black trace from another.
@@ -1378,8 +1386,7 @@ impl Figure {
     pub fn dot_point(&self, d: &Dot) -> Option<(f64, f64, f64)> {
         let t = self.traces.get(d.trace)?;
         let (x, v) = self.dot_reads(d)?;
-        let x = if t.has_bars() { Bars::of(self)?.middle(d.trace, x)? } else { x };
-        Some((x, self.height_of(t, v), v))
+        Some((self.marked_at(d.trace, x), self.height_of(t, v), v))
     }
 
     /// What a dot reads: the place along the axis and the value there.
@@ -2419,10 +2426,14 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
     const MARKS: [(Marker, bool); 6] =
         [(Marker::Circle, false), (Marker::Square, true), (Marker::Triangle, false), (Marker::Diamond, true), (Marker::Circle, true), (Marker::Square, false)];
     let shown: Vec<usize> = fig.visible().map(|(i, _)| i).collect();
-    let under: Vec<usize> = shown.iter().filter_map(|&i| fig.lies_over(i)).collect();
+    // (bars worked out stand beside the measured ones, not over them)
+    let under: Vec<usize> = shown.iter().filter(|i| !fig.traces[**i].has_bars()).filter_map(|&i| fig.lies_over(i)).collect();
     let bands = in_own_bands(fig);
     let mut lines: Vec<(LineStyle, Rgba)> = Vec::new();
-    let mut filled = 0;
+    // the filled ones: the first solid, what is worked out after what is measured
+    let is_shaded = |t: &Trace| t.area && !t.path || t.has_bars();
+    let mut filled: Vec<usize> = shown.iter().copied().filter(|i| is_shaded(&fig.traces[*i])).collect();
+    filled.sort_by_key(|i| fig.traces[*i].is_calculated());
     let mut marks: Vec<(Marker, bool)> = shown.iter().map(|&i| &fig.traces[i]).filter(|t| t.marker.is_shape()).map(|t| (t.marker, t.hollow)).collect();
     // the lines set by hand first: the others keep clear of them
     let by_hand = |i: &usize| !matches!(fig.traces[*i].line, LineStyle::Auto);
@@ -2431,10 +2442,11 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         let t = &fig.traces[i];
         let (restless, apart) = drawn_like(fig, t);
         let inks = &INKS[usize::from(under.contains(&i))..];
-        let shaded = t.area && !t.path || t.has_bars();
+        let shaded = is_shaded(t);
         let offered: Vec<(LineStyle, Rgba)> = match t.line {
             // (a filled one is told by its shade)
             LineStyle::Auto if bands || t.area || shaded => vec![(LineStyle::Solid, inks[0])],
+            line if t.has_bars() => vec![(line, inks[0])],
             LineStyle::Auto if restless => inks.iter().map(|c| (LineStyle::Solid, *c)).collect(),
             LineStyle::Auto => inks[..2].iter().flat_map(|c| LINES.map(|l| (l, *c))).collect(),
             line => inks.iter().map(|c| (line, *c)).collect(),
@@ -2443,9 +2455,8 @@ fn in_black(fig: &Figure, look: &Look) -> (Figure, Look) {
         lines.push(pick);
         let o = &mut out.traces[i];
         (o.line, o.color) = (pick.0, Some(pick.1));
-        if shaded {
-            o.shade = [Shade::Tint, Shade::Rising, Shade::Falling][filled % 3];
-            filled += 1;
+        if let Some(nth) = filled.iter().position(|k| *k == i) {
+            o.shade = [Shade::Tint, Shade::Rising, Shade::Falling][nth % 3];
         }
         if pick.1 != INKS[0] {
             // a grey line looks thinner than a black one as wide
@@ -3062,11 +3073,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     p.rect(plot, Some(look.plot), None, 0.0);
     p.out.push(Prim::Clip(Some(plot)));
     grid(&mut p, fig, &frame);
+    let on_the_grid = p.out.len();
     let bars = Bars::of(fig).filter(|b| b.are_apart(&frame));
     let each_bar = bars.as_ref().map_or(Vec::new(), |b| b.on(fig, &frame));
-    let values = bars.as_ref().map_or(Vec::new(), |b| b.values(fig, &frame, look, &each_bar));
-    // no line of the grid through a number
-    values.iter().for_each(|v| p.rect(v.r, Some(look.plot), None, 0.0));
     for (i, n) in fig.notes.iter().enumerate() {
         if n.kind == NoteKind::Band {
             band_body(&mut p, &frame, i, n);
@@ -3078,10 +3087,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     let mut marked: Vec<Prim> = Vec::new();
     // the lines over all that is filled
     let mut drawn = Painter::new(look, k);
-    let mut order: Vec<(usize, &Trace)> = fig.visible().map(|(_, t)| t).enumerate().collect();
+    let mut order: Vec<(usize, (usize, &Trace))> = fig.visible().enumerate().collect();
     if look.mono {
         // the black ones over the greys
-        order.sort_by(|a, b| look.trace(b.1).luma().total_cmp(&look.trace(a.1).luma()));
+        let luma = |o: &(usize, (usize, &Trace))| look.trace(o.1.1).luma();
+        order.sort_by(|a, b| luma(b).total_cmp(&luma(a)));
     }
     // the bars first; with too many of them to be seen one by one they are an area, below
     for b in &each_bar {
@@ -3089,11 +3099,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         b.draw(&mut p.out, t.shade, look.trace(t), look, k);
         b.cover([4.0 * k; 2], &mut crowd);
     }
-    for Value { r, .. } in &values {
-        along(&[[r.x0, r.center()[1]], [r.x1, r.center()[1]]], 4.0 * k, &mut crowd);
-    }
     let lines_from = crowd.len();
-    for (nth, t) in order {
+    let counted = fig.visible().any(|(_, t)| t.is_calculated()).then(|| fig.counted()).flatten();
+    for (nth, (i, t)) in order {
         if bars.is_some() && t.has_bars() {
             continue;
         }
@@ -3121,7 +3129,22 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             }
             continue;
         }
-        marked.extend(trace_marks(t, nth, c, look, &frame, &runs, place));
+        // what is worked out beside bars that are counted is marked at theirs, and a level goes
+        // across them; without a line none at zero, where they stand
+        let mut own = counted.as_ref().filter(|_| t.is_calculated() && t.marker.is_shape()).map(|at| t.only_at(at, log_x));
+        if let Some(b) = bars.as_ref().filter(|_| own.is_some() || t.marker == Marker::Dash) {
+            let of = fig.level_of(i);
+            let o = own.get_or_insert_with(|| t.clone());
+            let (dash, base) = (t.marker == Marker::Dash, ground(fig, t, &frame));
+            if dash {
+                o.mark_size = b.level_width(&frame, of.is_some()) / (DASH * k) * (t.mark_size / MARK_SIZE);
+            }
+            let shows = |x: f64, y: f64| !dash && of.is_none() || place(x, y).is_some_and(|q| (q[1] - base).abs() > k);
+            let over = |x: f64| of.and_then(|of| b.middle(of, x)).unwrap_or(x);
+            let (x, y) = o.data.x.iter().zip(&o.data.y).filter(|(x, y)| shows(**x, **y)).map(|(x, y)| (over(*x), *y)).unzip();
+            o.data = Arc::new(Samples { x, y });
+        }
+        marked.extend(trace_marks(own.as_ref().unwrap_or(t), nth, c, look, &frame, &runs, place));
         if t.marker == Marker::Auto && !t.area && sparse(t, k, &runs) {
             p.dotted.push(nth);
         }
@@ -3138,6 +3161,15 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         }
     }
     p.out.append(&mut drawn.out);
+    // the values over the bars, and no line of the grid through a number
+    let lines = lines_from..crowd.len();
+    let marks_at: Vec<Bx> = marked.iter().flat_map(mark_boxes).collect();
+    let values = bars.as_ref().map_or(Vec::new(), |b| b.values(fig, &frame, look, &each_bar, &marks_at));
+    let plate = |v: &Value| Prim::Rect { r: v.r, fill: Some(look.plot), stroke: None, radius: 0.0 };
+    p.out.splice(on_the_grid..on_the_grid, values.iter().map(plate));
+    for Value { r, .. } in &values {
+        along(&[[r.x0, r.center()[1]], [r.x1, r.center()[1]]], 4.0 * k, &mut crowd);
+    }
     // the frame over the lines, and the marks over both: whole at the plot's edge
     p.out.push(Prim::Clip(None));
     p.rect(plot, None, Some(Pen::new((1.2 * k).max(0.8), look.axis)), 0.0);
@@ -3205,9 +3237,9 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     // cursor's flag: the read-out has that one
     let flagged = |r: &Bx| fig.cursors.iter().zip(&flags).any(|(c, y)| c.axis == CursorAxis::X && overlap(flag_box(&frame, c, *y), *r) > 0.0);
     for v in values.iter().filter(|v| !flagged(&v.r)) {
-        let crossed = crowd[lines_from..].iter().any(|q| v.r.contains(*q)) || fig.cursors.iter().any(|c| overlap(cursor_line(&frame, c), v.r) > 0.0);
+        let crossed = crowd[lines.clone()].iter().any(|q| v.r.contains(*q)) || fig.cursors.iter().any(|c| overlap(cursor_line(&frame, c), v.r) > 0.0);
         if crossed {
-            p.rect(v.r, Some(look.plot), None, 0.0);
+            p.out.push(plate(v));
         }
         v.draw(&mut p);
     }
@@ -4707,6 +4739,14 @@ fn path_marks(t: &Trace, r: f32, k: f32, nth: usize, f: &Frame, runs: &[Vec<[f32
     at
 }
 
+/// The room each of these marks takes.
+fn mark_boxes(marks: &Prim) -> Vec<Bx> {
+    let Prim::Marks { at, shape, r, stroke, .. } = marks else { return Vec::new() };
+    let pen = stroke.as_ref().map_or(0.0, |s| s.width / 2.0);
+    let [w, h] = if *shape == Marker::Dash { [DASH * r, 0.0] } else { [*r; 2] }.map(|v| v + pen);
+    at.iter().map(|c| Bx::new(c[0] - w, c[1] - h, c[0] + w, c[1] + h)).collect()
+}
+
 fn mark_radius(t: &Trace, k: f32) -> f32 {
     t.mark_size.clamp(3.0, 60.0) * k / 2.0
 }
@@ -4792,7 +4832,8 @@ fn sample_line(p: &mut Painter, x: f32, cy: f32, t: &Trace) {
     let at = vec![[x + LEGEND_SAMPLE * k / 2.0, cy]];
     if t.marker.is_shape() {
         let (fill, stroke) = mark_paint(t, c, look, k);
-        p.out.push(Prim::Marks { at, shape: t.marker, r: mark_radius(t, k).min(7.0 * k), fill, stroke: Some(stroke) });
+        let r = if t.marker == Marker::Dash { 7.0 * k } else { mark_radius(t, k).min(7.0 * k) };
+        p.out.push(Prim::Marks { at, shape: t.marker, r, fill, stroke: Some(stroke) });
     } else if t.line == LineStyle::Off {
         p.out.push(Prim::Marks { at, shape: Marker::Circle, r: 3.0 * k, fill: Some(c), stroke: None });
     }
@@ -5690,6 +5731,7 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
     };
     let mut added = 0;
     let before = fig.traces.len();
+    let follows = fig.follows();
     // what is calculated from the other figure's traces stays as it is: here the names are others'
     let theirs: Vec<String> = other.formula_traces().into_iter().map(|(n, _)| n).collect();
     let along = axis_names(&fig.x_unit);
@@ -5760,7 +5802,15 @@ pub fn add_traces(fig: &mut Figure, other: Figure, tag: &str, dashed: bool) -> R
     // where they overlap the others in time, by shape rather than by swing
     let n = fig.traces.len();
     match_scales(fig, n - added..n);
-    if fig.style == Style::Plot && added > 0 {
+    // limits that were set stay as long as what is new shows within them (decibels run down out of
+    // any)
+    let shows = |t: &Trace| {
+        let (lo, hi) = if fig.on_right(t) { (fig.view.r0, fig.view.r1) } else { (fig.view.y0, fig.view.y1) };
+        let some = 0.02 * (hi - lo);
+        extent(t).is_none_or(|(a, b)| b <= hi + some && (a >= lo - some || !t.has_zero()))
+    };
+    let set = !follows.y && !follows.y_of_all && fig.traces[before..].iter().filter(|t| t.visible).all(shows);
+    if fig.style == Style::Plot && added > 0 && !set {
         fig.fit_y();
     }
     Ok(added)

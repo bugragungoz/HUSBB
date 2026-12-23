@@ -43,7 +43,20 @@ pub(super) fn moved(x: f64, by: f64, log: bool) -> f64 {
 impl Trace {
     /// The samples are drawn as bars.
     pub fn has_bars(&self) -> bool {
-        self.curve == Curve::Bars && !self.path && !self.is_calculated()
+        self.curve == Curve::Bars && !self.path
+    }
+
+    /// The trace with its values at the places `at` alone.
+    pub(super) fn only_at(&self, at: &[f64], log: bool) -> Trace {
+        let y = at.iter().map(|x| self.value_on(*x, log).unwrap_or(f64::NAN)).collect();
+        Trace { data: Arc::new(Samples { x: at.to_vec(), y }), ..self.clone() }
+    }
+
+    /// How far off `t` is at the bars of this one.
+    pub(super) fn off_at_bars(&self, t: &Trace, log: bool) -> f64 {
+        let off = self.data.x.iter().zip(&self.data.y).filter_map(|(x, y)| Some((t.value_on(*x, log)? - y).powi(2)).filter(|d| d.is_finite()));
+        let (sum, n) = off.fold((0.0, 0), |(sum, n), d| (sum + d, n + 1));
+        if n > 0 { sum / f64::from(n) } else { f64::INFINITY }
     }
 
     /// Its bars and its area start at zero; decibels have none, so theirs start at the bottom of
@@ -95,9 +108,19 @@ impl Figure {
     }
 
     /// The bars are counted along the axis: the harmonics of a signal, the runs of an experiment.
-    pub(super) fn counts(&self) -> bool {
-        let whole = |t: &Trace| t.data.x[..t.len()].iter().all(|x| x.fract() == 0.0);
-        self.is_of_bars() && self.x_unit.trim().is_empty() && self.visible().filter(|(_, t)| t.has_bars()).all(|(_, t)| whole(t))
+    pub fn counts(&self) -> bool {
+        self.is_of_bars() && self.counted().is_some()
+    }
+
+    /// The places of the measured bars where those are counted, for what is worked out beside them;
+    /// none in any other figure.
+    pub(super) fn counted(&self) -> Option<Vec<f64>> {
+        let bars = || self.traces.iter().filter(|t| !t.is_calculated() && t.has_bars());
+        if !self.x_unit.trim().is_empty() || bars().map(Trace::len).sum::<usize>() > MANY {
+            return None;
+        }
+        let at = places_of(bars());
+        (!at.is_empty() && at.iter().all(|x| x.fract() == 0.0)).then_some(at)
     }
 
     /// Draws trace `i` as `curve`. Limits that are where the data end go on to be there: bars have
@@ -110,6 +133,11 @@ impl Figure {
         if t.has_bars() == was {
             return;
         }
+        if t.is_calculated() {
+            // (what is worked out is so for each bar, not all along the axis)
+            self.calculate();
+        }
+        let t = &mut self.traces[i];
         t.values = !was && t.len() <= FEW;
         if follows.x {
             self.fit_x();
@@ -133,12 +161,24 @@ impl Figure {
         self.visible().filter(|(_, t)| t.has_bars()).filter_map(|(_, t)| nearest(t)).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(x)
     }
 
+    /// The trace on whose bars calculated trace `i` is marked: the one that its levels are of.
+    pub(super) fn level_of(&self, i: usize) -> Option<usize> {
+        let t = self.traces.get(i)?;
+        let levels = t.is_calculated() && t.marker.is_shape() && t.line == LineStyle::Off && !t.has_bars();
+        let of = self.lies_over(i).filter(|_| levels && self.counted().is_some())?;
+        self.traces[of].has_bars().then_some(of)
+    }
+
+    /// Where on the page's axis trace `i` is marked for `x`: over the bar it belongs to, if any.
+    pub(super) fn marked_at(&self, i: usize, x: f64) -> f64 {
+        let of = if self.traces.get(i).is_some_and(Trace::has_bars) { Some(i) } else { self.level_of(i) };
+        of.and_then(|of| Bars::of(self)?.middle(of, x)).unwrap_or(x)
+    }
+
     /// The bar `by` places on from the one at `x`: of trace `of`, or of any that show.
     pub fn next_bar(&self, x: f64, by: i32, of: Option<usize>) -> f64 {
         let own = |i: usize| of.is_none_or(|of| of == i);
-        let mut at: Vec<f64> = self.visible().filter(|(i, t)| t.has_bars() && own(*i)).flat_map(|(_, t)| t.data.x[..t.len()].iter().copied()).collect();
-        at.sort_by(f64::total_cmp);
-        at.dedup();
+        let at = places_of(self.visible().filter(|(i, t)| t.has_bars() && own(*i)).map(|(_, t)| t));
         let Some(last) = at.len().checked_sub(1) else { return x };
         let i = at.partition_point(|v| *v < x).min(last) as i64 + i64::from(by);
         at[i.clamp(0, last as i64) as usize]
@@ -154,6 +194,14 @@ impl Figure {
         let past = (b.r.y0 - c[1]).max(c[1] - b.r.y1).max(0.0);
         Some(4.0 * beside + 8.0 * f.k + past.min(40.0 * f.k))
     }
+}
+
+/// Where along the axis `traces` have samples, each place once.
+fn places_of<'a>(traces: impl Iterator<Item = &'a Trace>) -> Vec<f64> {
+    let mut at: Vec<f64> = traces.flat_map(|t| t.data.x[..t.len()].iter().copied()).collect();
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    at
 }
 
 /// The height on the page at which a filled trace and bars start: that of zero, or the bottom of
@@ -241,6 +289,13 @@ impl Bars {
     /// The bars are wide enough on the page to be seen one by one.
     pub fn are_apart(&self, f: &Frame) -> bool {
         self.pitch(f) * self.part as f32 / self.traces.len() as f32 >= NARROWEST * f.k
+    }
+
+    /// The width of a level laid across the bars of a place, or across `one` of them: a little more
+    /// than theirs, and clear of the one at the next place.
+    pub fn level_width(&self, f: &Frame, one: bool) -> f32 {
+        let w = self.pitch(f) * self.part as f32 / if one { self.traces.len() as f32 } else { 1.0 };
+        (w + (0.5 * w).min(8.0 * f.k)).min(0.92 * self.pitch(f))
     }
 
     /// The bar of sample `j` of trace `i` on the page; none without a value.
@@ -353,12 +408,13 @@ impl Bars {
     /// all have room, as large as lets the most traces have all of theirs, and of the others those of
     /// the highest bars: from the first on that has none, the lower ones of its trace go without, so
     /// that what is there is no chance selection.
-    pub fn values(&self, fig: &Figure, f: &Frame, look: &Look, bars: &[Bar]) -> Vec<Value> {
+    /// They keep clear of `marks`, what else is marked in the plot.
+    pub fn values(&self, fig: &Figure, f: &Frame, look: &Look, bars: &[Bar], marks: &[Bx]) -> Vec<Value> {
         let labels = self.labels(self.said(fig, f, look, bars), fig, bars, f.k);
         let all: usize = labels.iter().map(Vec::len).sum();
         let mut best: Option<(usize, bool, Vec<Value>)> = None;
         for size in VALUE_SIZES {
-            let (v, cut_short) = placed(f, bars, &labels, size * TICK_PX * f.k);
+            let (v, cut_short) = placed(f, bars, marks, &labels, size * TICK_PX * f.k);
             let some_missing = v.len() < all;
             if best.as_ref().is_none_or(|b| (cut_short, some_missing) < (b.0, b.1)) {
                 best = Some((cut_short, some_missing, v));
@@ -401,13 +457,23 @@ impl Bars {
 }
 
 /// Finds room for `labels` at `size`, each over the middle of what it is the value of, or as little
-/// aside as clears the bars and the values beside it. With how many traces have some without room.
-fn placed(f: &Frame, bars: &[Bar], labels: &[Vec<Label>], size: f32) -> (Vec<Value>, usize) {
+/// aside as clears the bars and the values beside it, and above a mark that is there. With how many
+/// traces have some without room.
+fn placed(f: &Frame, bars: &[Bar], marks: &[Bx], labels: &[Vec<Label>], size: f32) -> (Vec<Value>, usize) {
     let (k, plot) = (f.k, f.plot);
     let (cap, free) = (fonts::cap_height(size, Font::Mono), VALUE_FREE * k);
     let tall = cap + 2.0 * free;
     let half = |l: &Label| fonts::width(&l.text, size, Font::Mono) / 2.0 + free;
-    let height = |l: &Label| if l.down { l.r.y1 + l.gap - free } else { l.r.y0 - l.gap - cap - free };
+    let height = |l: &Label| {
+        let mut y = if l.down { l.r.y1 + l.gap - free } else { l.r.y0 - l.gap - cap - free };
+        // past the marks on its way, one after the other
+        for _ in 0..4 {
+            let r = Bx::new(l.r.x0, y, l.r.x1, y + tall);
+            let Some(m) = marks.iter().find(|m| overlap(**m, r) > 0.0) else { break };
+            y = if l.down { m.y1 + 0.01 * k } else { m.y0 - tall - 0.01 * k };
+        }
+        y
+    };
     // from left to right, for those near one to be found
     let mut row: Vec<usize> = (0..bars.len()).filter(|i| bars[*i].r.h() > 0.5).collect();
     row.sort_by(|a, b| bars[*a].r.x0.total_cmp(&bars[*b].r.x0));
@@ -442,7 +508,8 @@ fn placed(f: &Frame, bars: &[Bar], labels: &[Vec<Label>], size: f32) -> (Vec<Val
                 let clear = |x: f32, y: f32| {
                     let r = Bx::new(x - w, y, x + w, y + tall);
                     let inside = r.x0 >= plot.x0 && r.x1 <= plot.x1 && r.y0 >= plot.y0 && r.y1 <= plot.y1;
-                    (inside && !hits_a_bar(&r, &l.of) && out.iter().chain(&found).all(|o| overlap(o.r, r) <= 0.0)).then_some(r)
+                    let free = |o: &Bx| overlap(*o, r) <= 0.0;
+                    (inside && !hits_a_bar(&r, &l.of) && out.iter().chain(&found).all(|o| free(&o.r)) && marks.iter().all(free)).then_some(r)
                 };
                 let (c, y) = (l.r.center()[0], height(l));
                 let r = if l.cut || y < plot.y0 || y + tall > plot.y1 {
@@ -557,7 +624,7 @@ mod tests {
         let scene = render(fig, &look);
         let bars = Bars::of(fig).unwrap();
         let on = bars.on(fig, &scene.frame);
-        let values = bars.values(fig, &scene.frame, &look, &on);
+        let values = bars.values(fig, &scene.frame, &look, &on, &[]);
         (scene.frame, on, values)
     }
 

@@ -2,7 +2,7 @@
 //! the inspector has of them, and what is done when one is chosen.
 
 use super::*;
-use husbb::figure::{Theory, axis_names};
+use husbb::figure::Theory;
 use husbb::fit::Model;
 use husbb::fonts::{self, Font};
 use husbb::measure::si_sig;
@@ -11,7 +11,7 @@ const FORMULA_TIP: &str = "Values of your own first, if you like, then the curve
 const ERROR_TIP: &str = "± is the standard error: how far the scatter of the points leaves the value open. How exact the scope itself is comes on top of it.";
 const QUALITY_TIP: &str = "How much of what the trace does the curve accounts for: 1 for all of it";
 const START_TIP: &str = "Where the curve begins; the time in its equation counts from here";
-const AGAIN_TIP: &str = "To what the two time cursors mark now; without them, to the span it has";
+const AGAIN_TIP: &str = "To what the two cursors (X) mark now; without them, to the span it has";
 const NOTE_TIP: &str = "The equation and the values as a note beside the curve; they follow when it is fitted again";
 const ROWS_TIP: &str = "The values as rows of the figure's table: for a plot with no room for a note";
 const ERRORS_TIP: &str = "The values on the figure with their standard errors: (160.2 \u{b1} 0.3) \u{b5}s";
@@ -44,7 +44,7 @@ pub(super) fn models(ui: &mut Ui, x_unit: &str, marked: bool, i: usize, near: Op
     }
     ui.add_space(2.0);
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-        widgets::caption(ui, if marked { "To what the two time cursors mark." } else { "To what shows. Two time cursors (X) mark a part." });
+        widgets::caption(ui, if marked { "To what the two cursors (X) mark." } else { "To what shows. Two cursors (X) mark a part." });
     });
     act
 }
@@ -70,6 +70,13 @@ pub(super) fn theories(ui: &mut Ui, fig: &Figure) -> Option<Act> {
 /// the axis the menu was asked for.
 pub(super) fn menu(ui: &mut Ui, fig: &Figure, first: Option<usize>, near: Option<f64>) -> Option<Act> {
     let mut act = None;
+    // for harmonics the theories are what it is for: at once in the menu of the button
+    let at_once = near.is_none() && fig.counts();
+    if at_once {
+        ui.with_layout(Layout::top_down(Align::Min), |ui| widgets::caption(ui, "Theory: what each bar should be"));
+        act = theories(ui, fig);
+        ui.separator();
+    }
     let mut measured: Vec<usize> = fig.visible().filter(|(_, t)| !t.is_calculated()).map(|(i, _)| i).collect();
     measured.sort_by_key(|i| Some(*i) != first);
     for i in measured.into_iter().take(if first.is_some() { 1 } else { 8 }) {
@@ -77,10 +84,12 @@ pub(super) fn menu(ui: &mut Ui, fig: &Figure, first: Option<usize>, near: Option
         let title = if name.trim().is_empty() { format!("Fit a curve to trace {}", i + 1) } else { format!("Fit a curve to {name}") };
         ui.menu_button(title, |ui| act = act.or_else(|| models(ui, &fig.x_unit, fig.marked_span().is_some(), i, near)));
     }
-    ui.menu_button("Theory", |ui| {
-        ui.set_width(230.0);
-        act = act.or_else(|| theories(ui, fig));
-    });
+    if !at_once {
+        ui.menu_button("Theory", |ui| {
+            ui.set_width(if fig.counts() { 268.0 } else { 230.0 });
+            act = act.or_else(|| theories(ui, fig));
+        });
+    }
     act
 }
 
@@ -128,7 +137,7 @@ fn place_field(ui: &mut Ui, id: egui::Id, value: Option<f64>, unit: &str, hint: 
 
 /// What the names in a formula stand for: "t: time in s · ch1 · ch2 · y1: Current".
 pub(super) fn legend_of_names(fig: &Figure) -> String {
-    let along = axis_names(&fig.x_unit)[0];
+    let along = fig.axis_names()[0];
     let what = in_words(fig.x_label.trim());
     let mut out = match (what.is_empty(), fig.x_unit.is_empty()) {
         (true, true) => format!("{along}: along the axis"),
@@ -258,8 +267,11 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
         Act::Theory(k) => {
             let theory = k.and_then(|k| Theory::suited(&fig).get(k).copied());
             let i = fig.add_theory(theory, &look);
-            let said =
-                if theory.is_some() { "The theory is on the figure: put your own values into its formula" } else { "Type the formula in the new trace's settings" };
+            let said = match theory {
+                Some(t) if t.has_values() => "The theory is on the figure: put your own values into its formula",
+                Some(_) => "The theory is on the figure",
+                None => "Type the formula in the new trace's settings",
+            };
             (Some((i, true)), said.to_string())
         }
         Act::RemoveTrace(i) => {

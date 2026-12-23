@@ -2288,8 +2288,12 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
     }
     ui.add_enabled_ui(inside, |ui| {
         let tool = ed.tool;
+        let along = match ed.fig.as_ref().map(|f| cursor_place(f, CursorAxis::X)) {
+            Some("place") | None => "Add a cursor here".to_string(),
+            Some(place) => format!("Add a {place} cursor here"),
+        };
         for (label, t) in
-            [("Add text here", Tool::Text), ("Add a time cursor here", Tool::CursorX), ("Add a level cursor here", Tool::CursorY), ("Add a tracking dot here", Tool::Dot)]
+            [("Add text here", Tool::Text), (along.as_str(), Tool::CursorX), ("Add a level cursor here", Tool::CursorY), ("Add a tracking dot here", Tool::Dot)]
         {
             if ui.button(label).clicked() {
                 ed.tool = t;
@@ -2957,11 +2961,12 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, lo
 
 /// How a trace is drawn: what goes between its samples, its line and the marks on them. Returns
 /// the curve that was chosen.
-fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, ch: &mut Changes) -> Option<Curve> {
+fn trace_line(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, counts: bool, ch: &mut Changes) -> Option<Curve> {
     const COMBO: f32 = 124.0;
     let mut curve = tr.curve;
     tip_row(ui, "Curve", CURVE_TIP, |ui| {
-        let bars = (!tr.path && !tr.is_calculated()).then_some(Curve::Bars);
+        // (a formula has a value everywhere, but beside bars that are counted one for each)
+        let bars = (!tr.path && (counts || !tr.is_calculated())).then_some(Curve::Bars);
         let items: Vec<(Curve, String)> = Curve::LINES.iter().copied().chain(bars).map(|c| (c, c.label().to_string())).collect();
         widgets::combo(ui, &format!("fig-curve-{i}"), &mut curve, COMBO, &items);
         if curve == Curve::Smooth {
@@ -3040,6 +3045,7 @@ fn traces_section(
     let names = if fig.traces.iter().any(Trace::is_calculated) { curves::legend_of_names(fig) } else { String::new() };
     let marked = fig.marked_span().is_some();
     let told: Vec<[bool; 2]> = (0..n).map(|i| fig.fit_told(i)).collect();
+    let counts = fig.counts();
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
@@ -3069,7 +3075,7 @@ fn traces_section(
             if let Some(a) = curves::props(ui, tr, i, told[i], &names, &x_unit, asked.is_some_and(|a| a.1), ch) {
                 *ask = Some(a);
             }
-            if let Some(c) = trace_line(ui, tr, inked.get(i), i, ch) {
+            if let Some(c) = trace_line(ui, tr, inked.get(i), i, counts, ch) {
                 drawn = Some((i, c));
             }
             if style == Style::Plot {
@@ -3741,12 +3747,16 @@ pub fn select_auto(ed: &mut FigureEditor, v: &str) {
     ed.sel = item.filter(|&it| ed.fig.as_ref().is_some_and(|f| exists(f, it)));
 }
 
-/// The line and the marks of a trace, for screenshots: "1:off:circle:open", "0:dashed".
+/// The line and the marks of a trace, for screenshots: "1:off:circle:open", "0:dashed", "2:bars".
 pub fn style_auto(ed: &mut FigureEditor, v: &str) {
     let mut it = v.split(':').map(str::trim);
     let i: usize = it.next().and_then(|i| i.parse().ok()).unwrap_or(0);
     let (line, mark, open) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next() == Some("open"));
-    if let Some(t) = ed.fig.as_mut().and_then(|f| f.traces.get_mut(i)) {
+    ed.edit(None, |f| {
+        if line == "bars" {
+            f.set_curve(i, Curve::Bars);
+        }
+        let Some(t) = f.traces.get_mut(i) else { return };
         t.line = match line {
             "off" => LineStyle::Off,
             l => LineStyle::ALL.into_iter().find(|s| s.label().eq_ignore_ascii_case(l)).unwrap_or(t.line),
@@ -3754,7 +3764,7 @@ pub fn style_auto(ed: &mut FigureEditor, v: &str) {
         // by the start of the name: "circle", "tri", "plus"
         t.marker = Marker::ALL.into_iter().find(|m| !mark.is_empty() && m.label().to_lowercase().starts_with(mark)).unwrap_or(t.marker);
         t.hollow = open;
-    }
+    });
 }
 
 /// Writes the figure to `path`, the format from its extension (`--set figexport=...`).

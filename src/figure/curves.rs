@@ -52,6 +52,9 @@ struct Fitted {
     drawn: Option<(f64, f64)>,
 }
 
+/// What it calls the place along an axis that counts: the order of a harmonic.
+const COUNT: &[&str] = &["n", "x"];
+
 /// What a formula calls the place along an axis in `unit`.
 pub fn axis_names(unit: &str) -> &'static [&'static str] {
     match unit {
@@ -113,6 +116,12 @@ impl Figure {
         out
     }
 
+    /// What a formula calls the place along the horizontal axis, by any of its names: the number
+    /// of a bar where they are counted.
+    pub fn axis_names(&self) -> &'static [&'static str] {
+        if self.counted().is_some() { COUNT } else { axis_names(&self.x_unit) }
+    }
+
     /// From where to where the measured traces go; without any, the view.
     fn measured_x(&self) -> (f64, f64) {
         let spans = self.traces.iter().filter(|t| !t.is_calculated()).filter_map(|t| t.x_span(false));
@@ -129,11 +138,17 @@ impl Figure {
         }
         let span = self.measured_x();
         let of = self.formula_traces();
+        let counted = self.counted();
         for i in 0..self.traces.len() {
             let t = &self.traces[i];
             let Some(calc) = &t.calc else { continue };
+            // (all along the axis for a line, else for each of the bars that are counted there)
+            let lined = t.line != LineStyle::Off && !t.has_bars();
             let mut h = std::hash::DefaultHasher::new();
             (&calc.formula, &self.x_unit, t.shift.to_bits(), span.0.to_bits(), span.1.to_bits()).hash(&mut h);
+            if let Some(at) = &counted {
+                (lined, at.iter().map(|x| x.to_bits()).collect::<Vec<_>>()).hash(&mut h);
+            }
             (calc.from.map(f64::to_bits), calc.to.map(f64::to_bits)).hash(&mut h);
             for (name, j) in &of {
                 let d = &self.traces[*j].data;
@@ -144,12 +159,12 @@ impl Figure {
             if calc.key == key {
                 continue;
             }
-            let made = self.worked_out(calc, t.shift, span, &of);
+            let made = self.worked_out(calc, t.shift, span, &of, lined);
             let first = t.is_empty() && made.is_ok();
             let t = &mut self.traces[i];
             let error = match made {
                 Ok(data) => {
-                    t.data = Arc::new(data);
+                    t.data = Arc::new(if counted.is_some() { Self::rounded_off(data, &t.unit) } else { data });
                     None
                 }
                 Err(e) => Some(e),
@@ -164,29 +179,51 @@ impl Figure {
         }
     }
 
-    fn worked_out(&self, calc: &Calc, shift: f64, span: (f64, f64), of: &[(String, usize)]) -> Result<Samples, String> {
-        let along = axis_names(&self.x_unit);
-        let names: Vec<&str> = along.iter().copied().chain(of.iter().map(|(n, _)| n.as_str())).collect();
-        let f = Formula::parse(&calc.formula, &names)?;
+    /// The values of `calc` for a trace moved by `shift`, among traces that go over `span` and are
+    /// called as `of` has them. `lined`: all along the axis even where there are bars.
+    fn worked_out(&self, calc: &Calc, shift: f64, span: (f64, f64), of: &[(String, usize)], lined: bool) -> Result<Samples, String> {
+        let counted = self.counted();
+        // along an axis without a unit n is the place or a number of one's own
+        let ways: &[&[&str]] = match counted.is_some() {
+            true => &[COUNT, axis_names("")],
+            false if self.x_unit.trim().is_empty() => &[axis_names(""), COUNT],
+            false => &[axis_names(&self.x_unit)],
+        };
+        let read = |along: &&[&str]| {
+            let names: Vec<&str> = along.iter().copied().chain(of.iter().map(|(n, _)| n.as_str())).collect();
+            Formula::parse(&calc.formula, &names).map(|f| (f, along.len()))
+        };
+        let first = read(&ways[0]);
+        let (f, own) = first.or_else(|e| ways[1..].iter().find_map(|w| read(w).ok()).ok_or(e))?;
         // (its own time goes along when it is shifted)
         let (a, b) = (calc.from.map_or(span.0, |v| v + shift), calc.to.map_or(span.1, |v| v + shift));
         let ahead = b > a;
         if !ahead {
             return Err("it ends before it begins".into());
         }
-        let used: Vec<usize> = (0..of.len()).filter(|k| f.uses(along.len() + k)).collect();
+        let used: Vec<usize> = (0..of.len()).filter(|k| f.uses(own + k)).collect();
+        let inside = |at: &[f64]| at.iter().copied().filter(|x| (a..=b).contains(x)).collect::<Vec<f64>>();
         // at the samples of the first trace that is in it
-        let x = match used.first() {
-            Some(&k) => self.traces[of[k].1].data.x.iter().copied().filter(|x| (a..=b).contains(x)).collect(),
-            None => places(a, b),
+        let x = match (used.first(), counted) {
+            (Some(&k), _) => inside(&self.traces[of[k].1].data.x),
+            (None, None) => places(a, b),
+            (None, Some(at)) => {
+                let mut x = inside(&at);
+                if lined {
+                    x.extend(places(a, b));
+                    x.sort_by(f64::total_cmp);
+                    x.dedup();
+                }
+                x
+            }
         };
         let log = self.log_x();
-        let mut vars = vec![0.0; names.len()];
+        let mut vars = vec![0.0; own + of.len()];
         let mut room = Vec::new();
         let mut at = |x: f64| {
-            vars[..along.len()].fill(x - shift);
+            vars[..own].fill(x - shift);
             for &k in &used {
-                vars[along.len() + k] = self.traces[of[k].1].value_on(x, log).unwrap_or(f64::NAN);
+                vars[own + k] = self.traces[of[k].1].value_on(x, log).unwrap_or(f64::NAN);
             }
             f.eval(&vars, &mut room)
         };
@@ -195,6 +232,20 @@ impl Figure {
             return Err("it has no value there".into());
         }
         Ok(Samples { x, y })
+    }
+
+    /// What is nothing but for the rounding, as a harmonic is that a wave does not have: zero, or no
+    /// value in decibels.
+    fn rounded_off(mut made: Samples, unit: &str) -> Samples {
+        let largest = made.y.iter().filter(|v| v.is_finite()).fold(0.0, |m: f64, v| m.max(v.abs()));
+        for v in &mut made.y {
+            if unit.starts_with("dB") && *v < -200.0 {
+                *v = f64::NAN;
+            } else if v.abs() < 1e-12 * largest {
+                *v = 0.0;
+            }
+        }
+        made
     }
 
     /// Takes a trace out, with the dots on it and what the figure says of it; a cursor that read
@@ -253,8 +304,10 @@ impl Figure {
         let t = self.traces.get(i)?;
         let of = t.calc.as_deref()?.of.filter(|k| self.traces.get(*k).is_some_and(|o| !o.is_calculated()));
         of.or_else(|| {
+            let counted = self.counted().is_some();
+            let far = |o: &Trace| if counted && o.has_bars() { o.off_at_bars(t, self.log_x()) } else { unlike(o, t, t.shift) };
             let like = |(_, o): &(usize, &Trace)| !o.is_calculated() && !o.path && o.unit == t.unit;
-            self.visible().filter(like).map(|(k, o)| (k, unlike(o, t, t.shift))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+            self.visible().filter(like).map(|(k, o)| (k, far(o))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
         })
     }
 
@@ -541,18 +594,27 @@ impl Figure {
         let of = self.formula_traces();
         // what begins with the trigger
         let from = theory.filter(|t| t.from_zero && span.0 < 0.0 && span.1 > 0.0).map(|_| 0.0);
+        // beside bars that are counted, the level that each should have
+        let levels = self.counted().is_some();
+        let free = |m: &Marker| self.traces.iter().all(|t| !t.is_calculated() || t.marker != *m);
+        let mark = [Marker::Dash, Marker::Circle, Marker::Diamond, Marker::Triangle].into_iter().find(free).unwrap_or(Marker::Square);
         let mut other = Figure { x_unit: self.x_unit.clone(), ..Figure::default() };
         for (name, unit, formula) in curves {
             let calc = Calc { formula, from, ..Calc::default() };
-            let data = self.worked_out(&calc, 0.0, span, &of).unwrap_or_default();
-            other.traces.push(Trace { name: name.into(), unit, marker: Marker::None, width: 2.5, data: Arc::new(data), calc: Some(Box::new(calc)), ..Trace::default() });
+            let data = self.worked_out(&calc, 0.0, span, &of, !levels).map(|d| if levels { Self::rounded_off(d, &unit) } else { d }).unwrap_or_default();
+            let (line, marker) = if levels { (LineStyle::Off, mark) } else { (LineStyle::Auto, Marker::None) };
+            let drawn = Trace { line, marker, hollow: levels, width: 2.5, ..Trace::default() };
+            other.traces.push(Trace { name: name.into(), unit, data: Arc::new(data), calc: Some(Box::new(calc)), ..drawn });
         }
         // the axes are in the same unit: it cannot fail
         let _ = add_traces(self, other, "", true);
         for i in at..self.traces.len() {
             let unit = &self.traces[i].unit;
-            if let Some(over) = self.traces[..at].iter().position(|t| t.visible && !t.is_calculated() && t.unit == *unit) {
-                (self.traces[i].role, self.traces[i].line) = self.dress(over, Some(i), look);
+            let first = || self.traces[..at].iter().position(|t| t.visible && !t.is_calculated() && t.unit == *unit);
+            if let Some(over) = if levels { self.lies_over(i).or_else(first) } else { first() } {
+                let (role, line) = self.dress(over, Some(i), look);
+                self.traces[i].role = role;
+                self.traces[i].line = if levels { LineStyle::Off } else { line };
             }
         }
         self.calculate();
@@ -608,6 +670,8 @@ enum Curves {
     Value(&'static str),
     /// A response over frequency by the square of its denominator, 1 + (f/fc)^2, and its phase.
     Response(&'static str, &'static str),
+    /// The harmonic of order n as a share of the first one, written to stand behind `100*`.
+    Share(&'static str),
 }
 
 /// A formula to start from: the circuits of a laboratory as the books have them, their values to
@@ -617,8 +681,8 @@ pub struct Theory {
     /// The unit of the axis it goes over, and the unit it is in where that matters.
     x: &'static str,
     y: Option<&'static str>,
-    /// `{V}` stands for the swing of the measured trace, `{A}` for half of it and `{f}` for its
-    /// frequency.
+    /// `{V}` stands for the swing of the measured trace, `{A}` for half of it, `{f}` for its
+    /// frequency and `{D}` for the duty cycle that its harmonics tell.
     given: &'static str,
     curves: Curves,
     from_zero: bool,
@@ -636,10 +700,19 @@ const fn over(x: &'static str, y: Option<&'static str>, label: &'static str, giv
     Theory { label, x, y, given, curves: Curves::Value(value), from_zero: false }
 }
 
+/// The harmonics of a wave.
+const fn over_orders(label: &'static str, given: &'static str, share: &'static str) -> Theory {
+    Theory { label, x: "n", y: None, given, curves: Curves::Share(share), from_zero: false }
+}
+
 const RC: &str = "R = 1.6k; C = 100n\nfc = 1/(2*pi*R*C)";
 const RLC: &str = "R = 100; L = 10m; C = 100n\nf0 = 1/(2*pi*sqrt(L*C)); Q = sqrt(L/C)/R";
+/// The harmonics of a rectangular wave that is high for D of its period, and of a triangle that
+/// rises for D of it.
+const PULSE: &str = "abs(sin(pi*n*D)/(n*sin(pi*D)))";
+const RAMP: &str = "abs(sin(pi*n*D)/(n^2*sin(pi*D)))";
 
-const THEORIES: [Theory; 17] = [
+const THEORIES: [Theory; 23] = [
     over_time("RC charge", "R = 1.6k; C = 100n; V = {V}", "V*(1 - exp(-t/(R*C)))", true),
     over_time("RC discharge", "R = 1.6k; C = 100n; V = {V}", "V*exp(-t/(R*C))", true),
     over_time(
@@ -661,15 +734,58 @@ const THEORIES: [Theory; 17] = [
     over("V", Some("A"), "Resistor", "R = 1k", "v/R"),
     over("V", Some("A"), "Diode", "Is = 2.5n; n = 1.8; VT = 25.85m", "Is*(exp(v/(n*VT)) - 1)"),
     over("A", Some("V"), "Resistor", "R = 1k", "i*R"),
+    over_orders("Square wave, duty cycle D", "D = {D}", PULSE),
+    over_orders("Triangle wave, rising for D", "D = {D}", RAMP),
+    over_orders("Sawtooth", "", "1/n"),
+    over_orders("Rectified sine, half wave", "one = step(1.5 - n)", "(one + 4/pi*abs(cos(pi*n/2))/(n^2 - 1 + one))"),
+    over_orders("Rectified sine, full wave", "", "3/(4*n^2 - 1)"),
+    over_orders("Square wave behind an RC low-pass", "R = 1.6k; C = 100n; f1 = {f}\na = 2*pi*f1*R*C", "abs(sin(pi*n/2))/n*sqrt((1 + a^2)/(1 + (n*a)^2))"),
     over("", None, "Straight line", "a = 1; b = 0", "a*x + b"),
 ];
 
+/// The share D of its period that a wave is high, or rises: up to a half, where the theory is the
+/// least `off` its harmonics; with how much that is.
+fn duty(mut off: impl FnMut(f64) -> f64) -> (f64, f64) {
+    let mut best = (0.5, off(0.5));
+    // a half, unless percents make a difference, or tenths of one
+    for steps in [100, 1000] {
+        let finer = (1..=steps / 2).map(|k| f64::from(k) / f64::from(steps)).map(|d| (d, off(d))).min_by(|a, b| a.1.total_cmp(&b.1));
+        best = finer.filter(|f| f.1 < 0.5 * best.1).unwrap_or(best);
+    }
+    best
+}
+
 impl Theory {
+    /// Its formula begins with values, to be put in.
+    pub fn has_values(&self) -> bool {
+        self.given.contains(['{', '1', 'R'])
+    }
+
     /// Those that suit the figure's axes.
     pub fn suited(fig: &Figure) -> Vec<&'static Theory> {
-        let on = |t: &&Theory| t.x == fig.x_unit && t.y.is_none_or(|y| y == fig.y_unit);
+        let counted = fig.counted().is_some();
+        let on = |t: &&Theory| (t.x == fig.x_unit || counted && t.x == "n") && t.y.is_none_or(|y| y == fig.y_unit);
         let own: Vec<&'static Theory> = THEORIES.iter().filter(on).collect();
         if own.is_empty() { THEORIES.iter().filter(|t| t.x.is_empty()).collect() } else { own }
+    }
+
+    /// Of the measured waves in a figure of harmonics the one that a theory with the values `given`
+    /// and the `share` of each harmonic suits best: the level of its first harmonic, and the D of
+    /// the theory for it.
+    fn wave(fig: &Figure, given: &str, share: &str) -> (f64, f64) {
+        const D: &str = "D = {D}";
+        let theory = Formula::parse(&format!("{}\n{share}", given.replace(D, "")), &["n", "D"]);
+        let measured = fig.visible().map(|(_, t)| t).filter(|t| !t.is_calculated() && t.has_bars() && t.unit == fig.y_unit);
+        let of = |t: &Trace| {
+            let bars = || t.data.x.iter().copied().zip(t.data.y.iter().copied()).filter(|(_, y)| y.is_finite());
+            let first = bars().find(|(n, _)| *n == 1.0)?.1;
+            let level = |y: f64| if t.has_zero() { y / first } else { 10f64.powf((y - first) / 20.0) };
+            let mut room = Vec::new();
+            let mut off = |d: f64| theory.as_ref().map_or(0.0, |f| bars().map(|(n, y)| (level(y) - f.eval(&[n, d], &mut room)).powi(2)).sum());
+            let (d, off) = if given.contains(D) { duty(off) } else { (0.5, off(0.5)) };
+            Some((first, d, off))
+        };
+        measured.filter_map(of).min_by(|a, b| a.2.total_cmp(&b.2)).map_or((1.0, 0.5), |w| (w.0, w.1))
     }
 
     /// Its curves for `fig`: the name, the unit and the formula of each.
@@ -688,9 +804,22 @@ impl Theory {
         let swing = if swing > 0.0 { swing } else { 1.0 };
         let freq = measured().next().filter(|_| self.x == "s").and_then(|t| fit::frequency(&t.data.x, &t.data.y)).unwrap_or(1e3);
         let round = |v: f64, digits: usize| crate::measure::si_sig(v, "", digits, true).replace('\u{b5}', "u");
-        let given = self.given.replace("{V}", &round(swing, 2)).replace("{A}", &round(swing / 2.0, 2)).replace("{f}", &round(freq, 3));
-        let with = |body: String| format!("{given}\n{body}");
+        let given = self.given.replace("{V}", &round(swing, 2)).replace("{A}", &round(swing / 2.0, 2));
+        let with = |body: String| format!("{given}\n{body}").replace("{f}", &round(freq, 3));
         match self.curves {
+            Curves::Share(share) => {
+                let fundamental = fig.table.iter().find(|r| r.item.starts_with("harmonics Fundamental")).and_then(|r| crate::measure::parse_si(&r.value, "Hz"));
+                let given = given.replace("{f}", &round(fundamental.unwrap_or(1e3), 3));
+                let (first, d) = Theory::wave(fig, &given, share);
+                let given = given.replace("{D}", &d.to_string());
+                let (more, level) = match fig.y_unit.as_str() {
+                    "%" => (String::new(), format!("100*{share}")),
+                    u if u.starts_with("dB") => (String::new(), format!("20*log10({share})")),
+                    _ => (format!("H1 = {}", round(first, 3)), format!("H1*{share}")),
+                };
+                let formula = [more, given, level].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
+                vec![("Theory", fig.y_unit.clone(), formula)]
+            }
             Curves::Value(f) => vec![("Theory", self.y.map_or_else(|| fig.y_unit.clone(), str::to_string), with(f.to_string()))],
             Curves::Response(under, phase) => {
                 let db = fig.y_unit.starts_with("dB");
@@ -829,6 +958,8 @@ mod tests {
             fig
         };
         let mut seen = 0;
+        // (those of harmonics are for bars alone)
+        assert!(Theory::suited(&of("", "%")).iter().all(|t| t.label == "Straight line"));
         for (x, y) in [("s", "V"), ("Hz", "dB"), ("Hz", "V"), ("V", "A"), ("A", "V"), ("V", "V"), ("", ""), ("m", "N")] {
             for t in Theory::suited(&of(x, y)) {
                 let mut fig = of(x, y);
@@ -838,12 +969,204 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= THEORIES.len(), "{seen}");
+        assert!(seen >= THEORIES.iter().filter(|t| t.x != "n").count(), "{seen}");
         // gain and phase together, where there is a phase
         let mut fig = bode(1e3, false);
         let i = fig.add_theory(Some(Theory::suited(&fig)[0]), &Look::light());
         assert_eq!((fig.traces[i].name.as_str(), fig.traces[i + 1].name.as_str(), fig.traces[i + 1].right), ("Theory, gain", "Theory, phase", true));
         assert!((fig.traces[i].value_on(994.7, true).unwrap() + 3.01).abs() < 0.02 && (fig.traces[i + 1].value_on(994.7, true).unwrap() + 45.0).abs() < 0.1);
+    }
+
+    /// The harmonics up to `orders` of waves by the level of each, relative to the first.
+    fn harmonics(orders: usize, unit: &str, waves: &[&dyn Fn(f64) -> f64]) -> Figure {
+        let x: Vec<f64> = (1..=orders).map(|n| n as f64).collect();
+        let level = |v: f64| match unit {
+            "%" => 100.0 * v,
+            "dB" => 20.0 * v.log10(),
+            _ => 1.5 * v,
+        };
+        let traces: Vec<(&str, Role, &str, Vec<f64>)> =
+            waves.iter().zip([("CH1", Role::Ch1), ("CH2", Role::Ch2)]).map(|(w, (name, role))| (name, role, unit, x.iter().map(|n| level(w(*n))).collect())).collect();
+        let mut fig = figure(x, &traces);
+        (fig.style, fig.x_unit, fig.y_unit) = (Style::Plot, String::new(), unit.into());
+        fig.traces.iter_mut().for_each(|t| (t.curve, t.values) = (Curve::Bars, true));
+        fig.table.push(Row { name: "Fundamental".into(), value: "2.500kHz".into(), item: "harmonics Fundamental CH1".into(), ..Row::default() });
+        fig.fit();
+        fig
+    }
+
+    fn pulse(d: f64) -> impl Fn(f64) -> f64 {
+        move |n| ((PI * n * d).sin() / (n * (PI * d).sin())).abs()
+    }
+
+    use std::f64::consts::PI;
+
+    #[test]
+    fn the_harmonics_of_a_theory_stand_at_the_bars() {
+        let named = |fig: &Figure, label: &str| Theory::suited(fig).into_iter().find(|t| t.label.starts_with(label)).unwrap();
+        let sum = |n: f64, f: &dyn Fn(f64) -> f64, of: &dyn Fn(f64) -> f64| {
+            // the n-th term of the Fourier series of a wave of period 1, by its integral
+            let (steps, w) = (20_000, 2.0 * PI * n);
+            (0..steps).map(|k| (f64::from(k) + 0.5) / f64::from(steps)).map(|t| f(t) * of(w * t)).sum::<f64>() / f64::from(steps)
+        };
+        let share = |f: &dyn Fn(f64) -> f64, n: f64| {
+            let level = |n: f64| sum(n, f, &f64::cos).hypot(sum(n, f, &f64::sin));
+            level(n) / level(1.0)
+        };
+        // each theory against the Fourier series of its wave: its share at every order
+        type Wave = Box<dyn Fn(f64) -> f64>;
+        let waves: [(&str, Wave); 6] = [
+            ("Square wave, duty", Box::new(|t| if t < 0.3 { 1.0 } else { 0.0 })),
+            ("Triangle wave", Box::new(|t| if t < 0.2 { t / 0.2 } else { (1.0 - t) / 0.8 })),
+            ("Sawtooth", Box::new(|t| t)),
+            ("Rectified sine, half", Box::new(|t| (2.0 * PI * t).sin().max(0.0))),
+            ("Rectified sine, full", Box::new(|t| (PI * t).sin())),
+            (
+                "Square wave behind",
+                Box::new(|t| {
+                    // the settled wave behind R = 1.6k, C = 100n at 2.5 kHz
+                    let (tau, half) = (1.6e3 * 100e-9 * 2.5e3, 0.5);
+                    let k = 1.0 + f64::exp(-half / tau);
+                    if t < half { 1.0 - 2.0 / k * (-t / tau).exp() } else { 2.0 / k * (-(t - half) / tau).exp() - 1.0 }
+                }),
+            ),
+        ];
+        for (label, wave) in &waves {
+            let measured = |n: f64| share(wave, n);
+            for unit in ["%", "V", "dB"] {
+                let mut fig = harmonics(10, unit, &[&measured]);
+                let i = fig.add_theory(Some(named(&fig, label)), &Look::light());
+                let (t, m) = (&fig.traces[i], &fig.traces[0]);
+                assert_eq!(
+                    (calc(&fig, i).error.as_deref(), t.len(), t.line, t.marker, t.unit.as_str()),
+                    (None, 10, LineStyle::Off, Marker::Dash, unit),
+                    "{label}: {}",
+                    calc(&fig, i).formula
+                );
+                for k in 0..10 {
+                    let (a, b) = (m.data.y[k], t.data.y[k]);
+                    // (none of a harmonic is far down in decibels, or not there)
+                    let none = unit == "dB" && a < -50.0 && (b.is_nan() || b <= -50.0);
+                    let near = if unit == "dB" { 0.05 } else { 0.003 * m.data.y[0] };
+                    assert!(t.data.x[k] == k as f64 + 1.0 && (none || (a - b).abs() < near), "{label} in {unit}, {}: {b}, not {a}", k + 1);
+                }
+            }
+        }
+        // the values are those of the measurement: the duty cycle, the fundamental, the first level
+        let formula = |label: &str, unit: &str, waves: &[&dyn Fn(f64) -> f64]| {
+            let mut fig = harmonics(25, unit, waves);
+            let i = fig.add_theory(Some(named(&fig, label)), &Look::light());
+            calc(&fig, i).formula.clone()
+        };
+        assert_eq!(formula("Square wave, duty", "%", &[&pulse(0.25)]), format!("D = 0.25\n100*{PULSE}"));
+        assert_eq!(formula("Square wave, duty", "V", &[&pulse(0.125)]), format!("H1 = 1.5\nD = 0.125\nH1*{PULSE}"));
+        assert_eq!(formula("Sawtooth", "dB", &[&pulse(0.5)]), "20*log10(1/n)");
+        assert!(formula("Square wave behind", "%", &[&pulse(0.5)]).starts_with("R = 1.6k; C = 100n; f1 = 2.5k\n"));
+        // of two waves that of the one it is like, and a half where it is like none
+        let filtered = |n: f64| pulse(0.5)(n) / n.powf(0.8);
+        let twice = |n: f64| 2.0 * pulse(0.5)(n);
+        assert!(
+            formula("Square wave behind", "V", &[&filtered, &twice]).starts_with("H1 = 1.5\n")
+                && formula("Square wave, duty", "V", &[&filtered, &twice]).starts_with("H1 = 3\n")
+        );
+        assert!(formula("Square wave, duty", "%", &[&filtered, &pulse(0.4)]).starts_with("D = 0.4\n"));
+        assert!(formula("Square wave, duty", "%", &[&|n: f64| if n == 1.0 { 1.0 } else { 0.001 }]).starts_with("D = 0.5\n"));
+        assert!(formula("Triangle wave", "%", &[&|n: f64| 1.0 / n]).starts_with("D = 0.001\n"));
+        let noisy = |d: f64| move |n: f64| pulse(d)(n) + 0.002 * (7.3 * n).sin().abs();
+        assert!(
+            formula("Square wave, duty", "%", &[&noisy(0.5)]).starts_with("D = 0.5\n") && formula("Square wave, duty", "%", &[&noisy(0.48)]).starts_with("D = 0.48\n")
+        );
+    }
+
+    #[test]
+    fn limits_that_were_set_stay_when_a_theory_comes() {
+        let noise = |n: f64| pulse(0.5)(n) + 1e-4 * n;
+        let mut fig = harmonics(25, "dB", &[&noise]);
+        let theory = |fig: &Figure| Theory::suited(fig).first().copied();
+        // down to -60, where the smallest bars are below it
+        (fig.view.y0, fig.view.y1) = (-60.0, 4.8);
+        let was = fig.view;
+        fig.add_theory(theory(&fig), &Look::light());
+        assert_eq!(fig.view, was);
+        // a level above them is not cut off
+        fig.view.y1 = -5.0;
+        fig.add_theory(theory(&fig), &Look::light());
+        assert!(fig.view.y1 > 0.0, "{:?}", fig.view);
+        // limits at the ends of the data go on to be there
+        let mut fig = harmonics(25, "%", &[&|n: f64| 0.2 / n]);
+        fig.traces[0].data = Arc::new(Samples { x: fig.traces[0].data.x.clone(), y: vec![20.0; 25] });
+        fig.fit();
+        let i = fig.add_theory(None, &Look::light());
+        fig.traces[i].calc.as_mut().unwrap().formula = "100/n".into();
+        fig.calculate();
+        assert!(fig.view.y1 < 30.0);
+        let mut other = Figure { x_unit: String::new(), y_unit: "%".into(), ..Figure::default() };
+        other.traces.push(Trace { unit: "%".into(), data: Arc::new(Samples { x: vec![1.0, 2.0], y: vec![80.0, 70.0] }), ..Trace::default() });
+        add_traces(&mut fig, other, "", false).unwrap();
+        assert!(fig.view.y1 > 80.0, "{:?}", fig.view);
+    }
+
+    #[test]
+    fn a_curve_over_counted_bars_is_levels_an_envelope_or_bars() {
+        let mut fig = harmonics(25, "%", &[&pulse(0.2)]);
+        let look = Look::light();
+        let i = fig.add_theory(Theory::suited(&fig).first().copied(), &look);
+        let marks = |fig: &Figure| {
+            let shapes = |p: &Prim| if let Prim::Marks { at, shape, .. } = p { (at.len() > 1).then(|| (*shape, at.clone())) } else { None };
+            render(fig, &look).prims.iter().find_map(shapes).unwrap()
+        };
+        // (those at 5, 10... are zero, where the bars stand)
+        let levels = marks(&fig);
+        assert_eq!((levels.0, levels.1.len()), (Marker::Dash, 20));
+        // the envelope: all along the axis, and still marked at the orders
+        fig.traces[i].line = LineStyle::Dashed;
+        fig.calculate();
+        assert!(fig.traces[i].len() > 20_000 && (1..=25).all(|n| fig.traces[i].data.x.contains(&f64::from(n))));
+        let marked = marks(&fig);
+        assert!(marked.1.len() == 20 && marked.1.iter().zip(&levels.1).all(|(a, b)| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01));
+        fig.traces[i].marker = Marker::Circle;
+        assert_eq!(marks(&fig).1.len(), 25);
+        // of two waves each theory is marked at the bars of its own, in decibels too, and so is a dot
+        for unit in ["%", "dB"] {
+            let mut two = harmonics(9, unit, &[&|n: f64| pulse(0.5)(n) / n, &pulse(0.5)]);
+            let named = |label: &str| Theory::suited(&two).into_iter().find(|t| t.label.starts_with(label));
+            let (square, triangle) = (named("Square wave, duty"), named("Triangle"));
+            let (a, b) = (two.add_theory(square, &look), two.add_theory(triangle, &look));
+            assert_eq!([two.level_of(a), two.level_of(b), two.level_of(0)], [Some(1), Some(0), None], "{unit}");
+            assert_eq!([two.traces[a].marker, two.traces[b].marker], [Marker::Dash, Marker::Circle]);
+            let f = render(&two, &look).frame;
+            let (at, bars) = (marks(&two).1, Bars::of(&two).unwrap());
+            // (the harmonics there are; none at zero)
+            assert_eq!(at.len(), 5, "{unit}: {at:?}");
+            two.traces[a].visible = false;
+            assert!(marks(&two).0 == Marker::Circle && marks(&two).1.len() == 5);
+            assert!((at[1][0] - f.px(bars.middle(1, 3.0).unwrap())).abs() < 0.01 && at[1][0] > f.px(3.0), "{unit}: {at:?}");
+            let dot = |trace: usize| two.dot_point(&Dot { trace, x: 3.0, ..Dot::default() }).unwrap();
+            assert_eq!((dot(a).0, dot(b).0), (bars.middle(1, 3.0).unwrap(), bars.middle(0, 3.0).unwrap()));
+        }
+        // bars beside those of the measurement, each with its value
+        fig.set_curve(i, Curve::Bars);
+        assert!(fig.traces[i].len() == 25 && fig.traces[i].has_bars() && fig.traces[i].values && fig.counts());
+        assert_eq!(fig.next_bar(3.0, 1, Some(i)), 4.0);
+        // on paper without colour the measured ones are solid, those worked out hatched
+        let inked = render(&fig, &Look::black()).inked.unwrap().0;
+        assert_eq!([0, i].map(|k| (inked.traces[k].shade, inked.traces[k].color)), [(Shade::Tint, Some(INKS[0])), (Shade::Rising, Some(INKS[0]))]);
+        // the measured ones as a line: n stays what it was
+        fig.set_curve(0, Curve::Lines);
+        fig.calculate();
+        assert!(!fig.counts() && calc(&fig, i).error.is_none(), "{:?}", calc(&fig, i).error);
+        // and a number of one's own may be called n
+        for formula in ["n = 2; 100/x^n", "100/n^2"] {
+            for curve in [Curve::Lines, Curve::Bars] {
+                fig.set_curve(0, curve);
+                fig.traces[i].calc.as_mut().unwrap().formula = formula.into();
+                fig.calculate();
+                assert!(calc(&fig, i).error.is_none() && (fig.traces[i].value_at(5.0).unwrap() - 4.0).abs() < 1e-3, "{formula}: {:?}", calc(&fig, i).error);
+            }
+        }
+        fig.traces[i].calc.as_mut().unwrap().formula = "100/m".into();
+        fig.calculate();
+        assert!(calc(&fig, i).error.as_deref().unwrap().contains('m'));
     }
 
     #[test]
