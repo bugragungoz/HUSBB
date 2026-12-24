@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Aún sin probar en el osciloscopio:** la versión de `main` (0.4.0, en desarrollo) supera las pruebas automáticas y funciona en modo demo, pero todavía no se ha probado con un DSO2D15 real.
+> **Aún sin probar en el osciloscopio:** [0.4.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.4.0) es una versión preliminar. Supera las pruebas automáticas y funciona en modo demo, pero todavía no se ha probado con un DSO2D15 real. La descarga de abajo es la 0.3.0.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="Logo de HUSBB: una onda senoidal verde en una pantalla de osciloscopio oscura">

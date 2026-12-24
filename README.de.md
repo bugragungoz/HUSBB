@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Noch nicht am Oszilloskop getestet:** Die Version auf `main` (0.4.0, in Entwicklung) besteht die automatischen Tests und läuft im Demo-Modus, wurde aber noch nicht an einem echten DSO2D15 ausprobiert.
+> **Noch nicht am Oszilloskop getestet:** [0.4.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.4.0) ist eine Vorabversion. Sie besteht die automatischen Tests und läuft im Demo-Modus, wurde aber noch nicht an einem echten DSO2D15 ausprobiert. Der Download unten ist 0.3.0.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB-Logo: eine grüne Sinuswelle auf einem dunklen Oszilloskop-Bildschirm">

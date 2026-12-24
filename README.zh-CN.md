@@ -1,5 +1,5 @@
 > [!NOTE]
-> **尚未在示波器上测试：** `main` 分支的版本（0.4.0，开发中）已通过自动测试，并可在演示模式下运行，但尚未在真实的 DSO2D15 上试用。
+> **尚未在示波器上测试：** [0.4.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.4.0) 是预发布版本。它已通过自动测试，并可在演示模式下运行，但尚未在真实的 DSO2D15 上试用。下方的下载链接为 0.3.0。
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB 标志：深色示波器屏幕上的绿色正弦波">

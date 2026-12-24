@@ -2,7 +2,13 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
+
+HUSBB 0.4.0 makes figures for reports out of what the scope shows, and the screen the place to work.
+New are a figure editor with vector export, theory and fitted curves beside the measurement, a
+harmonics view like a power analyser's, frequency response (Bode), pass/fail tests, sessions, setups,
+remote control, CAN, LIN and 1-Wire decoding, undo, and four more themes, among them the Hantek's own.
+**It has not been tried on a real DSO2D15 yet**, only by its automated tests and in demo mode.
 
 ### Added
 - **Four new themes, among them Hantek.** Hantek is the DSO2D15's own look, colour for colour
@@ -288,181 +294,6 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Circles that stay round.** *Equal scales* keeps a unit as long across as it is up, on a grid of
   squares, whatever is added to the page, through zooming and typed limits; XY figures made from a
   file have it as well.
-
-### Changed
-- **A tidier window.** Each tab of the side panel opens with what is used all the time; what is
-  seldom set (name, current, 20 MHz limit, invert, holdoff, noise reject) is under *More*, which
-  says when something in there is not as usual. Explanations are behind an info mark beside the
-  section's title in place of paragraphs. The toolbar has no second way to the help, GitHub is on
-  the status bar, and the Figure view shows one Export and not two. Its Open, Save and page of
-  panels are in one File menu; the inspector opens on what a figure needs, with *Page and text*,
-  *Legend and read-outs* and the traces' looks a click away. The Export and app menus are half as
-  long, with the rest in submenus. The state is one label (Triggered, Not triggered, Stopped), and
-  the sample rate and record length stand once, under the traces. The measurements to choose from
-  open on the usual ones, the settings of the spectrum, of figures and of CSV files on what matters
-  most, each with *More* below. Right-click menus leave out what cannot be done now, a graph has one
-  menu in place of a row of icons, and the list of keys (F1) opens on the page of the view.
-- **Nothing hides behind a box.** The spectrum's list of peaks has a column of its own beside the
-  plot, where it lay over it, and a trend's mean, σ and count stand in the line above it, where they
-  hid the newest points. The letters of the time cursors go to the bottom when a trace runs along the
-  top, and with the Hantek theme the trigger marker hangs from the top line, as on the scope.
-- **Volts along both axes of the XY view**, with the names of the two channels.
-- **A record on hold follows the settings.** A view, a window, a formula or a decoder chosen while a
-  record is held, or shown from the history, is worked out for that record.
-- **Pictures of the screen show the measurement alone**, without messages, switches and what the mouse
-  points at.
-- **Averaged spectra keep their average** when only the picture changes: the dB scale, the span, the
-  axis, the length of the peak list.
-- **Limits set by hand stay** when a trace is added to a figure, as long as it shows within them.
-- The first column of a CSV has whole numbers when it counts something, such as the harmonics.
-- **The spectrum and the harmonics go to a CSV file from every view**, not only while the FFT view
-  shows them.
-- **A figure's cursor read-out in textbook form.** t_A, t_B, Δt and 1/Δt for the time cursors,
-  f_A, f_B and Δf over frequency (with their ratio on a log axis), V_A, V_B and ΔV for levels, each
-  trace's value beside its name and a fitted curve's beside *Fit*, all lined up at the "=". Where no
-  corner is free it stands under the plot as a flat strip of a line or two, so the plot keeps its
-  width; *Below the plot* asks for that. The Hantek look keeps the scope's AX, BX and 1/|dX|.
-- **Notes count when the boxes look for a place**: the legend, the read-out and the table keep off
-  a text, an arrow or a box as they do off the traces. *Coloured edge* in a text's settings chooses
-  between an edge in its colour and a thin grey one like the legend's.
-- **Scripts within scripts.** e^{-t/τ_1} has its τ₁ lowered inside the exponent.
-- **Trace colours that stay apart.** Every theme has six more colours for the traces that are no
-  channel's - added and imported ones, references, trends - chosen by measuring how far they are
-  from the channels' and from each other, also for readers who tell red and green apart badly.
-  Before, two of six were the same in three of the themes. A reference has the same colour on the
-  screen and in a figure.
-- **Axes that end on a number, and names as they were written.** A record that ends one sample
-  before 3 ms has its axis go on to 3 ms, with the label. A column named `v_out`, `i_c` or `t` keeps
-  its case, and far decades on an axis without a unit read 10^-9 with a raised exponent, not 1e-9.
-- **Tables that line up.** The cursor read-out of a figure has the values of a trace under each
-  other. The table under a narrow graph moves its columns closer before it takes smaller letters,
-  and a trend's no longer lists an RMS.
-- **Graph images have exactly the pixels chosen**, opaque up to their edges.
-- **A file from another program opens on common axes.** Volts against time from a simulator or a
-  spreadsheet come up in the Plot style, all on one scale; the Scope style, each trace on a
-  scale and position of its own, is for the scope's CH1, CH2 and MATH, and a click away.
-- **Two vertical axes share one grid.** The numbers of a figure's right axis stand on the grid
-  lines of the left one, at round values on both - a gain in steps of 10 dB beside its phase in
-  steps of 45° - and a figure whose traces are all on the right has no empty left axis.
-- **Graphs name the unit once on screen too**, in the axis titles over plain numbers. Their legend
-  goes to the corner where it hides the least, the mean of a histogram and the σ lines of a
-  distribution show on the screen as they do in the file, and statistics at the markers have
-  their columns once there are markers.
-- **Graphs hold together in a small window.** As a graph narrows, its header moves the actions
-  into a menu, then calls the channels 1, 2 and M, then moves the settings of the graph into the
-  menu too, and the toolbar does likewise; before, controls ran over one another or off the edge.
-  The columns of the statistics keep inside the graph and never show half a number, and a legend
-  that would cover a good part of a small graph leaves the names to the table under it.
-- **Trends and distributions in the channels' colours**, and in the theme's for more of them,
-  on screen, in files and in figures alike. A trend is named after what it shows (Trend of
-  Frequency), its statistics have the digits to tell the values apart (999.60 Hz to 1.0008 kHz),
-  and an axis of counts has no halves. A legend that would only repeat an axis is left out.
-- **Marks at the edge of a figure's plot are whole**: the frame no longer runs over them.
-- **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
-  Bode view, instead of every 20 or 50.
-- **A figure goes by its title**, or by the file its data came from, in the toolbar and in the
-  names of its files. A quick export (E) replaces the figure's own earlier picture, never another
-  figure's of the same name.
-- **A shorter list of traces.** In the figure's inspector each trace is one line - the eye, a
-  sample of its line, the name - that folds out to its colour, line, points, curve, axis or scale
-  and shift.
-- **The labels of tracking dots keep off the traces.** They are narrower - the value over the
-  time or frequency - and go where they hide none of the traces, cursors and arrows, on a thin
-  leader when that is further away. Drag one to put it elsewhere.
-- **Levels in the spectrum are right wherever a tone falls.** A tone between two of the record's
-  own frequencies read up to 1.4 dB low with the Hann window and 3.9 dB with the rectangular one;
-  each peak is now read at its top, within a few hundredths of a dB. The curve is drawn with 16
-  times as many points, so a close look shows round lobes, and SNR, SINAD and ENOB need 7 periods on
-  the screen instead of 9 (Hann window).
-- **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
-  the PDF report, Copy, an inverted copy for print, the scope's own screen) and Data (CSV, TXT,
-  WAV, JSON, NumPy, spectrum CSV), then the export folder and the export settings. Sessions and
-  setups moved to the app menu.
-- **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
-  the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
-  figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
-- **The toolbars stay on one line** at any window width, theme and interface size: they measure
-  themselves, and as the window narrows, the main one drops the model name and the link's label,
-  then shows Single, Auto and Hold as icons, then puts the views in a drop-down. Those of the
-  Graphs and the Bode view and the line over the measurement table do likewise. Before, fixed
-  widths decided this, and a large interface size could push the right half off the window.
-- **The window goes down to 960 x 600** (1180 x 760 before), so all of it fits a 1920 x 1080
-  laptop screen at 150 %. The measurement table then shows the columns that fit whole, the value
-  and its limit first, where it used to cut a number in half.
-- **Every CSV is written in the CSV format of Settings**: waveform recordings, the measurement
-  log, graphs, Bode sweeps and spectra too, not only Export. Recordings, logs and Bode sweeps
-  carry the `#` lines with the scope's settings when the format has them.
-- Graph exports *as on screen* take the theme's colours (Paper exports white, Hantek black with
-  the scope's yellow and green) instead of one dark palette.
-
-### Fixed
-- **The FFT view of a held record said there was no spectrum** when the record had been taken in
-  another view.
-- The spectrum's list took the strongest line for the fundamental, whatever the harmonics were named
-  after: of a pulse whose 4th harmonic is the strongest it gave f0 as 4 kHz instead of 1 kHz, and a
-  THD to match. Noise alone no longer gets a THD.
-- *Harmonics* in the Figure view's *From screen* list took only the channel whose THD was being
-  measured when the FFT view was not in front.
-- Traces added to a figure from a file with a long name get a short one: those of a HUSBB export go
-  by its time, *CH1 (17:25:09)*.
-- A figure's table goes by the names of its traces: with CH2 renamed to Vout, its rows read *THD
-  Vout*, also after new data have come in.
-- The plot of a figure keeps its width as cursors come and go: the read-out goes to a free corner or
-  under the plot where it would be wider than the table.
-- Side lobes of the window are not listed as peaks any more: with 3 periods on the screen, a clean
-  sine had a line at 2.11 times its frequency, named H2.
-- **The THD of a clean sine is a bound**, *<0.41 %*, where no harmonic stands clear of the noise,
-  and the steps of the converter are not taken for harmonics of a small signal.
-- **Labels that could not be read in the Hantek theme**: the tags over the spectrum and the notes of a
-  graph were white on white, the cursors' times nearly so. A test now measures how every text stands
-  out from its ground, in all the themes; CH1 in Paper and the faint text of Lab are a little stronger
-  for it.
-- **Undo in a figure stopped at a selected text.** The slider of its size rounded the size on every
-  frame, each time as a change to undo, so Ctrl+Z went no further back.
-- The command search kept its full height under a short list of hits.
-- **Zooming out no longer closes the program.** With the trigger point moved off the middle, the
-  mouse wheel turned all the way out could end HUSBB at some time/div settings (1 µs/div with the
-  trigger one division away, for one): rounding left the record a hair shorter than itself.
-- **A figure file with impossible limits or page sizes** (damaged, or written by hand) opens with
-  its data fitted to the page.
-- A passive filter whose gain wavers about 0 dB in its pass band was given a phase margin; there
-  is one now only where the gain has risen above 0 dB.
-- A trend's first record was at 0.3 µs or so instead of 0 s.
-- The message at the end of a Bode sweep lay over the frequency axis; in the Bode view the line
-  beside the start button says it.
-- On the light themes, the channels in the Graphs view were darker than everywhere else.
-- HUSBB read through all the fonts of the computer at the start; exported images no longer need
-  them.
-- The small omega was drawn as the capital: "ω = 2πf" read "Ω = 2πf". The interface's font has
-  that shape for both; ω now comes from the next font that tells them apart.
-- Zoomed in, the scope screen's time labels ran out of digits (`1ms`, `1ms`, `1ms`); they now
-  share a unit and have as many digits as the step needs.
-- A reference waveform loaded from a CSV with decimal commas (`1,5;2,5`) was read in pieces, and
-  one with time in ms or µs on a time axis a thousand times too long. References now read every
-  form HUSBB writes.
-- Fitting a figure left out the last sample, so a peak at the very end of the data could fall
-  off the top of the plot.
-- Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
-  stack beside the dots, on a thin leader line when they have to move away.
-- A line in a figure now breaks where the data has a gap instead of joining across it.
-- Axis labels in steps of 1, 0.1 or 0.01 had a digit too many: `1.0kHz`, `2.0kHz` for 1 and 2 kHz.
-- A CSV saved by Turkish Excel in its ANSI code page (with ı, ş or ğ in a column's name), or a
-  UTF-16 file, failed to open ("stream did not contain valid UTF-8"). Figures, graphs and
-  references now read UTF-8, UTF-16 and the Windows Turkish code page.
-- A cursor value that is zero but for rounding (a sine read at its zero crossing) showed as
-  `-0.000nV`; it now reads `0V`.
-- In narrow windows, long captions in Settings and the figure's inspector ran past the panel and
-  drop-down lists pushed it wider; captions now wrap and lists keep to the panel's width.
-
-## [0.4.0] - 2026-12-10
-
-HUSBB 0.4.0 makes the scope screen the place to work - drag the traces and the trigger, right-click
-to measure, see where each value is taken, undo a drag or an auto setup with Ctrl+Z - and adds
-frequency response (Bode), pass/fail tests, sessions, setups, remote control, CAN, LIN and 1-Wire
-decoding and a user manual in English and Turkish.
-
-### Added
-
 #### On the screen and in the window
 - **Direct manipulation on the scope screen.** Drag a channel's marker to move its trace (math
   too), the T marker for the trigger level and the trigger point at the top for the horizontal
@@ -595,39 +426,111 @@ decoding and a user manual in English and Turkish.
   `--set timebase=<s>` sets the time base, `--set decodecsv=<file>` saves the decoded items.
 - **`HUSBB --help`** lists the command-line options; `--version` prints the version.
 
-### Fixed
-- HUSBB starts on macOS (with Metal; it only tried Direct3D 12 and Vulkan). On Linux it tries
-  Vulkan, then OpenGL, and no longer logs a failed Direct3D 12 start first.
-- A disabled button shows its label faded as well as its icon, so it no longer looks clickable;
-  the main button of a view takes the text colour its theme gives it.
-- The wave editor's point readout stays inside the plot near its right and top edges.
-- Without a VISA library the message says so once ("no VISA library (visa64.dll: ...)") instead
-  of twice; the command search lists the measurements in the order of the Measure tab.
-- The measurement log keeps the columns it started with when the measurement table changes.
-- Open folder and web links work on Linux and macOS too.
-- THD and the figures derived from it are no longer reported when the record holds too few periods
-  to separate the harmonics (a 3-period square wave read as 101 % THD); the spectrum says how many
-  periods are needed instead.
-- The rail of the history slider is visible in every theme.
-- A held or saved record is processed again when the analysis settings change (math, FFT,
-  decoding), instead of showing what it was first processed with.
-- Records are processed while the window is minimized or hidden: the measurement log, waveform
-  recording, limit and mask tests and a running Bode sweep no longer pause until the window is
-  shown again.
-- Labels of vertical markers in exported graphs no longer overlap.
-- Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
-  show the value alone; a marker's label is left out where it would run into the next item.
-- On Linux, a copied screen or graph stays on the clipboard after the copy instead of vanishing
-  with it.
-- Opening a setup or session from another PC no longer changes the remote-control switch and
-  port of this one.
-- The XY view labels its axes "1V/div" (it showed "1V/") with the channels' names, the y label up
-  the left edge where the status chips above no longer cover it in a small window; its phase
-  readout and that of the XY graph use the names too.
-- In the key list (F1) the line of the F key no longer runs into the next column; the command
-  search describes the Measure and Record tabs by what they hold.
-
 ### Changed
+- **A tidier window.** Each tab of the side panel opens with what is used all the time; what is
+  seldom set (name, current, 20 MHz limit, invert, holdoff, noise reject) is under *More*, which
+  says when something in there is not as usual. Explanations are behind an info mark beside the
+  section's title in place of paragraphs. The toolbar has no second way to the help, GitHub is on
+  the status bar, and the Figure view shows one Export and not two. Its Open, Save and page of
+  panels are in one File menu; the inspector opens on what a figure needs, with *Page and text*,
+  *Legend and read-outs* and the traces' looks a click away. The Export and app menus are half as
+  long, with the rest in submenus. The state is one label (Triggered, Not triggered, Stopped), and
+  the sample rate and record length stand once, under the traces. The measurements to choose from
+  open on the usual ones, the settings of the spectrum, of figures and of CSV files on what matters
+  most, each with *More* below. Right-click menus leave out what cannot be done now, a graph has one
+  menu in place of a row of icons, and the list of keys (F1) opens on the page of the view.
+- **Nothing hides behind a box.** The spectrum's list of peaks has a column of its own beside the
+  plot, where it lay over it, and a trend's mean, σ and count stand in the line above it, where they
+  hid the newest points. The letters of the time cursors go to the bottom when a trace runs along the
+  top, and with the Hantek theme the trigger marker hangs from the top line, as on the scope.
+- **Volts along both axes of the XY view**, with the names of the two channels.
+- **A record on hold follows the settings.** A view, a window, a formula or a decoder chosen while a
+  record is held, or shown from the history, is worked out for that record.
+- **Pictures of the screen show the measurement alone**, without messages, switches and what the mouse
+  points at.
+- **Averaged spectra keep their average** when only the picture changes: the dB scale, the span, the
+  axis, the length of the peak list.
+- **Limits set by hand stay** when a trace is added to a figure, as long as it shows within them.
+- The first column of a CSV has whole numbers when it counts something, such as the harmonics.
+- **The spectrum and the harmonics go to a CSV file from every view**, not only while the FFT view
+  shows them.
+- **A figure's cursor read-out in textbook form.** t_A, t_B, Δt and 1/Δt for the time cursors,
+  f_A, f_B and Δf over frequency (with their ratio on a log axis), V_A, V_B and ΔV for levels, each
+  trace's value beside its name and a fitted curve's beside *Fit*, all lined up at the "=". Where no
+  corner is free it stands under the plot as a flat strip of a line or two, so the plot keeps its
+  width; *Below the plot* asks for that. The Hantek look keeps the scope's AX, BX and 1/|dX|.
+- **Notes count when the boxes look for a place**: the legend, the read-out and the table keep off
+  a text, an arrow or a box as they do off the traces. *Coloured edge* in a text's settings chooses
+  between an edge in its colour and a thin grey one like the legend's.
+- **Scripts within scripts.** e^{-t/τ_1} has its τ₁ lowered inside the exponent.
+- **Trace colours that stay apart.** Every theme has six more colours for the traces that are no
+  channel's - added and imported ones, references, trends - chosen by measuring how far they are
+  from the channels' and from each other, also for readers who tell red and green apart badly.
+  Before, two of six were the same in three of the themes. A reference has the same colour on the
+  screen and in a figure.
+- **Axes that end on a number, and names as they were written.** A record that ends one sample
+  before 3 ms has its axis go on to 3 ms, with the label. A column named `v_out`, `i_c` or `t` keeps
+  its case, and far decades on an axis without a unit read 10^-9 with a raised exponent, not 1e-9.
+- **Tables that line up.** The cursor read-out of a figure has the values of a trace under each
+  other. The table under a narrow graph moves its columns closer before it takes smaller letters,
+  and a trend's no longer lists an RMS.
+- **Graph images have exactly the pixels chosen**, opaque up to their edges.
+- **A file from another program opens on common axes.** Volts against time from a simulator or a
+  spreadsheet come up in the Plot style, all on one scale; the Scope style, each trace on a
+  scale and position of its own, is for the scope's CH1, CH2 and MATH, and a click away.
+- **Two vertical axes share one grid.** The numbers of a figure's right axis stand on the grid
+  lines of the left one, at round values on both - a gain in steps of 10 dB beside its phase in
+  steps of 45° - and a figure whose traces are all on the right has no empty left axis.
+- **Graphs name the unit once on screen too**, in the axis titles over plain numbers. Their legend
+  goes to the corner where it hides the least, the mean of a histogram and the σ lines of a
+  distribution show on the screen as they do in the file, and statistics at the markers have
+  their columns once there are markers.
+- **Graphs hold together in a small window.** As a graph narrows, its header moves the actions
+  into a menu, then calls the channels 1, 2 and M, then moves the settings of the graph into the
+  menu too, and the toolbar does likewise; before, controls ran over one another or off the edge.
+  The columns of the statistics keep inside the graph and never show half a number, and a legend
+  that would cover a good part of a small graph leaves the names to the table under it.
+- **Trends and distributions in the channels' colours**, and in the theme's for more of them,
+  on screen, in files and in figures alike. A trend is named after what it shows (Trend of
+  Frequency), its statistics have the digits to tell the values apart (999.60 Hz to 1.0008 kHz),
+  and an axis of counts has no halves. A legend that would only repeat an axis is left out.
+- **Marks at the edge of a figure's plot are whole**: the frame no longer runs over them.
+- **Phase axes meet the right angles**: labels every 10, 15, 30, 45 or 90°, in figures and in the
+  Bode view, instead of every 20 or 50.
+- **A figure goes by its title**, or by the file its data came from, in the toolbar and in the
+  names of its files. A quick export (E) replaces the figure's own earlier picture, never another
+  figure's of the same name.
+- **A shorter list of traces.** In the figure's inspector each trace is one line - the eye, a
+  sample of its line, the name - that folds out to its colour, line, points, curve, axis or scale
+  and shift.
+- **The labels of tracking dots keep off the traces.** They are narrower - the value over the
+  time or frequency - and go where they hide none of the traces, cursors and arrows, on a thin
+  leader when that is further away. Drag one to put it elsewhere.
+- **Levels in the spectrum are right wherever a tone falls.** A tone between two of the record's
+  own frequencies read up to 1.4 dB low with the Hann window and 3.9 dB with the rectangular one;
+  each peak is now read at its top, within a few hundredths of a dB. The curve is drawn with 16
+  times as many points, so a close look shows round lobes, and SNR, SINAD and ENOB need 7 periods on
+  the screen instead of 9 (Hann window).
+- **The Export menu only exports**, in two sections: Image (Send to figure, the screen as PNG,
+  the PDF report, Copy, an inverted copy for print, the scope's own screen) and Data (CSV, TXT,
+  WAV, JSON, NumPy, spectrum CSV), then the export folder and the export settings. Sessions and
+  setups moved to the app menu.
+- **The scope screen's scale shows round values** (0 V, 1 V, 2 V...) with a tick at each, in
+  the colour of its trace; when the traces lie apart, each has its own scale beside it, as in
+  figures. Before, the divisions were labelled from CH1's offset (7.4 V, 6.4 V...).
+- **The toolbars stay on one line** at any window width, theme and interface size: they measure
+  themselves, and as the window narrows, the main one drops the model name and the link's label,
+  then shows Single, Auto and Hold as icons, then puts the views in a drop-down. Those of the
+  Graphs and the Bode view and the line over the measurement table do likewise. Before, fixed
+  widths decided this, and a large interface size could push the right half off the window.
+- **The window goes down to 960 x 600** (1180 x 760 before), so all of it fits a 1920 x 1080
+  laptop screen at 150 %. The measurement table then shows the columns that fit whole, the value
+  and its limit first, where it used to cut a number in half.
+- **Every CSV is written in the CSV format of Settings**: waveform recordings, the measurement
+  log, graphs, Bode sweeps and spectra too, not only Export. Recordings, logs and Bode sweeps
+  carry the `#` lines with the scope's settings when the format has them.
+- Graph exports *as on screen* take the theme's colours (Paper exports white, Hantek black with
+  the scope's yellow and green) instead of one dark palette.
 - Faster with long runs, lighter when idle. The Trend tab draws a run of hours (up to 200,000
   points a measurement) as fast as a short one, by drawing the first, lowest, highest and last
   point of each pixel column: about 11 ms a frame instead of 50 ms with 190,000 points. Trend and
@@ -662,6 +565,95 @@ decoding and a user manual in English and Turkish.
 - Code formatted with a checked-in `rustfmt.toml`; a duplicate number formatter and an unused
   argument of the WAV writer removed.
 
+### Fixed
+- **The FFT view of a held record said there was no spectrum** when the record had been taken in
+  another view.
+- The spectrum's list took the strongest line for the fundamental, whatever the harmonics were named
+  after: of a pulse whose 4th harmonic is the strongest it gave f0 as 4 kHz instead of 1 kHz, and a
+  THD to match. Noise alone no longer gets a THD.
+- *Harmonics* in the Figure view's *From screen* list took only the channel whose THD was being
+  measured when the FFT view was not in front.
+- Traces added to a figure from a file with a long name get a short one: those of a HUSBB export go
+  by its time, *CH1 (17:25:09)*.
+- A figure's table goes by the names of its traces: with CH2 renamed to Vout, its rows read *THD
+  Vout*, also after new data have come in.
+- The plot of a figure keeps its width as cursors come and go: the read-out goes to a free corner or
+  under the plot where it would be wider than the table.
+- Side lobes of the window are not listed as peaks any more: with 3 periods on the screen, a clean
+  sine had a line at 2.11 times its frequency, named H2.
+- **The THD of a clean sine is a bound**, *<0.41 %*, where no harmonic stands clear of the noise,
+  and the steps of the converter are not taken for harmonics of a small signal.
+- **Labels that could not be read in the Hantek theme**: the tags over the spectrum and the notes of a
+  graph were white on white, the cursors' times nearly so. A test now measures how every text stands
+  out from its ground, in all the themes; CH1 in Paper and the faint text of Lab are a little stronger
+  for it.
+- **Undo in a figure stopped at a selected text.** The slider of its size rounded the size on every
+  frame, each time as a change to undo, so Ctrl+Z went no further back.
+- The command search kept its full height under a short list of hits.
+- **Zooming out no longer closes the program.** With the trigger point moved off the middle, the
+  mouse wheel turned all the way out could end HUSBB at some time/div settings (1 µs/div with the
+  trigger one division away, for one): rounding left the record a hair shorter than itself.
+- **A figure file with impossible limits or page sizes** (damaged, or written by hand) opens with
+  its data fitted to the page.
+- A passive filter whose gain wavers about 0 dB in its pass band was given a phase margin; there
+  is one now only where the gain has risen above 0 dB.
+- A trend's first record was at 0.3 µs or so instead of 0 s.
+- The message at the end of a Bode sweep lay over the frequency axis; in the Bode view the line
+  beside the start button says it.
+- On the light themes, the channels in the Graphs view were darker than everywhere else.
+- HUSBB read through all the fonts of the computer at the start; exported images no longer need
+  them.
+- The small omega was drawn as the capital: "ω = 2πf" read "Ω = 2πf". The interface's font has
+  that shape for both; ω now comes from the next font that tells them apart.
+- Zoomed in, the scope screen's time labels ran out of digits (`1ms`, `1ms`, `1ms`); they now
+  share a unit and have as many digits as the step needs.
+- A reference waveform loaded from a CSV with decimal commas (`1,5;2,5`) was read in pieces, and
+  one with time in ms or µs on a time axis a thousand times too long. References now read every
+  form HUSBB writes.
+- Fitting a figure left out the last sample, so a peak at the very end of the data could fall
+  off the top of the plot.
+- Tracking-dot labels that came close (the harmonics of a spectrum) covered each other; they now
+  stack beside the dots, on a thin leader line when they have to move away.
+- A line in a figure now breaks where the data has a gap instead of joining across it.
+- Axis labels in steps of 1, 0.1 or 0.01 had a digit too many: `1.0kHz`, `2.0kHz` for 1 and 2 kHz.
+- A CSV saved by Turkish Excel in its ANSI code page (with ı, ş or ğ in a column's name), or a
+  UTF-16 file, failed to open ("stream did not contain valid UTF-8"). Figures, graphs and
+  references now read UTF-8, UTF-16 and the Windows Turkish code page.
+- A cursor value that is zero but for rounding (a sine read at its zero crossing) showed as
+  `-0.000nV`; it now reads `0V`.
+- In narrow windows, long captions in Settings and the figure's inspector ran past the panel and
+  drop-down lists pushed it wider; captions now wrap and lists keep to the panel's width.
+- HUSBB starts on macOS (with Metal; it only tried Direct3D 12 and Vulkan). On Linux it tries
+  Vulkan, then OpenGL, and no longer logs a failed Direct3D 12 start first.
+- A disabled button shows its label faded as well as its icon, so it no longer looks clickable;
+  the main button of a view takes the text colour its theme gives it.
+- The wave editor's point readout stays inside the plot near its right and top edges.
+- Without a VISA library the message says so once ("no VISA library (visa64.dll: ...)") instead
+  of twice; the command search lists the measurements in the order of the Measure tab.
+- The measurement log keeps the columns it started with when the measurement table changes.
+- Open folder and web links work on Linux and macOS too.
+- THD and the figures derived from it are no longer reported when the record holds too few periods
+  to separate the harmonics (a 3-period square wave read as 101 % THD); the spectrum says how many
+  periods are needed instead.
+- The rail of the history slider is visible in every theme.
+- A held or saved record is processed again when the analysis settings change (math, FFT,
+  decoding), instead of showing what it was first processed with.
+- Records are processed while the window is minimized or hidden: the measurement log, waveform
+  recording, limit and mask tests and a running Bode sweep no longer pause until the window is
+  shown again.
+- Labels of vertical markers in exported graphs no longer overlap.
+- Decoding: the ASCII line shows data bytes only (no addresses); boxes too narrow for their text
+  show the value alone; a marker's label is left out where it would run into the next item.
+- On Linux, a copied screen or graph stays on the clipboard after the copy instead of vanishing
+  with it.
+- Opening a setup or session from another PC no longer changes the remote-control switch and
+  port of this one.
+- The XY view labels its axes "1V/div" (it showed "1V/") with the channels' names, the y label up
+  the left edge where the status chips above no longer cover it in a small window; its phase
+  readout and that of the XY graph use the names too.
+- In the key list (F1) the line of the F key no longer runs into the next column; the command
+  search describes the Measure and Record tabs by what they hold.
+
 ## [0.3.0] - 2026-12-09
 
 ### Changed
@@ -692,7 +684,7 @@ decoding and a user manual in English and Turkish.
   live link switch that hands the front panel back, track cursors, markers, hold and one-click
   export. READMEs in seven languages; the C runtime is linked statically.
 
-[0.4.0]: https://github.com/bugragungoz/HUSBB/compare/f2ebaa6...HEAD
+[0.4.0]: https://github.com/bugragungoz/HUSBB/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bugragungoz/HUSBB/commit/f2ebaa6
 [0.2.0]: https://github.com/bugragungoz/HUSBB/commit/50876f0
 [0.1.0]: https://github.com/bugragungoz/HUSBB/commit/2f3cb63

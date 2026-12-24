@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Henüz cihazda test edilmedi:** `main` dalındaki sürüm (0.4.0, geliştiriliyor) otomatik testlerden geçti ve demo modunda çalışıyor, ama gerçek bir DSO2D15 ile henüz denenmedi.
+> **Henüz cihazda test edilmedi:** [0.4.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.4.0) bir ön sürümdür. Otomatik testlerden geçti ve demo modunda çalışıyor, ama gerçek bir DSO2D15 ile henüz denenmedi. Aşağıdaki indirme bağlantısı 0.3.0 içindir.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logosu: koyu osiloskop ekranında yeşil bir sinüs dalgası">
