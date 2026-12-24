@@ -31,6 +31,7 @@ use husbb::fit::Model;
 mod curves;
 mod defaults;
 mod harmonics;
+mod phasors;
 mod sheet;
 mod table;
 pub use table::take_auto;
@@ -1730,6 +1731,7 @@ pub enum Act {
     FromSpectrum,
     FromHarmonics,
     FromXy,
+    FromPhasors,
     FromBode,
     /// A graph of the Graphs view.
     FromGraph(usize),
@@ -1939,6 +1941,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                 (Act::FromSpectrum, "Spectrum (FFT)", "dBV against frequency, the peaks and the distortion", have_record),
                 (Act::FromHarmonics, "Harmonics", "A bar for each harmonic: its share of the fundamental, with the THD", have_record),
                 (Act::FromXy, "XY", "CH2 against CH1: a Lissajous figure, a characteristic", have_record),
+                (Act::FromPhasors, "Phasors", "The fundamentals as arrows, RMS value and angle; with a voltage and a current the impedance too", have_record),
                 (Act::FromBode, "Bode sweep", "Gain and phase against frequency, the -3 dB points and the margins", true),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).on_hover_text(tip).clicked() {
@@ -1956,7 +1959,7 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if main.on_hover_text("A new figure of the record on the screen, with its cursors, markers and measurements").clicked() && have_record {
             act = Some(Act::FromScreen);
         }
-        caret.on_hover_text("From the spectrum, the harmonics, the XY view or the Bode sweep");
+        caret.on_hover_text("From the spectrum, the harmonics, the XY view, the phasors or the Bode sweep");
         if ed.fig.is_some() {
             let name = ed.name().unwrap_or_else(|| "Untitled figure".to_string());
             let text = if ed.dirty { format!("{name} •") } else { name };
@@ -2018,6 +2021,8 @@ fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     ui.label(RichText::new(tip).size(12.0).color(t.faint));
     act
 }
+
+const NO_PHASORS: &str = "phasors need two traces on that repeat with the same frequency";
 
 /// The page, drawn and edited. Returns its rectangle and anything for the app to do.
 fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (Rect, Option<Act>) {
@@ -3740,6 +3745,10 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         Act::FromXy => match d.and_then(|d| super::graph::xy_figure(app, d)) {
             Some(fig) => open(app, fig, "The XY plot"),
             None => app.snack("Error: XY needs CH1 and CH2 on"),
+        },
+        Act::FromPhasors => match d.map(|d| app.with_harmonics(d, [true; 3])).and_then(|d| phasors::figure(&app.prefs, &d)) {
+            Some(fig) => open(app, fig, "The phasor diagram"),
+            None => app.snack(format!("Error: {NO_PHASORS}")),
         },
         Act::FromGraph(i) => match super::graph::figure(app, i, d) {
             Some(fig) => open(app, fig, "The graph"),

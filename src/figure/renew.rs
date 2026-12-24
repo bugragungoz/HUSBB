@@ -16,6 +16,8 @@ pub enum Origin {
     Harmonics,
     /// What each harmonic carries of the power.
     Power,
+    /// The fundamentals as arrows.
+    Phasors,
     Xy,
     /// A frequency response.
     Bode,

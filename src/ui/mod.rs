@@ -2508,7 +2508,8 @@ impl HusbbApp {
                 }
                 // a finished Bode sweep, or after a few records what the view shows
                 "figure" if v == "bode" && self.bode.done() => figure_view::run(self, figure_view::Act::FromBode, Some(d)),
-                "figure" if v != "bode" && records >= v.parse().unwrap_or(4) => {
+                "figure" if v == "phasors" && records >= 4 => figure_view::run(self, figure_view::Act::FromPhasors, Some(d)),
+                "figure" if v != "bode" && v != "phasors" && records >= v.parse().unwrap_or(4) => {
                     figure_view::run(self, figure_view::Act::FromScreen, Some(d));
                 }
                 "record" if records >= 2 => dock::start_recording(self),

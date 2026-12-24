@@ -264,6 +264,10 @@ remote control, CAN, LIN and 1-Wire decoding, undo, and four more themes, among 
   can be in watts: upwards what the load takes, downwards what flows back, with P, the power factor,
   S, Q, cos φ and the part of the mean values beside them, and the angle between voltage and current
   of each harmonic. Goes into figures and the CSV file like the others.
+- **Phasor diagrams for reports.** *From screen > Phasors* in the Figure view draws the fundamentals of
+  the traces as arrows, as long as their RMS values and turned by their phases, on axes with equal
+  scales. With a voltage and a current the table has |Z|, its angle, R, X and the L or C in series;
+  U puts a new record into it.
 - **The harmonics for scripts**: `:HARMonics:RMS?`, `PERCent?`, `PHASe?`, `FUNDamental?` of a trace and
   `:HARMonics:POWer?` answer with a value for each order.
 - **THD as a measurement**, in the table with the others: the 2nd to the 50th harmonic together, in

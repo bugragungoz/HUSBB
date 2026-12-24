@@ -32,7 +32,7 @@ impl Settable {
             stats: !trend && fig.table.iter().any(|r| !r.stats.is_empty()),
             info: !fig.info.is_empty(),
             legend: fig.visible().nth(1).is_some(),
-            curves: !matches!(from, Origin::Spectrum | Origin::Harmonics | Origin::Power | Origin::Bode),
+            curves: !matches!(from, Origin::Spectrum | Origin::Harmonics | Origin::Power | Origin::Phasors | Origin::Bode),
             file: *from == Origin::File,
         }
     }
@@ -50,7 +50,7 @@ fn graph_kind(fig: &Figure) -> Option<graph::Kind> {
 impl FigurePrefs {
     /// The page of a new figure of what `fig` shows.
     pub(super) fn page_of(&self, fig: &Figure) -> Page {
-        let xy = fig.made.from == Origin::Xy || graph_kind(fig) == Some(graph::Kind::Xy) || fig.made.from == Origin::File && fig.is_xy();
+        let xy = matches!(fig.made.from, Origin::Xy | Origin::Phasors) || graph_kind(fig) == Some(graph::Kind::Xy) || fig.made.from == Origin::File && fig.is_xy();
         if xy { self.page_xy() } else { self.page() }
     }
 

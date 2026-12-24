@@ -41,6 +41,7 @@ fn called(part: &Origin) -> String {
         Origin::Spectrum => "the spectrum".into(),
         Origin::Harmonics => "the harmonics".into(),
         Origin::Power => "the power of the harmonics".into(),
+        Origin::Phasors => "the phasors".into(),
         Origin::Xy => "the XY view".into(),
         Origin::Bode => "the Bode sweep".into(),
         Origin::Graph(settings) => format!("the {} graph", graph::kind_of(settings).map_or("same", graph::Kind::name)),
@@ -92,6 +93,7 @@ pub fn harmonics_of(ed: &FigureEditor) -> Option<[bool; 3]> {
     match fig.made.from {
         Origin::Harmonics => Some(channels(fig)),
         Origin::Power => Some([true, true, false]),
+        Origin::Phasors => Some([true; 3]),
         _ => None,
     }
 }
@@ -120,6 +122,10 @@ pub(super) fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) ->
         Origin::Harmonics => {
             let d = app.with_harmonics(record?, show);
             harmonics::again(app, &d, fig, show).ok_or("the channels of the figure are off, or do not repeat in this record")?
+        }
+        Origin::Phasors => {
+            let d = app.with_harmonics(record?, [true; 3]);
+            phasors::figure(&app.prefs, &d).ok_or(NO_PHASORS)?
         }
         Origin::Xy => graph::xy_figure(app, record?).ok_or("XY needs CH1 and CH2 on")?,
         Origin::Graph(settings) => {
@@ -265,8 +271,8 @@ pub fn takes(ed: &FigureEditor, view: ViewMode) -> bool {
     let Some(of) = ed.fig.as_ref().and_then(part) else { return false };
     match view {
         ViewMode::Time => of == Origin::Screen,
-        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum | Origin::Harmonics | Origin::Power),
-        ViewMode::Fft => matches!(of, Origin::Spectrum | Origin::Harmonics | Origin::Power),
+        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum | Origin::Harmonics | Origin::Power | Origin::Phasors),
+        ViewMode::Fft => matches!(of, Origin::Spectrum | Origin::Harmonics | Origin::Power | Origin::Phasors),
         ViewMode::Xy => of == Origin::Xy,
         ViewMode::Bode => of == Origin::Bode,
         ViewMode::Graphs => matches!(of, Origin::Graph(_)),

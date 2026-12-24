@@ -556,6 +556,14 @@ With **Limits** on in the harmonics view the figure has them too: a dash across 
 the table that says what is over. The curve button adds the dashes later. They follow a new record,
 and are formulas like the others: `en50160(n)` in percent, `iec61000a(n)` in amperes.
 
+**From screen > Phasors** (or *Phasor diagram* in the search) draws the fundamentals of CH1, CH2 and
+MATH as arrows: as long as the RMS value, turned by the phase from the voltage, or from CH1 where both
+are voltages. An arrow that points down is behind it. A current is drawn at a round scale that its name
+tells (*1 A as 50 mV*), and the table has the impedance at that frequency: |Z|, its angle, the
+resistance R, the reactance X and the L or C that makes it in series with R. With `ch1-ch2` as MATH, the
+three voltages of an RC or RL circuit close their triangle. The traces must repeat with the same
+frequency.
+
 With the height of the bars in **W** the figure shows what each harmonic carries of the power, with P,
 S, the power factor, cos φ and both THDs in the table.
 

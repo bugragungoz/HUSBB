@@ -133,6 +133,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         v.push(Entry::new(format!("View: {name}"), "F", Act::View(view), app.prefs.view != view || view == ViewMode::Fft && bars));
         if view == ViewMode::Fft {
             let there = bars && matches!(app.prefs.view, ViewMode::Split | ViewMode::Fft);
+            v.push(Entry::new("Figure: Phasor diagram (RMS, angle, impedance)", "", Act::Figure(super::figure_view::Act::FromPhasors), d.is_some()));
             v.push(Entry::new("View: Harmonics as bars (THD, power analyser)", "", Act::Harmonics, !there));
             v.push(Entry::new(
                 "View: Power of the harmonics (voltage \u{d7} current)",

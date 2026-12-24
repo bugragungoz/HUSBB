@@ -568,6 +568,13 @@ Harmonik görünümünde **Limits** açıksa sınırlar figüre de geçer: her �
 tabloda neyin aştığını söyleyen bir satır. Eğri düğmesi çizgileri sonradan da ekler. Yeni kaydı izlerler
 ve öbürleri gibi formüldürler: `en50160(n)` yüzde, `iec61000a(n)` amper olarak.
 
+**From screen > Phasors** (ya da aramada *Phasor diagram*) CH1, CH2 ve MATH'in temel bileşenlerini ok
+olarak çizer: boyu RMS değeri, açısı gerilime göre, iki kanal da gerilimse CH1'e göre fazıdır. Aşağı
+bakan ok geridedir. Akım, adında yazan yuvarlak bir ölçekle çizilir (*1 A as 50 mV*). Tabloda o
+frekanstaki empedans durur: |Z|, açısı, direnç R, reaktans X ve R'ye seri olarak onu veren L ya da C.
+MATH `ch1-ch2` iken bir RC ya da RL devresinin üç gerilimi üçgenini kapatır. İzler aynı frekansla
+tekrarlanmalıdır.
+
 Çubukların yüksekliği **W** iken figür her harmoniğin taşıdığı gücü gösterir; tablosunda P, S, güç
 faktörü, cos φ ve iki THD bulunur.
 
