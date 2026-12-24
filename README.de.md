@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.0 wurde noch nicht an einem echten Oszilloskop getestet.** Die vorige Version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), habe ich an meinem eigenen DSO2D15 ein wenig ausprobiert. Die neue hat bisher nur die automatischen Tests bestanden und lief im Demo-Modus; wichtige Werte bitte mit dem Bildschirm des Oszilloskops vergleichen. Falls etwas nicht funktioniert: zurück zu v0.3.0 und ein Issue öffnen.
+> **v0.4.1 wurde noch nicht an einem echten Oszilloskop getestet.** Die vorige Version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), habe ich an meinem eigenen DSO2D15 ein wenig ausprobiert. Die neue hat bisher nur die automatischen Tests bestanden und lief im Demo-Modus; wichtige Werte bitte mit dem Bildschirm des Oszilloskops vergleichen. Falls etwas nicht funktioniert: zurück zu v0.3.0 und ein Issue öffnen.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB-Logo: eine grüne Sinuswelle auf einem dunklen Oszilloskop-Bildschirm">
@@ -36,31 +36,23 @@ geschrieben.
 - **Bode-Diagramm:** Verstärkung und Phase, mit dem eingebauten Generator durchfahren.
 - **Generator:** alle Signalformen und ein Editor für eigene.
 - **Dekodierung:** UART, I2C, SPI, CAN, LIN und 1-Wire.
+- **Skripte:** Python, MATLAB oder LabVIEW liest Messwerte und ändert Einstellungen; [Anleitung](docs/REMOTE.md) (Englisch).
 
-| Abbildungseditor | Oberwellen |
+![Vom Bildschirm des Oszilloskops zur Abbildung im Bericht](docs/demo-figure.gif)
+
+| Oberwellen | Sieben Designs, eines wie das Oszilloskop selbst |
 |---|---|
-| ![Abbildungseditor](docs/screenshot-figure.png) | ![Oberwellen](docs/figure-harmonics.png) |
+| ![Oberwellen](docs/figure-harmonics.png) | ![Sieben Designs, eines wie das Oszilloskop selbst](docs/demo-themes.gif) |
 
 ## Installation
 
-1. **Eine** der Dateien von [Releases](https://github.com/bugragungoz/HUSBB/releases) herunterladen: `HUSBB-0.4.0-x64.msi` (Installation) oder `HUSBB-0.4.0.exe` (portabel, ohne Installation).
+1. **Eine** der Dateien von [Releases](https://github.com/bugragungoz/HUSBB/releases) herunterladen: `HUSBB-0.4.1-x64.msi` (Installation) oder `HUSBB-0.4.1.exe` (portabel, ohne Installation).
 2. Falls keine VISA vorhanden ist, eine installieren: Keysight IO Libraries oder R&S VISA. Fehlt sie, zeigt HUSBB einen Link.
 3. Den **hinteren** USB-Anschluss des Oszilloskops mit einem PC (Windows 10 oder 11, 64 Bit) verbinden und HUSBB starten.
 4. HUSBB ist nicht signiert. Falls SmartScreen fragt: **Weitere Informationen** > **Trotzdem ausführen**.
 
 Bricht die Verbindung immer wieder ab, hilft ein einfacher USB-2.0-Hub dazwischen; an meinem Laptop war das die Lösung.
 Mehr dazu [im Handbuch](docs/MANUAL.md#15-troubleshooting).
-
-## Entwicklung
-
-Mit [Rust](https://rustup.rs) (stable):
-
-```bash
-cargo run --release -- --demo   # simuliertes Oszilloskop, ohne Hardware
-cargo test                      # Tests
-```
-
-Installationspaket, Kommandozeilenoptionen und Aufbau des Codes: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Das USB-Protokoll: [docs/PROTOCOL.md](docs/PROTOCOL.md). Steuerung per Skript: [docs/REMOTE.md](docs/REMOTE.md). (Alle auf Englisch.)
 
 ## Wie es entstanden ist
 

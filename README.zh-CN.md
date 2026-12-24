@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.0 尚未在真实示波器上测试。** 上一个版本 [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0) 我在自己的 DSO2D15 上简单试用过。新版本目前只通过了自动测试，并在演示模式下运行过，因此重要的数值请与示波器自身的屏幕核对。如果出现问题，请退回 v0.3.0 并提交 issue。
+> **v0.4.1 尚未在真实示波器上测试。** 上一个版本 [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0) 我在自己的 DSO2D15 上简单试用过。新版本目前只通过了自动测试，并在演示模式下运行过，因此重要的数值请与示波器自身的屏幕核对。如果出现问题，请退回 v0.3.0 并提交 issue。
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB 标志：深色示波器屏幕上的绿色正弦波">
@@ -34,30 +34,22 @@ HUSBB 是一款用于 **Hantek（汉泰）DSO2D15** 示波器的 Windows 应用�
 - **波特图：** 用内置信号发生器扫频得到的增益和相位。
 - **信号发生器：** 全部波形，以及自定义波形编辑器。
 - **解码：** UART、I2C、SPI、CAN、LIN 和 1-Wire。
+- **脚本：** Python、MATLAB 或 LabVIEW 可读取测量值并更改设置；[说明](docs/REMOTE.md)（英文）。
 
-| 图编辑器 | 谐波 |
+![从示波器屏幕到报告插图](docs/demo-figure.gif)
+
+| 谐波 | 七种主题，其中一种与示波器本身一致 |
 |---|---|
-| ![图编辑器](docs/screenshot-figure.png) | ![谐波](docs/figure-harmonics.png) |
+| ![谐波](docs/figure-harmonics.png) | ![七种主题，其中一种与示波器本身一致](docs/demo-themes.gif) |
 
 ## 安装
 
-1. 从 [Releases](https://github.com/bugragungoz/HUSBB/releases) 下载**其中一个**：`HUSBB-0.4.0-x64.msi`（安装包）或 `HUSBB-0.4.0.exe`（便携版，无需安装）。
+1. 从 [Releases](https://github.com/bugragungoz/HUSBB/releases) 下载**其中一个**：`HUSBB-0.4.1-x64.msi`（安装包）或 `HUSBB-0.4.1.exe`（便携版，无需安装）。
 2. 如果没有 VISA，请安装：Keysight IO Libraries 或 R&S VISA。缺少时 HUSBB 会显示链接。
 3. 将示波器**背面**的 USB 口连接到 64 位 Windows 10 或 11 电脑，然后启动 HUSBB。
 4. HUSBB 没有代码签名。如果 SmartScreen 弹出提示：**更多信息** > **仍要运行**。
 
 如果连接反复断开，请在中间接一个普通的 USB 2.0 集线器；在我的笔记本电脑上这解决了问题。详见[手册](docs/MANUAL.md#15-troubleshooting)。
-
-## 开发
-
-需要 [Rust](https://rustup.rs)（stable）：
-
-```bash
-cargo run --release -- --demo   # 模拟示波器，无需硬件
-cargo test                      # 测试
-```
-
-安装包、命令行选项和代码结构：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。USB 协议：[docs/PROTOCOL.md](docs/PROTOCOL.md)。脚本控制：[docs/REMOTE.md](docs/REMOTE.md)。（均为英文）
 
 ## 如何做出来的
 

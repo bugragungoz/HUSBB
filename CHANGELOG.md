@@ -2,6 +2,30 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-24
+
+**Not yet tried on a real DSO2D15**, like 0.4.0; the new window frame has not been seen on Windows yet.
+
+### Added
+- **HUSBB runs once.** Started again, by its icon or by opening a file with it, it brings the window
+  that is there to the front and opens the file in it.
+- **A title bar of its own.** The toolbar is the title bar, in the colours of the theme: drag it to
+  move the window, double-click it to fill the screen or to get the size back. *Settings > Appearance*
+  brings the bar of the system back.
+- **The window fills the screen when HUSBB starts** (can be switched off beside it).
+
+### Changed
+- *Settings > Remote control* says what it is for and what it lets a script do, and has an example for
+  Python, MATLAB and PyVISA to copy.
+- *Details in the file* is on or off; the names in it are no longer a setting.
+- The READMEs show the program at work and leave the development notes to docs/DEVELOPMENT.md.
+
+### Fixed
+- The page of the empty Figure view, and other views with fewer panels, showed for one frame in the
+  wrong place and then jumped down.
+- The page that tells of the connection moved up and down while the scope was looked for.
+- Dragging over the text of the empty Figure view marked it.
+
 ## [0.4.0] - 2026-12-24
 
 HUSBB 0.4.0 makes figures for reports out of what the scope shows, and the screen the place to work.

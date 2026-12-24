@@ -57,11 +57,13 @@ pub struct RemoteCtl {
     pub served: u64,
     /// The port as being typed in Settings.
     pub port_edit: Option<String>,
+    /// The language of the example in Settings.
+    pub example: usize,
 }
 
 impl Default for RemoteCtl {
     fn default() -> Self {
-        Self { server: None, tried: None, error: None, errors: VecDeque::new(), waiting: Vec::new(), wave_source: Source::Ch1, served: 0, port_edit: None }
+        Self { server: None, tried: None, error: None, errors: VecDeque::new(), waiting: Vec::new(), wave_source: Source::Ch1, served: 0, port_edit: None, example: 0 }
     }
 }
 

@@ -1,5 +1,5 @@
 > [!WARNING]
-> **La v0.4.0 todavía no se ha probado con un osciloscopio real.** La versión anterior, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), la probé un poco con mi propio DSO2D15. La nueva solo ha pasado las pruebas automáticas y se ha usado en modo demo, así que compara los valores importantes con la pantalla del osciloscopio. Si algo no funciona, vuelve a la v0.3.0 y abre un issue.
+> **La v0.4.1 todavía no se ha probado con un osciloscopio real.** La versión anterior, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), la probé un poco con mi propio DSO2D15. La nueva solo ha pasado las pruebas automáticas y se ha usado en modo demo, así que compara los valores importantes con la pantalla del osciloscopio. Si algo no funciona, vuelve a la v0.3.0 y abre un issue.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="Logo de HUSBB: una onda senoidal verde en una pantalla de osciloscopio oscura">
@@ -36,31 +36,23 @@ DSO2D15.
 - **Diagrama de Bode:** ganancia y fase, barridas con el generador incorporado.
 - **Generador:** todas sus formas de onda y un editor para las tuyas.
 - **Decodificación:** UART, I2C, SPI, CAN, LIN y 1-Wire.
+- **Scripts:** Python, MATLAB o LabVIEW leen medidas y cambian ajustes; [cómo](docs/REMOTE.md) (en inglés).
 
-| Editor de figuras | Armónicos |
+![De la pantalla del osciloscopio a una figura para el informe](docs/demo-figure.gif)
+
+| Armónicos | Siete temas, uno de ellos como el propio osciloscopio |
 |---|---|
-| ![Editor de figuras](docs/screenshot-figure.png) | ![Armónicos](docs/figure-harmonics.png) |
+| ![Armónicos](docs/figure-harmonics.png) | ![Siete temas, uno de ellos como el propio osciloscopio](docs/demo-themes.gif) |
 
 ## Instalación
 
-1. Descarga **uno** de estos archivos de [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.0-x64.msi` (instalador) o `HUSBB-0.4.0.exe` (portátil, sin instalación).
+1. Descarga **uno** de estos archivos de [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.1-x64.msi` (instalador) o `HUSBB-0.4.1.exe` (portátil, sin instalación).
 2. Instala una VISA si no la tienes: Keysight IO Libraries o R&S VISA. Si falta, HUSBB muestra un enlace.
 3. Conecta el puerto USB **trasero** del osciloscopio a un PC con Windows 10 u 11 de 64 bits y abre HUSBB.
 4. HUSBB no está firmado. Si SmartScreen pregunta: **Más información** > **Ejecutar de todas formas**.
 
 Si la conexión se corta a menudo, pon un hub USB 2.0 sencillo en medio; en mi portátil eso lo solucionó. Más en
 [el manual](docs/MANUAL.md#15-troubleshooting).
-
-## Desarrollo
-
-Con [Rust](https://rustup.rs) (stable):
-
-```bash
-cargo run --release -- --demo   # osciloscopio simulado, sin hardware
-cargo test                      # pruebas
-```
-
-Instalador, opciones de línea de comandos y estructura del código: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). El protocolo USB: [docs/PROTOCOL.md](docs/PROTOCOL.md). Control desde scripts: [docs/REMOTE.md](docs/REMOTE.md). (Todo en inglés.)
 
 ## Cómo se hizo
 

@@ -11,25 +11,22 @@ use super::theme::ThemeId;
 use super::{HusbbApp, MODEL, figure_view};
 
 /// Who made the images, written into their files where no one sees it but who looks: EXIF, XMP and
-/// PNG texts, SVG metadata, the PDF's information.
+/// PNG texts, SVG metadata, the PDF's information. On or off: whose they are is not a setting.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Details {
     pub on: bool,
-    pub author: String,
-    pub link: String,
 }
 
 impl Default for Details {
     fn default() -> Self {
-        Details { on: true, author: husbb::figure::AUTHOR.into(), link: husbb::figure::LINK.into() }
+        Details { on: true }
     }
 }
 
 /// The details for an image, unless they are switched off.
 pub fn card(app: &HusbbApp, title: impl Into<String>, description: impl Into<String>, source: impl Into<String>) -> Option<Card> {
-    let d = &app.prefs.details;
-    d.on.then(|| Card::new(&d.author, &d.link).titled(title, description, source))
+    app.prefs.details.on.then(|| Card::new(husbb::figure::AUTHOR, husbb::figure::LINK).titled(title, description, source))
 }
 
 /// An SVG file with the details, when there are.

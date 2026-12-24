@@ -9,9 +9,12 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::Backends;
+use husbb::single::{self, Instance, Start};
 
 mod ui;
 
@@ -149,6 +152,11 @@ fn native_options(backends: Backends) -> eframe::NativeOptions {
         .with_inner_size([1440.0, 880.0])
         // (a 15" laptop at 150 % has 1280 x 720 of these, less the taskbar)
         .with_min_inner_size([960.0, 600.0]);
+    // the toolbar is the title bar and the window fills the screen (both can be switched off in
+    // Settings, which are read once the window is there); pictures for the manual have neither
+    if !takes_picture() {
+        viewport = viewport.with_decorations(!ui::OWN_FRAME).with_maximized(true);
+    }
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(icon);
     }
@@ -157,9 +165,45 @@ fn native_options(backends: Backends) -> eframe::NativeOptions {
     eframe::NativeOptions { viewport, wgpu_options: WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }, ..Default::default() }
 }
 
-fn run(backends: Backends) -> eframe::Result {
+fn run(backends: Backends, instance: Option<Arc<Instance>>) -> eframe::Result {
     let opts = ui::options_from_args();
-    eframe::run_native(ui::APP_NAME, native_options(backends), Box::new(move |cc| Ok(Box::new(ui::HusbbApp::new(cc, opts)))))
+    eframe::run_native(ui::APP_NAME, native_options(backends), Box::new(move |cc| Ok(Box::new(ui::HusbbApp::new(cc, opts, instance)))))
+}
+
+/// Automation: a picture of the window is saved, then HUSBB quits.
+fn takes_picture() -> bool {
+    std::env::args().any(|a| a == "--screenshot")
+}
+
+/// HUSBB runs once: two copies would fight over the scope's USB connection, the settings and the
+/// log. A second start brings the window that is there to the front, with the files it was given.
+/// `Err`: there is nothing left to do for this one.
+fn only_copy() -> Result<Option<Arc<Instance>>, ()> {
+    // that runs beside the window
+    if takes_picture() {
+        return Ok(None);
+    }
+    let Some(dir) = data_dir() else { return Ok(None) };
+    match single::start(&dir, "husbb", &ui::options_from_args().open, Duration::from_secs(10)) {
+        Ok(Start::First(i)) => Ok(Some(Arc::new(i))),
+        Ok(Start::HandedOver) => {
+            println!("HUSBB is already running: its window was brought to the front.");
+            Err(())
+        }
+        Ok(Start::NoAnswer) => {
+            let _ = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Info)
+                .set_title("HUSBB is already running")
+                .set_description("HUSBB is already running but does not answer. Look for an open file dialog of it, or end it and start it again.")
+                .show();
+            Err(())
+        }
+        // no locks in this folder: better two copies than none
+        Err(e) => {
+            eprintln!("cannot tell whether HUSBB runs already: {e}");
+            Ok(None)
+        }
+    }
 }
 
 fn main() {
@@ -168,6 +212,8 @@ fn main() {
         print_info(&text);
         return;
     }
+    // (before the log: a second start must not empty the first one's)
+    let Ok(instance) = only_copy() else { return };
     init_logging();
     install_panic_hook();
     // an explicit WGPU_BACKEND wins
@@ -179,7 +225,7 @@ fn main() {
     let mut last = None;
     for b in tries {
         log::info!("starting with graphics backends {b:?}");
-        match run(b) {
+        match run(b, instance.clone()) {
             Ok(()) => return,
             Err(e) => {
                 log::warn!("graphics backends {b:?} failed: {e}");

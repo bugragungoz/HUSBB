@@ -204,7 +204,8 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared) -> Rect {
     if w < 260.0 || outer.height() < 140.0 {
         return outer;
     }
-    // centred on the height it had last frame; the page scrolls when the screen is short
+    // centred on the tallest it has been: the steps come and go while the scope is looked for, and
+    // the page must not move with them; it scrolls when the screen is short
     let id = egui::Id::unique("husbb_connect_page");
     let last_h: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(380.0);
     let max_h = outer.height() - 32.0;
@@ -217,9 +218,9 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared) -> Rect {
         page(app, ui, &g, max_h - 40.0);
     });
     let h = resp.response.rect.height();
-    if (h - last_h).abs() > 0.5 {
+    if h > last_h + 0.5 {
         ui.ctx().data_mut(|d| d.insert_temp(id, h));
-        ui.ctx().request_repaint();
+        ui.ctx().request_discard("the page's height");
     }
     if g.steps.iter().any(|s| s.mark == Mark::Busy) {
         ui.ctx().request_repaint_after(Duration::from_millis(70));

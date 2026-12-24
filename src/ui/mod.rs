@@ -31,6 +31,7 @@ pub mod theme;
 mod timeline;
 mod undo;
 mod widgets;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -50,6 +51,7 @@ use icons::Icon;
 use screen::{CursorMode, Interp, RefTrace, ScreenAction, Tags, TimeInput, TimeView};
 use spectrum_view::SpecView;
 
+pub use window::DEFAULT_OWN as OWN_FRAME;
 pub const APP_NAME: &str = "HUSBB";
 /// The user manual online, in English and in Turkish.
 const MANUAL_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/MANUAL.md";
@@ -140,6 +142,10 @@ pub struct Prefs {
     /// The math channel's formula (over ch1, ch2 and t) and its unit.
     pub math_formula: String,
     pub math_unit: String,
+    /// The toolbar is the title bar, in the theme's colours.
+    pub own_frame: bool,
+    /// The window fills the screen when HUSBB starts.
+    pub start_maximized: bool,
     /// Remote control over TCP (127.0.0.1 only), off unless switched on.
     pub remote: bool,
     pub remote_port: u16,
@@ -213,6 +219,8 @@ impl Default for Prefs {
             math: MathCfg::default(),
             math_formula: "ch1 - ch2".into(),
             math_unit: "V".into(),
+            own_frame: window::DEFAULT_OWN,
+            start_maximized: true,
             remote: false,
             remote_port: husbb::remote::DEFAULT_PORT,
             fft: FftCfg::default(),
@@ -403,10 +411,12 @@ pub struct HusbbApp {
     title: String,
     /// Remote control: the server and its state.
     remote: remote_ctl::RemoteCtl,
+    /// Hears of further starts of HUSBB: this window comes to the front instead.
+    instance: Option<std::sync::Arc<husbb::single::Instance>>,
 }
 
 impl HusbbApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, instance: Option<std::sync::Arc<husbb::single::Instance>>) -> Self {
         let mut prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         set_file_prefix(&prefs.file_prefix);
         let ctx = cc.egui_ctx.clone();
@@ -530,7 +540,13 @@ impl HusbbApp {
             session_job: None,
             title: window_title(),
             remote: remote_ctl::RemoteCtl::default(),
+            instance,
         };
+        window::at_start(&app, &cc.egui_ctx);
+        if let Some(i) = &app.instance {
+            let ctx = cc.egui_ctx.clone();
+            i.on_request(move || ctx.request_repaint());
+        }
         // a setup file named on the command line
         if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("setup=")) {
             match setup_file::read(Path::new(path)) {
@@ -1389,6 +1405,7 @@ impl eframe::App for HusbbApp {
     /// are still processed, recorded, logged and tested, and remote commands answered.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process(ctx);
+        self.further_starts(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -1405,6 +1422,29 @@ impl eframe::App for HusbbApp {
 }
 
 impl HusbbApp {
+    /// HUSBB was started again: the window that is there comes to the front and opens the files the
+    /// other start was given.
+    fn further_starts(&mut self, ctx: &egui::Context) {
+        while let Some(r) = self.instance.as_ref().and_then(|i| i.take()) {
+            log::info!("started again, with {} files", r.files.len());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // (a desktop that does not let a program take the focus marks it in the task bar)
+            if !cfg!(windows) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+            }
+            for path in r.files.clone() {
+                session_file::open_any(self, path);
+            }
+            r.done();
+        }
+    }
+
+    /// What decides which panels there are around the screen.
+    fn panels(&self) -> (ViewMode, bool, bool, bool) {
+        (self.prefs.view, self.prefs.dock_visible, self.prefs.bottom_visible, self.prefs.graph_bottom)
+    }
+
     /// The whole window, once per frame.
     fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -1485,6 +1525,7 @@ impl HusbbApp {
         let t = theme::p();
         let floating = theme::is_floating();
         let gap: i8 = if floating { 8 } else { 0 };
+        let panels = self.panels();
         // with no record yet the table is all dashes: the screen's connection help gets the room
         let show_bottom = d.is_some()
             && match self.prefs.view {
@@ -1495,11 +1536,22 @@ impl HusbbApp {
         // the figure view has its own panel on the right
         let show_dock = self.prefs.dock_visible && self.prefs.view != ViewMode::Figure;
         let right_gap = if show_dock { 0 } else { gap };
+        // the window's three buttons reach to its corner
+        let own = window::own(self);
+        let bar_end: i8 = if floating { 8 } else { 0 };
         egui::Panel::top("toolbar")
             .exact_size(if floating { 60.0 } else { 52.0 })
             .show_separator_line(!floating)
-            .frame(theme::pane(if floating { t.panel } else { t.toolbar }, Margin::symmetric(14, 0), Margin { left: gap, right: gap, top: gap, bottom: 0 }))
+            .frame(theme::pane(
+                if floating { t.panel } else { t.toolbar },
+                Margin { left: 14, right: if own { bar_end } else { 14 }, top: 0, bottom: 0 },
+                Margin { left: gap, right: gap, top: gap, bottom: 0 },
+            ))
             .show(ui, |ui| {
+                if own {
+                    let bar = ui.max_rect().with_min_x(ui.max_rect().left() - 14.0);
+                    window::drag_bar(self, ui, bar);
+                }
                 self.toolbar(ui, &ctx, &shared, d.as_ref(), scope_ready);
             });
         egui::Panel::bottom("status")
@@ -1566,6 +1618,14 @@ impl HusbbApp {
         }
         self.apply_graph_auto(d.as_ref());
         paint_drop_target(&ctx);
+        if own {
+            window::edges(&ctx);
+        }
+        // the view was changed while this frame was drawn: with the panels of the view before, it
+        // would show for one frame in the wrong place and then jump
+        if self.panels() != panels {
+            ctx.request_discard("the view changed");
+        }
 
         if let Some((path, at)) = self.auto_shot.clone()
             && Instant::now() >= at
@@ -1731,6 +1791,10 @@ impl HusbbApp {
             let left_end = ui.min_rect().right();
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if window::own(self) {
+                    window::buttons(self, ui);
+                    ui.add_space(2.0);
+                }
                 if widgets::icon_button(ui, Icon::Settings, "Settings (Ctrl+,)", t.control_h).clicked() {
                     self.settings_open = true;
                 }
@@ -2554,40 +2618,6 @@ impl HusbbApp {
 }
 
 impl HusbbApp {
-    /// Settings: the remote-control switch, its port and what the server is doing.
-    fn remote_settings(&mut self, ui: &mut Ui) {
-        let t = theme::p();
-        ui.horizontal(|ui| {
-            widgets::toggle(ui, &mut self.prefs.remote).on_hover_text("Let programs on this computer control HUSBB with SCPI commands over TCP");
-            ui.label(RichText::new("Scripts may control HUSBB").size(12.5));
-            ui.add_space(12.0);
-            ui.label(widgets::small_label("Port"));
-            let mut text = self.remote.port_edit.clone().unwrap_or_else(|| self.prefs.remote_port.to_string());
-            let r = ui.add_sized([62.0, 24.0], egui::TextEdit::singleline(&mut text).font(theme::mono(12.0)).char_limit(5));
-            if r.changed() {
-                self.remote.port_edit = Some(text.clone());
-            }
-            if r.lost_focus() {
-                if let Ok(n) = text.trim().parse::<u16>()
-                    && n >= 1024
-                {
-                    self.prefs.remote_port = n;
-                }
-                self.remote.port_edit = None;
-            }
-        });
-        let (line, color) = match (self.prefs.remote, self.remote.listening(), &self.remote.error) {
-            (true, Some((port, n)), _) => (format!("Listening on 127.0.0.1:{port}: {n} connected, {} commands answered.", self.remote.served), t.run),
-            (true, None, Some(e)) => (format!("Not listening: {e}. Choose another port (1024-65535)."), t.stop),
-            (true, None, None) => ("Starting...".to_string(), t.muted),
-            (false, ..) => (
-                "Off. Python, MATLAB or LabVIEW on this computer can then read measurements and waveforms and change settings; commands in docs/REMOTE.md.".to_string(),
-                t.muted,
-            ),
-        };
-        ui.label(RichText::new(line).size(11.5).color(color));
-    }
-
     /// E in the graph view: the selected graph as PNG into the export folder.
     fn export_graph_now(&mut self, d: Option<&Derived>) {
         match self.prefs.export_dir.clone() {

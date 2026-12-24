@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.0 henüz gerçek bir osiloskopta test edilmedi.** Önceki sürüm olan [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0)'ı kendi DSO2D15'imde biraz denemiştim. Yeni sürüm ise şimdilik yalnızca otomatik testlerden geçti ve demo modunda denendi; önemli değerleri osiloskobun kendi ekranıyla karşılaştırın. Bir şey çalışmazsa v0.3.0'a dönün ve bir issue açın.
+> **v0.4.1 henüz gerçek bir osiloskopta test edilmedi.** Önceki sürüm olan [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0)'ı kendi DSO2D15'imde biraz denemiştim. Yeni sürüm ise şimdilik yalnızca otomatik testlerden geçti ve demo modunda denendi; önemli değerleri osiloskobun kendi ekranıyla karşılaştırın. Bir şey çalışmazsa v0.3.0'a dönün ve bir issue açın.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logosu: koyu osiloskop ekranında yeşil bir sinüs dalgası">
@@ -36,31 +36,23 @@ DSO2D15 için yazıldı.
 - **Bode çizimi:** dahili jeneratörle taranan kazanç ve faz.
 - **Jeneratör:** bütün dalga şekilleri ve kendi dalganız için bir düzenleyici.
 - **Çözümleme:** UART, I2C, SPI, CAN, LIN ve 1-Wire.
+- **Betikler:** Python, MATLAB veya LabVIEW ölçümleri okur, ayarları değiştirir; [nasıl](docs/REMOTE.md) (İngilizce).
 
-| Figür düzenleyici | Harmonikler |
+![Osiloskop ekranından rapor şekline](docs/demo-figure.gif)
+
+| Harmonikler | Yedi tema, biri osiloskobun kendi görünümü |
 |---|---|
-| ![Figür düzenleyici](docs/screenshot-figure.png) | ![Harmonikler](docs/figure-harmonics.png) |
+| ![Harmonikler](docs/figure-harmonics.png) | ![Yedi tema, biri osiloskobun kendi görünümü](docs/demo-themes.gif) |
 
 ## Kurulum
 
-1. [Releases](https://github.com/bugragungoz/HUSBB/releases) sayfasından **birini** indirin: `HUSBB-0.4.0-x64.msi` (kurulum) ya da `HUSBB-0.4.0.exe` (taşınabilir, kurulum istemez).
+1. [Releases](https://github.com/bugragungoz/HUSBB/releases) sayfasından **birini** indirin: `HUSBB-0.4.1-x64.msi` (kurulum) ya da `HUSBB-0.4.1.exe` (taşınabilir, kurulum istemez).
 2. Bilgisayarda VISA yoksa kurun: Keysight IO Libraries ya da R&S VISA. Eksikse HUSBB bağlantısını gösterir.
 3. Osiloskobun **arka** USB portunu 64 bit Windows 10 ya da 11 yüklü bilgisayara bağlayıp HUSBB'yi açın.
 4. HUSBB imzalı değil. SmartScreen sorarsa **Ek bilgi** > **Yine de çalıştır**.
 
 Bağlantı sürekli kopuyorsa araya basit bir USB 2.0 hub koyun; benim laptopumda sorunu bu çözdü. Diğer sorunlar için
 [kılavuzun 15. bölümü](docs/MANUAL.tr.md).
-
-## Geliştirme
-
-[Rust](https://rustup.rs) (stable) ile:
-
-```bash
-cargo run --release -- --demo   # simüle osiloskop, cihaz gerekmez
-cargo test                      # testler
-```
-
-Kurulum paketi, komut satırı seçenekleri ve kod düzeni: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). USB protokolü: [docs/PROTOCOL.md](docs/PROTOCOL.md). Betiklerle kontrol: [docs/REMOTE.md](docs/REMOTE.md). (Üçü de İngilizce.)
 
 ## Nasıl yapıldı
 

@@ -57,6 +57,9 @@ on, HUSBB takes over again.
 On the first run a short card shows what the mouse can do on the screen; close it once and it stays
 closed.
 
+HUSBB runs once: started again, or by a double click on one of its files, it brings the window that is
+there to the front.
+
 ## 3. The window
 
 ![The HUSBB window: toolbar, scope screen, side panel and measurement table (demo mode)](screenshot-scope.png)
@@ -77,6 +80,8 @@ closed.
   sends nothing and the keys work again. **Export**: E or a click saves the current view to the export
   folder, the arrow next to it opens the Export menu (section 9). The gear opens **Settings**
   (Ctrl+,). The Figure view has an Export of its own.
+- The toolbar is also the **title bar**: drag a free part of it to move the window, double-click it to
+  fill the screen or to get the size back; at its right end are minimize, fill and close.
 
 **Scope screen** (middle): the traces in the scope's colours (CH1 yellow, CH2 green, math pink), the
 markers of the channels (1, 2, M), the trigger level (T) and the trigger point (▼), and along the
@@ -110,6 +115,7 @@ the right the version and a button to github.com/bugragungoz.
 - **Appearance**: seven themes - **Bugra**, **Bugra light** (a white screen that prints well),
   **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
   **Paper** (white, for print) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
+  **title bar** (HUSBB's own or the system's), whether the window fills the screen at the start, the
   **overview strip** over a zoomed screen (section 4) and names for the channels.
 - **Images and figures**: what every new figure starts with (ink, theme, style, size, print width,
   axis labels, PNG resolution, text in SVG files, font, units, grid, curves, where the legend, the
@@ -438,9 +444,9 @@ Every exported image carries the title band on top and the signature at the bott
 the theme (section 11).
 
 **Details in the file** (Settings > Images and figures): PNG, SVG and PDF files say inside who made
-them - author, link, title, what was measured, the date and HUSBB's repository - where Windows
-(Properties > Details), photo programs and PDF readers show it. Author and link can be changed, or the
-whole switched off. A copied image is only a picture and carries none of it.
+them - bugra and github.com/bugragungoz, the title, what was measured, the date and HUSBB's repository - where Windows
+(Properties > Details), photo programs and PDF readers show it. The whole can be
+switched off. A copied image is only a picture and carries none of it.
 
 ## 10. Graphs
 
@@ -769,7 +775,9 @@ shown in red. **On failure: stop and hold** keeps the failing record. Masks save
 
 Scripts (Python, MATLAB, LabVIEW, a test sequencer) can drive HUSBB with SCPI-style commands over
 TCP while HUSBB holds the scope: read measurements and waveforms, change settings, save files.
-Switch it on in **Settings > Remote control**; it listens on this computer only. See
+Switch it on in **Settings > Remote control**, copy the example there (Python, MATLAB or PyVISA) into
+a file and run it: it prints the frequency and the peak-peak value of CH1. HUSBB listens on this
+computer only. See
 [REMOTE.md](REMOTE.md) for the commands and [examples/remote.py](../examples/remote.py) for a
 script.
 

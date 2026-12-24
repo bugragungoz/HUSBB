@@ -12,6 +12,8 @@ use super::theme::{self, ThemeId};
 use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, Pace, widgets};
 
 /// The project's page and the author's.
+const REMOTE_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/REMOTE.md";
+const EXAMPLE_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/examples/remote.py";
 pub const REPO_URL: &str = "https://github.com/bugragungoz/HUSBB";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -45,7 +47,7 @@ impl Section {
             Section::Images => "What exported images carry, and what new figures for reports start with.",
             Section::Files => "Where Export saves, what it saves, and how numbers are written to CSV.",
             Section::Acquisition => "The record history, the record rate and where the records come from.",
-            Section::Remote => "Control HUSBB from scripts on this computer.",
+            Section::Remote => "Let a script of yours measure with the scope through HUSBB.",
             Section::About => "",
         }
     }
@@ -135,7 +137,7 @@ pub fn show(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>) {
                 Section::Images => images(app, ui, d),
                 Section::Files => files(app, ui, d),
                 Section::Acquisition => acquisition(app, ui, ctx),
-                Section::Remote => app.remote_settings(ui),
+                Section::Remote => remote(app, ui),
                 Section::About => about(ui),
             }
         });
@@ -231,6 +233,16 @@ fn appearance(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
         }
         widgets::caption(ui, "Ctrl + and Ctrl - too; Ctrl 0 resets");
     });
+    heading(ui, "Window");
+    if switch(
+        ui,
+        &mut app.prefs.own_frame,
+        "HUSBB's own title bar",
+        "The toolbar moves the window and has its buttons, in the theme's colours; off: the bar of the system",
+    ) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!app.prefs.own_frame));
+    }
+    switch(ui, &mut app.prefs.start_maximized, "Fill the screen at the start", "Off: the size and place it had last");
     heading(ui, "Zoomed screen");
     switch(ui, &mut app.prefs.strip, "Overview strip", "The whole record, or spectrum, in small over the part on the screen: drag the frame to move along it");
     heading(ui, "Channel names");
@@ -257,12 +269,8 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         ui,
         &mut own.on,
         "Details in the file",
-        "Title, author, link, the program and its repository, inside PNG (EXIF, XMP), SVG and PDF files: not on the picture itself",
+        "bugra, github.com/bugragungoz, the title and the program, inside PNG (EXIF, XMP), SVG and PDF files: not on the picture itself",
     );
-    if own.on {
-        setting(ui, "Author", |ui| ui.add(egui::TextEdit::singleline(&mut own.author).desired_width(220.0)));
-        setting(ui, "Link", |ui| ui.add(egui::TextEdit::singleline(&mut own.link).desired_width(220.0)));
-    }
 
     heading(ui, "New figures");
     setting(ui, "Style", |ui| {
@@ -527,6 +535,134 @@ fn acquisition(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
     if switch(ui, &mut on, "Demo mode", if demo { "A simulated DSO2D15: an RC filter on a 1 kHz square wave." } else { "Try HUSBB without the scope." }) {
         app.set_demo(ctx, on);
     }
+}
+
+/// What a script looks like, by language; `PORT` stands for the port.
+const EXAMPLES: [(&str, &str); 3] = [
+    (
+        "Python",
+        "import socket\n\n\
+         s = socket.create_connection((\"127.0.0.1\", PORT))\n\
+         answers = s.makefile()\n\n\
+         def ask(question):\n    \
+             s.sendall((question + \"\\n\").encode())\n    \
+             return answers.readline().strip()\n\n\
+         ask(\":ACQuire:NEXT?\")                    # wait for a new record\n\
+         print(ask(\":MEASure:FREQuency? CH1\"))     # hertz\n\
+         print(ask(\":MEASure:VPP? CH1\"))           # volts",
+    ),
+    (
+        "MATLAB",
+        "s = tcpclient(\"127.0.0.1\", PORT);\n\n\
+         writeline(s, \":ACQuire:NEXT?\");  readline(s);     % wait for a new record\n\
+         writeline(s, \":MEASure:FREQuency? CH1\");\n\
+         f = str2double(readline(s))                      % hertz\n\n\
+         writeline(s, \":WAVeform:DATA? CH1\");\n\
+         v = str2double(split(readline(s), \",\"));       % the trace, volts\n\
+         plot(v)",
+    ),
+    (
+        "PyVISA",
+        "import pyvisa\n\n\
+         rm = pyvisa.ResourceManager()\n\
+         s = rm.open_resource(\"TCPIP0::127.0.0.1::PORT::SOCKET\",\n                     \
+             read_termination=\"\\n\", write_termination=\"\\n\")\n\n\
+         s.query(\":ACQuire:NEXT?\")                  # wait for a new record\n\
+         print(s.query(\":MEASure:FREQuency? CH1\"))  # hertz",
+    ),
+];
+
+/// Switch and port, what it is for, and a script to begin with.
+fn remote(app: &mut HusbbApp, ui: &mut Ui) {
+    let t = theme::p();
+    let text = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).size(12.5).color(t.muted));
+    text(
+        ui,
+        "The scope talks to one program at a time, and that is HUSBB. With this on, a script asks HUSBB instead of the scope, \
+         while you go on watching the screen.",
+    );
+    ui.add_space(2.0);
+    let (line, color) = match (app.prefs.remote, app.remote.listening(), &app.remote.error) {
+        (true, Some((_, 0)), _) => ("On, waiting for a script.".to_string(), t.run),
+        (true, Some((_, n)), _) => (format!("On: {n} {} connected, {} commands answered.", if n == 1 { "script" } else { "scripts" }, app.remote.served), t.run),
+        (true, None, Some(e)) => (format!("Not on: {e}. Choose another port."), t.stop),
+        (true, None, None) => ("Starting...".to_string(), t.muted),
+        (false, ..) => ("Off: no program can connect.".to_string(), t.muted),
+    };
+    ui.horizontal(|ui| {
+        widgets::toggle(ui, &mut app.prefs.remote);
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new("Scripts may control HUSBB").size(13.0).color(t.ink));
+            ui.label(RichText::new(line).size(11.5).color(color));
+        });
+    });
+
+    heading(ui, "What it is good for");
+    for (what, how) in [
+        ("Measure by itself", "a value every minute overnight, or 200 parts one after another, straight into a table"),
+        ("Sweep", "step the generator's frequency or amplitude and note the output at each step"),
+        ("Calculate further", "fetch the trace into Python or MATLAB and work on it there"),
+    ] {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(132.0, 18.0), Sense::hover());
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, what, FontId::proportional(12.5), t.ink);
+            text(ui, how);
+        });
+    }
+
+    heading(ui, "Try it");
+    text(ui, "Turn the switch on, copy the example into a file and run it. It prints what the measurement table shows.");
+    let chosen = app.remote.example.min(EXAMPLES.len() - 1);
+    let code = EXAMPLES[chosen].1.replace("PORT", &app.prefs.remote_port.to_string());
+    ui.horizontal(|ui| {
+        let names: Vec<(usize, &str)> = EXAMPLES.iter().enumerate().map(|(i, (name, _))| (i, *name)).collect();
+        widgets::segmented(ui, &mut app.remote.example, &names);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::button(ui, Some(Icon::Copy), "Copy").clicked() {
+                ui.ctx().copy_text(code.clone());
+                app.snack("The example is on the clipboard");
+            }
+        });
+    });
+    egui::Frame::new().fill(t.screen).stroke(Stroke::new(1.0, t.line_strong)).corner_radius(CornerRadius::same(t.r_field)).inner_margin(12.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::horizontal().id_salt("remote_example").auto_shrink([false, true]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(&code).font(theme::mono(12.0)).color(t.ink)).extend());
+        });
+    });
+    ui.horizontal(|ui| {
+        if widgets::button(ui, Some(Icon::Help), "All commands").on_hover_text(REMOTE_URL).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(REMOTE_URL));
+        }
+        if widgets::button(ui, Some(Icon::Github), "A longer example").on_hover_text(EXAMPLE_URL).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(EXAMPLE_URL));
+        }
+    });
+
+    heading(ui, "Connection");
+    setting(ui, "Port", |ui| {
+        let mut text = app.remote.port_edit.clone().unwrap_or_else(|| app.prefs.remote_port.to_string());
+        let r = ui.add_sized([62.0, 24.0], egui::TextEdit::singleline(&mut text).font(theme::mono(12.0)).char_limit(5));
+        if r.changed() {
+            app.remote.port_edit = Some(text.clone());
+        }
+        if r.lost_focus() {
+            if let Ok(n) = text.trim().parse::<u16>()
+                && n >= 1024
+            {
+                app.prefs.remote_port = n;
+            }
+            app.remote.port_edit = None;
+        }
+        widgets::caption(ui, "5025 is usual for instruments; 1024 to 65535. Leave it unless another program has it.");
+    });
+    widgets::caption(
+        ui,
+        "Only programs on this computer can connect, nobody on the network and no web page. A script can set what the window can \
+         set; calibration and the scope's memory stay out of reach.",
+    );
 }
 
 fn about(ui: &mut Ui) {

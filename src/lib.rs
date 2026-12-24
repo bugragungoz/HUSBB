@@ -30,6 +30,7 @@ pub mod remote;
 pub mod scope;
 pub mod session;
 pub mod setup;
+pub mod single;
 pub mod spectrum;
 pub mod spice;
 pub mod standards;

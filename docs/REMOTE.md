@@ -5,7 +5,8 @@ commands over TCP. While HUSBB holds the scope's USB connection, this is how oth
 the DSO2D15: they read measurements and waveforms, change the scope and generator settings and
 save files, and the window keeps showing what happens.
 
-Switch it on in **Settings > Remote control**, or start HUSBB with `--set remote=on` (port 5025)
+Switch it on in **Settings > Remote control**, which also has a short example for Python, MATLAB and
+PyVISA to copy, or start HUSBB with `--set remote=on` (port 5025)
 or `--set remote=<port>`. The status bar shows `remote :5025` while it is on.
 
 - Off until it is switched on.
@@ -34,7 +35,7 @@ def query(cmd):
     write(cmd)
     return reply.readline().strip()
 
-print(query("*IDN?"))                       # HUSBB,DSO2D15 bridge,CN2xxxxxxxx,0.4.0
+print(query("*IDN?"))                       # HUSBB,DSO2D15 bridge,CN2xxxxxxxx,0.4.1
 query(":ACQuire:NEXT? 5")                   # wait for a new record
 print(float(query(":MEAS:FREQ? CH1")))      # 1000.4
 ```

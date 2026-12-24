@@ -95,6 +95,7 @@ cargo test
 | `src/mask.rs` | pass/fail mask: band, test, CSV |
 | `src/limits.rs` | limits on measurements: bounds, verdicts, failure log |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
+| `src/single.rs` | one running copy: a second start hands its files to the first |
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
@@ -114,6 +115,7 @@ cargo test
 | `src/ui/timeline.rs` | the strip of all records under a held screen |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode view, mask test, limits, setup and session files, remote commands |
 | `src/ui/figure_view.rs`, `figure_view/`, `brand.rs` | the figure editor, and the bands on every exported image |
+| `src/ui/window.rs` | HUSBB's own title bar: moving, sizing and the window's buttons |
 | `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Settings, the app menu, command search |
 | `src/ui/theme.rs`, `icons.rs`, `widgets.rs` | the themes, the icon set and the controls |
 | `installer/`, `tools/build_msi.ps1` | Windows Installer package (WiX) |

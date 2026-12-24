@@ -60,6 +60,9 @@ açılır; açıkken HUSBB kontrolü yeniden alır.
 İlk çalıştırmada küçük bir kart, ekranda fareyle neler yapılabildiğini gösterir; bir kez
 kapattığınızda bir daha çıkmaz.
 
+HUSBB tek kopya çalışır: yeniden başlatılınca ya da bir dosyasına çift tıklanınca açık olan pencereyi
+öne getirir.
+
 ## 3. Pencere
 
 ![HUSBB penceresi: araç çubuğu, osiloskop ekranı, yan panel ve ölçüm tablosu (demo modu)](screenshot-scope.png)
@@ -80,6 +83,8 @@ kapattığınızda bir daha çıkmaz.
   kapalıyken hiçbir şey göndermez, tuşlar yeniden çalışır. **Export**: E veya tek tık geçerli
   görünümü dışa aktarma klasörüne kaydeder, yanındaki ok Export menüsünü açar (bölüm 9). Dişli simgesi
   **Settings**'i açar (Ctrl+,). Figure görünümünün kendi Export'u vardır.
+- Araç çubuğu aynı zamanda **başlık çubuğudur**: boş bir yerinden sürükleyince pencere taşınır, çift
+  tıklayınca ekranı kaplar ya da eski boyutuna döner; sağ ucunda küçült, ekranı kapla ve kapat vardır.
 
 **Osiloskop ekranı** (ortada): osiloskobun renklerinde izler (CH1 sarı, CH2 yeşil, matematik
 pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (▼); üstte durum
@@ -113,7 +118,8 @@ açılır) ve sağda sürüm ile github.com/bugragungoz'u açan düğme.
 - **Appearance**: yedi tema - **Bugra**, **Bugra light** (iyi yazdırılan beyaz ekran), **Lab**,
   **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
   için beyaz) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
-  üstündeki **genel bakış şeridi** (bölüm 4) ve kanalların adları.
+  üstündeki **genel bakış şeridi** (bölüm 4), **başlık çubuğu** (HUSBB'nin kendisininki veya
+  sistemin), pencerenin açılışta ekranı kaplaması ve kanalların adları.
 - **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, stil, boyut, baskı
   genişliği, eksen etiketleri, PNG çözünürlüğü, SVG dosyalarındaki metin, yazı tipi, birimler,
   ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
@@ -454,9 +460,9 @@ Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bu
 stilindedir (bölüm 11).
 
 **Dosyanın içindeki bilgiler** (Settings > Images and figures, **Details in the file**): PNG, SVG ve
-PDF dosyaları kimin yaptığını içinde taşır - yazar, bağlantı, başlık, ne ölçüldüğü, tarih ve
+PDF dosyaları kimin yaptığını içinde taşır - bugra ve github.com/bugragungoz, başlık, ne ölçüldüğü, tarih ve
 HUSBB'nin deposu. Windows (Özellikler > Ayrıntılar), fotoğraf programları ve PDF okuyucular bunu
-gösterir. Yazar ve bağlantı değiştirilebilir, tümü kapatılabilir. Panoya kopyalanan görüntü yalnızca
+gösterir. Tümü kapatılabilir. Panoya kopyalanan görüntü yalnızca
 resimdir, bu bilgileri taşımaz.
 
 ## 10. Grafikler
@@ -785,8 +791,9 @@ hold** kalan kaydı tutar. Maskeler dosya olarak kaydedilip yüklenebilir.
 
 Betikler (Python, MATLAB, LabVIEW, bir test sıralayıcı), HUSBB osiloskoba bağlıyken onu TCP
 üzerinden SCPI tarzı komutlarla yönetebilir: ölçümleri ve dalga şekillerini okumak, ayarları
-değiştirmek, dosya kaydetmek. **Settings > Remote control** ile açın; yalnızca bu bilgisayardan
-bağlantı kabul eder. Komutlar için [REMOTE.md](REMOTE.md), örnek bir betik için
+değiştirmek, dosya kaydetmek. **Settings > Remote control** ile açın, oradaki örneği (Python, MATLAB
+veya PyVISA) bir dosyaya kopyalayıp çalıştırın: CH1'in frekansını ve tepeden tepeye değerini yazar.
+Yalnızca bu bilgisayardan bağlantı kabul eder. Komutlar için [REMOTE.md](REMOTE.md), örnek bir betik için
 [examples/remote.py](../examples/remote.py) dosyasına bakın.
 
 ## 15. Sorun giderme

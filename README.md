@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.0 has not been tested on a real oscilloscope yet.** I tried the previous version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), a little on my own DSO2D15. The new one has only passed its automated tests and been used in demo mode, so check values that matter against the scope's own screen. If something does not work, go back to v0.3.0 and open an issue.
+> **v0.4.1 has not been tested on a real oscilloscope yet.** I tried the previous version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), a little on my own DSO2D15. The new one has only passed its automated tests and been used in demo mode, so check values that matter against the scope's own screen. If something does not work, go back to v0.3.0 and open an issue.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logo: a green sine wave on a dark scope screen">
@@ -36,31 +36,23 @@ DSO2D15 only.
 - **Bode plot:** gain and phase, swept with the built-in generator.
 - **Generator:** all its waveforms, and an editor for your own.
 - **Decoding:** UART, I2C, SPI, CAN, LIN and 1-Wire.
+- **Scripts:** Python, MATLAB or LabVIEW reads measurements and changes settings; [how](docs/REMOTE.md).
 
-| Figure editor | Harmonics |
+![From the scope screen to a figure for a report](docs/demo-figure.gif)
+
+| Harmonics | Seven themes, one of them the scope's own |
 |---|---|
-| ![Figure editor](docs/screenshot-figure.png) | ![Harmonics](docs/figure-harmonics.png) |
+| ![Harmonics](docs/figure-harmonics.png) | ![Seven themes, one of them the scope's own](docs/demo-themes.gif) |
 
 ## Installation
 
-1. Download **one** of these from [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.0-x64.msi` (installer) or `HUSBB-0.4.0.exe` (portable, nothing to install).
+1. Download **one** of these from [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.1-x64.msi` (installer) or `HUSBB-0.4.1.exe` (portable, nothing to install).
 2. Install a VISA if there is none: Keysight IO Libraries or R&S VISA. HUSBB shows a link when it is missing.
 3. Connect the scope's **rear** USB port to a PC with 64-bit Windows 10 or 11 and start HUSBB.
 4. HUSBB is not code-signed. If SmartScreen asks: **More info** > **Run anyway**.
 
 If the scope keeps disconnecting, put a plain USB 2.0 hub in between; that fixed it on my laptop. More in the
 [troubleshooting section](docs/MANUAL.md#15-troubleshooting).
-
-## Development
-
-With [Rust](https://rustup.rs) (stable):
-
-```bash
-cargo run --release -- --demo   # simulated scope, no hardware needed
-cargo test                      # tests
-```
-
-Installer, command-line options and code layout: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). The USB protocol: [docs/PROTOCOL.md](docs/PROTOCOL.md). Control from scripts: [docs/REMOTE.md](docs/REMOTE.md).
 
 ## How it was made
 

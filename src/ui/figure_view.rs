@@ -2035,9 +2035,12 @@ fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     let t = theme::p();
     ui.painter().rect_filled(r, CornerRadius::ZERO, t.screen);
     let mut act = None;
-    let card = Rect::from_center_size(r.center(), vec2(520.0f32.min(r.width() - 40.0), 300.0));
+    use egui::emath::GuiRounding as _;
+    let card = Rect::from_center_size(r.center(), vec2(520.0f32.min(r.width() - 40.0), 300.0)).round_to_pixels(ui.pixels_per_point());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)));
     let ui = &mut child;
+    // a page to read and click, not text to mark by dragging
+    ui.style_mut().interaction.selectable_labels = false;
     let (ir, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
     icons::paint(ui.painter(), ir, Icon::Figure, t.accent_ink);
     ui.add_space(8.0);
@@ -2052,7 +2055,9 @@ fn empty(ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     );
     ui.add_space(14.0);
     ui.horizontal(|ui| {
-        let w = 150.0 + 110.0 + 8.0;
+        let w = widgets::width_of_button(ui, Some(Icon::Camera), "From the screen")
+            + ui.spacing().item_spacing.x
+            + widgets::width_of_button(ui, Some(Icon::Folder), "Open...");
         ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
         if widgets::primary(ui, Some(Icon::Camera), "From the screen", have_record).clicked() {
             act = Some(Act::FromScreen);

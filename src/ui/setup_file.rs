@@ -60,6 +60,7 @@ pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
     (p.dock_visible, p.bottom_visible, p.graph_bottom) = (keep.dock_visible, keep.bottom_visible, keep.graph_bottom);
     // a file from another PC must not switch the remote control on here
     (p.remote, p.remote_port) = (keep.remote, keep.remote_port);
+    (p.own_frame, p.start_maximized) = (keep.own_frame, keep.start_maximized);
     p.tips_seen = keep.tips_seen;
     p.recent.clone_from(&keep.recent);
     p.details.clone_from(&keep.details);
