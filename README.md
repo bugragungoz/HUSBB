@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Not tested on the scope yet:** [0.4.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.4.0) is a pre-release. It has passed its automated tests and runs in demo mode, but has not been tried on a real DSO2D15. The download below is 0.3.0.
+> **Not tested on the scope yet:** the version on `main` (0.4.0, in development) has passed its automated tests and runs in demo mode, but has not been tried on a real DSO2D15.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logo: a green sine wave on a dark scope screen">
