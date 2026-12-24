@@ -19,6 +19,7 @@ against a simulated VISA library that plays packets recorded from the real one a
 - While the scope is unplugged the panel says so (it said that the link was off), and the screen is
   marked *Last record* instead of *Triggered*.
 - Settings survive a computer that goes off while they are written: a copy of the last ones is kept.
+- A damaged figure file with values far off the screen no longer stops HUSBB.
 - Figures, pages and setups are written whole or not at all, as sessions already were.
 
 ## [0.5.0] - 2026-12-24

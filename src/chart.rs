@@ -555,7 +555,7 @@ fn linear_ticks(lo: f64, hi: f64, (step, sub): (f64, u32)) -> Ticks {
     let magnitude = lo.abs().max(hi.abs());
     let first = (lo / step).ceil() as i64;
     let last = (hi / step).floor() as i64;
-    if last - first > 2000 {
+    if last.saturating_sub(first) > 2000 {
         return Ticks::default();
     }
     let snap = |v: f64| if v.abs() < step * 1e-9 { 0.0 } else { v };

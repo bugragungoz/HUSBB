@@ -149,11 +149,15 @@ fn sessions_and_recordings() {
 fn figures_and_pages() {
     let (names, cols) = chart::read_columns(&table()).unwrap();
     let fig = figure::from_columns(&names, &cols, "Two channels").unwrap();
-    survives("figure.husbbfig", figure::write(&fig).unwrap().as_bytes(), 400, |b| {
-        if let Ok(fig) = figure::read(&String::from_utf8_lossy(b)) {
-            draw(&fig);
-        }
-    });
+    // with the line ends of either system: the damage falls elsewhere
+    let text = figure::write(&fig).unwrap().replace('\r', "");
+    for text in [text.replace('\n', "\r\n"), text] {
+        survives("figure.husbbfig", text.as_bytes(), 400, |b| {
+            if let Ok(fig) = figure::read(&String::from_utf8_lossy(b)) {
+                draw(&fig);
+            }
+        });
+    }
     let page = Sheet { panels: vec![fig.clone(), fig], ..Sheet::default() };
     survives("page.husbbpage", page.write().unwrap().as_bytes(), 150, |b| {
         if let Ok(page) = Sheet::read(&String::from_utf8_lossy(b)) {

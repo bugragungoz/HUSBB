@@ -3706,7 +3706,7 @@ pub fn scope_scale(traces: &[ScaleTrace], y0: f64, y1: f64) -> Vec<(f64, f64, us
         let (a, b) = (t.value_of(a0), t.value_of(a1));
         let lo = (a.min(b) / vstep - 1e-9).ceil() as i64;
         let hi = (a.max(b) / vstep + 1e-9).floor() as i64;
-        if hi - lo <= 400 {
+        if hi.saturating_sub(lo) <= 400 {
             out.extend((lo..=hi).map(|j| {
                 let v = j as f64 * vstep;
                 (t.y_of(v), v, i)
@@ -3799,12 +3799,12 @@ fn grid(p: &mut Painter, fig: &Figure, f: &Frame) {
             let xs: Vec<f64> = {
                 let a = ((f.view.x0 - anchor) / step).ceil() as i64;
                 let b = ((f.view.x1 - anchor) / step).floor() as i64;
-                if b - a > 400 { Vec::new() } else { (a..=b).map(|i| anchor + i as f64 * step).collect() }
+                if b.saturating_sub(a) > 400 { Vec::new() } else { (a..=b).map(|i| anchor + i as f64 * step).collect() }
             };
             let ys: Vec<f64> = {
                 let a = (f.view.y0 / ystep).ceil() as i64;
                 let b = (f.view.y1 / ystep).floor() as i64;
-                if b - a > 400 { Vec::new() } else { (a..=b).map(|i| i as f64 * ystep).collect() }
+                if b.saturating_sub(a) > 400 { Vec::new() } else { (a..=b).map(|i| i as f64 * ystep).collect() }
             };
             let centre_x = (anchor >= f.view.x0 && anchor <= f.view.x1).then(|| f.px(anchor));
             let centre_y = (f.view.y0 <= 0.0 && f.view.y1 >= 0.0).then(|| f.py(0.0));
@@ -3944,7 +3944,7 @@ fn labels_and_flags(p: &mut Painter, fig: &Figure, f: &Frame, y: &AxisLabels, y_
             let a = ((f.view.x0 - anchor) / step).ceil() as i64;
             let b = ((f.view.x1 - anchor) / step).floor() as i64;
             let most = f.view.x0.abs().max(f.view.x1.abs());
-            if b - a > 400 {
+            if b.saturating_sub(a) > 400 {
                 Vec::new()
             } else {
                 (a..=b)
@@ -7384,6 +7384,18 @@ mod tests {
         assert!(gaussian(&[2.5; 50], 4.0).iter().all(|v| (v - 2.5).abs() < 1e-12));
         // uneven samples: no sin(x)/x
         assert!(sinc_fill(&[0.0, 1.0, 3.0, 4.0], &[0.0; 4], 4).is_none());
+    }
+
+    #[test]
+    fn a_scale_far_off_the_screen_has_no_labels() {
+        // (seen in a damaged file: the numbers of the labels do not fit an i64)
+        for per_div in [1e-300, 1e300] {
+            assert!(scope_scale(&[ScaleTrace { per_div, offset: 1e300, span: None }], -4.0, 4.0).len() < 500);
+        }
+        let mut fig = sine_figure();
+        fig.style = Style::Scope;
+        (fig.view.x0, fig.view.x1, fig.view.y0, fig.view.y1) = (-1e300, 1e300, -1e300, 1e300);
+        svg(&render(&fig, &Look::light()));
     }
 
     #[test]
