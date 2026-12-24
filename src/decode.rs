@@ -342,7 +342,7 @@ fn bit_length(bits: &[bool], max_bits: f64) -> Option<f64> {
             count += k;
         }
     }
-    (count > 0.0).then(|| sum / count)
+    (count > 0.0).then_some(sum / count)
 }
 
 /// `raw` moved to the nearest of `standard` when it is within the relative tolerance `tol`.

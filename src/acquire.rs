@@ -252,7 +252,7 @@ impl Publisher {
         self.seq += 1;
         self.window_records += 1;
         let elapsed = self.window_start.elapsed().as_secs_f64();
-        let rate = (elapsed >= 2.0).then(|| self.window_records as f64 / elapsed);
+        let rate = (elapsed >= 2.0).then_some(self.window_records as f64 / elapsed);
         if rate.is_some() {
             (self.window_start, self.window_records) = (Instant::now(), 0);
         }
