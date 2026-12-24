@@ -108,7 +108,8 @@ edge to make it taller.
 **Status bar**: the source (scope or demo), records per second (point at it for the length of the
 history), how long ago the record changed once that is more than 10 seconds, `remote :port` while
 remote control is on, how long a recording or a log has run (click it for the Record tab), and at
-the right the version and a button to github.com/bugragungoz.
+the right the version, with the newer one beside it when there is one (click it for Settings > About),
+and a button to github.com/bugragungoz.
 
 **Settings** (gear icon, Ctrl+,) has a page for each part:
 
@@ -119,13 +120,20 @@ the right the version and a button to github.com/bugragungoz.
   **overview strip** over a zoomed screen (section 4) and names for the channels.
 - **Images and figures**: what every new figure starts with (ink, theme, style, size, print width,
   axis labels, PNG resolution, text in SVG files, font, units, grid, curves, where the legend, the
-  cursor read-out and the measurement table go) and the **title band and signature** on exported
+  cursor read-out and the measurement table go) and the **signature** on exported
   images, with a preview of the record on the screen. A figure can hand its own settings over in one
   click (section 11).
 - **Export and files**: the export folder, what E saves, the start of file names and the **CSV
   format**, with a preview.
 - **Acquisition**: the length of the history, the **record rate** (section 5) and demo mode.
 - **Remote control** (section 14) and **About HUSBB** (version, links, keys).
+
+**Updates**: HUSBB asks github.com at the start whether there is a newer version (only the question is
+sent; **Settings > About HUSBB** switches it off). When there is one, that page shows what is new;
+**Download the update** fetches it and compares its SHA-256 with the one GitHub gives, and **Close and
+update** closes HUSBB, puts the new version in place and starts it. An installed copy is updated by the
+installer, so Windows asks first; of the portable exe the old one stays beside the new one. Settings
+stay. While a recording runs, the update waits.
 
 On a small laptop screen (the window goes down to 960 x 600) the toolbars fold words into icons;
 hover over an icon for its name. The measurement table leaves out the columns that do not fit.
@@ -443,10 +451,9 @@ opens the Export menu:
 Every exported image carries the title band on top and the signature at the bottom, in the style of
 the theme (section 11).
 
-**Details in the file** (Settings > Images and figures): PNG, SVG and PDF files say inside who made
+**Details in the file**: PNG, SVG and PDF files say inside who made
 them - bugra and github.com/bugragungoz, the title, what was measured, the date and HUSBB's repository - where Windows
-(Properties > Details), photo programs and PDF readers show it. The whole can be
-switched off. A copied image is only a picture and carries none of it.
+(Properties > Details), photo programs and PDF readers show it. A copied image is only a picture and carries none of it.
 
 ## 10. Graphs
 
@@ -651,8 +658,8 @@ The sections that are closed open with a click on their title.
   (see *Black and white* below) and the theme (like the app, or any of the seven); and the size.
 - **Page and text**: the pixels, the width in print and the size of the labels (see *For print*
   below); the font (**Sans**, or
-  **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the title band
-  and the signature. **Save as default** makes new figures start with these settings, **Use default**
+  **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the source in the title
+  band; and the signature. **Save as default** makes new figures start with these settings, **Use default**
   gives those of new figures to this one: so the figures of a report look alike.
 - **Traces**: a line for each - the eye shows or hides it, its name can be changed, and the arrow
   opens the rest: colour, line, points, width, curve, **Filled to zero** (a light tint under the
@@ -738,7 +745,8 @@ the one for Word. The text of an SVG is drawn as shapes, so it looks the same on
 **Title band and signature**: every exported image - figures, the screen, graphs, Bode plots and
 the scope's own screen - gets a band on top (*HUSBB HantekUSBBridge* and the source) and one at the
 bottom (*bugra* on the left, *github.com/bugragungoz* on the right), each in the style of the theme.
-Switch them off in **Settings > Images and figures**, or for one figure in its inspector.
+The title band is always there; the signature can be switched off in **Settings > Images and figures**,
+or for one figure in its inspector.
 
 ![The Figure view: a record with a note, an arrow, two time cursors and a tracking dot (demo mode)](screenshot-figure.png)
 

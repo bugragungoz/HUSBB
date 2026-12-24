@@ -2,6 +2,26 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-24
+
+**Not yet tried on a real DSO2D15**, like 0.4.0 and 0.4.1.
+
+### Added
+- **Updates from inside HUSBB.** It asks GitHub at the start whether there is a newer version and says
+  so beside the version in the status bar. *Settings > About HUSBB* shows what is new, downloads it,
+  compares its SHA-256 with GitHub's and puts it in place: by the installer for an installed copy, as a
+  new exe beside the old one for the portable one. Nothing is downloaded or installed without a click,
+  and the question at the start can be switched off.
+- *Look for a new version* in the command search (Ctrl+K).
+
+### Changed
+- The title band is on every exported image and every figure, and the details (EXIF, XMP) in every
+  file: neither has a switch any more. The signature keeps its one.
+- A page of Settings always opens at its top.
+
+### Fixed
+- Full screen (F11) from a maximized window left a black strip where the Windows task bar is.
+
 ## [0.4.1] - 2026-12-24
 
 **Not yet tried on a real DSO2D15**, like 0.4.0; the new window frame has not been seen on Windows yet.

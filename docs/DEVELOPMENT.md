@@ -96,6 +96,7 @@ cargo test
 | `src/limits.rs` | limits on measurements: bounds, verdicts, failure log |
 | `src/setup.rs` | the scope's state as a setup and the commands that restore it |
 | `src/single.rs` | one running copy: a second start hands its files to the first |
+| `src/update.rs` | new versions: the latest release on GitHub, its download and SHA-256, putting it in place |
 | `src/session.rs` | session files: the records of the history with their settings, compressed |
 | `src/remote.rs` | remote control: SCPI commands, the local TCP server |
 | `src/formats.rs` | CSV formats, TXT, JSON, NumPy and PDF output |
@@ -122,6 +123,15 @@ cargo test
 | `docs/PROTOCOL.md` | what the firmware analysis found |
 | `docs/MANUAL.md`, `docs/MANUAL.tr.md` | the user manual, in English and Turkish |
 | `docs/REMOTE.md`, `examples/remote.py` | the remote-control commands, and a Python client |
+
+## Releases and updates
+
+Tag `vX.Y.Z`; the workflow builds `HUSBB-X.Y.Z-x64.msi` and `HUSBB-X.Y.Z.exe`. The update inside the
+program looks for exactly these names in the release marked *latest*, so keep them, and do not mark it
+as a pre-release. It shows the CHANGELOG sections of the versions since the running one. Started by
+hand, the workflow also installs the release that is out and lets the new build update it
+(`tools/try_update.ps1`). In a debug build `HUSBB_UPDATE_TRIAL=file:///...json` stands in for GitHub's
+answer.
 
 ## Why it exists
 

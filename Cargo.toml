@@ -1,6 +1,6 @@
 [package]
 name = "husbb"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 description = "HUSBB - Hantek DSO2D15 USB Bridge: live two-channel PC screen for the Hantek DSO2D15 oscilloscope"
 license = "MIT"
@@ -29,9 +29,15 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 subsetter = { version = "0.2.6", default-features = false }
 thiserror = "2.0.21"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# (the one eframe uses)
+winit = { version = "0.30", default-features = false }
 
 [lib]
 name = "husbb"

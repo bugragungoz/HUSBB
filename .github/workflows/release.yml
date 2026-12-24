@@ -27,6 +27,13 @@ jobs:
       - name: Build exe and MSI
         shell: pwsh
         run: ./tools/build_msi.ps1
+      # the way an installed copy updates itself: the release that is out, replaced by this one
+      - name: Try the update from inside the program
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/try_update.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: HUSBB-windows

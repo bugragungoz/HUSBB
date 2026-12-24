@@ -49,8 +49,6 @@ pub use update::{Fresh, from_file as update_from, harmonics_of, spectra, takes};
 pub struct FigurePrefs {
     /// How the record on the screen is drawn: as the scope does, or as a plot.
     pub style: Style,
-    /// The HUSBB band along the top.
-    pub header: bool,
     /// The author and the GitHub link along the bottom.
     pub footer: bool,
     pub width: u32,
@@ -95,7 +93,6 @@ impl Default for FigurePrefs {
         let page = PRESETS[0].page();
         Self {
             style: Style::Scope,
-            header: true,
             footer: true,
             width: page.width,
             height: page.height,
@@ -315,7 +312,7 @@ impl FigurePrefs {
     }
 
     pub fn apply(&self, fig: &mut Figure) {
-        fig.header = self.header;
+        fig.header = true;
         fig.footer = self.footer;
         fig.set_page(self.page());
         fig.table_stats = self.table_stats;
@@ -3321,9 +3318,6 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &Figur
             ch.step_if(widgets::segmented(ui, &mut fig.grid, &items));
         });
         ui.add_space(2.0);
-        widgets::row(ui, "Title band", |ui| {
-            ch.step_if(widgets::toggle(ui, &mut fig.header).on_hover_text("HUSBB  HantekUSBBridge along the top").changed());
-        });
         widgets::row(ui, "Signature", |ui| {
             ch.step_if(widgets::toggle(ui, &mut fig.footer).on_hover_text("bugra and github.com/bugragungoz along the bottom").changed());
         });
@@ -3998,23 +3992,23 @@ fn as_file_name(title: &str) -> String {
 /// Writes the figure as PNG, SVG or PDF, each with how wide it prints.
 pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
     let fig = app.figure.fig.as_ref().ok_or("no figure to export")?;
-    let card = brand::card(app, curves::in_words(&fig.title), curves::in_words(&fig.caption()), fig.source.as_str());
-    write_figure(fig, &look_of(fig, app.prefs.theme), out, path, card.as_ref())
+    let card = brand::card(curves::in_words(&fig.title), curves::in_words(&fig.caption()), fig.source.as_str());
+    write_figure(fig, &look_of(fig, app.prefs.theme), out, path, &card)
 }
 
-pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path, card: Option<&Card>) -> Result<(), String> {
+pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path, card: &Card) -> Result<(), String> {
     let scene = figure::render(fig, look);
     match out {
         Out::Svg(letters) => {
             let svg = figure::svg_printed(&scene, fig.print_cm, letters);
-            std::fs::write(path, brand::svg_with(svg, card)).map_err(|e| e.to_string())
+            std::fs::write(path, card.in_svg(svg)).map_err(|e| e.to_string())
         }
         Out::Png(scale) => {
             let (px, w, h) = figure::png(&scene, scale.clamp(0.25, 8.0))?;
-            chart::save_png_printed(path, &px, w, h, fig.print_cm, card).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &px, w, h, fig.print_cm, Some(card)).map_err(|e| e.to_string())
         }
         // vector: sharp at any zoom, its text searchable, the fonts embedded
-        Out::Pdf => std::fs::write(path, husbb::pdf::write_with(&scene, &fig.title, fig.print_cm, card)).map_err(|e| e.to_string()),
+        Out::Pdf => std::fs::write(path, husbb::pdf::write_with(&scene, &fig.title, fig.print_cm, Some(card))).map_err(|e| e.to_string()),
     }
 }
 
@@ -4065,7 +4059,9 @@ pub fn open_path(app: &mut HusbbApp, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let saved = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(figure::EXT));
     match read_figure(app, path) {
-        Ok((fig, _)) => {
+        Ok((mut fig, _)) => {
+            // (a figure saved when the band could be left out)
+            fig.header = true;
             app.figure.set(fig, saved.then(|| path.to_path_buf()));
             app.figure.data = (!saved).then(|| path.to_path_buf());
             app.prefs.view = ViewMode::Figure;

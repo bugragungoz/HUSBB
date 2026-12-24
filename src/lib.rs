@@ -34,4 +34,5 @@ pub mod single;
 pub mod spectrum;
 pub mod spice;
 pub mod standards;
+pub mod update;
 pub mod visa;

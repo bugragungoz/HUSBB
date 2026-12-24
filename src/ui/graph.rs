@@ -1690,12 +1690,8 @@ fn samples(s: &Series) -> Samples {
 
 /// What an exported graph says under its title: where the record is from, unless the band above it
 /// does, and how it was sampled.
-fn subtitle(app: &HusbbApp, d: Option<&Derived>) -> String {
+fn subtitle(d: Option<&Derived>) -> String {
     let mut parts = Vec::new();
-    if !app.prefs.figure.header {
-        parts.push(format!("Hantek {MODEL}"));
-        parts.push(chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
-    }
     if let Some(d) = d {
         parts.push(format!("{}Sa/s", husbb::measure::si(1.0 / d.dt, "")));
         parts.push(format!("{} points", d.points()));
@@ -1716,7 +1712,7 @@ fn exported(app: &HusbbApp, cfg: &ExportCfg, d: Option<&Derived>) -> (Vec<Chart>
         c.legend = gp.legend && needs_legend(gp.panels[i].kind, &c);
         if cfg.title {
             if !cfg.all || i == 0 {
-                c.subtitle = subtitle(app, d);
+                c.subtitle = subtitle(d);
             }
         } else {
             c.title.clear();
@@ -1788,14 +1784,13 @@ pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u
 pub(super) fn write_page(app: &HusbbApp, page: &Scene, path: &Path, size: (u32, u32), title: &str) -> Result<(), String> {
     let cm = app.prefs.figure.page().print_cm;
     let source = format!("{MODEL}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
-    let card = brand::card(app, title, String::new(), source);
-    let card = card.as_ref();
+    let card = brand::card(title, String::new(), source);
     match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("svg") => std::fs::write(path, brand::svg_with(figure::svg_printed(page, cm, app.prefs.figure.letters), card)).map_err(|e| e.to_string()),
-        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(page, title, cm, card)).map_err(|e| e.to_string()),
+        Some("svg") => std::fs::write(path, card.in_svg(figure::svg_printed(page, cm, app.prefs.figure.letters))).map_err(|e| e.to_string()),
+        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(page, title, cm, Some(&card))).map_err(|e| e.to_string()),
         _ => {
             let rgba = figure::png_sized(page, size.0, size.1)?;
-            chart::save_png_printed(path, &rgba, size.0, size.1, cm, card).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &rgba, size.0, size.1, cm, Some(&card)).map_err(|e| e.to_string())
         }
     }
 }

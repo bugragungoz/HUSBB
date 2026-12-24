@@ -91,6 +91,24 @@ pub fn start(dir: &Path, name: &str, files: &[PathBuf], patience: Duration) -> s
     }
 }
 
+/// Waits until no copy runs, or `patience` is over; whether none does.
+pub fn wait_until_none(dir: &Path, name: &str, patience: Duration) -> bool {
+    let until = Instant::now() + patience;
+    let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!("{name}.lock"))) else {
+        return true;
+    };
+    loop {
+        // (free again as the file is closed)
+        if !matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Listens for second starts and writes where to `info`.
 fn listen(lock: File, info: &Path) -> std::io::Result<Instance> {
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;

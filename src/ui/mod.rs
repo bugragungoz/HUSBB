@@ -30,6 +30,7 @@ mod symbols;
 pub mod theme;
 mod timeline;
 mod undo;
+mod updates;
 mod widgets;
 mod window;
 
@@ -179,8 +180,8 @@ pub struct Prefs {
     pub gate: analysis::Gate,
     /// Statistics of timing measurements count every cycle of a record.
     pub per_cycle: bool,
-    /// Who made it, written into exported images.
-    pub details: brand::Details,
+    /// Asks GitHub at the start whether there is a newer version.
+    pub look_for_updates: bool,
     /// How CSV and TXT exports write numbers.
     pub csv: husbb::formats::CsvFormat,
     /// The start of exported files' names; empty for HUSBB_DSO2D15.
@@ -251,7 +252,7 @@ impl Default for Prefs {
             rec_minutes: 0,
             rec_csv: false,
             rec_auto: false,
-            details: brand::Details::default(),
+            look_for_updates: true,
             log_minutes: 0,
             theme: theme::ThemeId::default(),
         }
@@ -382,6 +383,11 @@ pub struct HusbbApp {
     /// The scope's own screen, as fetched: texture, pixels (RGBA) and size.
     scope_shot: Option<(egui::TextureHandle, Vec<u8>, [usize; 2])>,
     fullscreen: bool,
+    /// Before it covered the screen (Windows).
+    was_maximized: bool,
+    updates: updates::Updates,
+    /// The section Settings showed in the last frame; `None`: closed.
+    settings_shown: Option<settings::Section>,
     /// Automation: also write a PDF report when the screenshot is taken.
     auto_pdf: Option<PathBuf>,
     graph: graph::Workspace,
@@ -506,6 +512,9 @@ impl HusbbApp {
             last_shot: 0,
             scope_shot: None,
             fullscreen: false,
+            was_maximized: false,
+            updates: updates::Updates::default(),
+            settings_shown: None,
             auto_pdf: opts.setup.iter().find_map(|s| s.strip_prefix("pdf=").map(PathBuf::from)),
             auto_shot: opts.screenshot.map(|p| (p, Instant::now() + opts.screenshot_after)),
             picture_until: std::cell::Cell::new(0),
@@ -543,6 +552,7 @@ impl HusbbApp {
             instance,
         };
         window::at_start(&app, &cc.egui_ctx);
+        updates::at_start(&app, &cc.egui_ctx);
         if let Some(i) = &app.instance {
             let ctx = cc.egui_ctx.clone();
             i.on_request(move || ctx.request_repaint());
@@ -846,7 +856,7 @@ impl HusbbApp {
         let ppp = ctx.pixels_per_point();
         let quit_ctx = ctx.clone();
         let brand = crop.map(|_| brand::Branding::new(self, self.prefs.theme));
-        let card = crop.and_then(|_| self.screen_card());
+        let card = crop.map(|_| self.screen_card());
         if crop.is_some() {
             self.take_picture(ctx);
         }
@@ -862,7 +872,7 @@ impl HusbbApp {
     }
 
     /// What an image of the scope screen says about itself in its file.
-    fn screen_card(&self) -> Option<Card> {
+    fn screen_card(&self) -> Card {
         let (d, at) = match &self.hold {
             Some(Held::Snapshot(d)) => (Some(&**d), self.pipe.history.iter().find(|s| s.frame.seq == d.frame.seq).map(|s| s.at)),
             Some(Held::History(seq)) => (self.held_cache.as_ref().map(|(_, _, d)| d), self.pipe.history.iter().find(|s| s.frame.seq == *seq).map(|s| s.at)),
@@ -874,7 +884,7 @@ impl HusbbApp {
             l
         });
         let at = at.unwrap_or_else(chrono::Local::now).format("%Y-%m-%d %H:%M:%S");
-        brand::card(self, format!("Hantek {MODEL} oscilloscope screen"), lines.join("\n"), format!("{MODEL}, {at}"))
+        brand::card(format!("Hantek {MODEL} oscilloscope screen"), lines.join("\n"), format!("{MODEL}, {at}"))
     }
 
     /// The next frame, which a picture asked for now is taken of, shows the measurement alone: no
@@ -1049,8 +1059,7 @@ impl HusbbApp {
         // the figure view has keys of its own (tools, undo, export)
         if self.prefs.view == ViewMode::Figure {
             if ctx.input(|i| i.key_pressed(Key::F11)) {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                window::full_screen(self, ctx, !self.fullscreen);
             }
             if ctx.input(|i| i.key_pressed(Key::F1)) {
                 self.help_open = !self.help_open;
@@ -1075,8 +1084,7 @@ impl HusbbApp {
             undo::remove_item(self, item);
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
-            self.fullscreen = !self.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            window::full_screen(self, ctx, !self.fullscreen);
         }
         let (space, s, h, e, f, left, right, esc) = ctx.input(|i| {
             (
@@ -1864,7 +1872,7 @@ impl HusbbApp {
             figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Screen), d);
             ui.close();
         }
-        if ui.button("Screen as PNG...").on_hover_text("With the title band and the signature, as set in Settings").clicked() {
+        if ui.button("Screen as PNG...").on_hover_text("With the title band, and the signature as set in Settings").clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name(file_name("png")).add_filter("PNG", &["png"]).save_file() {
                 self.save_png(ctx, path.clone(), Some(self.screen_rect), false);
                 self.snack(format!("Saved {}", path.display()));
@@ -2086,7 +2094,7 @@ impl HusbbApp {
                 if widgets::icon_button(ui, Icon::Github, "github.com/bugragungoz: HUSBB and the author's other projects", 22.0).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
                 }
-                ui.label(small(format!("v{}", env!("CARGO_PKG_VERSION")), muted));
+                updates::in_status_bar(self, ui, muted);
                 if let Some(e) = &shared.last_error {
                     // in what is left of the line, cut short where it is longer
                     ui.add(egui::Label::new(small(e.clone(), t.warn)).truncate());
@@ -2916,7 +2924,7 @@ impl HusbbApp {
             let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
             let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL}");
-            match write_pdf(&path, &title, &lines, &rgb, w, h, card.as_ref()) {
+            match write_pdf(&path, &title, &lines, &rgb, w, h, Some(&card)) {
                 Ok(()) => log::info!("saved {}", path.display()),
                 Err(e) => log::error!("saving {}: {e}", path.display()),
             }
@@ -2962,8 +2970,8 @@ impl HusbbApp {
         if save && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file() {
             // the DSO2D15's own screen, in the bands of its own look
             let (rgba, w, h) = brand::Branding::new(self, theme::ThemeId::Hantek).pixels(pixels.clone(), size[0] as u32, size[1] as u32, 1.0);
-            let card = brand::card(self, format!("The {MODEL}'s own screen"), String::new(), format!("{MODEL}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
-            let r = husbb::chart::save_png(&path, &rgba, w, h, card.as_ref()).map_err(|e| e.to_string());
+            let card = brand::card(format!("The {MODEL}'s own screen"), String::new(), format!("{MODEL}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+            let r = husbb::chart::save_png(&path, &rgba, w, h, Some(&card)).map_err(|e| e.to_string());
             match r {
                 Ok(()) => self.snack(format!("Saved {}", path.display())),
                 Err(e) => self.snack(format!("Error: {e}")),
@@ -3259,7 +3267,6 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             p.bottom_visible = v == "on";
             p.graph_bottom = v == "on";
         }
-        ("figheader", v) => p.figure.header = v == "on",
         ("figfooter", v) => p.figure.footer = v == "on",
         ("figtheme", v) => p.figure.theme = v.to_string(),
         // the text size as a factor, or the axis labels in points; the print width in centimetres

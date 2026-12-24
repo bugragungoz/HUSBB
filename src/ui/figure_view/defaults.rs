@@ -58,7 +58,6 @@ impl FigurePrefs {
     pub fn like(&self, fig: &Figure) -> FigurePrefs {
         let has = Settable::of(fig);
         let mut p = FigurePrefs {
-            header: fig.header,
             footer: fig.footer,
             readout: fig.readout,
             grid: fig.grid,
@@ -231,7 +230,7 @@ mod tests {
     fn mine() -> FigurePrefs {
         let mut p = FigurePrefs {
             style: Style::Plot,
-            header: false,
+            footer: false,
             table_stats: false,
             info: false,
             legend: Place::Below,

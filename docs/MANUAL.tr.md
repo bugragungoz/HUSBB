@@ -111,7 +111,8 @@ kenarını sürükleyin.
 **Durum çubuğu**: kaynak (osiloskop veya demo), saniyedeki kayıt sayısı (üzerine gelince geçmişin
 uzunluğu), 10 saniyeyi geçince kaydın en son ne zaman değiştiği, uzaktan kontrol açıkken
 `remote :port`, süren bir kaydın ya da logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi
-açılır) ve sağda sürüm ile github.com/bugragungoz'u açan düğme.
+açılır) ve sağda sürüm - daha yenisi varsa yanında o da yazar, tıklayınca Settings > About
+açılır - ile github.com/bugragungoz'u açan düğme.
 
 **Settings** (dişli simgesi, Ctrl+,) her konu için bir sayfa sunar:
 
@@ -123,12 +124,19 @@ açılır) ve sağda sürüm ile github.com/bugragungoz'u açan düğme.
 - **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, stil, boyut, baskı
   genişliği, eksen etiketleri, PNG çözünürlüğü, SVG dosyalarındaki metin, yazı tipi, birimler,
   ızgara, eğriler, lejantın, imleç okumasının ve ölçüm tablosunun yeri) ve dışa aktarılan
-  görüntülerdeki **başlık bandı ve imza**; ekrandaki kaydın önizlemesiyle. Bir figür kendi
+  görüntülerdeki **imza**; ekrandaki kaydın önizlemesiyle. Bir figür kendi
   ayarlarını buraya tek tıkla verebilir (bölüm 11).
 - **Export and files**: dışa aktarma klasörü, E'nin neleri kaydedeceği, dosya adlarının başı ve
   önizlemeli **CSV biçimi**.
 - **Acquisition**: geçmişin uzunluğu, **kayıt hızı** (bölüm 5) ve demo modu.
 - **Remote control** (bölüm 14) ve **About HUSBB** (sürüm, bağlantılar, tuşlar).
+
+**Güncellemeler**: HUSBB açılışta github.com'a daha yeni bir sürüm olup olmadığını sorar (yalnızca bu
+soru gönderilir; **Settings > About HUSBB**'dan kapatılır). Varsa aynı sayfa yenilikleri gösterir;
+**Download the update** dosyayı indirir ve SHA-256 özetini GitHub'ınkiyle karşılaştırır, **Close and
+update** HUSBB'yi kapatır, yeni sürümü yerine koyar ve açar. Kurulu kopyayı kurulum dosyası günceller,
+bu yüzden önce Windows onay ister; taşınabilir exe'nin eskisi yenisinin yanında kalır. Ayarlar korunur.
+Bir kayıt sürerken güncelleme bekler.
 
 Küçük dizüstü ekranlarında (pencere 960 x 600'e kadar küçülür) araç çubuklarının yazıları simgelere
 dönüşür; adını görmek için simgenin üzerine gelin. Ölçüm tablosu sığmayan sütunları göstermez.
@@ -459,10 +467,10 @@ vardır. Export'un yanındaki ok Export menüsünü açar:
 Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın
 stilindedir (bölüm 11).
 
-**Dosyanın içindeki bilgiler** (Settings > Images and figures, **Details in the file**): PNG, SVG ve
+**Dosyanın içindeki bilgiler** (EXIF, XMP): PNG, SVG ve
 PDF dosyaları kimin yaptığını içinde taşır - bugra ve github.com/bugragungoz, başlık, ne ölçüldüğü, tarih ve
 HUSBB'nin deposu. Windows (Özellikler > Ayrıntılar), fotoğraf programları ve PDF okuyucular bunu
-gösterir. Tümü kapatılabilir. Panoya kopyalanan görüntü yalnızca
+gösterir. Panoya kopyalanan görüntü yalnızca
 resimdir, bu bilgileri taşımaz.
 
 ## 10. Grafikler
@@ -664,7 +672,7 @@ Kapalı bölümler başlıklarına tıklayınca açılır.
   aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut.
 - **Page and text**: piksel sayısı, baskıdaki genişlik ve etiketlerin boyutu (aşağıda *Baskı için*);
   yazı tipi (**Sans**, ya da Times ile dizilmiş
-  raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandı ve imza. **Save as
+  raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandındaki kaynak ve imza. **Save as
   default** yeni figürleri bu ayarlarla başlatır, **Use default** yeni figürlerin ayarlarını bu figüre
   verir; böylece bir rapordaki bütün figürler aynı görünür.
 - **Traces**: her iz için bir satır - göz simgesi onu gösterir ya da gizler, adı değiştirilebilir, ok
@@ -752,8 +760,9 @@ Word için. SVG'deki metin şekil olarak çizilir, böylece her bilgisayarda ayn
 
 **Başlık bandı ve imza**: dışa aktarılan her görüntü - figürler, ekran, grafikler, Bode çizimleri ve
 osiloskobun kendi ekranı - üstte bir bant (*HUSBB HantekUSBBridge* ve kaynak) ve altta bir bant
-(solda *bugra*, sağda *github.com/bugragungoz*) alır; ikisi de temanın stilindedir. **Settings >
-Images and figures**'tan ya da tek bir figür için denetçisinden kapatılabilir.
+(solda *bugra*, sağda *github.com/bugragungoz*) alır; ikisi de temanın stilindedir. Başlık bandı
+her zaman vardır; imza **Settings > Images and figures**'tan ya da tek bir figür için denetçisinden
+kapatılabilir.
 
 ![Figure görünümü: not, ok, iki zaman imleci ve bir takip noktasıyla bir kayıt (demo modu)](screenshot-figure.png)
 

@@ -98,8 +98,7 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
         ui.checkbox(&mut app.prefs.bottom_visible, "Measurement table");
     }
     if item(ui, if app.fullscreen { "Leave full screen" } else { "Full screen" }, "F11", true) {
-        app.fullscreen = !app.fullscreen;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.fullscreen));
+        super::window::full_screen(app, ctx, !app.fullscreen);
     }
     ui.separator();
 

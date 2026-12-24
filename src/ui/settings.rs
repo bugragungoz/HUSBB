@@ -82,6 +82,7 @@ const NAV_W: f32 = 210.0;
 /// The Settings window, when open.
 pub fn show(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>) {
     if !app.settings_open {
+        app.settings_shown = None;
         return;
     }
     let screen = ctx.content_rect();
@@ -129,7 +130,12 @@ pub fn show(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>) {
         body_ui.add_space(8.0);
         let bottom_h = 44.0;
         let scroll_h = (body_ui.available_height() - bottom_h).max(120.0);
-        egui::ScrollArea::vertical().id_salt(("settings_body", tab)).max_height(scroll_h).auto_shrink([false, false]).show(&mut body_ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt(("settings_body", tab)).max_height(scroll_h).auto_shrink([false, false]);
+        // a section is seen from its top whenever it is opened
+        if app.settings_shown.replace(tab) != Some(tab) {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(&mut body_ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             ui.set_width(ui.available_width() - 10.0);
             match tab {
@@ -138,7 +144,7 @@ pub fn show(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>) {
                 Section::Files => files(app, ui, d),
                 Section::Acquisition => acquisition(app, ui, ctx),
                 Section::Remote => remote(app, ui),
-                Section::About => about(ui),
+                Section::About => about(app, ui),
             }
         });
         body_ui.add_space(8.0);
@@ -257,19 +263,12 @@ fn appearance(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context) {
 fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let fp = &mut app.prefs.figure;
     heading(ui, "On every image");
-    switch(ui, &mut fp.header, "Title band", "HUSBB  HantekUSBBridge along the top, with the instrument and the time");
     switch(ui, &mut fp.footer, "Signature", "bugra on the left and github.com/bugragungoz on the right, along the bottom");
     widgets::caption(
         ui,
-        "On exported and copied screens, graphs and Bode plots, and on new figures; drawn in the style of the theme. A figure has its own switches too.",
-    );
-
-    let own = &mut app.prefs.details;
-    switch(
-        ui,
-        &mut own.on,
-        "Details in the file",
-        "bugra, github.com/bugragungoz, the title and the program, inside PNG (EXIF, XMP), SVG and PDF files: not on the picture itself",
+        "On exported and copied screens, graphs and Bode plots, and on new figures; a figure has a switch of its own too. The title band \
+         along the top, with the instrument and the time, is always there, and so are the details in the file (EXIF, XMP): who made it, the \
+         title and the program.",
     );
 
     heading(ui, "New figures");
@@ -665,7 +664,7 @@ fn remote(app: &mut HusbbApp, ui: &mut Ui) {
     );
 }
 
-fn about(ui: &mut Ui) {
+fn about(app: &mut HusbbApp, ui: &mut Ui) {
     let t = theme::p();
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -682,6 +681,8 @@ fn about(ui: &mut Ui) {
             ui.label(RichText::new(format!("Version {}  ·  MIT license", env!("CARGO_PKG_VERSION"))).font(theme::mono(11.5)).color(t.muted));
         });
     });
+    ui.add_space(6.0);
+    super::updates::group(app, ui);
     ui.add_space(6.0);
     ui.label(
         RichText::new(

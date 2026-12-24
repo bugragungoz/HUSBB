@@ -162,7 +162,7 @@
   (tablo sadeleşir, grafiğin altına geçer ya da küçülür; denetçi paneli bunu söyler).
 - **Dışa aktarılan her görüntü imzalıdır**: üstte bir başlık bandı (*HUSBB HantekUSBBridge*),
   altta bir imza bandı (solda *bugra*, sağda *github.com/bugragungoz*), temanın stilinde -
-  figürler, ekran, grafikler, Bode çizimleri ve osiloskobun kendi ekranı. İkisi de Ayarlar'dan
+  figürler, ekran, grafikler, Bode çizimleri ve osiloskobun kendi ekranı. İmza Ayarlar'dan
   kapatılabilir.
 
 ![Figure görünümü: not, ok, imleçler ve takip noktalarıyla figüre gönderilmiş, dışa aktarılmaya hazır bir kayıt (demo modu)](screenshot-figure.png)
@@ -224,6 +224,7 @@ ekran, bağlantının hangi adımda olduğunu - VISA sürücüsü, USB, oturum -
 denenebileceğini gösterir; ilk açılışta kısa bir kart ekranda fareyle neler yapılabildiğini anlatır.
 **Ctrl+Z** ekranda sürüklenerek değiştirilen ayarı, otomatik ayarı (Auto) ve kaldırılan ölçümü ya da
 işareti geri alır; ekranın altındaki onay mesajında da bir **Undo** (geri al) düğmesi bulunur.
+**Yeni sürüm** durum çubuğunda görünür; Settings > About'ta okunur, indirilir ve kurulur.
 
 ![Bir değerin nereden geldiği: tabloda CH1'in yükselme süresi seçili; %10 ve %90 seviyeleri ile ölçülen kenar ekranda işaretli (demo modu)](screenshot-marks.png)
 

@@ -15,6 +15,8 @@
     <!-- installing a newer version replaces the older one; settings in %APPDATA%\HUSBB stay -->
     <MajorUpgrade DowngradeErrorMessage="A newer version of HUSBB is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- an update from inside HUSBB installs into the folder it is in -->
+    <Property Id="INSTALLFOLDER" Secure="yes" />
 
     <Icon Id="HusbbIcon" SourceFile="assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="HusbbIcon" />

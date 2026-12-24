@@ -61,6 +61,7 @@ pub enum Act {
     /// A file of the recent list, by its place in it.
     OpenRecent(usize),
     Settings,
+    Updates,
     /// Settings at a section.
     SettingsAt(super::settings::Section),
     /// Open a session, setup, figure or data file.
@@ -218,6 +219,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         v.push(Entry::new(format!("Open recent: {name}"), "", Act::OpenRecent(i), app.session_job.is_none()));
     }
     v.push(Entry::new("Settings", "Ctrl+,", Act::Settings, true));
+    v.push(Entry::new("Look for a new version (update)", "", Act::Updates, true));
     for section in super::settings::Section::ALL {
         v.push(Entry::new(format!("Settings: {}", section.label()), "", Act::SettingsAt(section), true));
     }
@@ -365,8 +367,7 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
         Act::ToggleDock => app.prefs.dock_visible = !app.prefs.dock_visible,
         Act::ToggleBottom => app.prefs.bottom_visible = !app.prefs.bottom_visible,
         Act::FullScreen => {
-            app.fullscreen = !app.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.fullscreen));
+            super::window::full_screen(app, ctx, !app.fullscreen);
         }
         Act::Measure(kind, src) => {
             let it = MeasItem::new(kind, src);
@@ -404,6 +405,10 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
                     app.snack(format!("Error: {} is no longer there", path.display()));
                 }
             }
+        }
+        Act::Updates => {
+            app.open_settings(super::settings::Section::About);
+            app.updates.ask(ctx, false);
         }
         Act::Settings => app.settings_open = true,
         Act::SettingsAt(section) => app.open_settings(section),

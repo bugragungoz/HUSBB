@@ -1,47 +1,24 @@
 //! The title band (HUSBB HantekUSBBridge) and the signature (bugra, github.com/bugragungoz) on
-//! exported images: the scope screen, graphs, Bode plots and the scope's own screen. Each is a
-//! switch in Settings (Images and figures), on by default, and drawn in the style of a theme.
+//! exported images: the scope screen, graphs, Bode plots and the scope's own screen. The
+//! band is always there; the signature is a switch in Settings (Images and figures), on by default.
+//! Both are drawn in the style of a theme.
 
 use husbb::card::Card;
 use husbb::figure::{Bands, Look, Rgba};
 
-use serde::{Deserialize, Serialize};
-
 use super::theme::ThemeId;
 use super::{HusbbApp, MODEL, figure_view};
 
-/// Who made the images, written into their files where no one sees it but who looks: EXIF, XMP and
-/// PNG texts, SVG metadata, the PDF's information. On or off: whose they are is not a setting.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Details {
-    pub on: bool,
-}
-
-impl Default for Details {
-    fn default() -> Self {
-        Details { on: true }
-    }
-}
-
-/// The details for an image, unless they are switched off.
-pub fn card(app: &HusbbApp, title: impl Into<String>, description: impl Into<String>, source: impl Into<String>) -> Option<Card> {
-    app.prefs.details.on.then(|| Card::new(husbb::figure::AUTHOR, husbb::figure::LINK).titled(title, description, source))
-}
-
-/// An SVG file with the details, when there are.
-pub fn svg_with(svg: String, card: Option<&Card>) -> String {
-    match card {
-        Some(c) => c.in_svg(svg),
-        None => svg,
-    }
+/// Who made an image, written into its file where no one sees it but who looks: EXIF, XMP and PNG
+/// texts, SVG metadata, the PDF's information. Every file has it.
+pub fn card(title: impl Into<String>, description: impl Into<String>, source: impl Into<String>) -> Card {
+    Card::new(husbb::figure::AUTHOR, husbb::figure::LINK).titled(title, description, source)
 }
 
 #[derive(Clone)]
 pub struct Branding {
     look: Look,
     source: String,
-    top: bool,
     bottom: bool,
 }
 
@@ -59,21 +36,14 @@ impl Branding {
 
     pub fn with_look(app: &HusbbApp, look: Look) -> Self {
         let source = format!("{MODEL}  ·  {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
-        Branding { look, source, top: app.prefs.figure.header, bottom: app.prefs.figure.footer }
-    }
-
-    fn off(&self) -> bool {
-        !self.top && !self.bottom
+        Branding { look, source, bottom: app.prefs.figure.footer }
     }
 
     /// Around a screenshot `w` x `h` pixels taken at `ppp` pixels per point, the bands at about
     /// the size of the interface's own text. The image as it is when they cannot be drawn.
     pub fn pixels(&self, rgba: Vec<u8>, w: u32, h: u32, ppp: f32) -> (Vec<u8>, u32, u32) {
-        if self.off() {
-            return (rgba, w, h);
-        }
         let k = (w as f32 / 1600.0).max(0.8 * ppp);
-        let bands = Bands::new(&self.look, w as f32, k, &self.source, self.top, self.bottom);
+        let bands = Bands::new(&self.look, w as f32, k, &self.source, true, self.bottom);
         match bands.around_pixels(&rgba, w, h, 1.0) {
             Ok(out) => out,
             Err(e) => {
@@ -85,7 +55,7 @@ impl Branding {
 
     /// The bands for a page `w` units wide.
     pub fn bands(&self, w: f32) -> Bands {
-        Bands::new(&self.look, w, w / 1600.0, &self.source, self.top, self.bottom)
+        Bands::new(&self.look, w, w / 1600.0, &self.source, true, self.bottom)
     }
 }
 

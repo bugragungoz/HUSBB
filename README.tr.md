@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.1 henüz gerçek bir osiloskopta test edilmedi.** Önceki sürüm olan [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0)'ı kendi DSO2D15'imde biraz denemiştim. Yeni sürüm ise şimdilik yalnızca otomatik testlerden geçti ve demo modunda denendi; önemli değerleri osiloskobun kendi ekranıyla karşılaştırın. Bir şey çalışmazsa v0.3.0'a dönün ve bir issue açın.
+> **v0.4.2 henüz gerçek bir osiloskopta test edilmedi.** Önceki sürüm olan [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0)'ı kendi DSO2D15'imde biraz denemiştim. Yeni sürüm ise şimdilik yalnızca otomatik testlerden geçti ve demo modunda denendi; önemli değerleri osiloskobun kendi ekranıyla karşılaştırın. Bir şey çalışmazsa v0.3.0'a dönün ve bir issue açın.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logosu: koyu osiloskop ekranında yeşil bir sinüs dalgası">
@@ -46,7 +46,7 @@ DSO2D15 için yazıldı.
 
 ## Kurulum
 
-1. [Releases](https://github.com/bugragungoz/HUSBB/releases) sayfasından **birini** indirin: `HUSBB-0.4.1-x64.msi` (kurulum) ya da `HUSBB-0.4.1.exe` (taşınabilir, kurulum istemez).
+1. [Releases](https://github.com/bugragungoz/HUSBB/releases) sayfasından **birini** indirin: `HUSBB-0.4.2-x64.msi` (kurulum) ya da `HUSBB-0.4.2.exe` (taşınabilir, kurulum istemez).
 2. Bilgisayarda VISA yoksa kurun: Keysight IO Libraries ya da R&S VISA. Eksikse HUSBB bağlantısını gösterir.
 3. Osiloskobun **arka** USB portunu 64 bit Windows 10 ya da 11 yüklü bilgisayara bağlayıp HUSBB'yi açın.
 4. HUSBB imzalı değil. SmartScreen sorarsa **Ek bilgi** > **Yine de çalıştır**.

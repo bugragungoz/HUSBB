@@ -63,7 +63,7 @@ pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
     (p.own_frame, p.start_maximized) = (keep.own_frame, keep.start_maximized);
     p.tips_seen = keep.tips_seen;
     p.recent.clone_from(&keep.recent);
-    p.details.clone_from(&keep.details);
+    p.look_for_updates = keep.look_for_updates;
     (p.rec_auto, p.rec_csv, p.rec_minutes) = (keep.rec_auto, keep.rec_csv, keep.rec_minutes);
     p
 }

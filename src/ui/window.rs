@@ -39,10 +39,32 @@ fn filled(ctx: &egui::Context) -> (bool, bool) {
 fn fill_or_restore(app: &mut HusbbApp, ctx: &egui::Context) {
     let (maximized, fullscreen) = filled(ctx);
     if fullscreen || app.fullscreen {
-        app.fullscreen = false;
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        full_screen(app, ctx, false);
     } else {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    }
+}
+
+/// The commands that make the window cover the whole screen, or end that. On Windows a window with a
+/// frame of its own that is maximized draws only as far as the task bar (winit answers
+/// WM_NCCALCSIZE with the work area): covering the screen, it had a black strip there. So it stops
+/// being maximized first, and is again afterwards.
+fn full_screen_steps(on: bool, maximized: bool) -> Vec<ViewportCommand> {
+    match (on, maximized) {
+        (true, true) => vec![ViewportCommand::Maximized(false), ViewportCommand::Fullscreen(true)],
+        (false, true) => vec![ViewportCommand::Fullscreen(false), ViewportCommand::Maximized(true)],
+        (_, false) => vec![ViewportCommand::Fullscreen(on)],
+    }
+}
+
+/// Covers the whole screen (F11), or gives back what was before.
+pub fn full_screen(app: &mut HusbbApp, ctx: &egui::Context, on: bool) {
+    if on && !app.fullscreen {
+        app.was_maximized = cfg!(windows) && filled(ctx).0;
+    }
+    app.fullscreen = on;
+    for c in full_screen_steps(on, app.was_maximized) {
+        ctx.send_viewport_cmd(c);
     }
 }
 
@@ -175,6 +197,80 @@ pub fn edges(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On the real Windows: covering the screen from a maximized window leaves no strip, and the
+    /// window is maximized again afterwards.
+    #[cfg(windows)]
+    #[test]
+    fn full_screen_reaches_the_edges() {
+        use std::time::{Duration, Instant};
+        use winit::application::ApplicationHandler;
+        use winit::event::WindowEvent;
+        use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        use winit::window::{Fullscreen, Window, WindowId};
+
+        #[derive(Default)]
+        struct Trial {
+            window: Option<Window>,
+            step: usize,
+            next: Option<Instant>,
+            sizes: Vec<(u32, u32)>,
+            screen: (u32, u32),
+        }
+        impl Trial {
+            fn send(&self, steps: Vec<ViewportCommand>) {
+                let w = self.window.as_ref().unwrap();
+                for c in steps {
+                    match c {
+                        ViewportCommand::Maximized(on) => w.set_maximized(on),
+                        ViewportCommand::Fullscreen(on) => w.set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
+                        c => panic!("{c:?}"),
+                    }
+                }
+            }
+        }
+        impl ApplicationHandler for Trial {
+            fn resumed(&mut self, el: &ActiveEventLoop) {
+                let w = el.create_window(Window::default_attributes().with_decorations(false).with_maximized(true)).unwrap();
+                self.screen = w.current_monitor().unwrap().size().into();
+                self.window = Some(w);
+                self.next = Some(Instant::now() + Duration::from_millis(700));
+            }
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+            fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+                if self.next.is_none_or(|t| Instant::now() < t) {
+                    return el.set_control_flow(ControlFlow::wait_duration(Duration::from_millis(20)));
+                }
+                self.sizes.push(self.window.as_ref().unwrap().inner_size().into());
+                match self.step {
+                    // as it was: the strip
+                    0 => self.send(vec![ViewportCommand::Fullscreen(true)]),
+                    1 => self.send(vec![ViewportCommand::Fullscreen(false)]),
+                    2 => self.send(full_screen_steps(true, true)),
+                    3 => self.send(full_screen_steps(false, true)),
+                    _ => return el.exit(),
+                }
+                self.step += 1;
+                self.next = Some(Instant::now() + Duration::from_millis(700));
+            }
+        }
+        let mut t = Trial::default();
+        EventLoop::builder().with_any_thread(true).build().unwrap().run_app(&mut t).unwrap();
+        // (straight to the log: what a test prints is not shown when it passes)
+        let _ =
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("screen {:?}, maximized / full screen before / back / now / back: {:?}\n", t.screen, t.sizes));
+        assert_eq!(t.sizes[3], t.screen, "covers the screen");
+        assert_eq!(t.sizes[4], t.sizes[0], "maximized again");
+    }
+
+    #[test]
+    fn maximized_ends_before_the_screen_is_covered() {
+        use ViewportCommand::{Fullscreen, Maximized};
+        assert_eq!(full_screen_steps(true, true), [Maximized(false), Fullscreen(true)]);
+        assert_eq!(full_screen_steps(false, true), [Fullscreen(false), Maximized(true)]);
+        assert_eq!(full_screen_steps(true, false), [Fullscreen(true)]);
+    }
 
     #[test]
     fn edges_and_corners() {

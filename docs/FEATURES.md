@@ -155,7 +155,7 @@
 - **Every exported image is signed**: a title band on top (*HUSBB HantekUSBBridge*) and a
   signature band at the bottom (*bugra* on the left, *github.com/bugragungoz* on the right), in
   the style of the theme - figures, the screen, graphs, Bode plots and the scope's own screen.
-  Both switch off in Settings.
+  The signature switches off in Settings.
 
 ![Figure view: a record sent to a figure with a note, an arrow, cursors and tracking dots, ready to export (demo mode)](screenshot-figure.png)
 
@@ -213,7 +213,8 @@ with Ctrl + and Ctrl -, and on small laptop screens the toolbars fold into icons
 is connected, the screen shows how far the connection got - VISA driver, USB, session - and what to
 try at each step; on the first run a short card shows what the mouse can do on the screen.
 **Ctrl+Z** undoes a setting dragged on the screen, an auto setup, and a measurement or marker taken
-away; the confirmation at the bottom of the screen has an **Undo** button as well.
+away; the confirmation at the bottom of the screen has an **Undo** button as well. A **new version**
+is shown in the status bar, and read about, downloaded and installed in Settings > About.
 
 ![Where a value comes from: Rise time of CH1 selected in the table, its 10 % and 90 % levels and the edge it is taken on marked on the screen (demo mode)](screenshot-marks.png)
 

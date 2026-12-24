@@ -49,7 +49,8 @@ impl Panels {
 pub fn open_page(app: &mut HusbbApp, path: &Path) {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     match husbb::formats::read_text(path).map_err(|e| e.to_string()).and_then(|t| Sheet::read(&t)) {
-        Ok(new) => {
+        Ok(mut new) => {
+            new.header = true;
             let p = &mut app.figure.panels;
             let old = (std::mem::replace(&mut p.sheet, new), p.path.replace(path.to_path_buf()));
             p.before = Some(old).filter(|(s, _)| !s.panels.is_empty());
@@ -77,7 +78,7 @@ pub(super) fn open(app: &mut HusbbApp) {
     let ed = &mut app.figure;
     if ed.panels.sheet.panels.is_empty() {
         let (print_cm, points) = (set.print_cm, set.points().0);
-        ed.panels.sheet = Sheet { print_cm, points, header: app.prefs.figure.header, footer: app.prefs.figure.footer, ..Sheet::default() };
+        ed.panels.sheet = Sheet { print_cm, points, footer: app.prefs.figure.footer, ..Sheet::default() };
         if let Some(fig) = ed.fig.clone() {
             ed.panels.add(fig);
         }
@@ -110,14 +111,13 @@ pub fn write(app: &mut HusbbApp, path: &Path) -> Result<(), String> {
     let sheet = &app.figure.panels.sheet;
     let cm = sheet.print_cm;
     let first = &sheet.panels[0];
-    let card = brand::card(app, curves::in_words(&first.title), curves::in_words(&sheet.caption()), first.source.as_str());
-    let card = card.as_ref();
+    let card = brand::card(curves::in_words(&first.title), curves::in_words(&sheet.caption()), first.source.as_str());
     match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("svg") => std::fs::write(path, brand::svg_with(figure::svg_printed(&scene, cm, app.prefs.figure.letters), card)).map_err(|e| e.to_string()),
-        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(&scene, &first.title, cm, card)).map_err(|e| e.to_string()),
+        Some("svg") => std::fs::write(path, card.in_svg(figure::svg_printed(&scene, cm, app.prefs.figure.letters))).map_err(|e| e.to_string()),
+        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(&scene, &first.title, cm, Some(&card))).map_err(|e| e.to_string()),
         _ => {
             let (px, w, h) = figure::png(&scene, pixels(&scene, app.prefs.figure.scale))?;
-            chart::save_png_printed(path, &px, w, h, cm, card).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &px, w, h, cm, Some(&card)).map_err(|e| e.to_string())
         }
     }
 }
@@ -325,7 +325,6 @@ fn settings(ui: &mut Ui, sheet: &mut Sheet) -> bool {
     changed |= widgets::check(ui, &mut sheet.letters, "(a), (b), ... with the titles below").changed();
     changed |= widgets::check(ui, &mut sheet.tables, "Tables").changed();
     changed |= widgets::check(ui, &mut sheet.info, "The scope's settings").changed();
-    changed |= widgets::check(ui, &mut sheet.header, "Title band").changed();
     changed |= widgets::check(ui, &mut sheet.footer, "Signature").changed();
     widgets::caption(ui, "Colours and font are those of the first panel.");
     changed

@@ -15,6 +15,7 @@ use std::time::Duration;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::Backends;
 use husbb::single::{self, Instance, Start};
+use husbb::update;
 
 mod ui;
 
@@ -184,6 +185,10 @@ fn only_copy() -> Result<Option<Arc<Instance>>, ()> {
         return Ok(None);
     }
     let Some(dir) = data_dir() else { return Ok(None) };
+    // the version before this one, which started it, is about to end
+    if std::env::args().any(|a| a == update::AFTER) {
+        single::wait_until_none(&dir, "husbb", Duration::from_secs(20));
+    }
     match single::start(&dir, "husbb", &ui::options_from_args().open, Duration::from_secs(10)) {
         Ok(Start::First(i)) => Ok(Some(Arc::new(i))),
         Ok(Start::HandedOver) => {
@@ -206,8 +211,28 @@ fn only_copy() -> Result<Option<Arc<Instance>>, ()> {
     }
 }
 
+/// `HUSBB --apply-update <msi> <exe>`: a copy of the program finishes an update, see [`update`].
+/// `None` when this start is not that.
+fn finish_update() -> Option<()> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let [_, msi, exe] = args.as_slice() else { return None };
+    if args[0] != update::APPLY {
+        return None;
+    }
+    if let Some(dir) = data_dir() {
+        single::wait_until_none(&dir, "husbb", Duration::from_secs(60));
+    }
+    if let Err(e) = update::apply(std::path::Path::new(msi), std::path::Path::new(exe)) {
+        let _ = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("HUSBB").set_description(e).show();
+    }
+    Some(())
+}
+
 fn main() {
     ui::STARTED.get_or_init(std::time::Instant::now);
+    if finish_update().is_some() {
+        return;
+    }
     if let Some(text) = info_text() {
         print_info(&text);
         return;

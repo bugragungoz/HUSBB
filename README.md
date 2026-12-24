@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.1 has not been tested on a real oscilloscope yet.** I tried the previous version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), a little on my own DSO2D15. The new one has only passed its automated tests and been used in demo mode, so check values that matter against the scope's own screen. If something does not work, go back to v0.3.0 and open an issue.
+> **v0.4.2 has not been tested on a real oscilloscope yet.** I tried the previous version, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), a little on my own DSO2D15. The new one has only passed its automated tests and been used in demo mode, so check values that matter against the scope's own screen. If something does not work, go back to v0.3.0 and open an issue.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logo: a green sine wave on a dark scope screen">
@@ -46,7 +46,7 @@ DSO2D15 only.
 
 ## Installation
 
-1. Download **one** of these from [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.1-x64.msi` (installer) or `HUSBB-0.4.1.exe` (portable, nothing to install).
+1. Download **one** of these from [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.2-x64.msi` (installer) or `HUSBB-0.4.2.exe` (portable, nothing to install).
 2. Install a VISA if there is none: Keysight IO Libraries or R&S VISA. HUSBB shows a link when it is missing.
 3. Connect the scope's **rear** USB port to a PC with 64-bit Windows 10 or 11 and start HUSBB.
 4. HUSBB is not code-signed. If SmartScreen asks: **More info** > **Run anyway**.
