@@ -51,6 +51,7 @@ pub enum Icon {
     SidePanel,
     BottomPanel,
     Help,
+    Info,
     Check,
     Search,
     Logo,
@@ -69,7 +70,6 @@ pub enum Icon {
     Github,
     Figure,
     Palette,
-    Contrast,
     Curve,
 }
 
@@ -118,7 +118,6 @@ fn body(icon: Icon) -> String {
         Icon::Fit => {
             r#"<path d="M4 8.5v-3A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.2"/>"#
         }
-        Icon::Contrast => r#"<circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="white" stroke="none"/>"#,
         Icon::Curve => {
             r#"<path d="M3.5 19.5c5.5 0 5.5-13.5 17-13.5"/><circle cx="4.6" cy="14.6" r="1.5" fill="white" stroke="none"/><circle cx="12.6" cy="14" r="1.5" fill="white" stroke="none"/><circle cx="12.2" cy="5.6" r="1.5" fill="white" stroke="none"/><circle cx="19" cy="10.4" r="1.5" fill="white" stroke="none"/>"#
         }
@@ -136,6 +135,7 @@ fn body(icon: Icon) -> String {
         Icon::Copy => {
             r#"<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5v-3A1.5 1.5 0 0 0 14 4H5.5A1.5 1.5 0 0 0 4 5.5V14a1.5 1.5 0 0 0 1.5 1.5h3"/>"#
         }
+        Icon::Info => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5"/><circle cx="12" cy="8" r=".5" fill="white"/>"#,
         Icon::Help => r#"<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.4"/><circle cx="12" cy="16.7" r=".5" fill="white"/>"#,
         Icon::Check => r#"<path d="M5.5 12.5l4.2 4.2L18.5 8"/>"#,
         Icon::Search => r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l4.5 4.5"/>"#,
@@ -256,6 +256,7 @@ mod tests {
         Icon::SidePanel,
         Icon::BottomPanel,
         Icon::Help,
+        Icon::Info,
         Icon::Check,
         Icon::Search,
         Icon::Logo,
@@ -274,7 +275,6 @@ mod tests {
         Icon::Github,
         Icon::Figure,
         Icon::Palette,
-        Icon::Contrast,
     ];
 
     /// Every icon parses and draws something.

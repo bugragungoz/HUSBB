@@ -90,11 +90,6 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
         app.save_setup_dialog();
         ui.close();
     }
-    if item(ui, "Open export folder", "", app.prefs.export_dir.is_some())
-        && let Some(dir) = &app.prefs.export_dir
-    {
-        super::open_folder(dir);
-    }
     ui.separator();
 
     head(ui, "Layout");
@@ -114,29 +109,30 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
     }
     ui.separator();
 
-    head(ui, "Help");
-    if item(ui, "Keys and mouse", "F1", true) {
-        app.help_open = true;
-    }
-    if item(ui, "User manual", "", true) {
-        ctx.open_url(egui::OpenUrl::new_tab(MANUAL_URL));
-    }
-    if item(ui, "Kullanım kılavuzu (Türkçe)", "", true) {
-        ctx.open_url(egui::OpenUrl::new_tab(MANUAL_TR_URL));
-    }
-    if item(ui, "Getting started tips", "", app.prefs.tips_seen) {
-        super::palette::run(app, ctx, d, super::palette::Act::Tips);
-    }
-    ui.separator();
     if item(ui, "Settings...", "Ctrl+,", true) {
         app.settings_open = true;
     }
-    if item(ui, "About HUSBB", "", true) {
-        app.open_settings(Section::About);
+    if item(ui, "Keys and mouse", "F1", true) {
+        app.help_open = true;
     }
-    if item(ui, "github.com/bugragungoz", "", true) {
-        ctx.open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
-    }
+    ui.menu_button("Help and about", |ui| {
+        if item(ui, "User manual", "", true) {
+            ctx.open_url(egui::OpenUrl::new_tab(MANUAL_URL));
+        }
+        if item(ui, "Kullanım kılavuzu (Türkçe)", "", true) {
+            ctx.open_url(egui::OpenUrl::new_tab(MANUAL_TR_URL));
+        }
+        if item(ui, "Getting started tips", "", app.prefs.tips_seen) {
+            super::palette::run(app, ctx, d, super::palette::Act::Tips);
+        }
+        ui.separator();
+        if item(ui, "About HUSBB", "", true) {
+            app.open_settings(Section::About);
+        }
+        if item(ui, "github.com/bugragungoz", "", true) {
+            ctx.open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
+        }
+    });
 }
 
 /// Opens any file HUSBB writes: a session, a setup, a figure or data (CSV, TXT).

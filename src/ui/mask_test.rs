@@ -174,7 +174,7 @@ pub fn section(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 test.last = None;
             }
         }
-        widgets::caption(ui, "Records that leave the band fail. X lets edges move in time, Y lets the level move, both in divisions of the screen.");
+        widgets::about(ui, "Records that leave the band fail. X lets edges move in time, Y lets the level move, both in divisions of the screen.");
     });
     if let Some(m) = msg {
         app.snack(m);

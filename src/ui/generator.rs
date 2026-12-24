@@ -110,7 +110,7 @@ pub fn dock_tab(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
         if matches!(ty, "SQUAre" | "RAMP") {
             controls::prop_row(ui, if ty == "RAMP" { "Symmetry" } else { "Duty" }, Prop::DdsDuty, props, acq, ready);
         }
-        widgets::caption(ui, "Values are read back from the scope after every change. Amplitude is peak-to-peak.");
+        widgets::about(ui, "Values are read back from the scope after every change. Amplitude is peak-to-peak.");
     });
 
     let mod_on = reply_on(props.get(&Prop::DdsModOn)) == Some(true);
@@ -134,7 +134,7 @@ pub fn dock_tab(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
     });
 
     let name = app.editor.name.clone();
-    widgets::section(ui, "gen_arb", "Arbitrary waveform", Some(&name), true, |ui| {
+    widgets::section(ui, "gen_arb", "Arbitrary waveform", Some(&name), false, |ui| {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
         mini_plot(ui.painter(), r, &app.editor.points);
         ui.horizontal(|ui| {

@@ -278,6 +278,15 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   file have it as well.
 
 ### Changed
+- **A tidier window.** Each tab of the side panel opens with what is used all the time; what is
+  seldom set (name, current, 20 MHz limit, invert, holdoff, noise reject) is under *More*, which
+  says when something in there is not as usual. Explanations are behind an info mark beside the
+  section's title in place of paragraphs. The toolbar has no second way to the help, GitHub is on
+  the status bar, and the Figure view shows one Export and not two. Its Open, Save and page of
+  panels are in one File menu; the inspector opens on what a figure needs, with *Page and text*,
+  *Legend and read-outs* and the traces' looks a click away. The Export and app menus are half as
+  long, with the rest in submenus. The state is one label (Triggered, Not triggered, Stopped), and
+  the sample rate and record length stand once, under the traces.
 - **Nothing hides behind a box.** The spectrum's list of peaks has a column of its own beside the
   plot, where it lay over it, and a trend's mean, σ and count stand in the line above it, where they
   hid the newest points. The letters of the time cursors go to the bottom when a trace runs along the

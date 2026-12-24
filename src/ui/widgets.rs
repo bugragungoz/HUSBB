@@ -21,6 +21,70 @@ pub fn caption(ui: &mut Ui, text: impl Into<String>) {
     ui.add(egui::Label::new(RichText::new(text.into()).size(11.5).color(theme::p().muted)).wrap());
 }
 
+/// What a section is about, for who asks: an (i) beside its title tells it. Outside a section it
+/// is a caption.
+pub fn about(ui: &mut Ui, text: impl Into<String>) {
+    let text = text.into();
+    let id = egui::Id::unique(ABOUT);
+    let left = ui.data_mut(|d| match d.get_temp_mut_or_default::<Option<String>>(id) {
+        Some(told) => {
+            if !told.is_empty() {
+                told.push_str("\n\n");
+            }
+            told.push_str(&text);
+            false
+        }
+        None => true,
+    });
+    if left {
+        caption(ui, text);
+    }
+}
+
+const ABOUT: &str = "section_about";
+
+/// Runs the body of a section and returns what it says about itself.
+fn told(ui: &mut Ui, body: impl FnOnce(&mut Ui)) -> String {
+    let id = egui::Id::unique(ABOUT);
+    let outer = ui.data_mut(|d| d.get_temp_mut_or_default::<Option<String>>(id).replace(String::new()));
+    body(ui);
+    ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<Option<String>>(id), outer)).unwrap_or_default()
+}
+
+/// The (i) at `x` in the header `rect` of a section, with its explanation.
+fn about_mark(ui: &mut Ui, id: egui::Id, rect: Rect, x: f32, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let r = Rect::from_center_size(pos2(x + 13.0, rect.center().y), Vec2::splat(20.0));
+    let resp = ui.interact(r, id.with("about"), Sense::hover());
+    let t = theme::p();
+    icons::paint(ui.painter(), r.shrink(3.5), Icon::Info, if resp.hovered() { t.ink } else { t.faint });
+    resp.on_hover_text(text);
+}
+
+/// Settings that are seldom touched, folded away under a line of their own. `set` names those in
+/// there that are not as usual.
+pub fn more(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, set: &str, body: impl FnOnce(&mut Ui)) {
+    let t = theme::p();
+    let id = ui.make_persistent_id(("more", id_salt));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    if resp.clicked() {
+        state.toggle(ui);
+    }
+    let open = state.is_open();
+    let ink = if resp.hovered() { t.ink } else { t.muted };
+    let pa = ui.painter();
+    let cy = rect.center().y;
+    let r = pa.text(pos2(rect.left(), cy), Align2::LEFT_CENTER, if open { "Less" } else { "More" }, font(), ink);
+    icons::paint(pa, Rect::from_center_size(pos2(r.right() + 10.0, cy), Vec2::splat(12.0)), if open { Icon::ChevronDown } else { Icon::ChevronRight }, ink);
+    if !open {
+        pa.text(pos2(rect.left() + LABEL_W + 6.0, cy), Align2::LEFT_CENTER, set, FontId::proportional(12.0), t.ink);
+    }
+    state.show_body_unindented(ui, body);
+}
+
 /// A status lamp.
 pub fn led(pa: &egui::Painter, c: Pos2, color: Color32, r: f32) {
     if theme::is_floating() {
@@ -583,11 +647,13 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
             if resp.clicked() {
                 state.toggle(ui);
             }
-            header(ui, rect, &resp, title, summary, color, state.is_open(), false);
+            let x = header(ui, rect, &resp, title, summary, color, state.is_open(), false);
+            let mut about = String::new();
             state.show_body_unindented(ui, |ui| {
-                body(ui);
+                about = told(ui, body);
                 ui.add_space(12.0);
             });
+            about_mark(ui, id, rect, x, &about);
             let y = ui.cursor().top();
             ui.painter().line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, t.line));
             ui.add_space(1.0);
@@ -611,44 +677,47 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
                     if resp.clicked() {
                         state.toggle(ui);
                     }
-                    header(ui, rect, &resp, title, summary, color, state.is_open(), true);
+                    let x = header(ui, rect, &resp, title, summary, color, state.is_open(), true);
+                    let mut about = String::new();
                     state.show_body_unindented(ui, |ui| {
                         ui.add_space(2.0);
-                        body(ui);
+                        about = told(ui, body);
                     });
+                    about_mark(ui, id, rect, x, &about);
                 });
             ui.add_space(8.0);
         }
     }
 }
 
+/// Draws a section's header; where its title ends.
 #[allow(clippy::too_many_arguments)]
-fn header(ui: &Ui, rect: Rect, resp: &Response, title: &str, summary: Option<&str>, color: Option<Color32>, open: bool, tab: bool) {
+fn header(ui: &Ui, rect: Rect, resp: &Response, title: &str, summary: Option<&str>, color: Option<Color32>, open: bool, tab: bool) -> f32 {
     let t = theme::p();
     let pa = ui.painter();
     let cy = rect.center().y;
     let title_font = FontId::new(13.0, theme::semibold());
-    match color {
+    let end = match color {
         Some(c) if tab => {
             let g = pa.layout_no_wrap(title.to_string(), FontId::new(12.0, theme::semibold()), Color32::BLACK);
             let r = Rect::from_min_size(pos2(rect.left() - 2.0, cy - 10.0), vec2(g.size().x + 16.0, 20.0));
             pa.rect_filled(r, CornerRadius::same(10), c);
             pa.galley(pos2(r.left() + 8.0, cy - g.size().y / 2.0), g, Color32::from_rgb(0x14, 0x14, 0x18));
+            r.right()
         }
         Some(c) => {
             pa.circle_filled(pos2(rect.left() + 4.5, cy), 4.5, c);
-            pa.text(pos2(rect.left() + 16.0, cy), Align2::LEFT_CENTER, title, title_font, t.title_ink);
+            pa.text(pos2(rect.left() + 16.0, cy), Align2::LEFT_CENTER, title, title_font, t.title_ink).right()
         }
-        None => {
-            pa.text(pos2(rect.left(), cy), Align2::LEFT_CENTER, title, title_font, t.title_ink);
-        }
-    }
+        None => pa.text(pos2(rect.left(), cy), Align2::LEFT_CENTER, title, title_font, t.title_ink).right(),
+    };
     let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
     let cc = if resp.hovered() { t.ink } else { t.faint };
     icons::paint(pa, Rect::from_center_size(pos2(rect.right() - 7.0, cy), Vec2::splat(14.0)), chevron, cc);
     if let Some(s) = summary {
         pa.text(pos2(rect.right() - 20.0, cy), Align2::RIGHT_CENTER, s, theme::mono(11.5), t.muted);
     }
+    end
 }
 
 /// `text` with a capital at its beginning.

@@ -66,9 +66,9 @@ kapattığınızda bir daha çıkmaz.
 **Araç çubuğu** (üstte):
 
 - **Logo** uygulama menüsünü açar: **Open...** (Ctrl+O: oturum, ayar dosyası, figür veya CSV),
-  **Open recent**, **Save session...**, **Close session**, **Save setup...** ve dışa aktarma klasörü;
-  yan panel, tablo, tam ekran ve **Find a command**; tuşlar, İngilizce ve Türkçe kılavuzlar, ipuçları;
-  **Settings** (Ctrl+,), **About HUSBB** ve GitHub bağlantısı.
+  **Open recent**, **Save session...**, **Close session** ve **Save setup...**; yan panel, tablo, tam
+  ekran ve **Find a command**; **Settings** (Ctrl+,), **Keys and mouse** (F1) ve **Help and about**
+  altında İngilizce ve Türkçe kılavuzlar, ipuçları ve GitHub bağlantısı.
 - **Run / Stop** (Space), **Single** (S) ve **Auto** (osiloskopta otomatik ayar; Ctrl+Z bütün
   ayarları geri getirir).
 - Görünümler: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F tuşu sırayla
@@ -77,11 +77,13 @@ kapattığınızda bir daha çıkmaz.
   kaydırıcı son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
 - **Live link**, **Export** (E, geçerli görünümü tek tıkla dışa aktarma klasörüne kaydeder;
   yanındaki ok Export menüsünü açar, bölüm 9), yan panel ve tablo düğmeleri, **Find a command**
-  (Ctrl+K), **Keys and mouse** (F1), **Settings** ve github.com/bugragungoz'u açan düğme.
+  (Ctrl+K) ve **Settings**. Figure görünümünün kendi paneli ve kendi Export'u vardır; bu düğmeler
+  orada görünmez.
 
 **Osiloskop ekranı** (ortada): osiloskobun renklerinde izler (CH1 sarı, CH2 yeşil, matematik
 pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (▼); üstte durum
-(Running, Triggered, Held, Demo), örnekleme hızı ve kayıt uzunluğu.
+(Triggered, Not triggered, Stopped, Held, Demo). Altındaki satırda ölçekler, örnekleme hızı, kayıt
+uzunluğu ve tetik yazar.
 
 **Yan panel** (sağda), beş sekme:
 
@@ -93,12 +95,17 @@ pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (�
 | **Generator** | çıkış, dalga şekli, modülasyon, burst, keyfi dalga şekilleri ve dalga düzenleyici |
 | **Record** | geçmiş, oturumlar, dalga şekli kaydı, ölçüm günlüğü |
 
+Her sekmede sürekli kullanılanlar açıktır. Bir bölümün sonundaki **More** seyrek ayarları açar ve
+içinde olağan dışı olanı yazar (*Inverted* gibi); başlığın yanındaki **ⓘ** üzerine gelince bölümü
+açıklar.
+
 **Ölçüm tablosu** (altta), üç sekme: **Measurements**, **Trend** ve **Decode**. Büyütmek için üst
 kenarını sürükleyin.
 
-**Durum çubuğu**: kaynak (osiloskop veya demo), saniyedeki kayıt sayısı, kaydın en son ne zaman
-değiştiği, geçmişin uzunluğu, uzaktan kontrol açıkken `remote :port` ve süren bir kaydın ya da
-logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi açılır).
+**Durum çubuğu**: kaynak (osiloskop veya demo), saniyedeki kayıt sayısı (üzerine gelince geçmişin
+uzunluğu), 10 saniyeyi geçince kaydın en son ne zaman değiştiği, uzaktan kontrol açıkken
+`remote :port`, süren bir kaydın ya da logun ne kadar süredir çalıştığı (tıklayınca Record sekmesi
+açılır) ve sağda sürüm ile github.com/bugragungoz'u açan düğme.
 
 **Settings** (dişli simgesi, Ctrl+,) her konu için bir sayfa sunar:
 
@@ -163,17 +170,17 @@ Bunların hepsi **Scope** sekmesindedir. Her değer, değişiklikten sonra osilo
 böylece panel her zaman osiloskobun gerçekte ne yaptığını gösterir.
 
 - **Channel 1 / Channel 2**: osiloskopta açık/kapalı, yalnızca HUSBB'de göster/gizle (göz simgesi),
-  ize bir **ad** (Vin, Vout... işaretçisinin yanında, tabloda, grafiklerde ve raporda görünür),
-  **Scale** (V/div), **Position**, **Coupling** (DC, AC, GND), **Probe** (1x-1000x), **20 MHz
-  limit** ve **Invert**. Listeden seçmek için ölçek değerine tıklayın ya da − ve + kullanın.
-- **Akım**: **Measures** ayarı *Current* olan kanal her yerde amper gösterir: ekranda, ölçümlerde,
+  **Scale** (V/div), **Position**, **Coupling** (DC, AC, GND) ve **Probe** (1x-1000x); **More**
+  altında ize bir **ad** (Vin, Vout... işaretçisinin yanında, tabloda, grafiklerde ve raporda
+  görünür), **Measures**, **20 MHz limit** ve **Invert**. Listeden seçmek için ölçek değerine tıklayın ya da − ve + kullanın.
+- **Akım**: **Measures** ayarı (**More** altında) *Current* olan kanal her yerde amper gösterir: ekranda, ölçümlerde,
   figürlerde ve dosyalarda. **Shunt**, gerilimin üzerinden alındığı dirençtir; akım probu için amper
   başına voltunu girin (100 mV/A, 100 mΩ demektir). Toprak kıskaçlarına dikkat: iki probun toprağı
   osiloskopta birleşiktir, bu yüzden şöntü bir ucu topraklanabilecek yere koyun. **Measure power**
   güç ölçümlerini tabloya ekler (bölüm 6); Math'teki *CH1 x CH2* de o zaman watt olarak gücün zamana
   göre değişimidir. Osiloskobun kendisi, tetik seviyesi dahil, voltla çalışmaya devam eder.
 - **Horizontal**: **Time/div**, **Position** (0, tetik noktasını ortaya geri getirir), **Mode** (YT,
-  XY, Roll), örnekleme hızı ve kayıt uzunluğu, ayrıca bilgisayardaki yakınlaştırma ve **Reset**.
+  XY, Roll), örnekleme hızı ve kayıt uzunluğu; ekran yakınlaştırılmışken yakınlaştırma ve **Reset**.
 - **Acquisition (scope)**: osiloskobun kendi edinim **Type** ayarı - normal, ortalama, tepe algılama
   (yavaş time/div'de dar darbeleri korur), yüksek çözünürlük - ve **Memory** derinliği.
 - **Trigger**: sekiz tür - kenar, darbe genişliği, eğim, zaman aşımı, pencere, aralık, runt ve video
@@ -393,10 +400,10 @@ kaydedilen her dosyanın mesajında olduğu gibi, klasörü açan bir **Show in 
 vardır. Export'un yanındaki ok Export menüsünü açar:
 
 - **Image**: **Send to figure** (bölüm 11), ekranı PNG olarak kaydetme, **Report as PDF** (ekran,
-  ayarlar ve ölçümler tek sayfada), **Copy screen** (yazdırma için ters renkli olarak da) ve **The
-  DSO2D15's own screen** (osiloskobun kendi ekranının görüntüsü);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy ve hangi görünüm açık olursa olsun FFT görünümündeki
-  izlerin spektrumu ya da harmonikleri CSV olarak;
+  ayarlar ve ölçümler tek sayfada) ve **Copy screen**; **More images** altında yazdırma için ters
+  renkli ekran ve **The DSO2D15's own screen** (osiloskobun kendi ekranının görüntüsü);
+- **Data**: CSV ve TXT (Excel); **More formats** altında WAV, JSON, NumPy ve FFT görünümündeki
+  izlerin spektrumu ya da harmonikleri CSV olarak (FFT görünümlerinde bu ikisi menünün kendisindedir);
 - **Open export folder** ve **Export settings...**.
 
 Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın
@@ -456,7 +463,7 @@ eğri olur. Yalnızca bazı satırlarında değer olan bir sütun - hesaplanan b
 ölçülmüş 24 nokta gibi - çizgisiz noktalarla çizilir.
 
 **Bitmiş figüre yeni veri**: ölçüm bir kez daha yapıldığında figürü baştan hazırlamak gerekmez.
-**Update** (**U** ya da sayfanın üstündeki düğme) ekrandaki yeni kaydı eskisinin yerine koyar; Export
+**Update** (**U** ya da Traces bölümündeki düğme) ekrandaki yeni kaydı eskisinin yerine koyar; Export
 menüsündeki ve görünümlerin sağ tık menülerindeki **Update the figure** de aynı işi yapar. Spektrum,
 harmonik, XY, Bode ya da Graphs figürü verisini kendi görünümünden alır; dosyadan açılmış bir figür o
 dosyayı yeniden okur; Traces bölümündeki *Update* başka bir dosyayı da kabul eder. Başlık, notlar,
@@ -464,7 +471,7 @@ imleçler, adlar, renkler, boyut ve zoom olduğu gibi kalır. Ölçümler, ayar 
 noktalar (-3 dB noktası, bir tepe) ve uydurulan eğriler yeni veriyi izler. Yeni veride bulunmayanlar
 çıkarılır ve mesaj bunu söyler. Tek bir Ctrl+Z ya da mesajdaki **Undo** hepsini geri getirir.
 
-**Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **Open**
+**Ölçüm ve simülasyon**: **Add traces** (denetçideki Traces bölümünün sonunda ya da **File**
 menüsünde) başka bir dosyanın izlerini figürün üstüne ekler; **Add the screen's traces** (**From
 screen** menüsünde) o an ekranda olan kaydı ekler, önce-sonra karşılaştırması için. Bir LTspice
 simülasyonu için dalga penceresinde *File > Export data as text* seçin ve o dosyayı ekleyin:
@@ -575,10 +582,13 @@ zarf eğrisi olur.
 
 **Denetçi** (sağda)
 
+Kapalı bölümler başlıklarına tıklayınca açılır.
+
 - **Figure**: başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz kendi
   ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); **mürekkep** (**Ink**,
-  aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut, baskıdaki genişlik
-  ve etiketlerin boyutu (aşağıda *Baskı için*); yazı tipi (**Sans**, ya da Times ile dizilmiş
+  aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut.
+- **Page and text**: piksel sayısı, baskıdaki genişlik ve etiketlerin boyutu (aşağıda *Baskı için*);
+  yazı tipi (**Sans**, ya da Times ile dizilmiş
   raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandı ve imza. **Save as
   default** yeni figürleri bu ayarlarla başlatır, **Use default** yeni figürlerin ayarlarını bu figüre
   verir; böylece bir rapordaki bütün figürler aynı görünür.
@@ -598,7 +608,7 @@ zarf eğrisi olur.
   birimdeki izler için, sol eksenin ızgara çizgilerine oturan bir sağ eksen; XY eğrisinde ise
   **Equal scales**: zoom yapılsa da sınırlar yazılsa da daire yuvarlak, ızgara kare kalır.
 
-**Bir sayfada birkaç figür**: Export menüsündeki *Page of panels...* figürleri yan yana ya da alt alta,
+**Bir sayfada birkaç figür**: **File** menüsündeki *Page of panels...* figürleri yan yana ya da alt alta,
 tek bir şeklin (a), (b), ... panelleri olarak, tek başlık bandı ve tek imzayla bir sayfaya koyar. *Add
 to the page of panels* açık figürü sayfaya ekler; sonra bir başkasını hazırlayıp onu da ekleyin, ya da
 *From files...* ile kayıtlı figürleri ve veri dosyalarını alın. Sayfa ilk panelin renklerini ve yazı
@@ -626,7 +636,7 @@ konabilir.
 *Auto* düz çizgi çizer ve az sayıda, birbirinden uzak örneklere birer nokta koyar. Seçilen bir şekil
 kısa bir tablonun her örneğini işaretler, uzun bir kayıtta çizgi boyunca eşit aralıklarla durur.
 
-**Siyah-beyaz**: **B** tuşu, sayfanın üstündeki yarı dolu daire ya da denetçideki **Ink**, figürü beyaz
+**Siyah-beyaz**: **B** tuşu ya da denetçideki **Ink**, figürü beyaz
 kâğıt üzerinde siyah mürekkebe çevirir - bir dergi, bir tez ya da renksiz bir yazıcı için - ve geri
 döndürür. İzler artık çizgileriyle ayrılır: düz, kesikli, nokta-çizgi, noktalı, sonra aynıları gri.
 Desenin seçilemeyeceği gürültülü ya da sık bir iz düz siyah ya da gri olur; az örnekli izlere kendi
@@ -644,7 +654,7 @@ imleçler ve noktalar her zaman örneklerin kendisini okur.
 
 **Baskı için**: **Size** ayarını figürün gideceği yere göre seçin - **Page width** (16 cm, bir A4
 sayfasının yazı genişliği), **Medium** (12 cm), **Column** (8,5 cm, iki sütunlu makaleler için) ya da
-**Slide** - veya **Printed** ile başka bir genişlik verin. **Labels**, eksen etiketlerinin kâğıttaki
+**Slide** - veya **Printed** (*Page and text* altında) ile başka bir genişlik verin. **Labels**, eksen etiketlerinin kâğıttaki
 boyutudur, punto cinsinden: sayfa genişliğindeki bir figürde başlangıçta 7 pt, daha küçük bir
 figürde 6 pt; ikisi de 11-12 puntoluk bir metnin yanına yakışır, 8 pt daha uzaktan okunur. Sizin
 seçtiğiniz boyut, sayfayı değiştirince de aynı kalır. Notların yazısı da punto ile ayarlanır. Dışa

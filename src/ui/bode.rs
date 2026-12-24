@@ -245,7 +245,7 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
                 let items: Vec<(usize, String)> = [1usize, 2, 4, 8].iter().map(|&n| (n, if n == 1 { "1 record".into() } else { format!("{n} records") })).collect();
                 widgets::combo(ui, "bode_avg", &mut cfg.averages, 120.0, &items);
             });
-            widgets::caption(
+            widgets::about(
                 ui,
                 format!(
                     "Wire the generator output to the circuit's input and to CH{}, the circuit's output to CH{}. The generator plays a sine of the amplitude above; for a circuit with a DC bias use AC coupling.",

@@ -313,7 +313,7 @@ pub struct HusbbApp {
     settings_open: bool,
     settings_tab: settings::Section,
     /// How much the toolbar drops to stay on one line, from the widths it measured.
-    toolbar_fit: widgets::BarFit<5>,
+    toolbar_fit: widgets::BarFit<6>,
     bottom_fit: widgets::BarFit<3>,
     /// Automation: a toolbar menu to open for a screenshot ("app" or "export").
     open_menu: Option<&'static str>,
@@ -1554,11 +1554,13 @@ impl HusbbApp {
         let t = theme::p();
         // narrower windows (laptops, a docked side panel) drop words before anything overlaps
         let w = ui.available_width();
-        let step = self.toolbar_fit.step(ui, w, u32::from(self.session.is_some()) | u32::from(self.hold.is_some()) << 1);
-        let compact = step >= 1; // no model name, no "Live link" text
-        let tight = step >= 2; // Single, Auto and Hold as icons
-        let narrow = step >= 3; // the views in a drop-down
-        let tiny = step >= 4; // Export as an icon
+        let step =
+            self.toolbar_fit.step(ui, w, u32::from(self.session.is_some()) | u32::from(self.hold.is_some()) << 1 | u32::from(self.prefs.view == ViewMode::Figure) << 2);
+        let compact = step >= 1; // no model name
+        let bare = step >= 2; // no "Live link" text
+        let tight = step >= 3; // Single, Auto and Hold as icons
+        let narrow = step >= 4; // the views in a drop-down
+        let tiny = step >= 5; // Export as an icon
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             // files, layout, help and settings
@@ -1632,47 +1634,44 @@ impl HusbbApp {
             let left_end = ui.min_rect().right();
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::Github, "github.com/bugragungoz: HUSBB and the author's other projects", t.control_h).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
-                }
-                if widgets::icon_button(ui, Icon::Settings, "Settings", t.control_h).clicked() {
+                if widgets::icon_button(ui, Icon::Settings, "Settings (Ctrl+,)", t.control_h).clicked() {
                     self.settings_open = true;
-                }
-                if widgets::icon_button(ui, Icon::Help, "Keys and mouse (F1)", t.control_h).clicked() {
-                    self.help_open = true;
                 }
                 if widgets::icon_button(ui, Icon::Search, "Find a command (Ctrl+K)", t.control_h).clicked() {
                     self.palette = Some(palette::Palette::default());
                 }
                 widgets::divider(ui, 24.0);
-                let graphs = self.prefs.view == ViewMode::Graphs;
-                let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
-                let tip = if d.is_some() { "Show or hide the measurement table" } else { "Show or hide the measurement table (shown once there is a record)" };
-                if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, tip).clicked() {
-                    *bottom = !*bottom;
+                // (the figure view has its own panel and its own Export)
+                if self.prefs.view != ViewMode::Figure {
+                    let graphs = self.prefs.view == ViewMode::Graphs;
+                    let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
+                    let tip = if d.is_some() { "Show or hide the measurement table" } else { "Show or hide the measurement table (shown once there is a record)" };
+                    if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, tip).clicked() {
+                        *bottom = !*bottom;
+                    }
+                    if widgets::icon_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
+                        self.prefs.dock_visible = !self.prefs.dock_visible;
+                    }
+                    widgets::divider(ui, 24.0);
+                    // export: one click to the folder from Settings; the caret opens Save as
+                    let (export, caret) = widgets::split_button(ui, Icon::Export, if tiny { "" } else { "Export" });
+                    if self.open_menu == Some("export") && d.is_some() {
+                        self.open_menu = None;
+                        egui::Popup::open_id(ctx, egui::Popup::default_response_id(&caret));
+                    }
+                    egui::Popup::menu(&caret).width(230.0).show(|ui| {
+                        self.save_as_menu(ui, ctx, d);
+                    });
+                    let export = export.on_hover_text(match &self.prefs.export_dir {
+                        Some(dir) => format!("Save the current view to {} (E)", dir.display()),
+                        None => "Choose an export folder in Settings first".to_string(),
+                    });
+                    if export.clicked() {
+                        self.export_now(ctx, d);
+                    }
+                    caret.on_hover_text("Images, the report and the data, one at a time");
+                    widgets::divider(ui, 24.0);
                 }
-                if widgets::icon_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
-                    self.prefs.dock_visible = !self.prefs.dock_visible;
-                }
-                widgets::divider(ui, 24.0);
-                // export: one click to the folder from Settings; the caret opens Save as
-                let (export, caret) = widgets::split_button(ui, Icon::Export, if tiny { "" } else { "Export" });
-                if self.open_menu == Some("export") && d.is_some() {
-                    self.open_menu = None;
-                    egui::Popup::open_id(ctx, egui::Popup::default_response_id(&caret));
-                }
-                egui::Popup::menu(&caret).width(230.0).show(|ui| {
-                    self.save_as_menu(ui, ctx, d);
-                });
-                let export = export.on_hover_text(match &self.prefs.export_dir {
-                    Some(dir) => format!("Save the current view to {} (E)", dir.display()),
-                    None => "Choose an export folder in Settings first".to_string(),
-                });
-                if export.clicked() {
-                    self.export_now(ctx, d);
-                }
-                caret.on_hover_text("Images, the report and the data, one at a time");
-                widgets::divider(ui, 24.0);
                 let mut link = self.acq.link();
                 if widgets::toggle(ui, &mut link)
                     .on_hover_text("On: read the DSO2D15 continuously (its keys are locked).\nOff: send nothing; the keys unlock after about 5 s.")
@@ -1687,7 +1686,7 @@ impl HusbbApp {
                     Status::Connected { .. } | Status::Demo => (t.run, "Live link"),
                     _ => (t.warn, "Live link"),
                 };
-                if !compact {
+                if !bare {
                     ui.label(RichText::new(text).size(12.5).color(t.muted));
                 }
                 let (lr, resp) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
@@ -1738,18 +1737,29 @@ impl HusbbApp {
             self.copy_screen(ctx, false);
             ui.close();
         }
-        if ui.button("Copy screen, inverted for print").clicked() {
-            self.copy_screen(ctx, true);
-            ui.close();
-        }
-        let ready = self.acq.link() && matches!(self.acq.shared().status, Status::Connected { .. } | Status::Demo);
-        if ui.add_enabled(ready, egui::Button::new("The DSO2D15's own screen...")).on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)").clicked() {
-            self.acq.send(Command::Screenshot);
-            self.snack("Fetching the scope's screen...");
-            ui.close();
-        }
+        ui.menu_button("More images", |ui| {
+            if ui.button("Copy screen, inverted for print").clicked() {
+                self.copy_screen(ctx, true);
+                ui.close();
+            }
+            let ready = self.acq.link() && matches!(self.acq.shared().status, Status::Connected { .. } | Status::Demo);
+            if ui
+                .add_enabled(ready, egui::Button::new("The DSO2D15's own screen..."))
+                .on_hover_text("Fetches the scope's LCD as an image (takes a few seconds)")
+                .clicked()
+            {
+                self.acq.send(Command::Screenshot);
+                self.snack("Fetching the scope's screen...");
+                ui.close();
+            }
+        });
         ui.separator();
         ui.label(widgets::small_label("Data of the visible traces"));
+        // the numbers of a spectrum stand in the menu itself where one is in front
+        let spectrum = matches!(self.prefs.view, ViewMode::Fft | ViewMode::Split);
+        if spectrum {
+            self.spectrum_items(ui, d);
+        }
         if ui.add_enabled(have, egui::Button::new("CSV...")).on_hover_text("Separator, decimal mark and digits as set in Settings").clicked() {
             if let Some(d) = d
                 && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("csv")).add_filter("CSV", &["csv"]).save_file()
@@ -1770,34 +1780,55 @@ impl HusbbApp {
             }
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("WAV...")).on_hover_text("32-bit float; full screen height is ±1.0").clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("wav")).add_filter("WAV", &["wav"]).save_file()
-            {
-                match write_wav(&path, &d.frame.acq, &visible_channels(d, self.prefs.show)) {
-                    Ok(()) => self.snack(format!("Saved {}", path.display())),
-                    Err(e) => self.snack(format!("Error: {e}")),
+        ui.menu_button("More formats", |ui| {
+            if ui.add_enabled(have, egui::Button::new("WAV...")).on_hover_text("32-bit float; full screen height is ±1.0").clicked() {
+                if let Some(d) = d
+                    && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("wav")).add_filter("WAV", &["wav"]).save_file()
+                {
+                    match write_wav(&path, &d.frame.acq, &visible_channels(d, self.prefs.show)) {
+                        Ok(()) => self.snack(format!("Saved {}", path.display())),
+                        Err(e) => self.snack(format!("Error: {e}")),
+                    }
                 }
+                ui.close();
+            }
+            if ui.add_enabled(have, egui::Button::new("JSON...")).clicked() {
+                if let Some(d) = d
+                    && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("json")).add_filter("JSON", &["json"]).save_file()
+                {
+                    let meta = record_meta(d);
+                    self.report(data_table(d, self.prefs.show, |t| t.write_json(&path, &meta.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>())), &path);
+                }
+                ui.close();
+            }
+            if ui.add_enabled(have, egui::Button::new("NumPy (.npy)...")).on_hover_text("float64, columns: time, then the visible traces").clicked() {
+                if let Some(d) = d
+                    && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("npy")).add_filter("NumPy", &["npy"]).save_file()
+                {
+                    self.report(data_table(d, self.prefs.show, |t| t.write_npy(&path)), &path);
+                }
+                ui.close();
+            }
+            if !spectrum {
+                self.spectrum_items(ui, d);
+            }
+        });
+        ui.separator();
+        if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
+            if let Some(dir) = &self.prefs.export_dir {
+                open_folder(dir);
             }
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("JSON...")).clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("json")).add_filter("JSON", &["json"]).save_file()
-            {
-                let meta = record_meta(d);
-                self.report(data_table(d, self.prefs.show, |t| t.write_json(&path, &meta.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>())), &path);
-            }
+        if ui.button("Export settings...").on_hover_text("The folder, what E saves, file names and the CSV format").clicked() {
+            self.open_settings(settings::Section::Files);
             ui.close();
         }
-        if ui.add_enabled(have, egui::Button::new("NumPy (.npy)...")).on_hover_text("float64, columns: time, then the visible traces").clicked() {
-            if let Some(d) = d
-                && let Some(path) = rfd::FileDialog::new().set_file_name(file_name("npy")).add_filter("NumPy", &["npy"]).save_file()
-            {
-                self.report(data_table(d, self.prefs.show, |t| t.write_npy(&path)), &path);
-            }
-            ui.close();
-        }
+    }
+
+    /// The spectrum and the harmonics as numbers.
+    fn spectrum_items(&mut self, ui: &mut Ui, d: Option<&Derived>) {
+        let have = d.is_some();
         // (worked out now where the view in front does without them)
         let spectrum = ui.add_enabled(have, egui::Button::new("Spectrum as CSV..."));
         if spectrum.on_hover_text("dBV against frequency, of the traces the FFT view shows").clicked() {
@@ -1821,17 +1852,6 @@ impl HusbbApp {
                     self.report(write_harmonics_csv(&path, &d, &self.prefs), &path);
                 }
             }
-            ui.close();
-        }
-        ui.separator();
-        if ui.add_enabled(self.prefs.export_dir.is_some(), egui::Button::new("Open export folder")).clicked() {
-            if let Some(dir) = &self.prefs.export_dir {
-                open_folder(dir);
-            }
-            ui.close();
-        }
-        if ui.button("Export settings...").on_hover_text("The folder, what E saves, file names and the CSV format").clicked() {
-            self.open_settings(settings::Section::Files);
             ui.close();
         }
     }
@@ -1877,14 +1897,13 @@ impl HusbbApp {
                 ui.label(RichText::new(text).size(11.5).color(ink));
             });
             if matches!(shared.status, Status::Connected { .. } | Status::Demo) {
-                ui.label(small(format!("{:.1} records/s", shared.records_per_s), muted));
-                if let Some(f) = &shared.frame {
-                    let age = f.changed_at.elapsed();
-                    let text = if age < FRESH { format!("last change {:.1} s ago", age.as_secs_f32()) } else { format!("last change {} s ago", age.as_secs()) };
-                    ui.label(small(text, muted));
+                let rate = ui.label(small(format!("{:.1} records/s", shared.records_per_s), muted));
+                rate.on_hover_text(format!("{} records in the history (H, then the arrow keys)", self.pipe.history.len()));
+                // (while they come in there is nothing to tell)
+                if let Some(age) = shared.frame.as_ref().map(|f| f.changed_at.elapsed()).filter(|age| *age >= FRESH) {
+                    ui.label(small(format!("last change {} s ago", age.as_secs()), muted));
                 }
             }
-            ui.label(small(format!("history {}", self.pipe.history.len()), muted));
             if let Some((port, n)) = self.remote.listening() {
                 let text = if n > 0 { format!("remote :{port}, {n} connected") } else { format!("remote :{port}") };
                 ui.label(small(text, if n > 0 { t.run } else { muted })).on_hover_text("Remote control is on (Settings): scripts on this computer can control HUSBB");
@@ -1913,7 +1932,11 @@ impl HusbbApp {
                 self.prefs.dock_visible = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(small(format!("{}  v{}", t.id.label(), env!("CARGO_PKG_VERSION")), muted));
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::icon_button(ui, Icon::Github, "github.com/bugragungoz: HUSBB and the author's other projects", 22.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
+                }
+                ui.label(small(format!("v{}", env!("CARGO_PKG_VERSION")), muted));
                 if let Some(e) = &shared.last_error {
                     // in what is left of the line, cut short where it is longer
                     ui.add(egui::Label::new(small(e.clone(), t.warn)).truncate());
@@ -2118,8 +2141,12 @@ impl HusbbApp {
         if self.acq.is_demo() && self.session.is_none() {
             left_tags.push(("Demo".into(), theme::p().info));
         }
-        // the Hantek screen has the rate and the points in its H group
-        let mut right_tags = if theme::hantek_screen() { Vec::new() } else { vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)] };
+        // (the line under the traces has the rate and the points; XY is without one)
+        let mut right_tags = if theme::hantek_screen() || self.prefs.view != ViewMode::Xy {
+            Vec::new()
+        } else {
+            vec![(format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().muted)]
+        };
         if let Some((a, b)) = self.time.zoom.window {
             let full_span = d.dt * d.points().saturating_sub(1) as f64;
             right_tags.insert(0, (format!("Zoom {:.1}x", full_span / (b - a)), theme::p().info));

@@ -63,9 +63,9 @@ closed.
 **Toolbar** (top):
 
 - The **logo** opens the app menu: **Open...** (Ctrl+O: a session, setup, figure or CSV), **Open
-  recent**, **Save session...**, **Close session**, **Save setup...** and the export folder; the side
-  panel, the table, full screen and **Find a command**; the keys, the manuals in English and
-  Turkish, the tips; **Settings** (Ctrl+,), **About HUSBB** and the GitHub link.
+  recent**, **Save session...**, **Close session** and **Save setup...**; the side panel, the table,
+  full screen and **Find a command**; **Settings** (Ctrl+,), **Keys and mouse** (F1) and, under
+  **Help and about**, the manuals in English and Turkish, the tips and the GitHub link.
 - **Run / Stop** (Space), **Single** (S) and **Auto** (auto setup on the scope; Ctrl+Z puts every
   setting back).
 - The views: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F steps through them)
@@ -74,11 +74,13 @@ closed.
   under the screen step through the last records. **Resume** (or Esc) goes back to live records.
 - **Live link**, **Export** (E saves the current view to the export folder in one click; the arrow
   next to it opens the Export menu, section 9), the side panel and table buttons, **Find a
-  command** (Ctrl+K), **Keys and mouse** (F1), **Settings** and a button to github.com/bugragungoz.
+  command** (Ctrl+K) and **Settings**. The Figure view has a panel and an Export of its own, so
+  these are not shown there.
 
 **Scope screen** (middle): the traces in the scope's colours (CH1 yellow, CH2 green, math pink), the
 markers of the channels (1, 2, M), the trigger level (T) and the trigger point (▼), and along the
-top the state (Running, Triggered, Held, Demo), the sample rate and the record length.
+top the state (Triggered, Not triggered, Stopped, Held, Demo). The line under it has the scales, the
+sample rate, the record length and the trigger.
 
 **Side panel** (right), five tabs:
 
@@ -90,12 +92,17 @@ top the state (Running, Triggered, Held, Demo), the sample rate and the record l
 | **Generator** | output, waveform, modulation, burst, arbitrary waveforms and the wave editor |
 | **Record** | history, sessions, waveform recording, measurement log |
 
+Each tab opens with what is used all the time. **More** at the end of a section unfolds what is
+seldom set, and names what is not as usual in there (such as *Inverted*); an **ⓘ** beside a title
+explains the section when you point at it.
+
 **Measurement table** (bottom), three tabs: **Measurements**, **Trend** and **Decode**. Drag its top
 edge to make it taller.
 
-**Status bar**: the source (scope or demo), records per second, how long ago the record changed,
-the history length, `remote :port` while remote control is on, and how long a recording or a log
-has run (click it for the Record tab).
+**Status bar**: the source (scope or demo), records per second (point at it for the length of the
+history), how long ago the record changed once that is more than 10 seconds, `remote :port` while
+remote control is on, how long a recording or a log has run (click it for the Record tab), and at
+the right the version and a button to github.com/bugragungoz.
 
 **Settings** (gear icon, Ctrl+,) has a page for each part:
 
@@ -160,21 +167,22 @@ the panel always shows what the scope really does.
 
 - **Channel 1 / Channel 2**: on/off at the scope, show/hide in HUSBB only (the eye), a **name** for
   the trace (Vin, Vout... shown at its marker, in the table, graphs and report), **Scale** (V/div),
-  **Position**, **Coupling** (DC, AC, GND), **Probe** (1x-1000x), **20 MHz limit** and **Invert**.
+  **Position**, **Coupling** (DC, AC, GND) and **Probe** (1x-1000x); under **More** its name,
+  what it **Measures**, the **20 MHz limit** and **Invert**.
   Click the value of a scale to pick from the list, or use − and +.
-- **Current**: with **Measures** on *Current* a channel shows amperes everywhere - on the screen, in
+- **Current**: with **Measures** (under **More**) on *Current* a channel shows amperes everywhere - on the screen, in
   the measurements, figures and files. **Shunt** is the resistor the voltage is taken across; for a
   current probe enter its volts per ampere (100 mV/A is 100 mΩ). Mind the ground clips: both probes
   share the scope's ground, so the shunt goes where one end of it may be grounded. **Measure
   power** puts the power in the table (section 6), and *CH1 x CH2* in Math is then the power over
   time in watts. The scope itself, its trigger level included, goes on working in volts.
 - **Horizontal**: **Time/div**, **Position** (0 puts the trigger point back in the middle), **Mode**
-  (YT, XY, Roll), the sample rate and record length, and the PC zoom with **Reset**.
+  (YT, XY, Roll), the sample rate and record length, and while the screen is zoomed the PC zoom with **Reset**.
 - **Acquisition (scope)**: the scope's own acquisition **Type** - normal, average, peak detect (keeps
   narrow pulses at slow time/div), high resolution - and the **Memory** depth.
 - **Trigger**: eight types - edge, pulse width, slope, timeout, window, interval, runt and video -
   with source, slope, mode (Auto, Normal, Single), **Level** (the **50%** button sets it to the
-  middle of the signal), holdoff, noise reject and **Force trigger**.
+  middle of the signal); under **More** holdoff, noise reject and **Force trigger**.
 
 **Auto** in the toolbar runs the scope's auto setup; it changes every setting, and **Ctrl+Z** puts
 them all back.
@@ -379,10 +387,10 @@ it has a **Show in folder** link, as every message about a saved file has. The a
 opens the Export menu:
 
 - **Image**: **Send to figure** (section 11), the screen as PNG, the **report as PDF** (the screen,
-  the settings and the measurements on one page), **Copy screen** (also inverted, for printing) and
-  **the DSO2D15's own screen** (the scope's LCD as an image);
-- **Data**: CSV, TXT (Excel), WAV, JSON, NumPy, and the spectrum or the harmonics of the FFT view's
-  traces as CSV, whichever view is in front;
+  the settings and the measurements on one page) and **Copy screen**; under **More images** the
+  screen inverted for printing and **the DSO2D15's own screen** (the scope's LCD as an image);
+- **Data**: CSV and TXT (Excel); under **More formats** WAV, JSON, NumPy, and the spectrum or the
+  harmonics of the FFT view's traces as CSV (in the FFT views these two stand in the menu itself);
 - **Open export folder** and **Export settings...**.
 
 Every exported image carries the title band on top and the signature at the bottom, in the style of
@@ -441,7 +449,7 @@ column with a value only here and there, such as 24 points measured by hand besi
 is drawn as points without a line.
 
 **New data in a finished figure**: when a measurement is made once more, the figure need not be.
-**Update** (**U**, or the button above the page) puts the record now on the screen in the place of the
+**Update** (**U**, or the button in the Traces section) puts the record now on the screen in the place of the
 old one; **Update the figure** in the Export menu and in the right-click menus of the views does the
 same. A figure of the spectrum, the harmonics, the XY view, a sweep or a graph gets its data from
 there, one of a file reads that file again, and *Update* in the Traces section takes any other file.
@@ -451,7 +459,7 @@ curves follow the new data. What these do not have is taken out, and the message
 or **Undo** in the message, brings all of it back.
 
 **Measured against simulated**: **Add traces** (at the end of the Traces section in the
-inspector, or under **Open**) lays the traces of another file over the figure; **Add the screen's
+inspector, or in the **File** menu) lays the traces of another file over the figure; **Add the screen's
 traces** (under **From screen**) adds the record now on the screen, for a before and after. For an
 LTspice simulation, choose *File > Export data as text* in its waveform window and add that file:
 a transient gives its voltages and currents, an AC analysis its gain in dB and its phase (on a Bode
@@ -564,10 +572,13 @@ envelope.
 
 **The inspector** (right)
 
+The sections that are closed open with a click on their title.
+
 - **Figure**: the title and subtitle; the style - **Scope** (eight divisions, each trace on its own
   scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the **ink**
-  (see *Black and white* below) and the theme (like the app, or any of the seven); the size, the
-  width in print and the size of the labels (see *For print* below); the font (**Sans**, or
+  (see *Black and white* below) and the theme (like the app, or any of the seven); and the size.
+- **Page and text**: the pixels, the width in print and the size of the labels (see *For print*
+  below); the font (**Sans**, or
   **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the title band
   and the signature. **Save as default** makes new figures start with these settings, **Use default**
   gives those of new figures to this one: so the figures of a report look alike.
@@ -588,7 +599,7 @@ envelope.
   right axis for traces in other units, on the grid lines of the left one; and on an XY curve
   **Equal scales**, which keeps a circle round and the grid square through zooming and typed limits.
 
-**Several figures on one page**: *Page of panels...* in the Export menu puts figures side by side or
+**Several figures on one page**: *Page of panels...* in the **File** menu puts figures side by side or
 one below the other as (a), (b), ... of one figure, with one title band and one signature. *Add to
 the page of panels* puts the open figure on it; make the next one and add that too, or take saved
 figures and data files with *From files...*. The page follows the colours and the font of its first
@@ -614,7 +625,7 @@ squares, triangles, diamonds, crosses, plus signs or dashes, filled or open, in 
 solid line, with a dot on each sample where they are few and far apart. A shape marks every sample
 of a short table and stands at even places along the line of a long record.
 
-**Black and white**: **B**, the half-filled circle above the page or **Ink** in the inspector turns
+**Black and white**: **B** or **Ink** in the inspector turns
 a figure into black ink on white paper - for a journal, a thesis, a printer without colour - and
 back. The traces are then told by their lines: solid, dashed, dash-dot, dotted, and the same again
 in grey. A noisy or dense trace, where no pattern would show, is solid in black or a grey; traces
@@ -632,7 +643,7 @@ Values, cursors and dots always read the samples themselves.
 
 **For print**: choose the **Size** for where the figure goes - **Page width** (16 cm, the text width
 of an A4 page), **Medium** (12 cm), **Column** (8.5 cm, for a paper in two columns) or **Slide** -
-or set another width with **Printed**. **Labels** is the size of the axis labels on paper, in
+or set another width with **Printed** (under *Page and text*). **Labels** is the size of the axis labels on paper, in
 points: 7 pt to start with across a page and 6 pt on a smaller figure, a good match for text of 11
 or 12 pt; 8 pt reads from further away. A size you choose stays when you change the page. A note's
 text is in points as well. The exported PNG, SVG and PDF carry the width; leave a figure at the

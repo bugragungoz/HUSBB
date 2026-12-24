@@ -1190,13 +1190,12 @@ fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
     let mut x = g.plot.left();
     let pal = theme::p();
     let (run_text, dot) = match t.running {
-        Some(true) => ("Running", pal.run),
+        Some(true) if t.triggered => ("Triggered", pal.run),
+        Some(true) => ("Not triggered", pal.warn),
         Some(false) => ("Stopped", pal.stop),
         None => ("No data", pal.faint),
     };
     x = widgets::status_chip(p, pos2(x, y), Align2::LEFT_CENTER, run_text, dot).right() + 6.0;
-    let (tr, trc) = if t.triggered { ("Triggered", pal.ink) } else { ("Not triggered", pal.muted) };
-    x = widgets::chip(p, pos2(x, y), Align2::LEFT_CENTER, tr, trc, pal.overlay, Some(pal.line_strong)).right() + 6.0;
     for (s, c) in &t.left {
         x = widgets::chip(p, pos2(x, y), Align2::LEFT_CENTER, s, *c, pal.overlay, Some(pal.line_strong)).right() + 6.0;
     }
@@ -1355,7 +1354,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
         let c = if show[2] { theme::p().math } else { theme::p().faint };
         x = badge(p, x, "M", format!("{}  {}/div", t.label, si(t.vdiv, t.unit)), c);
     }
-    let tb = format!("{}/div  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"));
+    let tb = format!("{}/div  {}  {}", si(s.timebase, "s"), si(1.0 / d.dt, "Sa/s"), points_label(d.points()));
     x = badge(p, x, "H", tb, theme::p().ink);
     let slope = match s.trigger_slope {
         Slope::Rising => "↑",

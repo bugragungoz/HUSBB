@@ -314,7 +314,7 @@ pub fn section(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
             reset = widgets::button(ui, Some(Icon::Reset), "Reset counts").clicked();
         }
-        widgets::caption(
+        widgets::about(
             ui,
             "Type values like 1.5k, 20m or 3.3; leave a field empty for no limit. A record fails when a measurement with a limit is outside it or cannot be made.",
         );

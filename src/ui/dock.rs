@@ -14,7 +14,7 @@ use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
 
 use super::analysis::{AcqMode, Derived, FftSpan, Gate, Level, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
-use super::controls::{self, current_word};
+use super::controls::{self, current_word, reply_on};
 use super::icons::Icon;
 use super::screen::{self, CursorMode, Interp, RefTrace};
 use super::widgets::{self, Seg};
@@ -138,7 +138,9 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         let (k, unit) = app.prefs.sensors[ch - 1].divisor().map_or((1.0, "V"), |r| (1.0 / r, "A"));
         let summary = if on { format!("{}/div", si(vdiv * k, unit)) } else { "off".into() };
         let src = if ch == 1 { Source::Ch1 } else { Source::Ch2 };
-        widgets::group(ui, &format!("ch{ch}"), &format!("Channel {ch}"), Some(&summary), Some(theme::channel(ch)), true, |ui| {
+        let name = app.prefs.names[src.index()].trim();
+        let title = if name.is_empty() { format!("Channel {ch}") } else { format!("Channel {ch}: {name}") };
+        widgets::group(ui, &format!("ch{ch}"), &title, Some(&summary), Some(theme::channel(ch)), true, |ui| {
             widgets::row(ui, "Channel", |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 2, theme::channel(ch));
@@ -155,12 +157,6 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                     app.prefs.show[src.index()] = !shown;
                 }
             });
-            name_row(ui, &mut app.prefs.names, src);
-            sensor_row(ui, ch, &mut app.prefs.sensors[ch - 1]);
-            let [a, b] = app.prefs.sensors.map(|s| s.divisor().is_some());
-            if app.prefs.sensors[ch - 1].divisor().is_some() && a != b {
-                power_row(ui, app);
-            }
             ui.add_enabled_ui(editable && on, |ui| {
                 let probe = if s.probe[ch - 1] > 0.0 { s.probe[ch - 1] } else { 1.0 };
                 let mut values = ladder(1e-3 * probe, 10.0 * probe, "V", "/div");
@@ -196,11 +192,25 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             }
             controls::prop_row(ui, "Coupling", Prop::Coupling(chn), &view, &app.acq, editable);
             controls::prop_row(ui, "Probe", Prop::Probe(chn), &view, &app.acq, editable);
-            widgets::row(ui, "20 MHz limit", |ui| {
-                controls::prop_control(ui, Prop::BwLimit(chn), &view, &app.acq, editable);
-                ui.add_space(8.0);
-                ui.label(RichText::new("Invert").size(12.5).color(theme::p().muted));
-                controls::prop_control(ui, Prop::Invert(chn), &view, &app.acq, editable);
+            let set = [
+                (app.prefs.sensors[ch - 1].current, "current"),
+                (reply_on(view.get(&Prop::BwLimit(chn))) == Some(true), "20 MHz limit"),
+                (reply_on(view.get(&Prop::Invert(chn))) == Some(true), "inverted"),
+            ];
+            let set: Vec<&str> = set.iter().filter(|(on, _)| *on).map(|(_, what)| *what).collect();
+            widgets::more(ui, ("channel", ch), &widgets::capital(&set.join(", ")), |ui| {
+                name_row(ui, &mut app.prefs.names, src);
+                sensor_row(ui, ch, &mut app.prefs.sensors[ch - 1]);
+                let [a, b] = app.prefs.sensors.map(|s| s.divisor().is_some());
+                if app.prefs.sensors[ch - 1].divisor().is_some() && a != b {
+                    power_row(ui, app);
+                }
+                widgets::row(ui, "20 MHz limit", |ui| {
+                    controls::prop_control(ui, Prop::BwLimit(chn), &view, &app.acq, editable);
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Invert").size(12.5).color(theme::p().muted));
+                    controls::prop_control(ui, Prop::Invert(chn), &view, &app.acq, editable);
+                });
             });
         });
     }
@@ -228,13 +238,15 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         controls::prop_row(ui, "Mode", Prop::TbMode, &shared.props, &app.acq, editable);
         widgets::value_row(ui, "Sampling", &format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().ink);
         widgets::value_row(ui, "Record", &si(d.dt * d.points() as f64, "s"), theme::p().ink);
-        widgets::row(ui, "PC zoom", |ui| {
-            let z = app.time.zoom.window.map(|(a, b)| d.dt * d.points().saturating_sub(1) as f64 / (b - a));
-            ui.label(RichText::new(z.map_or("1.0x".into(), |z| format!("{z:.1}x"))).font(theme::mono(12.5)));
-            if widgets::button_ex(ui, Some(Icon::Reset), "Reset", z.is_some(), false).on_hover_text("Esc; the mouse wheel on the screen zooms").clicked() {
-                app.time.zoom.window = None;
-            }
-        });
+        if let Some((a, b)) = app.time.zoom.window {
+            widgets::row(ui, "PC zoom", |ui| {
+                let z = d.dt * d.points().saturating_sub(1) as f64 / (b - a);
+                ui.label(RichText::new(format!("{z:.1}x")).font(theme::mono(12.5)));
+                if widgets::button(ui, Some(Icon::Reset), "Reset").on_hover_text("Esc; the mouse wheel on the screen zooms").clicked() {
+                    app.time.zoom.window = None;
+                }
+            });
+        }
     });
 
     let acq_type = current_word(Prop::AcqType, &shared.props).map(controls::word_label).unwrap_or_else(|| "--".into());
@@ -244,7 +256,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             controls::prop_row(ui, "Averages", Prop::AcqCount, &shared.props, &app.acq, editable);
         }
         controls::prop_row(ui, "Memory", Prop::AcqPoints, &shared.props, &app.acq, editable);
-        widgets::caption(ui, "Settings of the scope itself. HUSBB reads the record on screen in every mode; peak detect catches narrow pulses at slow time/div.");
+        widgets::about(ui, "Settings of the scope itself. HUSBB reads the record on screen in every mode; peak detect catches narrow pulses at slow time/div.");
     });
 
     let slope_sym = match s.trigger_slope {
@@ -304,13 +316,15 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                 });
             }
         });
-        controls::prop_row(ui, "Holdoff", Prop::Holdoff, &shared.props, &app.acq, editable);
-        widgets::row(ui, "Noise reject", |ui| {
-            controls::prop_control(ui, Prop::NReject, &shared.props, &app.acq, editable);
-            ui.add_space(8.0);
-            if widgets::button_ex(ui, None, "Force trigger", editable, false).on_hover_text("One acquisition now, without waiting for the trigger").clicked() {
-                app.acq.send(Command::ForceTrigger);
-            }
+        widgets::more(ui, "trigger", if reply_on(shared.props.get(&Prop::NReject)) == Some(true) { "Noise reject" } else { "" }, |ui| {
+            controls::prop_row(ui, "Holdoff", Prop::Holdoff, &shared.props, &app.acq, editable);
+            widgets::row(ui, "Noise reject", |ui| {
+                controls::prop_control(ui, Prop::NReject, &shared.props, &app.acq, editable);
+                ui.add_space(8.0);
+                if widgets::button_ex(ui, None, "Force trigger", editable, false).on_hover_text("One acquisition now, without waiting for the trigger").clicked() {
+                    app.acq.send(Command::ForceTrigger);
+                }
+            });
         });
     });
 }
@@ -352,7 +366,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::combo(ui, "avg_n", &mut p.avg_n, 90.0, &items);
             });
         }
-        widgets::caption(
+        widgets::about(
             ui,
             match p.mode {
                 AcqMode::Normal => "Each record as the scope sent it.",
@@ -464,7 +478,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 });
             }
         }
-        widgets::caption(ui, "Computed on the PC from the records (averaged ones when averaging is on).");
+        widgets::about(ui, "Computed on the PC from the records (averaged ones when averaging is on).");
     });
 
     let bars = p.fft.harmonics.on;
@@ -530,7 +544,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             });
         }
         if bars {
-            widgets::caption(
+            widgets::about(
                 ui,
                 "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again.",
             );
@@ -562,7 +576,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 p.fft.peaks = (p.fft.peaks as i32 + r.step).clamp(0, 12) as usize;
             }
         });
-        widgets::caption(
+        widgets::about(
             ui,
             "Harmonics follows the source the peaks are of, up to its 10th. The wheel zooms, a drag moves along, a double-click goes back or switches the span; Shift+wheel moves the dB scale.",
         );
@@ -647,7 +661,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::row(ui, "Dominant", |ui| {
                     widgets::segmented(ui, &mut dc.can.dominant_high, &[(false, "Low"), (true, "High")]);
                 });
-                widgets::caption(
+                widgets::about(
                     ui,
                     "Low for a transceiver's RX or TX pin and for CAN_L, high for CAN_H. Standard and extended frames, CRC and ACK are checked; the bit rate is found from 5 samples per bit.",
                 );
@@ -656,13 +670,13 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::row(ui, "Line", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
                 });
-                widgets::caption(ui, "The bit rate is measured on each frame's sync byte; identifier parity and both checksum forms (classic and enhanced) are checked.");
+                widgets::about(ui, "The bit rate is measured on each frame's sync byte; identifier parity and both checksum forms (classic and enhanced) are checked.");
             }
             Protocol::OneWire => {
                 widgets::row(ui, "Line", |ui| {
                     widgets::segmented_with(ui, &mut dc.channel, &chans, None);
                 });
-                widgets::caption(
+                widgets::about(
                     ui,
                     "Resets, presence pulses, ROM commands and codes (CRC checked), searches and DS18B20 commands; a thermometer's scratchpad reads as °C. Standard speed and overdrive; 2 MSa/s or more.",
                 );
@@ -740,7 +754,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             });
         }
-        widgets::caption(ui, "References keep their own time and voltage scale. CSV: time in s, value.");
+        widgets::about(ui, "References keep their own time and voltage scale. CSV: time in s, value.");
     });
 }
 
@@ -759,7 +773,7 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::segmented(ui, &mut c.mode, &[(CursorMode::Off, "Off"), (CursorMode::Track, "Time"), (CursorMode::Voltage, "Voltage")]);
         });
         match c.mode {
-            CursorMode::Off => widgets::caption(ui, "Time cursors snap to real samples and read every trace at A and B."),
+            CursorMode::Off => {}
             CursorMode::Track => {
                 if let Some(d) = d
                     && let Some(([ta, tb], vals)) = screen::track_readout(d, c, app.prefs.show)
@@ -803,13 +817,14 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             }
         }
-        widgets::caption(ui, "Drag the dashed lines on the screen.");
+        widgets::about(ui, "Time cursors snap to real samples and read every trace at A and B. Drag the dashed lines on the screen.");
     });
 
-    widgets::section(ui, "markers", "Markers", Some(&app.time.markers.len().to_string()), true, |ui| {
+    widgets::section(ui, "markers", "Markers", Some(&app.time.markers.len().to_string()), !app.time.markers.is_empty(), |ui| {
         if app.time.markers.is_empty() {
-            widgets::caption(ui, "Double-click a trace to mark a sample. Right-click a marker to remove it.");
+            widgets::caption(ui, "Double-click a trace to mark a sample.");
         }
+        widgets::about(ui, "Double-click a trace on the screen to mark a sample. Right-click a marker to remove it.");
         let mut remove = None;
         if let Some(d) = d {
             for (n, m) in app.time.markers.iter().enumerate().take(12) {
@@ -855,37 +870,26 @@ fn measure_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 app.set_gate(gate);
             }
         });
-        widgets::caption(
-            ui,
-            match (app.prefs.gate, app.gate_text()) {
-                (Gate::Record, _) => "Every sample of the record is measured.".to_string(),
-                (_, (_, true)) => "The time cursors are off: the whole record is measured.".to_string(),
-                (Gate::Screen, (text, _)) => format!("{text}: zoom in to measure a part of the record."),
-                (Gate::Cursors, (text, _)) => format!("{text}: drag A and B on the screen."),
-            },
-        );
+        match (app.prefs.gate, app.gate_text()) {
+            (Gate::Record, _) => {}
+            (_, (_, true)) => widgets::caption(ui, "The time cursors are off: the whole record is measured."),
+            (Gate::Screen, (text, _)) => widgets::caption(ui, format!("{text}: zoom in to measure a part of the record.")),
+            (Gate::Cursors, (text, _)) => widgets::caption(ui, format!("{text}: drag A and B on the screen.")),
+        }
         widgets::row(ui, "Statistics", |ui| {
             let mut on = app.prefs.per_cycle;
             if widgets::segmented(ui, &mut on, &[(false, "Per record"), (true, "Per cycle")]) {
                 app.prefs.per_cycle = on;
             }
         });
-        widgets::caption(
+        widgets::about(
             ui,
-            if app.prefs.per_cycle {
-                "Period, frequency, widths, duty, rise and fall count every cycle: min, max and σ show the jitter."
-            } else {
-                "One value per record: the mean over its cycles."
-            },
+            "Over: the whole record, what a zoom shows of it, or what is between the time cursors.\n\nPer record: one value for each, the mean over its cycles. Per cycle: period, frequency, widths, duty, rise and fall count every cycle, so min, max and σ show the jitter.",
         );
         if let Some(it) = measurement_matrix(ui, &mut app.prefs.items) {
             app.hover_item = Some(it);
         }
         ui.horizontal(|ui| {
-            if widgets::button(ui, Some(Icon::Reset), "Reset statistics").clicked() {
-                app.pipe.reset_stats();
-                super::session_file::reanalyse(app);
-            }
             if widgets::button(ui, None, "Defaults").on_hover_text("The default measurements in place of these (Ctrl+Z puts them back)").clicked()
                 && app.prefs.items != MeasItem::defaults()
             {
@@ -976,7 +980,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                     super::session_file::save_dialog(app);
                 }
             });
-            widgets::caption(
+            widgets::about(
                 ui,
                 "A saved session, shown in place of the live scope: step through it with ← / →. The measurement table and the trend cover all of its records.",
             );
@@ -1005,11 +1009,8 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 {
                     super::session_file::save_dialog(app);
                 }
-                if widgets::button_ex(ui, Some(Icon::Folder), "Open session...", idle, false).clicked() {
-                    super::session_file::open_dialog(app);
-                }
             });
-            widgets::caption(
+            widgets::about(
                 ui,
                 "Every new record is kept in memory. Hold the screen and step back with ← / → to find a glitch the scope has already drawn over, or save them all as a session to look at later without the scope.",
             );
@@ -1055,11 +1056,11 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             }
         }
-        widgets::caption(ui, "One CSV per record (time, CH1, CH2 in volts) in a new folder, in the CSV format of Settings.");
+        widgets::about(ui, "One CSV per record (time, CH1, CH2 in volts) in a new folder, in the CSV format of Settings.");
         csv_format_link(app, ui);
     });
 
-    widgets::section(ui, "log", "Measurement log", Some(if app.log.is_some() { "logging" } else { "off" }), true, |ui| {
+    widgets::section(ui, "log", "Measurement log", Some(if app.log.is_some() { "logging" } else { "off" }), app.log.is_some(), |ui| {
         folder_row(app, ui);
         let dir = app.prefs.export_dir.clone();
         let t = theme::p();
@@ -1108,7 +1109,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             }
         }
-        widgets::caption(
+        widgets::about(
             ui,
             "A row with the time and every measurement in the table, for each new record. Good for long runs; Open (Ctrl+O) turns a log into a figure of the values over time.",
         );

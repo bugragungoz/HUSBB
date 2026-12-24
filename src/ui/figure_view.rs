@@ -1869,26 +1869,14 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
         if widgets::icon_button(ui, Icon::Fit, "Fit: the whole record (F, or double-click the plot)", t.control_h).clicked() {
             ed.fit();
         }
-        let button = widgets::icon_button(ui, Icon::Update, "Update: new data into this figure; its title, notes, names, colours and size stay (U)", t.control_h);
-        egui::Popup::menu(&button).width(270.0).show(|ui| {
-            if let Some(fig) = &ed.fig {
-                act = act.or_else(|| update::menu(ui, fig, update::Sources::new(have_record, &ed.path, &ed.data)));
-            }
-        });
-        let mono = ed.fig.as_ref().is_some_and(|f| f.mono);
-        let tip = if mono { "Back to the colours of the theme (B)" } else { "Black and white, for a print without colour (B)" };
-        if widgets::icon_toggle(ui, Icon::Contrast, mono, tip).clicked() {
-            ed.toggle_mono();
-        }
     }
-    // where the room runs out (a narrow window, a large interface) the buttons drop their words:
-    // Open and Save first, then all of them
+    // where the room runs out (a narrow window, a large interface) the buttons drop their words
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width() - 12.0;
-    let [from_l, open_l, save_l, export_l] = [["From screen", "Open", "Save", "Export"], ["From screen", "", "", "Export"], [""; 4]]
+    let [from_l, file_l, export_l] = [["From screen", "File", "Export"], ["", "File", "Export"], [""; 3]]
         .into_iter()
         .find(|set| set.iter().map(|l| widgets::split_width(ui, l) + gap).sum::<f32>() <= room)
-        .unwrap_or([""; 4]);
+        .unwrap_or([""; 3]);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if let Some(dpi) = ed.fig.as_ref().map(|f| f.page().dpi()) {
             let (main, caret) = widgets::split_button(ui, Icon::Export, export_l);
@@ -1918,47 +1906,30 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
                     act = Some(Act::CopyCaption);
                     ui.close();
                 }
-                ui.separator();
-                if ui.button("Page of panels...").on_hover_text(sheet::TIP).clicked() {
-                    act = Some(Act::Panels);
-                    ui.close();
-                }
-                if ui.button("Add to the page of panels").on_hover_text("This figure as the next panel; then make another and add that").clicked() {
-                    act = Some(Act::ToPanels);
-                    ui.close();
-                }
             });
             if main.on_hover_text(quick_tip.as_str()).clicked() {
                 act = Some(Act::QuickExport);
             }
             caret.on_hover_text("PNG, SVG, PDF or the clipboard");
-            let (save, caret) = widgets::split_button(ui, Icon::SaveAs, save_l);
-            egui::Popup::menu(&caret).width(200.0).show(|ui| {
-                if ui.add(egui::Button::new("Save as...")).clicked() {
-                    act = Some(Act::SaveAs);
-                    ui.close();
-                }
-            });
-            if save.on_hover_text("Save the figure to edit it later (.husbbfig, Ctrl+S)").clicked() {
-                act = Some(Act::Save);
-            }
         }
         let has_fig = ed.fig.is_some();
-        let (open, caret) = widgets::split_button(ui, Icon::Folder, open_l);
-        egui::Popup::menu(&caret).width(270.0).show(|ui| {
-            if ui.button("Open...").on_hover_text("A saved figure (.husbbfig), data (CSV, TXT) or an LTspice export, as a new figure").clicked() {
-                act = Some(Act::Open);
-                ui.close();
-            }
-            if ui.add_enabled(has_fig, egui::Button::new("Add traces from a file...")).on_hover_text(ADD_FILE_TIP).clicked() {
-                act = Some(Act::AddFile);
-                ui.close();
-            }
+        let file = widgets::button(ui, Some(Icon::Folder), file_l).on_hover_text("Open, save, add traces from a file, and several figures on one page");
+        egui::Popup::menu(&file).width(270.0).show(|ui| {
+            let mut item = |ui: &mut Ui, on: bool, label: &str, keys: &str, tip: &str, a: Act| {
+                if ui.add_enabled(on, egui::Button::new(label).shortcut_text(keys)).on_hover_text(tip).clicked() {
+                    act = Some(a);
+                    ui.close();
+                }
+            };
+            item(ui, true, "Open...", "Ctrl+O", "A saved figure (.husbbfig), data (CSV, TXT) or an LTspice export, as a new figure", Act::Open);
+            item(ui, has_fig, "Save", "Ctrl+S", "The figure to edit later (.husbbfig)", Act::Save);
+            item(ui, has_fig, "Save as...", "", "", Act::SaveAs);
+            ui.separator();
+            item(ui, has_fig, "Add traces from a file...", "", ADD_FILE_TIP, Act::AddFile);
+            ui.separator();
+            item(ui, true, "Page of panels...", "", sheet::TIP, Act::Panels);
+            item(ui, has_fig, "Add to the page of panels", "", "This figure as the next panel; then make another and add that", Act::ToPanels);
         });
-        if open.on_hover_text("Open a saved figure (.husbbfig), data (CSV, TXT) or an LTspice export (Ctrl+O)").clicked() {
-            act = Some(Act::Open);
-        }
-        caret.on_hover_text("Or add a file's traces to this figure");
         let (main, caret) = widgets::split_button(ui, Icon::Camera, from_l);
         egui::Popup::menu(&caret).width(250.0).show(|ui| {
             for (a, label, tip, on) in [
@@ -2734,8 +2705,6 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, pr
             if fig.style == Style::Plot {
                 axes_section(ui, fig, frame, &mut ch);
             }
-            ui.add_space(4.0);
-            widgets::caption(ui, "Tools: V select · Z zoom · T text · A arrow · L line · R box · O ellipse · H highlight · X/Y cursors · D dot");
         });
     });
     ed.sel = sel;
@@ -3017,7 +2986,7 @@ fn detail_props(ui: &mut Ui, n: &mut Note, ch: &mut Changes) -> bool {
         });
     }
     let fit = widgets::button(ui, Some(Icon::Fit), "As high as the traces").on_hover_text("Fits the part it shows to the traces there").clicked();
-    widgets::caption(ui, "Drag the frame to show another part, and the window to where it hides nothing.");
+    widgets::about(ui, "Drag the frame to show another part, and the window to where it hides nothing.");
     fit
 }
 
@@ -3186,21 +3155,22 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &Figur
         }
         let mut page = fig.page();
         widgets::row(ui, "Size", |ui| ch.step_if(page_combo(ui, "fig-size", &mut page, ui.available_width())));
-        widgets::row(ui, "", |ui| ch.run(page_pixels(ui, &mut page), "size", 0));
+        small_print(ui, &page);
+        fig.set_page(page);
+    });
+    widgets::group(ui, "fig-print", "Page and text", None, None, false, |ui| {
+        let mut page = fig.page();
+        widgets::row(ui, "Pixels", |ui| ch.run(page_pixels(ui, &mut page), "size", 0));
         widgets::row(ui, "Printed", |ui| ch.run(print_width(ui, &mut page), "print", 0));
         widgets::row(ui, "Labels", |ui| {
             fit_slider(ui);
             ch.run(label_points(ui, &mut page), "text", 0);
         });
-        small_print(ui, &page);
         fig.set_page(page);
-        widgets::row(ui, "Font", |ui| {
+        tip_row(ui, "Font", "Sans: Geist. Serif: Liberation Serif, with the metrics of Times New Roman, for a report set in it", |ui| {
             let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
             ch.step_if(widgets::segmented(ui, &mut fig.face, &items));
         });
-        if fig.face == Face::Serif {
-            widgets::caption(ui, "Liberation Serif: the metrics of Times New Roman, for a report set in it");
-        }
         widgets::row(ui, "Grid", |ui| {
             let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
             ch.step_if(widgets::segmented(ui, &mut fig.grid, &items));
@@ -3356,9 +3326,9 @@ fn traces_section(
     widgets::group(ui, "fig-traces", "Traces", Some(&n.to_string()), None, true, |ui| {
         let mut above = false;
         for (i, tr) in fig.traces.iter_mut().enumerate() {
-            // two traces show all there is to set; of more, the ones that are opened
+            // a single trace shows all there is to set; of more, the ones that are opened
             let id = ui.make_persistent_id(("fig-trace-open", i));
-            let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(n <= 2 || i == 0);
+            let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(n == 1);
             let asked = show.filter(|(k, _)| *k == i);
             if asked.is_some() {
                 open = true;
@@ -3519,7 +3489,7 @@ const ADD_SCREEN_TIP: &str = "What the scope has now, beside what the figure has
 const SHIFT_TIP: &str = "Moves the trace along the time axis, to line it up with the others (a simulation that starts at 0, a record triggered elsewhere). Drag, or type a value such as 1.5m";
 
 fn boxes_section(ui: &mut Ui, fig: &mut Figure, fitted: figure::Fitted, ch: &mut Changes) {
-    widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, true, |ui| {
+    widgets::group(ui, "fig-boxes", "Legend and read-outs", None, None, false, |ui| {
         place_row(ui, "Legend", &mut fig.legend, &Place::LEGEND, ch);
         if fig.legend_at() != fig.legend {
             widgets::caption(ui, "One trace, and its axis or the title has its name: no legend beside it.");
@@ -4289,7 +4259,7 @@ mod tests {
     #[test]
     fn settings_only_change_a_figure_when_they_are_used() {
         let ctx = theme::without_a_window();
-        for section in ["fig-page", "fig-traces", "fig-boxes", "fig-table", "fig-axes", "fig-selection"] {
+        for section in ["fig-page", "fig-print", "fig-traces", "fig-boxes", "fig-table", "fig-axes", "fig-selection"] {
             let mut ed = editor();
             let fig = ed.fig.as_mut().unwrap();
             let current = Trace { name: "I".into(), unit: "A".into(), role: Role::Ch2, right: true, ..fig.traces[0].clone() };

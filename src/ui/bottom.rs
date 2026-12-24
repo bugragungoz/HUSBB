@@ -27,9 +27,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // the statistics belong to the table, and the trend plots the measurements of the table
             if app.prefs.bottom == BottomTab::Measurements
-                && widgets::button(ui, Some(Icon::Reset), ["Reset statistics", "Reset", ""][step])
-                    .on_hover_text("Reset statistics: mean, minimum, maximum, σ and count start again")
-                    .clicked()
+                && widgets::icon_button(ui, Icon::Reset, "Reset statistics: mean, minimum, maximum, σ and count start again", theme::p().control_h).clicked()
             {
                 app.pipe.reset_stats();
                 super::session_file::reanalyse(app);
@@ -46,9 +44,14 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 });
             }
             if app.prefs.bottom == BottomTab::Measurements
-                && widgets::button_ex(ui, Some(Icon::Copy), word("Copy"), !app.prefs.items.is_empty(), false)
-                    .on_hover_text("Copy the table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
-                    .clicked()
+                && !app.prefs.items.is_empty()
+                && widgets::icon_button(
+                    ui,
+                    Icon::Copy,
+                    "Copy the table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.",
+                    theme::p().control_h,
+                )
+                .clicked()
             {
                 copy_table(app, d, false);
             }
