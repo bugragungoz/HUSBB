@@ -141,11 +141,11 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
 
 /// Opens any file HUSBB writes: a session, a setup, a figure or data (CSV, TXT).
 pub fn open_dialog(app: &mut HusbbApp) {
-    let all = [husbb::session::EXTENSION, husbb::figure::EXT, "ron", "csv", "txt", "tsv"];
+    let all = [husbb::session::EXTENSION, husbb::figure::EXT, husbb::figure::SHEET_EXT, "ron", "csv", "txt", "tsv"];
     let mut dialog = rfd::FileDialog::new()
         .add_filter("HUSBB files", &all)
         .add_filter("Session", &[husbb::session::EXTENSION])
-        .add_filter("Figure", &[husbb::figure::EXT])
+        .add_filter("Figure or page of figures", &[husbb::figure::EXT, husbb::figure::SHEET_EXT])
         .add_filter("Setup", &["ron"])
         .add_filter("Data or simulation (CSV, TXT, LTspice export)", &["csv", "txt", "tsv"]);
     if let Some(dir) = &app.prefs.export_dir {

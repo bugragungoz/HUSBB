@@ -589,6 +589,7 @@ impl HusbbApp {
             let kind = match ext.as_str() {
                 "ron" => "setup",
                 husbb::figure::EXT => "figure",
+                husbb::figure::SHEET_EXT => "page",
                 "csv" | "txt" | "tsv" => "data",
                 _ => "session",
             };

@@ -19,7 +19,7 @@ mod ui;
 const USAGE: &str = "\
 Usage: HUSBB [options] [file]
 
-  <file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig) or
+  <file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig, .husbbpage) or
                                data (CSV, TXT, an LTspice export), as \"Open with\" does
   --demo                       simulated scope, nothing sent over USB
   --resource <VISA name>       use this scope instead of the first one found

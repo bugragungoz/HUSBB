@@ -32,7 +32,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
 - **Several figures on one page.** *Page of panels* in a figure's Export menu puts up to eight
   figures - the open one, saved ones, data files - on one page as (a), (b), ... with their titles
   below, one title band and one signature. One or two in a row, each laid out anew for the size it
-  prints at; PNG, SVG, PDF, the clipboard, and a caption that goes through the panels.
+  prints at; PNG, SVG, PDF, the clipboard, and a caption that goes through the panels. The page is saved with
+  its figures as one `.husbbpage` file to change it later.
+- HUSBB's own file of harmonics (CSV) opens as a figure of bars, with the THD in the table.
+- Figures, pages and data files that were opened or saved are in *Open recent*; the numbers of the
+  peaks in the spectrum stay readable where another trace runs behind them.
 - **Any trace of a figure measured.** *Measure*, beside a trace and under the table, puts the
   peak-peak, RMS, frequency, rise time and more of any trace - a simulation's, a file's, a
   theory's too - into the table, in rows that follow its data.

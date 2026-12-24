@@ -4,7 +4,8 @@
 use super::*;
 
 /// The figures of a page and how they stand on it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Sheet {
     pub panels: Vec<Figure>,
     /// Side by side in a row: 1 or 2.
@@ -32,6 +33,9 @@ impl Default for Sheet {
 /// A panel's width on the canvas.
 const PANEL_W: u32 = 1600;
 
+/// The extension of a saved page.
+pub const SHEET_EXT: &str = "husbbpage";
+
 /// "(a)" for the first panel.
 pub fn letter(i: usize) -> String {
     let c = (b'a' + (i % 26) as u8) as char;
@@ -39,6 +43,24 @@ pub fn letter(i: usize) -> String {
 }
 
 impl Sheet {
+    /// The page as the text of a `.husbbpage` file, its figures whole.
+    pub fn write(&self) -> Result<String, String> {
+        as_ron(&Sheet { panels: self.panels.iter().map(slim).collect(), ..*self })
+    }
+
+    pub fn read(text: &str) -> Result<Sheet, String> {
+        let s: Sheet = ron::from_str(text).map_err(|e| e.to_string())?;
+        // (a file changed by hand may hold sizes that cannot be drawn)
+        let within = |v: f32, lo: f32, hi: f32, usual: f32| if v.is_finite() { v.clamp(lo, hi) } else { usual };
+        Ok(Sheet {
+            panels: s.panels.into_iter().map(settled).collect(),
+            shape: within(s.shape, 0.4, 1.2, 0.75),
+            print_cm: within(s.print_cm, 6.0, 40.0, 16.0),
+            points: within(s.points, 4.0, 14.0, 7.0),
+            ..s
+        })
+    }
+
     pub fn cols(&self) -> usize {
         self.cols.clamp(1, 2).min(self.panels.len().max(1))
     }
@@ -173,6 +195,18 @@ mod tests {
             let s = Sheet { cols, points: most, ..sheet(2) };
             assert!((s.printed_points() - most).abs() < 0.05, "{cols}: {}", s.printed_points());
         }
+    }
+
+    #[test]
+    fn a_saved_page_comes_back_as_it_was() {
+        let mut s = Sheet { cols: 1, points: 6.5, tables: true, ..sheet(2) };
+        s.panels[1].add_theory(None, &Look::light());
+        let back = Sheet::read(&s.write().unwrap()).unwrap();
+        assert_eq!((back.cols, back.points, back.tables, back.panels.len()), (1, 6.5, true, 2));
+        assert_eq!(back.panels[0].traces[0].data.y, s.panels[0].traces[0].data.y);
+        assert_eq!(back.render(&Look::light()).unwrap().prims, s.render(&Look::light()).unwrap().prims);
+        assert!(Sheet::read("nonsense").is_err());
+        assert_eq!(Sheet::read("(print_cm: inf, points: 900.0)").map(|s| (s.print_cm, s.points)), Ok((16.0, 14.0)));
     }
 
     #[test]

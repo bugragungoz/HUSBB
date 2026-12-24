@@ -22,15 +22,17 @@ use crate::measure::{ceil_125, si, si_sig, si_step, typeset_with};
 
 mod bars;
 mod curves;
+mod orders;
 mod readout;
 mod renew;
 mod sheet;
 mod taken;
 use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
+pub use orders::from_harmonics_file;
 use readout::{ReadoutAt, Strip, readout, readout_size};
 pub use renew::{Given, Made, Origin};
-pub use sheet::{Sheet, letter};
+pub use sheet::{SHEET_EXT, Sheet, letter};
 pub use taken::Taken;
 
 pub const BRAND: &str = "HUSBB";
@@ -5584,7 +5586,11 @@ impl Bands {
 
 /// Reads a saved figure.
 pub fn read(text: &str) -> Result<Figure, String> {
-    let mut fig: Figure = ron::from_str(text).map_err(|e| e.to_string())?;
+    ron::from_str(text).map(settled).map_err(|e| e.to_string())
+}
+
+/// A figure as it was read from a file, made fit to be drawn.
+fn settled(mut fig: Figure) -> Figure {
     // a file written by hand or damaged may hold a page or limits that cannot be drawn
     (fig.width, fig.height) = (fig.width.clamp(400, 8000), fig.height.clamp(300, 8000));
     let before = fig.made.from == Origin::Unknown;
@@ -5600,17 +5606,26 @@ pub fn read(text: &str) -> Result<Figure, String> {
     if before && fig.made.from == Origin::Xy {
         fig.equal = fig.is_even();
     }
-    Ok(fig)
+    fig
 }
 
 /// A figure as the text of a `.husbbfig` file.
 pub fn write(fig: &Figure) -> Result<String, String> {
+    as_ron(&slim(fig))
+}
+
+fn as_ron(what: &impl Serialize) -> Result<String, String> {
+    ron::ser::to_string_pretty(what, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
+}
+
+/// The figure as it goes into a file: without what can be worked out again.
+fn slim(fig: &Figure) -> Figure {
     let mut fig = fig.clone();
     // a formula says it all
     for t in fig.traces.iter_mut().filter(|t| t.calc.as_ref().is_some_and(|c| c.error.is_none())) {
         t.data = Arc::default();
     }
-    ron::ser::to_string_pretty(&fig, ron::ser::PrettyConfig::new().compact_arrays(true)).map_err(|e| e.to_string())
+    fig
 }
 
 /// A column across that runs to and fro - a characteristic measured up and down, one channel

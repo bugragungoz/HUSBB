@@ -2,7 +2,7 @@
 //! the page.
 
 use super::*;
-use husbb::figure::{Sheet, letter};
+use husbb::figure::{SHEET_EXT, Sheet, letter};
 
 pub(super) const TIP: &str = "Figures side by side or one below the other on one page, as (a), (b), ... of one figure in a report";
 /// Panels on a page: more would not be read.
@@ -15,6 +15,10 @@ pub struct Panels {
     open: bool,
     /// The panel that was opened in the editor, to be put back.
     editing: Option<usize>,
+    /// The file the page was saved in or opened from.
+    path: Option<PathBuf>,
+    /// The page that an opened one took the place of, to go back to.
+    before: Option<(Sheet, Option<PathBuf>)>,
     /// The page as drawn, until something changes.
     drawn: Option<(ThemeId, Arc<Scene>)>,
 }
@@ -39,6 +43,32 @@ impl Panels {
         }
         room
     }
+}
+
+/// Opens a saved page in the window; the one it takes the place of can be had back there.
+pub fn open_page(app: &mut HusbbApp, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    match husbb::formats::read_text(path).map_err(|e| e.to_string()).and_then(|t| Sheet::read(&t)) {
+        Ok(new) => {
+            let p = &mut app.figure.panels;
+            let old = (std::mem::replace(&mut p.sheet, new), p.path.replace(path.to_path_buf()));
+            p.before = Some(old).filter(|(s, _)| !s.panels.is_empty());
+            (p.open, p.editing, p.drawn) = (true, None, None);
+            app.prefs.view = ViewMode::Figure;
+            app.remember(path);
+            app.snack(format!("Opened {name}"));
+        }
+        Err(e) => app.snack(format!("Error: {name}: {e}")),
+    }
+}
+
+fn save_page(app: &mut HusbbApp, path: &Path) {
+    let r = app.figure.panels.sheet.write().and_then(|t| std::fs::write(path, t).map_err(|e| e.to_string()));
+    if r.is_ok() {
+        app.figure.panels.path = Some(path.to_path_buf());
+        app.remember(path);
+    }
+    report(app, r, path);
 }
 
 /// Opens the window; a page without panels starts with the open figure.
@@ -111,6 +141,9 @@ enum Ask {
     Copy,
     Caption,
     Save(&'static str),
+    SavePage,
+    OpenPage,
+    Before,
 }
 
 /// The window, while it is open.
@@ -124,10 +157,31 @@ pub(super) fn window(app: &mut HusbbApp, ctx: &egui::Context) {
     let size = vec2((screen.x - 80.0).min(1180.0), (screen.y - 90.0).min(760.0));
     let (mut ask, mut close, mut changed) = (None, false, false);
     let editing = app.figure.panels.editing.filter(|_| has_fig);
+    let had = app.figure.panels.before.is_some();
+    let file = app.figure.panels.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
     let sheet = &mut app.figure.panels.sheet;
     let resp = egui::Modal::new(egui::Id::unique("figure_panels")).frame(theme::dialog(22)).show(ctx, |ui| {
         ui.set_width(size.x - 44.0);
-        ui.label(RichText::new("Page of panels").font(FontId::new(15.0, theme::semibold())));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Page of panels").font(FontId::new(15.0, theme::semibold())));
+            if let Some(name) = &file {
+                ui.label(RichText::new(name).size(12.0).color(theme::p().muted));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(scene.is_some(), |ui| {
+                    let tip = "The page with all its figures as one file (.husbbpage), to change it later";
+                    if widgets::button(ui, Some(Icon::SaveAs), "Save page...").on_hover_text(tip).clicked() {
+                        ask = Some(Ask::SavePage);
+                    }
+                });
+                if widgets::button(ui, Some(Icon::Folder), "Open page...").clicked() {
+                    ask = Some(Ask::OpenPage);
+                }
+                if had && widgets::button(ui, Some(Icon::Undo), "Page before").on_hover_text("Back to the page that the opened one took the place of").clicked() {
+                    ask = Some(Ask::Before);
+                }
+            });
+        });
         ui.add_space(8.0);
         let side = 318.0;
         let height = size.y - 130.0;
@@ -315,6 +369,24 @@ fn answer(app: &mut HusbbApp, a: Ask) {
             Ok(()) => app.snack("Caption copied"),
             Err(e) => app.snack(format!("Error: {e}")),
         },
+        Ask::SavePage => {
+            let name = app.figure.panels.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| name(app, SHEET_EXT), |n| n.to_string_lossy().to_string());
+            if let Some(p) = rfd::FileDialog::new().set_file_name(name).add_filter("HUSBB page", &[SHEET_EXT]).save_file() {
+                save_page(app, &p);
+            }
+        }
+        Ask::OpenPage => {
+            if let Some(p) = rfd::FileDialog::new().add_filter("HUSBB page", &[SHEET_EXT]).pick_file() {
+                open_page(app, &p);
+            }
+        }
+        Ask::Before => {
+            let p = &mut app.figure.panels;
+            if let Some((sheet, path)) = p.before.take() {
+                let now = (std::mem::replace(&mut p.sheet, sheet), std::mem::replace(&mut p.path, path));
+                (p.before, p.editing) = (Some(now), None);
+            }
+        }
         Ask::Save(ext) => {
             let mut dialog = rfd::FileDialog::new().set_file_name(name(app, ext)).add_filter(ext.to_uppercase(), &[ext]);
             if let Some(dir) = &app.prefs.export_dir {
@@ -351,6 +423,8 @@ pub fn auto(app: &mut HusbbApp, v: &str) {
                 app.snack(format!("Error: {e}"));
             }
         }
+        Some(("save", p)) => save_page(app, Path::new(p)),
+        Some(("load", p)) => open_page(app, Path::new(p)),
         Some(("cols", n)) => {
             app.figure.panels.sheet.cols = n.parse().unwrap_or(2);
             app.figure.panels.drawn = None;

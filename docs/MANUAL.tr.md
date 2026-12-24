@@ -423,7 +423,8 @@ dağılım olabilir.
   ekranda görüneni alır: izler ve referanslar, zoom, imleçler ve işaretler, tablodaki ölçümler o ana
   kadarki ortalama, en küçük ve en büyük değerleriyle ve osiloskobun ayarları.
 - **Open** bir CSV ya da TXT dosyasını - bir dışa aktarma, kayıt, ölçüm logu ya da başka bir
-  programın verisi - veya kaydedilmiş bir figürü (`.husbbfig`) açar. Farklı birimlerde sütunları
+  programın verisi - veya kaydedilmiş bir figürü (`.husbbfig`) açar. HUSBB'nin kendi
+  harmonik dosyası, temel bileşenin yüzdesi olarak çubuklarla ve tabloda THD ile açılır. Farklı birimlerde sütunları
   olan bir dosyada (ölçüm logu gibi) ilk büyüklük kendi ekseninde gösterilir; diğerleri izler
   listesinde gizli olarak bekler.
 - Bode görünümündeki **To figure** (ya da o görünüm açıkken Send to figure) bir frekans yanıtı
@@ -573,8 +574,10 @@ tek bir şeklin (a), (b), ... panelleri olarak, tek başlık bandı ve tek imzay
 to the page of panels* açık figürü sayfaya ekler; sonra bir başkasını hazırlayıp onu da ekleyin, ya da
 *From files...* ile kayıtlı figürleri ve veri dosyalarını alın. Sayfa ilk panelin renklerini ve yazı
 tipini kullanır; tablolar ve osiloskop ayarları dışarıda bırakılabilir, etiketler genişliğin izin
-verdiği ölçüde ayarlanan boyda basılır. Bir panel düzenleyicide açılıp geri konabilir. Sayfa HUSBB
-kapanana kadar durur: yeniden kurabilmek için figürlerin kendilerini kaydedin.
+verdiği ölçüde ayarlanan boyda basılır. Bir panel düzenleyicide açılıp geri konabilir. **Save page...** sayfayı bütün
+figürleriyle tek bir `.husbbpage` dosyası olarak saklar, **Open page...** (ya da HUSBB menüsündeki
+*Open*) geri getirir; *Page before* açılan sayfanın yerini aldığı sayfaya döner. Kaydedilmeyen
+sayfa HUSBB kapanınca kaybolur.
 
 **Şekil altı yazısı**: Export menüsündeki *Copy caption*, figürün altına konacak yazıyı panoya koyar:
 başlığı, ölçekleriyle izler ve tablodaki değerler.

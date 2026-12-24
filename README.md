@@ -355,8 +355,8 @@ Command-line options, mainly for automation:
                              start with this theme
 --set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
                              --set harmlevel=percent|rms|db and --set f0=<Hz>|auto say how
-<file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig) or data
-                             (CSV, TXT, an LTspice export), as "Open with" does
+<file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig, .husbbpage)
+                             or data (CSV, TXT, an LTspice export), as "Open with" does
 --set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)
 --set session=<file.husbb>   open a saved session
 --set limit=<row>:<low>:<high>

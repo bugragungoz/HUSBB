@@ -448,6 +448,10 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             clip.add(Shape::convex_polygon(mark, color, Stroke::NONE));
             let room = align.anchor_size(label, vec2(10.0, 12.0));
             if !taken.iter().any(|r| r.intersects(room)) {
+                // (apart from a trace that runs behind it)
+                for (dx, dy) in [(-1.0, -1.0), (0.0, -1.5), (1.0, -1.0), (-1.5, 0.0), (1.5, 0.0), (-1.0, 1.0), (0.0, 1.5), (1.0, 1.0)] {
+                    clip.text(label + vec2(dx, dy), align, &number, theme::mono(10.5), theme::p().screen);
+                }
                 clip.text(label, align, number, theme::mono(10.5), color);
                 taken.push(room);
             }

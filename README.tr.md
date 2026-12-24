@@ -365,7 +365,8 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
                              ekranın altındaki bu sekmeyle başla
 --cursors track|voltage      imleçler açık başla
 --screenshot <dosya.png>     --after saniye sonra (varsayılan 8) pencereyi kaydet ve çık
-<dosya>                      bir oturum (.husbb), kurulum (.ron), figür (.husbbfig) ya da veri (CSV,
+<dosya>                      bir oturum (.husbb), kurulum (.ron), figür (.husbbfig, .husbbpage)
+                             ya da veri (CSV,
                              TXT, LTspice çıktısı) aç ("Birlikte aç" gibi)
 --set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              bu temayla başla

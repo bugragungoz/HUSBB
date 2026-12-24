@@ -408,7 +408,8 @@ The **Figure** view turns a record into a graphic for a report, and exports it.
   markers, the measurements of the table with their mean, min and max so far, and the scope's
   settings.
 - **Open** takes a CSV or TXT file - an export, a recording, a measurement log, another program's
-  data - or a saved figure (`.husbbfig`). In a file with columns of several units (a measurement
+  data - or a saved figure (`.husbbfig`). HUSBB's own file of harmonics opens as bars
+  in percent of the fundamental, with the THD in the table. In a file with columns of several units (a measurement
   log) the first quantity is shown on its own axis; the others wait, hidden, in the list of traces.
 - **To figure** in the Bode view (or Send to figure while it shows) makes a frequency response:
   the gain on the left axis and the phase on a right axis over decades of frequency, a cursor on
@@ -563,8 +564,10 @@ one below the other as (a), (b), ... of one figure, with one title band and one 
 the page of panels* puts the open figure on it; make the next one and add that too, or take saved
 figures and data files with *From files...*. The page follows the colours and the font of its first
 panel; tables and the scope's settings can be left out, and the labels print at the size set as far
-as the width allows. A panel can be opened in the editor and put back. The page stays until HUSBB is
-closed: save the figures themselves to put it together again.
+as the width allows. A panel can be opened in the editor and put back. **Save page...** keeps the page
+with all its figures as one `.husbbpage` file and **Open page...** (or *Open* in the HUSBB menu)
+brings it back; *Page before* returns to the page that the opened one took the place of. A page
+that was not saved is gone when HUSBB closes.
 
 **Caption**: *Copy caption* in the Export menu puts words for under the figure on the clipboard: its
 title, the traces with their scales and the values of the table.

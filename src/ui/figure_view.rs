@@ -36,7 +36,7 @@ mod table;
 pub use table::take_auto;
 mod update;
 pub use curves::auto as curve_auto;
-pub use sheet::auto as sheet_auto;
+pub use sheet::{auto as sheet_auto, open_page};
 pub use update::{Fresh, from_file as update_from, harmonics_of, spectra, takes};
 
 // --- settings ----------------------------------------------------------------------------------
@@ -338,7 +338,8 @@ impl FigurePrefs {
     fn of_file(&self, mut fig: Figure, name: String, sim: bool) -> Figure {
         self.apply(&mut fig);
         // a simulation's time steps are uneven: straight lines between them, never sin(x)/x
-        if !sim {
+        // (and bars are amounts, not samples of a curve)
+        if !sim && !fig.is_of_bars() {
             self.shape(&mut fig);
         }
         // what a scope recorded looks like what is on its screen now
@@ -3626,6 +3627,7 @@ fn save(app: &mut HusbbApp, as_new: bool) {
     if r.is_ok() {
         app.figure.path = Some(path.clone());
         app.figure.dirty = false;
+        app.remember(&path);
     }
     report(app, r, &path);
 }
@@ -3643,7 +3645,8 @@ fn read_figure(app: &HusbbApp, path: &Path) -> Result<(Figure, bool), String> {
         Some(runs) => (figure::from_spice(&runs, "").ok_or("no data in the simulation")?, true),
         None => {
             let (names, cols) = chart::read_columns(&text)?;
-            (figure::from_columns(&names, &cols, "").ok_or("no data columns")?, false)
+            let fig = figure::from_harmonics_file(&text, &names, &cols).or_else(|| figure::from_columns(&names, &cols, ""));
+            (fig.ok_or("no data columns")?, false)
         }
     };
     Ok((app.prefs.figure.of_file(fig, name, sim), sim))
@@ -3659,6 +3662,7 @@ pub fn open_path(app: &mut HusbbApp, path: &Path) {
             app.figure.set(fig, saved.then(|| path.to_path_buf()));
             app.figure.data = (!saved).then(|| path.to_path_buf());
             app.prefs.view = ViewMode::Figure;
+            app.remember(path);
             app.snack(format!("Opened {name}"));
         }
         Err(e) => app.snack(format!("Error: {name}: {e}")),
