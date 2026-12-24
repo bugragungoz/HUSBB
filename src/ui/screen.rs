@@ -153,7 +153,7 @@ pub fn figure_items(ui: &mut egui::Ui, update: bool, new: ScreenAction, tip: &st
 pub const UPDATE_TIP: &str = "This into the figure that is open, in the place of its data: its title, notes, names, colours and size stay";
 
 /// Measurements offered in the right-click menu.
-const QUICK_MEASURE: [MeasKind; 12] = [
+pub const QUICK_MEASURE: [MeasKind; 12] = [
     MeasKind::Freq,
     MeasKind::Period,
     MeasKind::Vpp,
@@ -861,12 +861,15 @@ fn screen_menu(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Optio
             }
         }
     });
-    ui.separator();
-    if ui.add_enabled(st.zoom.window.is_some(), egui::Button::new("Whole record").shortcut_text("Esc")).on_hover_text("Undo the zoom").clicked() {
+    // what cannot be done now is not listed
+    if st.zoom.window.is_some() || !st.markers.is_empty() {
+        ui.separator();
+    }
+    if st.zoom.window.is_some() && ui.add(egui::Button::new("Whole record").shortcut_text("Esc")).on_hover_text("Undo the zoom").clicked() {
         st.zoom.window = None;
         ui.close();
     }
-    if ui.add_enabled(!st.markers.is_empty(), egui::Button::new("Clear markers")).clicked() {
+    if !st.markers.is_empty() && ui.button("Clear markers").clicked() {
         action = Some(ScreenAction::ClearMarkers);
         ui.close();
     }

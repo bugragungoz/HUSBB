@@ -390,11 +390,11 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             view.fit();
             ui.close();
         }
-        if ui.add_enabled(view.can_undo(), egui::Button::new("Undo zoom")).clicked() {
+        if view.can_undo() && ui.button("Undo zoom").clicked() {
             view.undo();
             ui.close();
         }
-        if ui.add_enabled(view.y.is_some(), egui::Button::new("Fit vertically")).clicked() {
+        if view.y.is_some() && ui.button("Fit vertically").clicked() {
             view.push();
             view.y = None;
             ui.close();
@@ -409,12 +409,15 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
             out.action = Some(Action::LogY);
             ui.close();
         }
-        ui.separator();
-        if ui.add_enabled(view.markers.iter().any(Option::is_some), egui::Button::new("Clear markers")).clicked() {
+        let marked = view.markers.iter().any(Option::is_some);
+        if marked || !view.notes.is_empty() {
+            ui.separator();
+        }
+        if marked && ui.button("Clear markers").clicked() {
             view.markers = [None, None];
             ui.close();
         }
-        if ui.add_enabled(!view.notes.is_empty(), egui::Button::new("Clear notes")).clicked() {
+        if !view.notes.is_empty() && ui.button("Clear notes").clicked() {
             view.notes.clear();
             ui.close();
         }

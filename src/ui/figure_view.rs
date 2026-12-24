@@ -2480,45 +2480,47 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, scene: &Scene) -> Option<Act
         }
         ui.separator();
     }
-    ui.add_enabled_ui(inside, |ui| {
-        let tool = ed.tool;
-        let along = match ed.fig.as_ref().map(|f| cursor_place(f, CursorAxis::X)) {
-            Some("place") | None => "Add a cursor here".to_string(),
-            Some(place) => format!("Add a {place} cursor here"),
-        };
-        for (label, t) in [
-            ("Add text here", Tool::Text),
-            (along.as_str(), Tool::CursorX),
-            ("Add a level cursor here", Tool::CursorY),
-            ("Add a tracking dot here", Tool::Dot),
-            ("Add a measuring arrow here", Tool::Measure),
-            ("Magnify this part", Tool::Detail),
-        ] {
-            if ui.button(label).clicked() {
-                ed.tool = t;
-                match t {
-                    Tool::Text => {
-                        add_note(ed, default_note(NoteKind::Text, at, f));
-                        ed.focus_text = true;
-                    }
-                    Tool::Dot => {
-                        add_dot(ed, f, at);
-                    }
-                    Tool::Measure | Tool::Detail => {
-                        if let Some(kind) = t.note() {
-                            add_default(ed, kind, at, scene);
+    if inside {
+        ui.menu_button("Add here", |ui| {
+            ui.set_min_width(150.0);
+            let tool = ed.tool;
+            let along = match ed.fig.as_ref().map(|f| cursor_place(f, CursorAxis::X)) {
+                Some("place") | None => "Cursor".to_string(),
+                Some(place) => widgets::capital(&format!("{place} cursor")),
+            };
+            for (label, t) in [
+                ("Text", Tool::Text),
+                (along.as_str(), Tool::CursorX),
+                ("Level cursor", Tool::CursorY),
+                ("Tracking dot", Tool::Dot),
+                ("Measuring arrow", Tool::Measure),
+                ("Magnified detail", Tool::Detail),
+            ] {
+                if ui.button(label).clicked() {
+                    ed.tool = t;
+                    match t {
+                        Tool::Text => {
+                            add_note(ed, default_note(NoteKind::Text, at, f));
+                            ed.focus_text = true;
+                        }
+                        Tool::Dot => {
+                            add_dot(ed, f, at);
+                        }
+                        Tool::Measure | Tool::Detail => {
+                            if let Some(kind) = t.note() {
+                                add_default(ed, kind, at, scene);
+                            }
+                        }
+                        _ => {
+                            add_cursor(ed, f, at);
                         }
                     }
-                    _ => {
-                        add_cursor(ed, f, at);
-                    }
+                    ed.tool = tool;
+                    ui.close();
                 }
-                ed.tool = tool;
-                ui.close();
             }
-        }
-    });
-    ui.separator();
+        });
+    }
     if inside && let Some(fig) = &ed.fig {
         let near = nearest_trace(fig, f, at).filter(|&i| !fig.traces[i].is_calculated());
         act = act.or_else(|| curves::menu(ui, fig, near, Some(f.x_at(at[0]))));
@@ -2838,15 +2840,15 @@ fn selection(
             Item::Dot(i) | Item::DotLabel(i) => dot_props(ui, fig, i, look, ch, focus_text),
             Item::Legend => {
                 place_row(ui, "Place", &mut fig.legend, &Place::LEGEND, ch);
-                widgets::caption(ui, DRAG_HINT);
+                widgets::about(ui, DRAG_HINT);
             }
             Item::Readout => {
                 place_row(ui, "Place", &mut fig.readout, &Place::READOUT, ch);
-                widgets::caption(ui, DRAG_HINT);
+                widgets::about(ui, DRAG_HINT);
             }
             Item::Table => {
                 place_row(ui, "Place", &mut fig.table_place, &Place::TABLE, ch);
-                widgets::caption(ui, DRAG_HINT);
+                widgets::about(ui, DRAG_HINT);
                 stats_check(ui, fig, ch);
                 ui.add_space(2.0);
                 table::rows(ui, fig, look, ch);
@@ -2919,30 +2921,46 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         n.plain_edge &= n.kind != NoteKind::Text;
         ch.run(true, "note-colour", i);
     }
-    if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
-        widgets::row(ui, "Line", |ui| {
-            fit_slider(ui);
-            let r = ui.add(slider(&mut n.width, 0.5..=8.0, 0.25).suffix(" px"));
-            ch.run(r.changed(), "note-width", i);
-        });
-    }
-    ui.horizontal_wrapped(|ui| {
-        if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
-            ch.step_if(widgets::check(ui, &mut n.dashed, "Dashed").changed());
+    let kind = n.kind;
+    let drawn = !matches!(kind, NoteKind::Text | NoteKind::Band);
+    let look_of = |ui: &mut Ui, n: &mut Note, ch: &mut Changes| {
+        if drawn {
+            widgets::row(ui, "Line", |ui| {
+                fit_slider(ui);
+                let r = ui.add(slider(&mut n.width, 0.5..=8.0, 0.25).suffix(" px"));
+                ch.run(r.changed(), "note-width", i);
+            });
         }
-        if matches!(n.kind, NoteKind::Rect | NoteKind::Ellipse | NoteKind::Detail) {
-            ch.step_if(widgets::check(ui, &mut n.fill, "Filled").changed());
-        }
-        if matches!(n.kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line | NoteKind::Measure) {
-            ch.step_if(widgets::check(ui, &mut n.boxed, "Text on a box").changed());
-            if n.boxed {
-                let mut coloured = !n.plain_edge;
-                let r = widgets::check(ui, &mut coloured, "Coloured edge").on_hover_text("Off: a thin grey edge, like the legend's");
-                n.plain_edge = !coloured;
-                ch.step_if(r.changed());
+        ui.horizontal_wrapped(|ui| {
+            if drawn {
+                ch.step_if(widgets::check(ui, &mut n.dashed, "Dashed").changed());
             }
-        }
-    });
+            if matches!(kind, NoteKind::Rect | NoteKind::Ellipse | NoteKind::Detail) {
+                ch.step_if(widgets::check(ui, &mut n.fill, "Filled").changed());
+            }
+            if matches!(kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line | NoteKind::Measure) {
+                ch.step_if(widgets::check(ui, &mut n.boxed, "Text on a box").changed());
+                if n.boxed {
+                    let mut coloured = !n.plain_edge;
+                    let r = widgets::check(ui, &mut coloured, "Coloured edge").on_hover_text("Off: a thin grey edge, like the legend's");
+                    n.plain_edge = !coloured;
+                    ch.step_if(r.changed());
+                }
+            }
+        });
+    };
+    // a text has two switches; what is drawn has more, folded
+    if drawn {
+        let set = match (n.dashed, n.fill) {
+            (true, true) => "dashed, filled",
+            (true, false) => "dashed",
+            (false, true) => "filled",
+            _ => "",
+        };
+        widgets::more(ui, "fig-note", set, |ui| look_of(ui, n, ch));
+    } else if kind == NoteKind::Text {
+        look_of(ui, n, ch);
+    }
     if fit {
         fig.fit_detail(i);
         ch.step();
@@ -2974,7 +2992,11 @@ fn span_props(ui: &mut Ui, n: &mut Note, timed: bool, ch: &mut Changes) {
         _ if a == b => "Drag its ends apart.",
         _ => "Drag an end near a trace and it catches there (Ctrl: not).",
     };
-    widgets::caption(ui, said);
+    if loose == 0 {
+        widgets::about(ui, said);
+    } else {
+        widgets::caption(ui, said);
+    }
 }
 
 /// The window of a detail; true to fit its height to the traces.
@@ -3030,7 +3052,7 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
     if colour_field(ui, &mut c.color, look.cursor, look) {
         ch.run(true, "cursor-colour", i);
     }
-    widgets::caption(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
+    widgets::about(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
 }
 
 /// What a cursor on `axis` marks.
@@ -3106,7 +3128,7 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
             ch.step();
         }
     } else if dd.label {
-        widgets::caption(ui, "Drag the label on the figure to put it elsewhere.");
+        widgets::about(ui, "Drag the label on the figure to put it elsewhere.");
     }
     let auto = fig.traces.get(trace).map_or(look.note, |t| look.trace(t));
     let dd = &mut fig.dots[i];

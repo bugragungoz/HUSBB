@@ -146,8 +146,8 @@ double-click shows everything. A zoomed spectrum has the same strip.
 
 **Right-click** for the screen menu: **Measure** the trace under the pointer (frequency, period,
 peak-peak, rise time and more - hover over an entry to see where it would be measured before you
-add it), cursors, what the measurements are taken over, whole record, clear markers, hold, copy
-screen, export and auto setup.
+add it), cursors, what the measurements are taken over, hold, copy screen, send to figure, export
+and auto setup; whole record while zoomed, clear markers while there are any.
 
 **Cursors** (Measure tab or the screen menu): **Time** cursors A and B snap to real samples and read
 every trace at both, with Δt and 1/Δt; **Voltage** cursors are two levels on one trace. Drag the
@@ -201,7 +201,7 @@ sample rate come with every record either way, and changes made in HUSBB are rea
 ### Adding and removing
 
 - The **Measure** tab lists 40 measurements per trace and two between the channels, each with a
-  tick per source (CH1, CH2, MATH).
+  tick per source (CH1, CH2, MATH): the usual ones first, the rest under **More**.
 - **+ Add** above the table opens the same list.
 - Right-click the scope screen: **Measure** adds one for the trace under the pointer.
 - Ctrl+K: type "meas rise ch2" and press Enter.
@@ -275,19 +275,19 @@ All in the **Analysis** tab; none of it changes the scope.
   finer than 8 bits on a stable, triggered signal), **Envelope** (min and max of every sample since
   the last change: catches jitter and glitches).
 - **Display**: **Persistence** (off, short, medium, long, infinite), drawing (**Linear**, **Sin(x)/x**,
-  **Step**), which channel the axis labels follow, sample points, the voltage histogram, and the
-  measurements as a box on the screen.
+  **Step**); under **More** which channel the axis labels follow, sample points, the voltage
+  histogram, and the measurements as a box on the screen.
 - **Math**: CH1+CH2, CH1−CH2, CH2−CH1, CH1×CH2, CH1÷CH2, invert, absolute value, derivative,
   integral, zero-phase low-pass filter, AC part, or a **formula** of `ch1`, `ch2` and `t` with its
   own unit - `ch1 * ch2` in W, `(ch1 - ch2) / 1.6k` in A through a resistor between them,
   `db(ch2 / ch1)` in dB; **Examples** has more, and numbers take `p n u m k M G`. Drag the **M**
   marker to move the math trace; **Auto** fits its scale again.
 - **Spectrum (FFT)**: **Show** the spectrum or the **harmonics** as bars (below); window
-  (rectangular, Hann, Hamming, Blackman-Harris, flat top), traces, peaks of a chosen trace,
-  averaging or peak hold, linear or log frequency, a **spectrogram** and a **peak list** with the
-  fundamental, its THD (that of the harmonics below) and for sine waves THD+N, SNR, SINAD and ENOB,
-  which take about 7 periods on the screen. **Span** is what the view
-  shows by itself: *Harmonics* follows the signal of that trace and shows it up to its tenth
+  (rectangular, Hann, Hamming, Blackman-Harris, flat top), peaks of a chosen trace, linear or log
+  frequency; under **More** the traces, averaging or peak hold, a **spectrogram**, the top of the dB
+  scale and the length of the **peak list**. The list has the fundamental, its
+  THD (that of the harmonics below) and for sine waves THD+N, SNR, SINAD and ENOB, which take about
+  7 periods on the screen. **Span** is what the view shows by itself: *Harmonics* follows the signal of that trace and shows it up to its tenth
   harmonic; *Whole* shows everything up to half the sample rate. The list names the harmonics (H1,
   H3...), and a peak outside the span is grey there, with an arrow at the edge of the view. On the
   spectrum the wheel zooms frequency, dragging moves along it and Shift+wheel moves the dB scale. A

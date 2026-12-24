@@ -150,8 +150,9 @@ spektrumda da aynı şerit vardır.
 
 **Sağ tık** ekran menüsünü açar: işaretçinin altındaki izi **Measure** ile ölçün (frekans, periyot,
 tepeden tepeye, yükselme süresi ve daha fazlası - bir ölçümü eklemeden önce üzerine gelerek nerede
-ölçüleceğini görebilirsiniz), imleçler, ölçümlerin hangi aralıkta alınacağı, bütün kayıt,
-işaretleri temizleme, tutma (hold), ekranı kopyalama, dışa aktarma ve otomatik ayar.
+ölçüleceğini görebilirsiniz), imleçler, ölçümlerin hangi aralıkta alınacağı, tutma (hold), ekranı
+kopyalama, figüre gönderme, dışa aktarma ve otomatik ayar; yakınlaştırılmışken bütün kayıt, işaret
+varken işaretleri temizleme.
 
 **İmleçler** (Measure sekmesi veya ekran menüsü): **Time** imleçleri A ve B gerçek örneklere
 yapışır, her izin iki noktadaki değerini Δt ve 1/Δt ile birlikte okur; **Voltage** imleçleri bir
@@ -172,9 +173,10 @@ böylece panel her zaman osiloskobun gerçekte ne yaptığını gösterir.
 - **Channel 1 / Channel 2**: osiloskopta açık/kapalı, yalnızca HUSBB'de göster/gizle (göz simgesi),
   **Scale** (V/div), **Position**, **Coupling** (DC, AC, GND) ve **Probe** (1x-1000x); **More**
   altında ize bir **ad** (Vin, Vout... işaretçisinin yanında, tabloda, grafiklerde ve raporda
-  görünür), **Measures**, **20 MHz limit** ve **Invert**. Listeden seçmek için ölçek değerine tıklayın ya da − ve + kullanın.
-- **Akım**: **Measures** ayarı (**More** altında) *Current* olan kanal her yerde amper gösterir: ekranda, ölçümlerde,
-  figürlerde ve dosyalarda. **Shunt**, gerilimin üzerinden alındığı dirençtir; akım probu için amper
+  görünür), **Measures**, **20 MHz limit** ve **Invert**. Listeden seçmek için ölçek değerine
+  tıklayın ya da − ve + kullanın.
+- **Akım**: **Measures** ayarı (**More** altında) *Current* olan kanal her yerde amper gösterir:
+  ekranda, ölçümlerde, figürlerde ve dosyalarda. **Shunt**, gerilimin üzerinden alındığı dirençtir; akım probu için amper
   başına voltunu girin (100 mV/A, 100 mΩ demektir). Toprak kıskaçlarına dikkat: iki probun toprağı
   osiloskopta birleşiktir, bu yüzden şöntü bir ucu topraklanabilecek yere koyun. **Measure power**
   güç ölçümlerini tabloya ekler (bölüm 6); Math'teki *CH1 x CH2* de o zaman watt olarak gücün zamana
@@ -205,7 +207,8 @@ değişiklikler de hemen geri okunur.
 ### Ekleme ve kaldırma
 
 - **Measure** sekmesi, iz başına 40 ölçümü ve kanallar arası iki ölçümü listeler; her birinde
-  kaynak başına (CH1, CH2, MATH) bir onay kutusu vardır.
+  kaynak başına (CH1, CH2, MATH) bir onay kutusu vardır: önce sık kullanılanlar, kalanı **More**
+  altında.
 - Tablonun üstündeki **+ Add** aynı listeyi açar.
 - Osiloskop ekranına sağ tıklayın: **Measure**, işaretçinin altındaki iz için ölçüm ekler.
 - Ctrl+K: "meas rise ch2" yazıp Enter'a basın.
@@ -283,8 +286,8 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
   gürültü, kararlı ve tetiklenmiş bir sinyalde 8 bitten daha ince çözünürlük), **Envelope** (son
   değişiklikten bu yana her örneğin min ve max'ı: titreşimi ve aksaklıkları yakalar).
 - **Display**: **Persistence** (kalıcılık: kapalı, kısa, orta, uzun, sonsuz), çizim (**Linear**,
-  **Sin(x)/x**, **Step**), eksen etiketlerinin hangi kanalı izleyeceği, örnek noktaları, voltaj
-  histogramı ve ölçümlerin ekranda bir kutu olarak gösterilmesi.
+  **Sin(x)/x**, **Step**); **More** altında eksen etiketlerinin hangi kanalı izleyeceği, örnek
+  noktaları, voltaj histogramı ve ölçümlerin ekranda bir kutu olarak gösterilmesi.
 - **Math**: CH1+CH2, CH1−CH2, CH2−CH1, CH1×CH2, CH1÷CH2, ters çevirme, mutlak değer, türev, integral,
   sıfır fazlı alçak geçiren filtre, AC kısmı veya kendi birimiyle `ch1`, `ch2` ve `t`'den oluşan bir
   **formül** - W cinsinden `ch1 * ch2`, aralarındaki bir dirençten geçen akım için A cinsinden
@@ -292,11 +295,11 @@ Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
   `p n u m k M G` öneklerini alır. Matematik izini kaydırmak için **M** işaretçisini sürükleyin;
   **Auto** ölçeğini yeniden sığdırır.
 - **Spectrum (FFT)**: **Show** ile spektrum ya da çubuklar halinde **harmonikler** (aşağıda); pencere
-  (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), izler, seçilen bir izin tepeleri, ortalama
-  veya tepe tutma, doğrusal veya logaritmik frekans, bir **spektrogram** ve temel frekansı, THD'yi
-  (aşağıdaki harmoniklerinki), sinüs dalgaları için de ekranda yaklaşık 7 periyot isteyen THD+N, SNR,
-  SINAD ve ENOB değerlerini içeren bir **tepe listesi**. **Span**, görünümün kendiliğinden
-  gösterdiği aralıktır: *Harmonics* o izin sinyalini
+  (dikdörtgen, Hann, Hamming, Blackman-Harris, flat top), seçilen bir izin tepeleri, doğrusal
+  veya logaritmik frekans; **More** altında izler, ortalama veya tepe tutma, bir **spektrogram**, dB
+  ölçeğinin üstü ve **tepe listesinin** uzunluğu. Listede temel frekans, THD (aşağıdaki
+  harmoniklerinki), sinüs dalgaları için de ekranda yaklaşık 7 periyot isteyen THD+N, SNR, SINAD ve
+  ENOB vardır. **Span**, görünümün kendiliğinden gösterdiği aralıktır: *Harmonics* o izin sinyalini
   izler ve onuncu harmoniğine kadar gösterir; *Whole* örnekleme hızının yarısına kadar her şeyi
   gösterir. Liste harmonikleri adlandırır (H1, H3...); aralığın dışında kalan bir tepe listede
   gridir ve görünümün kenarında bir okla gösterilir. Spektrumda tekerlek frekansı yakınlaştırır,

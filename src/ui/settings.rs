@@ -271,14 +271,7 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::caption(ui, "Paper prints well");
     });
     let mut page = fp.page();
-    let mut changed = setting(ui, "Size", |ui| figure_view::page_combo(ui, "set-fig-size", &mut page, 230.0));
-    changed |= setting(ui, "Print width", |ui| figure_view::print_width(ui, &mut page));
-    changed |= setting(ui, "Axis labels", |ui| {
-        ui.spacing_mut().slider_width = 180.0;
-        let changed = figure_view::label_points(ui, &mut page);
-        figure_view::small_print(ui, &page);
-        changed
-    });
+    let changed = setting(ui, "Size", |ui| figure_view::page_combo(ui, "set-fig-size", &mut page, 230.0));
     if changed {
         fp.set_page(page);
     }
@@ -289,58 +282,88 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         }
         widgets::caption(ui, format!("{} × {} px, {:.0} dpi in print", fp.width as f32 * fp.scale, fp.height as f32 * fp.scale, fp.page().dpi() * fp.scale));
     });
-    setting(ui, "Text in SVG files", |ui| {
-        let items: Vec<(Letters, &str)> = Letters::ALL.iter().map(|l| (*l, l.label())).collect();
-        widgets::segmented(ui, &mut fp.letters, &items);
-        widgets::caption(ui, if fp.letters == Letters::Shapes { "Looks the same on every computer" } else { "Can be edited; without the fonts, others are used" });
-    });
-    setting(ui, "Font", |ui| {
-        let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
-        widgets::segmented(ui, &mut fp.face, &items);
-        widgets::caption(ui, if fp.face == Face::Serif { "Liberation Serif, with the metrics of Times New Roman" } else { "Geist, with JetBrains Mono for numbers" });
-    });
-    setting(ui, "Units", |ui| {
-        let items: Vec<(Units, &str)> = Units::ALL.iter().map(|u| (*u, u.label())).collect();
-        widgets::segmented(ui, &mut fp.units, &items);
-        widgets::caption(ui, format!("{} (Plot style)", fp.units.tip()));
-    });
-    setting(ui, "Grid", |ui| {
-        let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
-        widgets::segmented(ui, &mut fp.grid, &items);
-    });
-    setting(ui, "Curves", |ui| {
-        let items: Vec<(Curve, &str)> = Curve::LINES.iter().map(|c| (*c, c.label())).collect();
-        widgets::segmented(ui, &mut fp.curve, &items);
-        if fp.curve == Curve::Smooth {
-            ui.add(egui::DragValue::new(&mut fp.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" samples"));
+    let usual = figure_view::FigurePrefs::default();
+    let set: Vec<&str> = [
+        (fp.face != usual.face, "font"),
+        (fp.units != usual.units, "units"),
+        (fp.grid != usual.grid, "grid"),
+        (fp.curve != usual.curve, "curves"),
+        (fp.legend != usual.legend, "legend"),
+        (fp.readout != usual.readout, "read-out"),
+        (fp.table_place() != usual.table_place() || fp.table_stats != usual.table_stats, "table"),
+        (fp.info != usual.info, "scope settings"),
+        (fp.letters != usual.letters, "SVG text"),
+    ]
+    .iter()
+    .filter(|(changed, _)| *changed)
+    .map(|(_, name)| *name)
+    .collect();
+    widgets::more(ui, "set-figures", &if set.is_empty() { String::new() } else { format!("changed: {}", set.join(", ")) }, |ui| {
+        let mut page = fp.page();
+        let mut changed = false;
+        changed |= setting(ui, "Print width", |ui| figure_view::print_width(ui, &mut page));
+        changed |= setting(ui, "Axis labels", |ui| {
+            ui.spacing_mut().slider_width = 180.0;
+            let changed = figure_view::label_points(ui, &mut page);
+            figure_view::small_print(ui, &page);
+            changed
+        });
+        if changed {
+            fp.set_page(page);
         }
-    });
-    widgets::caption(
-        ui,
-        match fp.curve {
-            Curve::Lines | Curve::Bars => "Straight lines between the samples.",
-            Curve::Sinc => "The band-limited curve through the samples, as the scope draws a fast record: smooth sines with few samples per period.",
-            Curve::Smooth => "For the eye: no 8-bit steps and less noise; edges get rounder as it widens. Values and dots read the samples.",
-        },
-    );
-    setting(ui, "Legend", |ui| {
-        let items: Vec<(Place, String)> = Place::LEGEND.iter().map(|p| (*p, p.label().to_string())).collect();
-        widgets::combo(ui, "set-fig-legend", &mut fp.legend, 200.0, &items);
-    });
-    setting(ui, "Cursor read-out", |ui| {
-        let items: Vec<(Place, String)> = Place::READOUT.iter().map(|p| (*p, p.label().to_string())).collect();
-        widgets::combo(ui, "set-fig-readout", &mut fp.readout, 200.0, &items);
-    });
-    setting(ui, "Table", |ui| {
-        let items: Vec<(Place, String)> = Place::TABLE.iter().map(|p| (*p, p.label().to_string())).collect();
-        let mut at = fp.table_place();
-        if widgets::combo(ui, "set-fig-table", &mut at, 200.0, &items) {
-            fp.set_table_place(at);
-        }
-        ui.add_enabled_ui(fp.table, |ui| widgets::check(ui, &mut fp.table_stats, "with mean, min and max"));
-    });
-    setting(ui, "Scope settings", |ui| {
-        widgets::check(ui, &mut fp.info, "V/div, time/div and trigger under the plot");
+        setting(ui, "Text in SVG files", |ui| {
+            let items: Vec<(Letters, &str)> = Letters::ALL.iter().map(|l| (*l, l.label())).collect();
+            widgets::segmented(ui, &mut fp.letters, &items);
+            widgets::caption(ui, if fp.letters == Letters::Shapes { "Looks the same on every computer" } else { "Can be edited; without the fonts, others are used" });
+        });
+        setting(ui, "Font", |ui| {
+            let items: Vec<(Face, &str)> = Face::ALL.iter().map(|f| (*f, f.label())).collect();
+            widgets::segmented(ui, &mut fp.face, &items);
+            widgets::caption(ui, if fp.face == Face::Serif { "Liberation Serif, with the metrics of Times New Roman" } else { "Geist, with JetBrains Mono for numbers" });
+        });
+        setting(ui, "Units", |ui| {
+            let items: Vec<(Units, &str)> = Units::ALL.iter().map(|u| (*u, u.label())).collect();
+            widgets::segmented(ui, &mut fp.units, &items);
+            widgets::caption(ui, format!("{} (Plot style)", fp.units.tip()));
+        });
+        setting(ui, "Grid", |ui| {
+            let items: Vec<(Grid, &str)> = Grid::ALL.iter().map(|g| (*g, g.label())).collect();
+            widgets::segmented(ui, &mut fp.grid, &items);
+        });
+        setting(ui, "Curves", |ui| {
+            let items: Vec<(Curve, &str)> = Curve::LINES.iter().map(|c| (*c, c.label())).collect();
+            widgets::segmented(ui, &mut fp.curve, &items);
+            if fp.curve == Curve::Smooth {
+                ui.add(egui::DragValue::new(&mut fp.smooth).range(0.5..=60.0).speed(0.1).max_decimals(1).suffix(" samples"));
+            }
+        });
+        widgets::caption(
+            ui,
+            match fp.curve {
+                Curve::Lines | Curve::Bars => "Straight lines between the samples.",
+                Curve::Sinc => "The band-limited curve through the samples, as the scope draws a fast record: smooth sines with few samples per period.",
+                Curve::Smooth => "For the eye: no 8-bit steps and less noise; edges get rounder as it widens. Values and dots read the samples.",
+            },
+        );
+        setting(ui, "Legend", |ui| {
+            let items: Vec<(Place, String)> = Place::LEGEND.iter().map(|p| (*p, p.label().to_string())).collect();
+            widgets::combo(ui, "set-fig-legend", &mut fp.legend, 200.0, &items);
+        });
+        setting(ui, "Cursor read-out", |ui| {
+            let items: Vec<(Place, String)> = Place::READOUT.iter().map(|p| (*p, p.label().to_string())).collect();
+            widgets::combo(ui, "set-fig-readout", &mut fp.readout, 200.0, &items);
+        });
+        setting(ui, "Table", |ui| {
+            let items: Vec<(Place, String)> = Place::TABLE.iter().map(|p| (*p, p.label().to_string())).collect();
+            let mut at = fp.table_place();
+            if widgets::combo(ui, "set-fig-table", &mut at, 200.0, &items) {
+                fp.set_table_place(at);
+            }
+            ui.add_enabled_ui(fp.table, |ui| widgets::check(ui, &mut fp.table_stats, "with mean, min and max"));
+        });
+        setting(ui, "Scope settings", |ui| {
+            widgets::check(ui, &mut fp.info, "V/div, time/div and trigger under the plot");
+        });
     });
 
     heading(ui, "Preview");
@@ -391,6 +414,14 @@ fn files(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
 
     heading(ui, "CSV and text files");
     let csv = &mut app.prefs.csv;
+    setting(ui, "Written for", |ui| {
+        if widgets::button(ui, None, "Excel, Turkish and European").on_hover_text("Semicolons and decimal commas").clicked() {
+            *csv = CsvFormat { sep: Sep::Semicolon, decimal_comma: true, plain: true, ..*csv };
+        }
+        if widgets::button(ui, None, "Python, MATLAB, English Excel").on_hover_text("Commas and decimal points").clicked() {
+            *csv = CsvFormat { sep: Sep::Comma, decimal_comma: false, ..*csv };
+        }
+    });
     setting(ui, "Columns separated by", |ui| {
         let items: Vec<(Sep, &str)> = Sep::ALL.iter().map(|s| (*s, s.label())).collect();
         if widgets::segmented(ui, &mut csv.sep, &items) && csv.sep == Sep::Comma {
@@ -406,27 +437,28 @@ fn files(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
         }
     });
-    setting(ui, "Numbers", |ui| {
-        widgets::segmented(ui, &mut csv.plain, &[(false, "1.234e-3"), (true, "0.001234")]);
-    });
-    setting(ui, "Significant digits", |ui| {
-        let items: Vec<(u8, String)> = [4u8, 5, 6, 7, 9, 12].iter().map(|n| (*n, n.to_string())).collect();
-        widgets::combo(ui, "set-csv-digits", &mut csv.digits, 80.0, &items);
-        widgets::caption(ui, "the time column gets at least 9");
-    });
-    setting(ui, "Time in", |ui| {
-        widgets::segmented(ui, &mut csv.time_exp, &[(0, "s"), (-3, "ms"), (-6, "\u{b5}s")]);
-    });
-    setting(ui, "Settings above", |ui| {
-        widgets::check(ui, &mut csv.header, "# lines with the scope's settings");
-    });
-    ui.horizontal(|ui| {
-        if widgets::button(ui, None, "Excel, Turkish and European").on_hover_text("Semicolons and decimal commas").clicked() {
-            *csv = CsvFormat { sep: Sep::Semicolon, decimal_comma: true, plain: true, ..*csv };
-        }
-        if widgets::button(ui, None, "Python, MATLAB, English Excel").on_hover_text("Commas and decimal points").clicked() {
-            *csv = CsvFormat { sep: Sep::Comma, decimal_comma: false, ..*csv };
-        }
+    let usual = CsvFormat::default();
+    let set: Vec<&str> =
+        [(csv.plain, "0.001234"), (csv.digits != usual.digits, "digits"), (csv.time_exp != usual.time_exp, "time unit"), (csv.header != usual.header, "settings above")]
+            .iter()
+            .filter(|(changed, _)| *changed)
+            .map(|(_, name)| *name)
+            .collect();
+    widgets::more(ui, "set-csv", &set.join(", "), |ui| {
+        setting(ui, "Numbers", |ui| {
+            widgets::segmented(ui, &mut csv.plain, &[(false, "1.234e-3"), (true, "0.001234")]);
+        });
+        setting(ui, "Significant digits", |ui| {
+            let items: Vec<(u8, String)> = [4u8, 5, 6, 7, 9, 12].iter().map(|n| (*n, n.to_string())).collect();
+            widgets::combo(ui, "set-csv-digits", &mut csv.digits, 80.0, &items);
+            widgets::caption(ui, "the time column gets at least 9");
+        });
+        setting(ui, "Time in", |ui| {
+            widgets::segmented(ui, &mut csv.time_exp, &[(0, "s"), (-3, "ms"), (-6, "\u{b5}s")]);
+        });
+        setting(ui, "Settings above", |ui| {
+            widgets::check(ui, &mut csv.header, "# lines with the scope's settings");
+        });
     });
     let fmt = app.prefs.csv;
     let preview = match d {

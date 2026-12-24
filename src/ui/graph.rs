@@ -682,7 +682,7 @@ fn region_table(kind: Kind, c: &Chart, view: &PlotView) -> Table {
             h
         }
         _ => {
-            hint = "(place markers A and B with M for a region)".into();
+            hint = "M: markers A and B for a region".into();
             format!("Visible range {} to {}", chart::fmt_value(x0, xu, 4), chart::fmt_value(x1, xu, 4))
         }
     };
@@ -1036,11 +1036,9 @@ const GAP: f32 = 6.0;
 /// How far the header of a graph gives way to its width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fold {
-    /// Everything in the row.
+    /// Everything in the row, the actions in a menu.
     Open,
-    /// The actions in a menu.
-    Actions,
-    /// And the sources as 1, 2 and M.
+    /// The sources as 1, 2 and M.
     Names,
     /// And the settings of the graph's kind in the menu.
     Settings,
@@ -1048,9 +1046,9 @@ enum Fold {
 
 impl Fold {
     /// The first that fits a header `room` wide, for the widths of its parts: the kind selector,
-    /// the sources with their names and without, the settings, the actions and the menu.
-    fn of(room: f32, kind: f32, named: f32, short: f32, settings: f32, actions: f32, menu: f32) -> Fold {
-        [(Fold::Open, kind + named + settings + actions), (Fold::Actions, kind + named + settings + menu), (Fold::Names, kind + short + settings + menu)]
+    /// the sources with their names and without, the settings and the menu.
+    fn of(room: f32, kind: f32, named: f32, short: f32, settings: f32, menu: f32) -> Fold {
+        [(Fold::Open, kind + named + settings + menu), (Fold::Names, kind + short + settings + menu)]
             .into_iter()
             .find(|(_, w)| *w <= room)
             .map_or(Fold::Settings, |(f, _)| f)
@@ -1094,8 +1092,7 @@ fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
         let chips = |name: fn(Source) -> &'static str| sources.iter().map(|s| chip_width(ui, name(*s), true) + GAP).sum::<f32>();
         let named = chips(Source::label) + if snaps { chip_width(ui, "Snapshots", false) + GAP } else { 0.0 };
         let short = chips(short_name) + if snaps { ICON_CHIP + GAP } else { 0.0 };
-        let actions = if marked { 5.0 } else { 4.0 } * (ACTION + GAP) - GAP;
-        Fold::of(room, KIND_W + GAP, named, short, settings_width(ui, cfg, &items), actions, ACTION)
+        Fold::of(room, KIND_W + GAP, named, short, settings_width(ui, cfg, &items), ACTION)
     };
     for src in sources {
         if fold < Fold::Names {
@@ -1117,24 +1114,6 @@ fn panel_header(app: &mut HusbbApp, ui: &mut Ui, i: usize) -> Option<Action> {
             v.markers = [None, None];
             v.notes.clear();
         };
-        if fold == Fold::Open {
-            if widgets::icon_button(ui, Icon::Export, "Export this graph...", ACTION).clicked() {
-                action = Some(Action::Export);
-            }
-            if widgets::icon_button(ui, Icon::Figure, TO_FIGURE_TIP, ACTION).clicked() {
-                action = Some(Action::ToFigure);
-            }
-            if widgets::icon_button(ui, Icon::Copy, "Copy this graph as an image", ACTION).clicked() {
-                action = Some(Action::CopyImage);
-            }
-            if widgets::icon_button(ui, Icon::Fit, "Fit to data (double-click the graph)", ACTION).clicked() {
-                view.fit();
-            }
-            if marked && widgets::icon_button(ui, Icon::Close, "Clear the markers and notes", ACTION).clicked() {
-                clear(view);
-            }
-            return;
-        }
         let more = widgets::icon_button(ui, Icon::Caret, if fold == Fold::Settings { "Settings and actions of this graph" } else { "Graph actions" }, ACTION);
         let menu = egui::Popup::menu(&more).width(if fold == Fold::Settings { 300.0 } else { 210.0 });
         menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -2050,15 +2029,14 @@ mod tests {
 
     #[test]
     fn a_header_folds_step_by_step() {
-        let of = |room: f32| Fold::of(room, 118.0, 250.0, 150.0, 180.0, 114.0, 24.0);
+        let of = |room: f32| Fold::of(room, 118.0, 250.0, 150.0, 180.0, 24.0);
         assert_eq!(of(700.0), Fold::Open);
-        assert_eq!(of(662.0), Fold::Open);
-        assert_eq!(of(661.0), Fold::Actions);
+        assert_eq!(of(572.0), Fold::Open);
         assert_eq!(of(571.0), Fold::Names);
         assert_eq!(of(472.0), Fold::Names);
         assert_eq!(of(471.0), Fold::Settings);
         assert_eq!(of(100.0), Fold::Settings);
-        assert!(Fold::Open < Fold::Actions && Fold::Actions < Fold::Names && Fold::Names < Fold::Settings);
+        assert!(Fold::Open < Fold::Names && Fold::Names < Fold::Settings);
     }
 
     #[test]

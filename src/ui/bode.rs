@@ -169,21 +169,26 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) {
     let [clear, image, figure, csv] = if need + state <= ui.available_width() { words } else { [""; 4] };
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let has = !app.bode.points().is_empty();
-        if widgets::button_ex(ui, Some(Icon::Trash), clear, has && !running, false).on_hover_text("Clear: remove this sweep from the graphs").clicked() {
-            app.bode.sweep = None;
-            app.bode.views = Default::default();
-        }
-        if widgets::button_ex(ui, Some(Icon::Export), image, has, false).on_hover_text("Save image: both graphs as one picture, PNG, SVG or PDF").clicked() {
-            save_image(app);
-        }
-        if widgets::button_ex(ui, Some(Icon::Figure), figure, has, false)
-            .on_hover_text("To figure: gain and phase in one figure for a report, with title, notes and cursors; PNG, SVG or PDF")
-            .clicked()
-        {
-            super::figure_view::run(app, super::figure_view::Act::FromBode, None);
-        }
-        if widgets::button_ex(ui, Some(Icon::SaveAs), csv, has, false).on_hover_text("Save CSV: frequency, gain (dB), phase (°) and both amplitudes (V rms)").clicked() {
-            save_csv(app);
+        if has {
+            if widgets::button_ex(ui, Some(Icon::Trash), clear, !running, false).on_hover_text("Clear: remove this sweep from the graphs").clicked() {
+                app.bode.sweep = None;
+                app.bode.views = Default::default();
+            }
+            if widgets::button_ex(ui, Some(Icon::Export), image, true, false).on_hover_text("Save image: both graphs as one picture, PNG, SVG or PDF").clicked() {
+                save_image(app);
+            }
+            if widgets::button_ex(ui, Some(Icon::Figure), figure, true, false)
+                .on_hover_text("To figure: gain and phase in one figure for a report, with title, notes and cursors; PNG, SVG or PDF")
+                .clicked()
+            {
+                super::figure_view::run(app, super::figure_view::Act::FromBode, None);
+            }
+            if widgets::button_ex(ui, Some(Icon::SaveAs), csv, true, false)
+                .on_hover_text("Save CSV: frequency, gain (dB), phase (°) and both amplitudes (V rms)")
+                .clicked()
+            {
+                save_csv(app);
+            }
         }
         // the state of the sweep in what is left, cut short where it is longer
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -255,12 +260,11 @@ fn settings(app: &mut HusbbApp, ui: &mut Ui) {
             );
         });
     });
+    if app.bode.points().is_empty() {
+        return;
+    }
     widgets::section(ui, "bode_result", "Result", None, true, |ui| {
         let points = app.bode.points();
-        if points.is_empty() {
-            widgets::caption(ui, "No sweep yet.");
-            return;
-        }
         let s = bode::summary(points);
         let text = |v: Option<String>| v.unwrap_or_else(|| "--".into());
         widgets::value_row(ui, "Peak", &text(s.peak.map(|(f, g)| format!("{} at {}", db(g), si(f, "Hz")))), t.ink);

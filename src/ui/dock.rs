@@ -236,8 +236,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             }
         });
         controls::prop_row(ui, "Mode", Prop::TbMode, &shared.props, &app.acq, editable);
-        widgets::value_row(ui, "Sampling", &format!("{}  {} pts", si(1.0 / d.dt, "Sa/s"), d.points()), theme::p().ink);
-        widgets::value_row(ui, "Record", &si(d.dt * d.points() as f64, "s"), theme::p().ink);
+        widgets::value_row(ui, "Record", &format!("{} at {}", si(d.dt * d.points() as f64, "s"), si(1.0 / d.dt, "Sa/s")), theme::p().ink);
         if let Some((a, b)) = app.time.zoom.window {
             widgets::row(ui, "PC zoom", |ui| {
                 let z = d.dt * d.points().saturating_sub(1) as f64 / (b - a);
@@ -390,24 +389,27 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::row(ui, "Drawing", |ui| {
             widgets::segmented(ui, &mut p.interp, &[(Interp::Linear, "Linear"), (Interp::Sinc, "Sin(x)/x"), (Interp::Step, "Step")]);
         });
-        widgets::row(ui, "Axis labels", |ui| {
-            widgets::segmented_with(
-                ui,
-                &mut p.axis,
-                &[
-                    (Source::Ch1, Seg::Colored("CH1", theme::p().ch1)),
-                    (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)),
-                    (Source::Math, Seg::Colored("M", theme::p().math)),
-                ],
-                None,
-            );
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(widgets::LABEL_W + 6.0);
-            ui.vertical(|ui| {
-                widgets::check(ui, &mut p.dots, "Sample points");
-                widgets::check(ui, &mut p.histogram, "Voltage histogram");
-                widgets::check(ui, &mut p.overlay, "Measurements on the screen");
+        let set: Vec<&str> = [(p.dots, "sample points"), (p.histogram, "histogram"), (p.overlay, "measurements")].iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
+        widgets::more(ui, "display", &set.join(", "), |ui| {
+            widgets::row(ui, "Axis labels", |ui| {
+                widgets::segmented_with(
+                    ui,
+                    &mut p.axis,
+                    &[
+                        (Source::Ch1, Seg::Colored("CH1", theme::p().ch1)),
+                        (Source::Ch2, Seg::Colored("CH2", theme::p().ch2)),
+                        (Source::Math, Seg::Colored("M", theme::p().math)),
+                    ],
+                    None,
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(widgets::LABEL_W + 6.0);
+                ui.vertical(|ui| {
+                    widgets::check(ui, &mut p.dots, "Sample points");
+                    widgets::check(ui, &mut p.histogram, "Voltage histogram");
+                    widgets::check(ui, &mut p.overlay, "Measurements on the screen");
+                });
             });
         });
     });
@@ -494,11 +496,6 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::combo(ui, "window", &mut p.fft.window, 150.0, &items);
             });
         }
-        widgets::row(ui, "Traces", |ui| {
-            for (i, name) in ["CH1", "CH2", "MATH"].iter().enumerate() {
-                widgets::check(ui, &mut p.fft.show[i], name);
-            }
-        });
         widgets::row(ui, if bars { "Main" } else { "Peaks of" }, |ui| {
             widgets::segmented_with(
                 ui,
@@ -510,16 +507,6 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 ],
                 None,
             );
-        });
-        widgets::row(ui, "Combine", |ui| {
-            let items = vec![
-                (Combine::Off, "Off".to_string()),
-                (Combine::Average(4), "Average 4".to_string()),
-                (Combine::Average(16), "Average 16".to_string()),
-                (Combine::Average(64), "Average 64".to_string()),
-                (Combine::PeakHold, "Peak hold".to_string()),
-            ];
-            widgets::combo(ui, "combine", &mut p.fft.combine, 120.0, &items);
         });
         if bars {
             let h = &mut p.fft.harmonics;
@@ -543,42 +530,69 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             });
         }
-        if bars {
-            widgets::about(
-                ui,
-                "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again.",
-            );
-            return;
+        if !bars {
+            widgets::row(ui, "Frequency", |ui| {
+                widgets::segmented(ui, &mut p.fft.log_freq, &[(false, "Linear"), (true, "Log")]);
+            });
+            widgets::row(ui, "Span", |ui| {
+                // choosing one also leaves a zoom by hand
+                let before = p.fft.span;
+                widgets::segmented(ui, &mut p.fft.span, &[(FftSpan::Harmonics, "Harmonics"), (FftSpan::Whole, "Whole")]);
+                if p.fft.span != before {
+                    app.spec.window = None;
+                }
+            });
         }
-        widgets::row(ui, "Frequency", |ui| {
-            widgets::segmented(ui, &mut p.fft.log_freq, &[(false, "Linear"), (true, "Log")]);
-        });
-        widgets::row(ui, "Span", |ui| {
-            // choosing one also leaves a zoom by hand
-            let before = p.fft.span;
-            widgets::segmented(ui, &mut p.fft.span, &[(FftSpan::Harmonics, "Harmonics"), (FftSpan::Whole, "Whole")]);
-            if p.fft.span != before {
-                app.spec.window = None;
-            }
-        });
-        widgets::row(ui, "Spectrogram", |ui| {
-            widgets::check(ui, &mut p.fft.waterfall, "under the spectrum (linear axis)");
-        });
-        widgets::row(ui, "Top", |ui| {
-            let r = widgets::spin(ui, "refdb", &format!("{:+.0}dBV", p.fft.ref_db), 120.0, None);
-            if r.step != 0 {
-                p.fft.ref_db = (p.fft.ref_db + 10.0 * r.step as f64).clamp(-80.0, 60.0);
-            }
-        });
-        widgets::row(ui, "Peak list", |ui| {
-            let r = widgets::spin(ui, "npeaks", &p.fft.peaks.to_string(), 90.0, None);
-            if r.step != 0 {
-                p.fft.peaks = (p.fft.peaks as i32 + r.step).clamp(0, 12) as usize;
+        let mut set: Vec<String> = Vec::new();
+        match p.fft.combine {
+            Combine::Off => {}
+            Combine::Average(n) => set.push(format!("average {n}")),
+            Combine::PeakHold => set.push("peak hold".into()),
+        }
+        if !bars && p.fft.waterfall {
+            set.push("spectrogram".into());
+        }
+        widgets::more(ui, "fft", &set.join(", "), |ui| {
+            widgets::row(ui, "Traces", |ui| {
+                for (i, name) in ["CH1", "CH2", "MATH"].iter().enumerate() {
+                    widgets::check(ui, &mut p.fft.show[i], name);
+                }
+            });
+            widgets::row(ui, "Combine", |ui| {
+                let items = vec![
+                    (Combine::Off, "Off".to_string()),
+                    (Combine::Average(4), "Average 4".to_string()),
+                    (Combine::Average(16), "Average 16".to_string()),
+                    (Combine::Average(64), "Average 64".to_string()),
+                    (Combine::PeakHold, "Peak hold".to_string()),
+                ];
+                widgets::combo(ui, "combine", &mut p.fft.combine, 120.0, &items);
+            });
+            if !bars {
+                widgets::row(ui, "Spectrogram", |ui| {
+                    widgets::check(ui, &mut p.fft.waterfall, "under the spectrum (linear axis)");
+                });
+                widgets::row(ui, "Top", |ui| {
+                    let r = widgets::spin(ui, "refdb", &format!("{:+.0}dBV", p.fft.ref_db), 120.0, None);
+                    if r.step != 0 {
+                        p.fft.ref_db = (p.fft.ref_db + 10.0 * r.step as f64).clamp(-80.0, 60.0);
+                    }
+                });
+                widgets::row(ui, "Peak list", |ui| {
+                    let r = widgets::spin(ui, "npeaks", &p.fft.peaks.to_string(), 90.0, None);
+                    if r.step != 0 {
+                        p.fft.peaks = (p.fft.peaks as i32 + r.step).clamp(0, 12) as usize;
+                    }
+                });
             }
         });
         widgets::about(
             ui,
-            "Harmonics follows the source the peaks are of, up to its 10th. The wheel zooms, a drag moves along, a double-click goes back or switches the span; Shift+wheel moves the dB scale.",
+            if bars {
+                "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again."
+            } else {
+                "Harmonics follows the source the peaks are of, up to its 10th. The wheel zooms, a drag moves along, a double-click goes back or switches the span; Shift+wheel moves the dB scale."
+            },
         );
     });
 
@@ -909,48 +923,63 @@ fn cell_row(ui: &mut Ui, name: &str, cells: [String; 3], color: egui::Color32) {
     ui.end_row();
 }
 
-/// Rows of measurement kinds, a check per source. Returns the one under the pointer.
+/// The measurements to choose from, a check per source: the usual ones, and the rest under "More".
+/// Returns the one under the pointer.
 pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) -> Option<MeasItem> {
+    let usual = |k: &MeasKind| super::screen::QUICK_MEASURE.contains(k);
+    let mut hovered = measurement_grid(ui, "usual", items, super::screen::QUICK_MEASURE.into_iter().chain(MeasKind::PAIR));
+    let mut on: Vec<&str> = Vec::new();
+    for it in items.iter().filter(|it| !usual(&it.kind) && !MeasKind::PAIR.contains(&it.kind)) {
+        if !on.contains(&it.kind.name()) {
+            on.push(it.kind.name());
+        }
+    }
+    let set = if on.len() > 2 { format!("{} shown", on.len()) } else { on.join(", ") };
+    widgets::more(ui, "measurements", &set, |ui| {
+        let rest = |of: &[MeasKind]| of.iter().copied().filter(|k| !usual(k)).collect::<Vec<_>>();
+        for (title, kinds) in [("Time", rest(&MeasKind::TIME)), ("Level", rest(&MeasKind::VOLTAGE)), ("Power", rest(&MeasKind::POWER))] {
+            ui.add_space(4.0);
+            ui.label(widgets::small_label(title));
+            hovered = measurement_grid(ui, title, items, kinds).or(hovered);
+        }
+    });
+    hovered
+}
+
+/// Rows of measurement kinds, a check per source; one check for those between the channels.
+fn measurement_grid(ui: &mut Ui, id: &str, items: &mut Vec<MeasItem>, kinds: impl IntoIterator<Item = MeasKind>) -> Option<MeasItem> {
     let mut hovered = None;
-    let toggle = |items: &mut Vec<MeasItem>, it: MeasItem, on: bool| {
-        if on && !items.contains(&it) {
-            items.push(it);
-        } else if !on {
-            items.retain(|x| *x != it);
+    let mut cell = |ui: &mut Ui, it: MeasItem| {
+        let mut on = items.contains(&it);
+        let r = widgets::check(ui, &mut on, "");
+        if r.changed() {
+            if on {
+                items.push(it);
+            } else {
+                items.retain(|x| *x != it);
+            }
+        }
+        if r.hovered() {
+            hovered = Some(it);
         }
     };
-    egui::Grid::new("meas_matrix").num_columns(4).spacing([14.0, 2.0]).striped(true).show(ui, |ui| {
-        ui.label("");
+    egui::Grid::new(("meas_matrix", id)).num_columns(4).spacing([14.0, 2.0]).striped(true).show(ui, |ui| {
+        // the columns of all the lists stand under each other
+        ui.allocate_space(egui::vec2(118.0, 1.0));
         for s in Source::ALL {
             ui.label(RichText::new(s.label()).font(egui::FontId::new(11.0, theme::mono_bold())).color(s.color()));
         }
         ui.end_row();
-        for kind in MeasKind::TIME.iter().chain(MeasKind::VOLTAGE.iter()) {
-            ui.label(RichText::new(kind.name()).size(12.0).color(theme::p().ink)).on_hover_text(kind.about());
-            for s in Source::ALL {
-                let it = MeasItem::new(*kind, s);
-                let mut on = items.contains(&it);
-                let r = widgets::check(ui, &mut on, "");
-                if r.changed() {
-                    toggle(items, it, on);
+        for kind in kinds {
+            let pair = MeasKind::PAIR.contains(&kind);
+            let name = if pair { format!("{} CH1→CH2", kind.name()) } else { kind.name().to_string() };
+            ui.label(RichText::new(name).size(12.0).color(theme::p().ink)).on_hover_text(kind.about());
+            if pair || kind.is_power() {
+                cell(ui, MeasItem::new(kind, Source::Ch1));
+            } else {
+                for s in Source::ALL {
+                    cell(ui, MeasItem::new(kind, s));
                 }
-                if r.hovered() {
-                    hovered = Some(it);
-                }
-            }
-            ui.end_row();
-        }
-        for kind in MeasKind::PAIR.into_iter().chain(MeasKind::POWER) {
-            ui.label(RichText::new(if kind.is_power() { kind.name().to_string() } else { format!("{} CH1→CH2", kind.name()) }).size(12.0).color(theme::p().ink))
-                .on_hover_text(kind.about());
-            let it = MeasItem::new(kind, Source::Ch1);
-            let mut on = items.contains(&it);
-            let r = widgets::check(ui, &mut on, "");
-            if r.changed() {
-                toggle(items, it, on);
-            }
-            if r.hovered() {
-                hovered = Some(it);
             }
             ui.end_row();
         }

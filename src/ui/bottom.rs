@@ -35,8 +35,9 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             let word = |w: &'static str| if step < 2 { w } else { "" };
             if app.prefs.bottom != BottomTab::Decode {
                 let add = widgets::button(ui, Some(Icon::Plus), word("Add")).on_hover_text("Add a measurement to the table");
-                egui::Popup::menu(&add).width(300.0).show(|ui| {
-                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                egui::Popup::menu(&add).width(300.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    let room = (ui.ctx().content_rect().height() - 260.0).clamp(200.0, 470.0);
+                    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
                         if let Some(it) = dock::measurement_matrix(ui, &mut app.prefs.items) {
                             app.hover_item = Some(it);
                         }

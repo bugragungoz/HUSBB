@@ -70,6 +70,14 @@ pub enum ViewMode {
     Figure,
 }
 
+/// The pages of the help window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HelpPage {
+    Scope,
+    Graphs,
+    Figure,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockTab {
     Scope,
@@ -357,6 +365,8 @@ pub struct HusbbApp {
     /// The scope part of an opened setup, sent once the scope is ready.
     pending_setup: Option<husbb::setup::ScopeSetup>,
     help_open: bool,
+    /// The page of the help window; none yet: the one of the view.
+    help_page: Option<HelpPage>,
     /// The command palette (Ctrl+K), when open.
     palette: Option<palette::Palette>,
     /// The interface zoom last seen, to tell the user when Ctrl +/- changed it.
@@ -486,6 +496,7 @@ impl HusbbApp {
             limits: limit_test::LimitTest::default(),
             pending_setup: None,
             help_open: false,
+            help_page: None,
             palette: None,
             last_zoom: 0.0,
             graph_auto: opts.setup.iter().filter(|s| s.split_once('=').is_some_and(|(k, _)| WHILE_RUNNING.contains(&k))).cloned().collect(),
@@ -2534,6 +2545,7 @@ impl HusbbApp {
 
     fn help_dialog(&mut self, ctx: &egui::Context) {
         if !self.help_open {
+            self.help_page = None;
             return;
         }
         let frame = theme::dialog(22);
@@ -2542,9 +2554,16 @@ impl HusbbApp {
             ui.set_width(880.0);
             ui.label(RichText::new("Keys and mouse").font(FontId::new(15.0, theme::semibold())));
             ui.add_space(6.0);
-            // the first HELP_LEFT groups go in the left column
-            const HELP_LEFT: usize = 4;
-            let groups: [(&str, &[(&str, &str)]); 8] = [
+            let of_view = match self.prefs.view {
+                ViewMode::Graphs | ViewMode::Bode => HelpPage::Graphs,
+                ViewMode::Figure => HelpPage::Figure,
+                _ => HelpPage::Scope,
+            };
+            let page = self.help_page.get_or_insert(of_view);
+            widgets::segmented(ui, page, &[(HelpPage::Scope, "Scope"), (HelpPage::Graphs, "Graphs"), (HelpPage::Figure, "Figure")]);
+            let page = *page;
+            ui.add_space(8.0);
+            let groups: [(&str, &[(&str, &str)]); 9] = [
                 (
                     "Scope",
                     &[
@@ -2569,6 +2588,16 @@ impl HusbbApp {
                     ],
                 ),
                 (
+                    "Spectrum and harmonics",
+                    &[
+                        ("Wheel, drag", "Zoom at the pointer, move along"),
+                        ("Shift + wheel", "Move the dB scale"),
+                        ("Double-click", "Whole scale again; the other span"),
+                        ("Wheel over bars", "Look closer at small harmonics"),
+                        ("Click a bar", "Keep its sum drawn over the traces (Time + FFT)"),
+                    ],
+                ),
+                (
                     "Mouse on the scope screen",
                     &[
                         ("Wheel", "Zoom into the record at the pointer"),
@@ -2582,16 +2611,6 @@ impl HusbbApp {
                         ("Right-click a marker", "Remove it"),
                         ("Double-click the axes", "Whole record again"),
                         ("Drag a cursor", "Move it (cursors on in the side panel)"),
-                    ],
-                ),
-                (
-                    "Spectrum and harmonics",
-                    &[
-                        ("Wheel, drag", "Zoom at the pointer, move along"),
-                        ("Shift + wheel", "Move the dB scale"),
-                        ("Double-click", "Whole scale again; the other span"),
-                        ("Wheel over bars", "Look closer at small harmonics"),
-                        ("Click a bar", "Keep its sum drawn over the traces (Time + FFT)"),
                     ],
                 ),
                 (
@@ -2628,26 +2647,37 @@ impl HusbbApp {
                     ],
                 ),
                 (
-                    "Figure view",
+                    "Tools of the figure",
                     &[
                         ("V  Z", "Select and move; zoom box"),
                         ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
                         ("M  I", "Measuring arrow, magnified detail"),
                         ("C", "Curves: fit one to a trace, or draw a theory"),
-                        ("U", "Update: new data, its words and looks stay"),
+                        ("Arrows", "Move the selection (Shift: further)"),
+                        ("Ctrl+D  Delete", "Duplicate or delete the selection"),
+                        ("Ctrl+Z  Ctrl+Y", "Undo, redo"),
+                    ],
+                ),
+                (
+                    "The page",
+                    &[
                         ("Wheel, right drag", "Zoom at the pointer, pan"),
                         ("F", "The whole record again"),
+                        ("U", "Update: new data, its words and looks stay"),
                         ("B", "Black and white, for print"),
                         ("E", "Save the figure as PNG"),
-                        ("Ctrl+Z  Ctrl+Y", "Undo, redo"),
-                        ("Ctrl+D  Ctrl+C", "Duplicate the selection; copy the figure"),
+                        ("Ctrl+C", "Copy the figure"),
                         ("Ctrl+S", "Save the figure (.husbbfig)"),
-                        ("Arrows", "Move the selection (Shift: further)"),
                     ],
                 ),
             ];
-            let (left, right) = groups.split_at(HELP_LEFT);
+            // the groups of each page in two columns
+            let (left, right) = match page {
+                HelpPage::Scope => (&groups[..3], &groups[3..5]),
+                HelpPage::Graphs => (&groups[5..6], &groups[6..7]),
+                HelpPage::Figure => (&groups[7..8], &groups[8..]),
+            };
             let max_h = (ctx.content_rect().height() - 150.0).max(160.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 ui.columns(2, |cols| {
