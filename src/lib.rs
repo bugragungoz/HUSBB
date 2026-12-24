@@ -4,6 +4,7 @@
 pub mod acquire;
 pub mod awg;
 pub mod bode;
+pub mod card;
 pub mod chart;
 pub mod decode;
 pub mod demo;
@@ -24,6 +25,7 @@ pub mod power;
 pub mod props;
 pub mod protocol;
 pub mod record;
+pub mod recording;
 pub mod remote;
 pub mod scope;
 pub mod session;

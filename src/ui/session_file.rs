@@ -2,11 +2,13 @@
 //! live scope to browse and measure it without the instrument.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use husbb::acquire::Frame;
+use husbb::recording::{self, Recorder, Recording};
 use husbb::session::{self, Record, Session, SessionError};
 
 use super::analysis::{MeasItem, Pipeline, ProcCfg, Stored};
@@ -15,6 +17,18 @@ use super::{Held, HusbbApp, Prefs, ViewMode, file_stem, setup_file};
 
 /// Opened records are numbered from here, far above the live ones.
 const SEQ_BASE: u64 = 1 << 48;
+
+/// Of a recording this much is in memory at a time.
+const PART: usize = 5000;
+const PART_BYTES: usize = 256 << 20;
+
+/// A long recording of which a part is open.
+#[derive(Clone)]
+pub struct Part {
+    pub of: Arc<Recording>,
+    /// The number of the part's first record, from 0.
+    pub first: u64,
+}
 
 /// A session shown in place of the live scope.
 pub struct OpenSession {
@@ -26,6 +40,8 @@ pub struct OpenSession {
     /// Records already in the statistics, the trend and the limit counts, and what they were
     /// measured with.
     pub analysed: usize,
+    /// The recording it is a part of.
+    pub part: Option<Part>,
     basis: Option<(ProcCfg, Vec<MeasItem>, LimitCfg)>,
     t0: chrono::DateTime<chrono::Local>,
 }
@@ -33,7 +49,11 @@ pub struct OpenSession {
 /// Saving and opening run in the background; their result comes back through this.
 pub enum Job {
     Saved(PathBuf, Result<usize, SessionError>),
-    Opened(PathBuf, Result<Session, SessionError>),
+    Opened(PathBuf, Result<(Session, Option<Part>), SessionError>),
+    /// Another part of the open recording, held at its first record or its last.
+    Moved(Part, bool, Result<Vec<Record>, SessionError>),
+    /// The records as CSV files in a folder.
+    Tables(Result<(PathBuf, u64), std::io::Error>),
 }
 
 pub type Jobs = Option<Receiver<Job>>;
@@ -104,12 +124,142 @@ pub fn open_dialog(app: &mut HusbbApp) {
     }
 }
 
+pub fn read(path: &Path) -> Result<(Session, Option<Part>), SessionError> {
+    if !recording::is_recording(path) {
+        return Ok((session::read(path)?, None));
+    }
+    let of = Recording::open(path)?;
+    let records = of.read(0, PART, PART_BYTES)?;
+    Ok((Session { written_by: of.written_by.clone(), setup: of.setup.clone(), records }, Some(Part { of: Arc::new(of), first: 0 })))
+}
+
+/// Reads the part of the open recording from record `first` on in the background; the screen then
+/// holds its first record, or its last.
+pub fn go_to_part(app: &mut HusbbApp, first: u64, at_end: bool) {
+    let Some(of) = app.session.as_ref().and_then(|s| s.part.as_ref()).map(|p| p.of.clone()) else { return };
+    if app.session_job.is_some() {
+        return;
+    }
+    let first = first.min(of.records().saturating_sub(1));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let r = of.read(first, PART, PART_BYTES);
+        let _ = tx.send(Job::Moved(Part { of, first }, at_end, r));
+    });
+    app.session_job = Some(rx);
+}
+
+/// The part after the open one, or the one before it (which ends where this one starts). False
+/// when there is none.
+pub fn next_part(app: &mut HusbbApp, forward: bool) -> bool {
+    let Some(p) = app.session.as_ref().and_then(|s| s.part.as_ref()) else { return false };
+    let (first, n) = (p.first, app.pipe.history.len() as u64);
+    if forward && first + n < p.of.records() {
+        go_to_part(app, first + n, false);
+        true
+    } else if !forward && first > 0 {
+        go_to_part(app, first.saturating_sub(n.max(1)), true);
+        true
+    } else {
+        false
+    }
+}
+
+/// Writes every record there is in memory as a CSV file of its own, in the background.
+pub fn save_tables(app: &mut HusbbApp) {
+    let start = app.prefs.export_dir.clone();
+    let mut dialog = rfd::FileDialog::new().set_title("Folder for the CSV files");
+    if let Some(dir) = start {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(dir) = dialog.pick_folder() {
+        write_tables(app, &dir);
+    }
+}
+
+pub fn write_tables(app: &mut HusbbApp, dir: &Path) {
+    let records = snapshot(app).records;
+    let (fmt, ohms, dir) = (app.prefs.csv, app.proc_cfg().ohms, dir.to_path_buf());
+    let written_by = setup_file::written_by();
+    let (tx, rx) = mpsc::channel();
+    app.snack(format!("Writing {} records as CSV files...", records.len()));
+    std::thread::spawn(move || {
+        let work = || -> std::io::Result<(PathBuf, u64)> {
+            let mut to = husbb::record::WaveRecorder::start(&dir, &super::file_stem(), fmt, 0)?;
+            for r in &records {
+                let chans: Vec<usize> = (1..=2).filter(|&c| r.acq.trace(c).is_some()).collect();
+                let comments = if fmt.header { vec![format!("{written_by} - {}", r.at.format("%Y-%m-%d %H:%M:%S%.3f"))] } else { Vec::new() };
+                to.write(&r.acq, &r.settings, &chans, ohms, &comments)?;
+            }
+            Ok((to.dir.clone(), to.count))
+        };
+        let _ = tx.send(Job::Tables(work()));
+    });
+    app.session_job = Some(rx);
+}
+
+// --- recording ---------------------------------------------------------------------------------
+
+/// Starts recording every new record into one file in the export folder.
+pub fn start_recording(app: &mut HusbbApp) {
+    let Some(dir) = app.prefs.export_dir.clone() else {
+        app.snack("Error: choose a folder for recordings first.");
+        return;
+    };
+    stop_recording(app);
+    let limit = (app.prefs.rec_minutes > 0).then(|| Duration::from_secs(u64::from(app.prefs.rec_minutes) * 60));
+    let setup = setup_file::to_text(&setup_file::current(app, false)).ok();
+    match Recorder::start(&dir, &format!("{}_{}", super::APP_NAME, super::MODEL), setup_file::written_by(), setup, limit) {
+        Ok(r) => {
+            app.acq.record_to(Some(r.sender()));
+            app.stream = Some(r);
+        }
+        Err(e) => app.snack(format!("Error: {}: {e}", dir.display())),
+    }
+}
+
+/// Ends the recording and says where it is.
+pub fn stop_recording(app: &mut HusbbApp) {
+    app.acq.record_to(None);
+    let Some(r) = app.stream.take() else { return };
+    let (path, n, error) = r.finish();
+    match error {
+        Some(e) => app.snack(format!("Error: the recording stopped after {n} records: {e}")),
+        // nothing came: no file of nothing
+        None if n == 0 => {
+            let _ = std::fs::remove_file(&path);
+            app.snack("The recording was empty: no record came in.");
+        }
+        None => {
+            app.remember(&path);
+            app.snack(format!("Recorded {n} records to {}", path.display()));
+            app.last_recording = Some(path);
+        }
+    }
+}
+
+/// With every frame: a recording whose time is over ends, and one that is to start by itself does
+/// once the scope sends records. It waits for the next connection when it was stopped by hand.
+pub fn tick_recording(app: &mut HusbbApp, reading: bool) {
+    if app.stream.as_ref().is_some_and(Recorder::done) {
+        stop_recording(app);
+    }
+    if !reading {
+        app.auto_recorded = false;
+    } else if app.prefs.rec_auto && !app.auto_recorded && !app.acq.is_demo() {
+        app.auto_recorded = true;
+        if app.stream.is_none() && app.prefs.export_dir.is_some() {
+            start_recording(app);
+        }
+    }
+}
+
 /// Reads `path` in the background; the session replaces the live view when it is in.
 pub fn open(app: &mut HusbbApp, path: PathBuf) {
     app.snack(format!("Opening {}...", file_name(&path)));
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let r = session::read(&path);
+        let r = read(&path);
         let _ = tx.send(Job::Opened(path, r));
     });
     app.session_job = Some(rx);
@@ -133,14 +283,18 @@ pub fn poll(app: &mut HusbbApp) {
             app.remember(&path);
             app.snack(format!("Saved {n} records to {}", path.display()));
         }
-        Job::Opened(path, Ok(s)) => install(app, &path, s),
+        Job::Opened(path, Ok((s, part))) => install(app, &path, s, part),
+        Job::Moved(part, at_end, Ok(records)) => move_to(app, part, at_end, records),
+        Job::Tables(Ok((dir, n))) => app.snack(format!("Wrote {n} CSV files to {}", dir.display())),
+        Job::Tables(Err(e)) => app.snack(format!("Error: the CSV files: {e}")),
         Job::Saved(path, Err(e)) | Job::Opened(path, Err(e)) => app.snack(format!("Error: {}: {e}", file_name(&path))),
+        Job::Moved(part, _, Err(e)) => app.snack(format!("Error: {}: {e}", file_name(&part.of.path))),
     }
 }
 
 /// Shows `s` in place of the live scope, with the analysis settings it was saved with. Live
 /// records are not taken in until it is closed.
-pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
+pub fn install(app: &mut HusbbApp, path: &Path, s: Session, part: Option<Part>) {
     // the steps belong to the settings swapped out here
     app.undo.clear();
     let prefs_before = match app.session.take() {
@@ -155,24 +309,46 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session) {
     }
     let span_s = s.span_s();
     let t0 = s.records.first().map_or_else(chrono::Local::now, |r| r.at);
+    let n = s.records.len();
+    show(app, s.records, 0, false);
+    let name = file_name(path);
+    let said = match &part {
+        Some(p) if p.of.cut => format!("Opened {name}: {} records over {}; its end was cut off", p.of.records(), duration(p.of.span_s())),
+        Some(p) => format!("Opened {name}: {} records over {}", p.of.records(), duration(p.of.span_s())),
+        None => format!("Opened {name}: {n} records over {}", duration(span_s)),
+    };
+    app.snack(said);
+    let span_s = part.as_ref().map_or(span_s, |p| p.of.span_s());
+    app.session = Some(OpenSession { name, span_s, written_by: s.written_by, prefs_before, analysed: 0, part, basis: None, t0 });
+    app.remember(path);
+}
+
+/// The records in place of those in memory, numbered from `first`, the first or the last held.
+fn show(app: &mut HusbbApp, records: Vec<Record>, first: u64, at_end: bool) {
     let now = Instant::now();
     let mut pipe = Pipeline::default();
     pipe.history_cap = app.prefs.history_cap;
-    pipe.history = s
-        .records
-        .into_iter()
-        .enumerate()
-        .map(|(i, r)| Stored { frame: Frame { acq: r.acq, settings: r.settings, changed_at: now, seq: SEQ_BASE + i as u64 }, at: r.at })
-        .collect();
-    let n = pipe.history.len();
+    let seq = |i: usize| SEQ_BASE + first + i as u64;
+    let last = records.len().saturating_sub(1);
+    pipe.history =
+        records.into_iter().enumerate().map(|(i, r)| Stored { frame: Frame { acq: r.acq, settings: r.settings, changed_at: now, seq: seq(i) }, at: r.at }).collect();
     app.pipe = pipe;
-    app.hold = Some(Held::History(SEQ_BASE));
+    app.hold = Some(Held::History(seq(if at_end { last } else { 0 })));
     app.held_cache = None;
     app.limits.reset_counts();
-    let name = file_name(path);
-    app.snack(format!("Opened {name}: {n} records over {}", duration(span_s)));
-    app.session = Some(OpenSession { name, span_s, written_by: s.written_by, prefs_before, analysed: 0, basis: None, t0 });
-    app.remember(path);
+}
+
+/// Another part of the open recording; the settings stay as they are.
+fn move_to(app: &mut HusbbApp, part: Part, at_end: bool, records: Vec<Record>) {
+    let Some(t0) = records.first().map(|r| r.at) else { return };
+    // (closed, or another file opened, in the meantime)
+    if !app.session.as_ref().and_then(|s| s.part.as_ref()).is_some_and(|p| Arc::ptr_eq(&p.of, &part.of)) {
+        return;
+    }
+    show(app, records, part.first, at_end);
+    if let Some(s) = &mut app.session {
+        (s.t0, s.analysed, s.basis, s.part) = (t0, 0, None, Some(part));
+    }
 }
 
 /// Goes back to the live scope, with the settings from before the session.

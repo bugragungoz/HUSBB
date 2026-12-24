@@ -17,7 +17,9 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::demo::{DemoEvent, DemoScope};
 use crate::props::{Prop, Value};
 use crate::protocol::Acquisition;
+use crate::recording::Tapped;
 use crate::scope::{self, Scope, ScopeError, Setting, Settings, Slope, Sweep};
+use crate::session::Record;
 use crate::visa::{ResourceManager, VisaError};
 
 /// How long after the last USB command the scope unlocks its front panel.
@@ -107,6 +109,10 @@ pub struct Shared {
     pub seen: Vec<String>,
 }
 
+/// The recording that gets every new record, straight from the thread that reads the scope: it
+/// misses none while the window is busy or minimised.
+type Tap = Arc<Mutex<Option<Sender<Tapped>>>>;
+
 pub struct Acquirer {
     tx: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
@@ -114,6 +120,8 @@ pub struct Acquirer {
     link: Arc<AtomicBool>,
     /// The background refresh reads one setting every this many records.
     refresh_every: Arc<AtomicU32>,
+    /// Where every new record goes besides the window: a recording.
+    tap: Tap,
     handle: Option<JoinHandle<()>>,
     demo: bool,
 }
@@ -146,11 +154,21 @@ impl Acquirer {
         let stop = Arc::new(AtomicBool::new(false));
         let link = Arc::new(AtomicBool::new(true));
         let refresh_every = Arc::new(AtomicU32::new(1));
-        let worker =
-            Worker { rx, shared: shared.clone(), stop: stop.clone(), link: link.clone(), refresh_every: refresh_every.clone(), resource, demo, notify: Box::new(notify) };
+        let tap = Tap::default();
+        let worker = Worker {
+            rx,
+            tap: tap.clone(),
+            shared: shared.clone(),
+            stop: stop.clone(),
+            link: link.clone(),
+            refresh_every: refresh_every.clone(),
+            resource,
+            demo,
+            notify: Box::new(notify),
+        };
         let handle =
             std::thread::Builder::new().name(if demo { "acquisition-demo" } else { "acquisition" }.into()).spawn(move || worker.run()).expect("spawn acquisition thread");
-        Self { tx, shared, stop, link, refresh_every, handle: Some(handle), demo }
+        Self { tx, shared, stop, link, refresh_every, tap, handle: Some(handle), demo }
     }
 
     pub fn send(&self, cmd: Command) {
@@ -168,6 +186,11 @@ impl Acquirer {
 
     pub fn link(&self) -> bool {
         self.link.load(Ordering::Relaxed)
+    }
+
+    /// Sends every new record from now on to `to` as well, or stops that.
+    pub fn record_to(&self, to: Option<Sender<Tapped>>) {
+        *self.tap.lock().expect("recording tap") = to;
     }
 
     pub fn is_demo(&self) -> bool {
@@ -194,6 +217,7 @@ impl Drop for Acquirer {
 
 struct Worker {
     rx: Receiver<Command>,
+    tap: Tap,
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     link: Arc<AtomicBool>,
@@ -220,6 +244,9 @@ impl Publisher {
     fn publish(&mut self, worker: &Worker, acq: Arc<Acquisition>, settings: &Settings) {
         if self.prev.as_deref().is_none_or(|p| p.traces != acq.traces) {
             self.changed_at = Instant::now();
+            if let Some(tap) = &*worker.tap.lock().expect("recording tap") {
+                let _ = tap.send(Some(Record { acq: acq.clone(), settings: settings.clone(), at: chrono::Local::now() }));
+            }
         }
         self.prev = Some(acq.clone());
         self.seq += 1;

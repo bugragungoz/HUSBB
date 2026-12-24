@@ -1,4 +1,4 @@
-//! The app menu on the logo: files, the layout and help, so that the toolbar keeps what is used
+//! The app menu on the logo: files, the panels and help, so that the toolbar keeps what is used
 //! all the time and the Export menu only exports.
 
 use eframe::egui::{self, FontId, Rect, Response, Sense, Ui, pos2, vec2};
@@ -34,7 +34,7 @@ pub fn button(ui: &mut Ui, compact: bool) -> Response {
         x += mw;
     }
     icons::paint(p, Rect::from_center_size(pos2(x + 4.0 + 6.0, cy), vec2(12.0, 12.0)), Icon::ChevronDown, t.muted);
-    resp.on_hover_text("Files, layout, help and settings")
+    resp.on_hover_text("Files, panels, commands and help")
 }
 
 fn head(ui: &mut Ui, text: &str) {
@@ -83,16 +83,13 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
         session_file::save_dialog(app);
         ui.close();
     }
-    if app.session.is_some() && item(ui, "Close session", "", true) {
-        session_file::close(app);
-    }
     if ui.button("Save setup...").on_hover_text("Analysis settings and the scope's channels, timebase, trigger and generator in one file").clicked() {
         app.save_setup_dialog();
         ui.close();
     }
     ui.separator();
 
-    head(ui, "Layout");
+    head(ui, "Show");
     let graphs = app.prefs.view == ViewMode::Graphs;
     ui.checkbox(&mut app.prefs.dock_visible, "Side panel");
     if graphs {
@@ -104,13 +101,10 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
         app.fullscreen = !app.fullscreen;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.fullscreen));
     }
-    if item(ui, "Find a command...", "Ctrl+K", true) {
-        app.palette = Some(super::palette::Palette::default());
-    }
     ui.separator();
 
-    if item(ui, "Settings...", "Ctrl+,", true) {
-        app.settings_open = true;
+    if item(ui, "Find a command...", "Ctrl+K", true) {
+        app.palette = Some(super::palette::Palette::default());
     }
     if item(ui, "Keys and mouse", "F1", true) {
         app.help_open = true;
@@ -128,9 +122,6 @@ pub fn menu(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, d: Option<&Der
         ui.separator();
         if item(ui, "About HUSBB", "", true) {
             app.open_settings(Section::About);
-        }
-        if item(ui, "github.com/bugragungoz", "", true) {
-            ctx.open_url(egui::OpenUrl::new_tab(husbb::figure::URL));
         }
     });
 }

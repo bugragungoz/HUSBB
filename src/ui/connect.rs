@@ -380,7 +380,8 @@ const TIPS: &[(&str, &str)] = &[
     ("Drag 1 2 M", "move a trace; drag T for the trigger level, ▼ for the trigger point"),
     ("Right-click", "measure the trace under the pointer, cursors, hold, copy"),
     ("Figure view", "this screen as an image for a report: title, notes, cursors; PNG, SVG or PDF"),
-    ("Wheel, drag", "zoom and pan time; Esc shows the whole record again"),
+    ("Drag", "mark a part of the screen: into a figure, larger, measured, or as CSV"),
+    ("Wheel", "zoom; Esc shows the whole record again"),
     ("Ctrl+K", "find any command by its name"),
     ("Space S H", "run/stop, single, hold - then ← → step through the history"),
 ];

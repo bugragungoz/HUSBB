@@ -208,8 +208,14 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 **Recording and export**
 - **History** of the last 100-5000 records: hold the screen and step back with the arrow keys.
-- **Save every record** to CSV, or **log the measurements** for long runs; both can stop by
-  themselves after a number of records or a time. A log opens as a figure of the values over time.
+- **Record for hours**: every record, raw and with its settings, goes straight into one compressed
+  file; open it later without the scope, go to any place in it, measure and make figures. Or one CSV
+  per record, or a **log of the measurements**; each can stop by itself after a time.
+- **Drag over the screen to mark a part** and send it to the figure editor, zoom in, measure it or
+  save it as CSV.
+- **Images say who made them**: author, link, title and what was measured stand inside the PNG
+  (EXIF, XMP), SVG and PDF files; your own name or none in Settings.
+- A measurement log opens as a figure of the values over time.
 - **CSV the way the spreadsheet wants it**, for every CSV HUSBB writes: comma, semicolon or tab,
   a decimal point or a decimal comma (Turkish and European Excel), scientific or plain numbers,
   4 to 12 digits, time in s, ms or µs, and the scope's settings as `#` lines on top. HUSBB reads

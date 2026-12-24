@@ -152,11 +152,6 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                     }
                 });
                 ui.label(RichText::new(if on { "on" } else { "off" }).size(12.5).color(theme::p().muted));
-                ui.add_space(10.0);
-                let shown = app.prefs.show[src.index()];
-                if widgets::icon_button(ui, if shown { Icon::Eye } else { Icon::EyeOff }, "Show or hide this trace in HUSBB only", 24.0).clicked() {
-                    app.prefs.show[src.index()] = !shown;
-                }
             });
             ui.add_enabled_ui(editable && on, |ui| {
                 let probe = if s.probe[ch - 1] > 0.0 { s.probe[ch - 1] } else { 1.0 };
@@ -194,12 +189,15 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             controls::prop_row(ui, "Coupling", Prop::Coupling(chn), &view, &app.acq, editable);
             controls::prop_row(ui, "Probe", Prop::Probe(chn), &view, &app.acq, editable);
             let set = [
+                (!app.prefs.show[src.index()], "not drawn"),
                 (app.prefs.sensors[ch - 1].current, "current"),
                 (reply_on(view.get(&Prop::BwLimit(chn))) == Some(true), "20 MHz limit"),
                 (reply_on(view.get(&Prop::Invert(chn))) == Some(true), "inverted"),
             ];
             let set: Vec<&str> = set.iter().filter(|(on, _)| *on).map(|(_, what)| *what).collect();
             widgets::more(ui, ("channel", ch), &widgets::capital(&set.join(", ")), |ui| {
+                widgets::check(ui, &mut app.prefs.show[src.index()], "Draw the trace")
+                    .on_hover_text("Off: the scope still reads the channel, but HUSBB does not draw or export it");
                 name_row(ui, &mut app.prefs.names, src);
                 sensor_row(ui, ch, &mut app.prefs.sensors[ch - 1]);
                 let [a, b] = app.prefs.sensors.map(|s| s.divisor().is_some());
@@ -232,7 +230,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         });
         widgets::row(ui, "Position", |ui| {
             controls::prop_control(ui, Prop::TbPosition, &shared.props, &app.acq, editable);
-            if widgets::button_ex(ui, None, "0", editable, false).on_hover_text("Trigger point back to the middle").clicked() {
+            if editable && widgets::icon_button(ui, Icon::Reset, "Trigger point back to the middle", 24.0).clicked() {
                 app.acq.send(Command::Set(Prop::TbPosition, Value::Num(0.0)));
             }
         });
@@ -356,7 +354,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         AcqMode::Average => format!("average {}", p.avg_n),
         AcqMode::Envelope => "envelope".to_string(),
     };
-    widgets::section(ui, "acq", "Acquisition (PC)", Some(&mode_summary), true, |ui| {
+    widgets::section(ui, "acq", "Averaging and envelope", Some(&mode_summary), true, |ui| {
         widgets::row(ui, "Mode", |ui| {
             widgets::segmented(ui, &mut p.mode, &[(AcqMode::Normal, "Normal"), (AcqMode::Average, "Average"), (AcqMode::Envelope, "Envelope")]);
         });
@@ -1008,17 +1006,25 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::section(ui, "history", "Session", Some(&format!("{n} records")), true, |ui| {
             widgets::value_row(ui, "File", &name, theme::p().ink);
             widgets::value_row(ui, "Span", &span, theme::p().ink);
-            let stats = if analysed < n { format!("measuring {analysed} of {n}") } else { format!("all {n} records") };
+            part_rows(app, ui);
+            let stats = if analysed < n {
+                format!("measuring {analysed} of {n}")
+            } else {
+                format!("all {n} records{}", if app.session.as_ref().is_some_and(|s| s.part.is_some()) { " of this part" } else { "" })
+            };
             widgets::value_row(ui, "Statistics", &stats, theme::p().muted);
             if !by.is_empty() {
                 widgets::value_row(ui, "Saved by", &by, theme::p().muted);
             }
             ui.horizontal(|ui| {
-                if widgets::button(ui, Some(Icon::Close), "Close session").clicked() {
-                    super::session_file::close(app);
-                }
                 if widgets::button_ex(ui, Some(Icon::SaveAs), "Save as...", app.session_job.is_none(), false).clicked() {
                     super::session_file::save_dialog(app);
+                }
+                if widgets::button_ex(ui, None, "As CSV...", app.session_job.is_none(), false)
+                    .on_hover_text("Each record as a CSV file of its own, in a folder")
+                    .clicked()
+                {
+                    super::session_file::save_tables(app);
                 }
             });
             widgets::about(
@@ -1033,9 +1039,6 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 widgets::combo(ui, "hist_cap2", &mut app.prefs.history_cap, 130.0, &items);
             });
             ui.horizontal(|ui| {
-                if widgets::button_ex(ui, Some(Icon::Left), "Browse", n > 0, false).on_hover_text("Hold the screen, then step with ← / →").clicked() {
-                    app.browse(0);
-                }
                 if widgets::button_ex(ui, Some(Icon::Trash), "Clear", n > 0, false).on_hover_text("Forget the records kept in memory").clicked() {
                     app.pipe.history.clear();
                     app.hold = None;
@@ -1058,48 +1061,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         });
     }
 
-    widgets::section(ui, "rec", "Waveform recording", Some(if app.wave_rec.is_some() { "recording" } else { "off" }), true, |ui| {
-        folder_row(app, ui);
-        let dir = app.prefs.export_dir.clone();
-        let t = theme::p();
-        match &app.wave_rec {
-            Some(rec) => {
-                let of = if rec.limit > 0 { format!(" of {}", rec.limit) } else { String::new() };
-                widgets::value_row(ui, "Saved", &format!("{}{of} records", rec.count), t.stop);
-                widgets::value_row(ui, "Time", &super::clock(rec.started.elapsed()), t.ink);
-                widgets::value_row(ui, "Into", &rec.dir.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), t.ink);
-                let (dir, count) = (rec.dir.clone(), rec.count);
-                ui.horizontal(|ui| {
-                    if widgets::button(ui, Some(Icon::Stop), "Stop recording").clicked() {
-                        app.wave_rec = None;
-                        app.snack(format!("Saved {count} records to {}", dir.display()));
-                    }
-                    if widgets::button(ui, Some(Icon::Folder), "Show").on_hover_text("Open the recording's folder").clicked() {
-                        super::open_folder(&dir);
-                    }
-                });
-            }
-            None => {
-                widgets::row(ui, "Stop after", |ui| {
-                    let mut counts = vec![0u64, 10, 50, 100, 500, 1000];
-                    if !counts.contains(&app.prefs.rec_limit) {
-                        counts.push(app.prefs.rec_limit);
-                        counts.sort_unstable();
-                    }
-                    let items: Vec<(u64, String)> = counts.iter().map(|&n| (n, if n == 0 { "Until stopped".to_string() } else { format!("{n} records") })).collect();
-                    widgets::combo(ui, "rec_limit", &mut app.prefs.rec_limit, 150.0, &items);
-                });
-                if widgets::button_ex(ui, Some(Icon::Record), "Start recording", dir.is_some(), false)
-                    .on_hover_text(if dir.is_some() { "Saves every new record until you stop" } else { "Choose a folder first" })
-                    .clicked()
-                {
-                    start_recording(app);
-                }
-            }
-        }
-        widgets::about(ui, "One CSV per record (time, CH1, CH2 in volts) in a new folder, in the CSV format of Settings.");
-        csv_format_link(app, ui);
-    });
+    recording(app, ui);
 
     widgets::section(ui, "log", "Measurement log", Some(if app.log.is_some() { "logging" } else { "off" }), app.log.is_some(), |ui| {
         folder_row(app, ui);
@@ -1124,23 +1086,7 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
             None => {
                 widgets::row(ui, "Stop after", |ui| {
-                    let mut minutes = vec![0u32, 1, 10, 30, 60, 480, 1440];
-                    if !minutes.contains(&app.prefs.log_minutes) {
-                        minutes.push(app.prefs.log_minutes);
-                        minutes.sort_unstable();
-                    }
-                    let items: Vec<(u32, String)> = minutes
-                        .iter()
-                        .map(|&m| {
-                            let text = match m {
-                                0 => "Until stopped".to_string(),
-                                m if m < 60 || m % 60 != 0 => format!("{m} min"),
-                                m => format!("{} h", m / 60),
-                            };
-                            (m, text)
-                        })
-                        .collect();
-                    widgets::combo(ui, "log_limit", &mut app.prefs.log_minutes, 150.0, &items);
+                    minutes_combo(ui, "log_limit", &mut app.prefs.log_minutes);
                 });
                 if widgets::button_ex(ui, Some(Icon::Record), "Start log", dir.is_some(), false)
                     .on_hover_text(if dir.is_some() { "Adds a row for every new record until you stop" } else { "Choose a folder first" })
@@ -1164,8 +1110,140 @@ fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     });
 }
 
-/// Starts saving every new record to a new folder in the export folder.
+/// Recording the raw records: into one file, or into a CSV file each.
+fn recording(app: &mut HusbbApp, ui: &mut Ui) {
+    let t = theme::p();
+    let busy = app.stream.is_some() || app.wave_rec.is_some();
+    widgets::section(ui, "rec", "Recording", Some(if busy { "recording" } else { "off" }), true, |ui| {
+        if let Some(rec) = &app.stream {
+            let of = rec.limit.map_or(String::new(), |l| format!(" of {}", super::clock(l)));
+            widgets::value_row(ui, "Saved", &format!("{} records, {}", rec.records(), megabytes(rec.bytes())), t.stop);
+            widgets::value_row(ui, "Time", &format!("{}{of}", super::clock(rec.started.elapsed())), t.ink);
+            widgets::value_row(ui, "File", &rec.path.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), t.ink);
+            if widgets::button(ui, Some(Icon::Stop), "Stop recording").clicked() {
+                super::session_file::stop_recording(app);
+            }
+        } else if let Some(rec) = &app.wave_rec {
+            let of = if rec.limit > 0 { format!(" of {}", rec.limit) } else { String::new() };
+            widgets::value_row(ui, "Saved", &format!("{}{of} records", rec.count), t.stop);
+            widgets::value_row(ui, "Time", &super::clock(rec.started.elapsed()), t.ink);
+            widgets::value_row(ui, "Folder", &rec.dir.file_name().map_or(String::new(), |s| s.to_string_lossy().to_string()), t.ink);
+            let (dir, count) = (rec.dir.clone(), rec.count);
+            if widgets::button(ui, Some(Icon::Stop), "Stop recording").clicked() {
+                app.wave_rec = None;
+                app.snack(format!("Saved {count} records to {}", dir.display()));
+            }
+        } else {
+            recording_setup(app, ui);
+        }
+        widgets::about(
+            ui,
+            "Keeps the raw data of every record, for hours if need be, whatever the window shows. Open the file later (Ctrl+O), without the scope: step through it, measure, zoom, and make figures of it.",
+        );
+    });
+}
+
+fn recording_setup(app: &mut HusbbApp, ui: &mut Ui) {
+    folder_row(app, ui);
+    let dir = app.prefs.export_dir.is_some();
+    widgets::row(ui, "Save as", |ui| {
+        widgets::segmented(ui, &mut app.prefs.rec_csv, &[(false, "One file"), (true, "CSV files")]);
+    });
+    widgets::row(ui, "Stop after", |ui| {
+        if app.prefs.rec_csv {
+            let mut counts = vec![0u64, 10, 50, 100, 500, 1000];
+            if !counts.contains(&app.prefs.rec_limit) {
+                counts.push(app.prefs.rec_limit);
+                counts.sort_unstable();
+            }
+            let items: Vec<(u64, String)> = counts.iter().map(|&n| (n, if n == 0 { "Until stopped".to_string() } else { format!("{n} records") })).collect();
+            widgets::combo(ui, "rec_limit", &mut app.prefs.rec_limit, 150.0, &items);
+        } else {
+            minutes_combo(ui, "rec_minutes", &mut app.prefs.rec_minutes);
+        }
+    });
+    ui.horizontal(|ui| {
+        if widgets::button_ex(ui, Some(Icon::Record), "Start recording", dir && app.session.is_none(), false)
+            .on_hover_text(if dir { "Saves every new record until you stop" } else { "Choose a folder first" })
+            .clicked()
+        {
+            start_recording(app);
+        }
+        if let Some(path) = app.last_recording.clone()
+            && widgets::button_ex(ui, Some(Icon::Folder), "Open the last", app.session_job.is_none(), false).on_hover_text(path.display().to_string()).clicked()
+        {
+            super::session_file::open(app, path);
+        }
+    });
+    if app.prefs.rec_csv {
+        csv_format_link(app, ui);
+    } else {
+        ui.add_enabled_ui(dir, |ui| {
+            widgets::check(ui, &mut app.prefs.rec_auto, "Always record when the scope is connected")
+                .on_hover_text("A recording starts by itself with every connection, so the raw data are there whatever happens. About 25 MB an hour.");
+        });
+    }
+}
+
+/// Which part of a long recording is open, and the way to the others.
+fn part_rows(app: &mut HusbbApp, ui: &mut Ui) {
+    let n = app.pipe.history.len() as u64;
+    let Some(p) = app.session.as_ref().and_then(|s| s.part.clone()) else { return };
+    let all = p.of.records();
+    if n >= all {
+        return;
+    }
+    let id = egui::Id::unique("part-at");
+    let mut at = ui.data(|d| d.get_temp::<u64>(id)).unwrap_or(p.first);
+    widgets::value_row(ui, "In view", &format!("{} to {} of {all}", p.first + 1, p.first + n), theme::p().ink);
+    widgets::row(ui, "Go to", |ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+        let r = ui.add_enabled(app.session_job.is_none(), egui::Slider::new(&mut at, 0..=all - 1).show_value(false));
+        if r.dragged() || r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, at));
+            if let Some(t) = p.of.time_of(at) {
+                r.show_tooltip_text(format!("record {}, {}", at + 1, t.format("%H:%M:%S")));
+            }
+        }
+        if r.drag_stopped() || r.clicked() {
+            ui.data_mut(|d| d.remove::<u64>(id));
+            super::session_file::go_to_part(app, at, false);
+        }
+    });
+}
+
+/// "840 kB", "12.4 MB".
+fn megabytes(n: u64) -> String {
+    if n < 1_000_000 { format!("{} kB", n / 1000) } else { format!("{:.1} MB", n as f64 * 1e-6) }
+}
+
+/// How long something runs before it stops by itself; 0 minutes until it is stopped.
+fn minutes_combo(ui: &mut Ui, id: &str, value: &mut u32) {
+    let mut minutes = vec![0u32, 1, 10, 30, 60, 480, 1440];
+    if !minutes.contains(value) {
+        minutes.push(*value);
+        minutes.sort_unstable();
+    }
+    let items: Vec<(u32, String)> = minutes
+        .iter()
+        .map(|&m| {
+            let text = match m {
+                0 => "Until stopped".to_string(),
+                m if m < 60 || m % 60 != 0 => format!("{m} min"),
+                m => format!("{} h", m / 60),
+            };
+            (m, text)
+        })
+        .collect();
+    widgets::combo(ui, id, value, 150.0, &items);
+}
+
+/// Starts saving every new record, as chosen in the Record tab.
 pub fn start_recording(app: &mut HusbbApp) {
+    if !app.prefs.rec_csv {
+        super::session_file::start_recording(app);
+        return;
+    }
     let Some(dir) = app.prefs.export_dir.clone() else { return };
     match WaveRecorder::start(&dir, &format!("{APP_NAME}_{MODEL}"), app.prefs.csv, app.prefs.rec_limit) {
         Ok(r) => app.wave_rec = Some(r),

@@ -172,6 +172,11 @@ pub fn to_bytes(session: &Session) -> Result<Vec<u8>, SessionError> {
     if session.records.is_empty() {
         return Err(SessionError::Empty);
     }
+    Ok([MAGIC, &pack(session, 6)?].concat())
+}
+
+/// The records with their index in one compressed stream; also a block of a recording.
+pub(crate) fn pack(session: &Session, level: u8) -> Result<Vec<u8>, SessionError> {
     let index = Index { format: FORMAT, written_by: session.written_by.clone(), setup: session.setup.clone(), records: session.records.iter().map(Meta::of).collect() };
     let text = ron::to_string(&index).map_err(|e| std::io::Error::other(e.to_string()))?;
     let samples: usize = session.records.iter().flat_map(|r| &r.acq.traces).map(|t| t.samples.len()).sum();
@@ -181,13 +186,14 @@ pub fn to_bytes(session: &Session) -> Result<Vec<u8>, SessionError> {
     for t in session.records.iter().flat_map(|r| &r.acq.traces) {
         payload.extend(t.samples.iter().map(|&s| s as u8));
     }
-    let mut out = MAGIC.to_vec();
-    out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec_zlib(&payload, 6));
-    Ok(out)
+    Ok(miniz_oxide::deflate::compress_to_vec_zlib(&payload, level))
 }
 
 pub fn from_bytes(bytes: &[u8]) -> Result<Session, SessionError> {
-    let packed = bytes.strip_prefix(MAGIC).ok_or(SessionError::NotASession)?;
+    unpack(bytes.strip_prefix(MAGIC).ok_or(SessionError::NotASession)?)
+}
+
+pub(crate) fn unpack(packed: &[u8]) -> Result<Session, SessionError> {
     let payload = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, MAX_UNPACKED).map_err(|e| SessionError::Damaged(format!("{:?}", e.status)))?;
     let (len, rest) = payload.split_first_chunk::<4>().ok_or_else(|| SessionError::Damaged("no index".into()))?;
     let len = u32::from_le_bytes(*len) as usize;
@@ -229,10 +235,10 @@ pub fn read(path: &Path) -> Result<Session, SessionError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn record(i: usize, channels: &[usize]) -> Record {
+    pub(crate) fn record(i: usize, channels: &[usize]) -> Record {
         let traces = channels.iter().map(|&channel| Trace { channel, samples: (0..3850).map(|k| ((k * 7 + i * 13 + channel) % 256) as u8 as i8).collect() }).collect();
         let header = Header {
             running: i.is_multiple_of(2),

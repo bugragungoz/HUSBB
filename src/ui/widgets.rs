@@ -357,28 +357,31 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, size: f32) -> Respons
     resp.on_hover_text(tooltip)
 }
 
-/// Icon button that stays lit while what it controls is on, e.g. a panel.
-pub fn icon_toggle(ui: &mut Ui, icon: Icon, on: bool, tooltip: &str) -> Response {
+/// A tool: its icon over its name (or alone, without one), lit while it is the one in hand.
+pub fn tool_button(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, enabled: bool) -> Response {
     let t = theme::p();
-    let size = t.control_h;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(10.5), t.ink);
+    let (w, h) = if name.is_empty() { (32.0, 32.0) } else { ((galley.size().x + 10.0).max(38.0), 44.0) };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), if enabled { Sense::click() } else { Sense::hover() });
     if ui.is_rect_visible(rect) {
         let pa = ui.painter();
-        if on {
-            pa.rect_filled(rect, theme::ctl_radius(size), t.seg_on);
-        } else if resp.hovered() {
-            pa.rect_filled(rect, theme::ctl_radius(size), t.hover);
-        }
-        let c = if on {
-            t.seg_on_ink
-        } else if resp.hovered() {
-            t.ink
-        } else {
-            t.muted
+        let round = CornerRadius::same(t.r_row.min(8));
+        let ink = match (enabled, on, resp.hovered()) {
+            (false, ..) => t.faint.gamma_multiply(0.6),
+            (_, true, _) => t.seg_on_ink,
+            (_, _, true) => t.ink,
+            _ => t.muted,
         };
-        icons::paint(pa, Rect::from_center_size(rect.center(), Vec2::splat(17.0)), icon, c);
+        if on {
+            pa.rect_filled(rect, round, t.seg_on);
+        } else if enabled && resp.hovered() {
+            pa.rect_filled(rect, round, t.hover);
+        }
+        let mid = if name.is_empty() { rect.center() } else { pos2(rect.center().x, rect.top() + 15.0) };
+        icons::paint(pa, Rect::from_center_size(mid, Vec2::splat(17.0)), icon, ink);
+        pa.galley_with_override_text_color(pos2(rect.center().x - galley.size().x / 2.0, rect.bottom() - 4.0 - galley.size().y), galley, ink);
     }
-    resp.on_hover_text(tooltip)
+    resp.on_hover_text(tip)
 }
 
 /// Joined buttons; one is selected. Returns true when the value changed.

@@ -13,6 +13,7 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
+use husbb::card::Card;
 use husbb::chart;
 use husbb::figure::{
     self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Letters, LineStyle, Look, Marker, Note, NoteKind, Origin, Page, Place,
@@ -23,9 +24,9 @@ use husbb::scope::Slope;
 
 use super::analysis::{Derived, MeasItem, MeasKind, Source, format_sig, format_value};
 use super::icons::{self, Icon};
-use super::screen::{CursorMode, points_label};
+use super::screen::{Area, CursorMode, points_label};
 use super::theme::{self, ThemeId};
-use super::{Back, HusbbApp, MODEL, ViewMode, graph, symbols, widgets};
+use super::{Back, HusbbApp, MODEL, ViewMode, brand, graph, symbols, widgets};
 use husbb::fit::Model;
 
 mod curves;
@@ -464,6 +465,21 @@ pub fn from_record(app: &HusbbApp, d: &Derived) -> Figure {
     record_as_figure(app, d, app.prefs.show, false)
 }
 
+/// The part of the record marked on the screen: a figure of the record that shows that part.
+fn from_area(app: &HusbbApp, d: &Derived, a: &Area) -> Figure {
+    let mut fig = from_record(app, d);
+    (fig.view.x0, fig.view.x1) = a.t;
+    if let Some((lo, hi)) = a.y {
+        // marked in divisions, which a plot reads on the first of its traces
+        let first = fig.visible().next().map(|(_, t)| t.clone());
+        (fig.view.y0, fig.view.y1) = match (fig.style, first) {
+            (Style::Plot, Some(t)) => (t.value_of(Style::Scope, lo), t.value_of(Style::Scope, hi)),
+            _ => (lo, hi),
+        };
+    }
+    fig
+}
+
 /// [`from_record`] with the channels `show` and, with `hidden`, the references that are not shown
 /// as well.
 fn record_as_figure(app: &HusbbApp, d: &Derived, show: [bool; 3], hidden: bool) -> Figure {
@@ -784,6 +800,24 @@ impl Tool {
             Tool::Dot => Icon::Dot,
             Tool::Measure => Icon::Measure,
             Tool::Detail => Icon::Magnify,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Select => "Select",
+            Tool::Zoom => "Zoom",
+            Tool::Text => "Text",
+            Tool::Arrow => "Arrow",
+            Tool::Line => "Line",
+            Tool::Rect => "Box",
+            Tool::Ellipse => "Ellipse",
+            Tool::Band => "Highlight",
+            Tool::CursorX => "Cursor X",
+            Tool::CursorY => "Cursor Y",
+            Tool::Dot => "Dot",
+            Tool::Measure => "Measure",
+            Tool::Detail => "Detail",
         }
     }
 
@@ -1564,6 +1598,14 @@ fn drag_handle(fig: &mut Figure, i: usize, end: usize, c: [f32; 2], f: &figure::
             // level with the other end, or straight above it
             let o = f.at(if end == 0 { n.b } else { n.a });
             let far = dist(c, o) > 4.0 * reach;
+            // the head of an arrow on the trace it is brought near: a peak, or the line itself
+            if n.kind == NoteKind::Arrow
+                && end == 1
+                && let (at, Some(_)) = fig.snap_end(f, c, None, reach)
+            {
+                move_handle(&mut fig.notes[i], end, at);
+                return;
+            }
             let q = [0, 1].map(|k| if far && (c[k] - o[k]).abs() < 0.6 * reach { o[k] } else { c[k] });
             move_handle(&mut fig.notes[i], end, [f.x_at(q[0]), f.y_at(q[1])]);
         }
@@ -1725,6 +1767,8 @@ fn default_note(kind: NoteKind, c: [f32; 2], f: &figure::Frame) -> Note {
 /// What the user asked the app for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
+    /// A part of the record marked on the screen.
+    FromArea(Area),
     /// What the view shows: the spectrum in the FFT view, CH2 against CH1 in the XY view, the
     /// sweep in the Bode view, the selected graph in the Graphs view, else the record.
     FromScreen,
@@ -1795,7 +1839,7 @@ impl Out {
     }
 }
 
-const STRIP_H: f32 = 48.0;
+const STRIP_H: f32 = 56.0;
 const SIDE_W: f32 = 318.0;
 /// More of it where the sections are cards, for their edges.
 const CARD_W: f32 = 20.0;
@@ -1826,11 +1870,6 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
     page
 }
 
-fn enabled_icon(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> bool {
-    let h = theme::p().control_h;
-    ui.add_enabled_ui(enabled, |ui| widgets::icon_button(ui, icon, tip, h).clicked()).inner
-}
-
 fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     let t = theme::p();
     ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
@@ -1843,18 +1882,22 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
     let mut act = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
     let ui = &mut child;
-    ui.spacing_mut().item_spacing.x = 6.0;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    // what the names of the tools take, beside the buttons on the right with theirs
+    let named = r.width() >= 1180.0;
     if ed.fig.is_some() {
         for (i, group) in Tool::GROUPS.iter().enumerate() {
             if i > 0 {
-                ui.add_space(2.0);
+                widgets::divider(ui, 24.0);
             }
-            let items: Vec<(Tool, Icon, &str)> = group.iter().map(|t| (*t, t.icon(), t.tip())).collect();
-            if widgets::segmented_icons(ui, &mut ed.tool, &items) {
-                ed.drag = None;
+            for tool in *group {
+                if widgets::tool_button(ui, tool.icon(), if named { tool.name() } else { "" }, tool.tip(), ed.tool == *tool, true).clicked() {
+                    ed.tool = *tool;
+                    ed.drag = None;
+                }
             }
         }
-        let button = widgets::icon_button(ui, Icon::Curve, curves::TOOL_TIP, t.control_h);
+        let button = widgets::tool_button(ui, Icon::Curve, if named { "Curve" } else { "" }, curves::TOOL_TIP, false, true);
         if std::mem::take(&mut ed.curves_key) {
             egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(&button));
         }
@@ -1864,16 +1907,18 @@ fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Optio
             }
         });
         widgets::divider(ui, 24.0);
-        if enabled_icon(ui, Icon::Undo, "Undo (Ctrl+Z)", !ed.undo.is_empty()) {
+        let word = |w: &'static str| if named { w } else { "" };
+        if widgets::tool_button(ui, Icon::Undo, word("Undo"), "Undo (Ctrl+Z)", false, !ed.undo.is_empty()).clicked() {
             ed.undo();
         }
-        if enabled_icon(ui, Icon::Redo, "Redo (Ctrl+Y)", !ed.redo.is_empty()) {
+        if widgets::tool_button(ui, Icon::Redo, word("Redo"), "Redo (Ctrl+Y)", false, !ed.redo.is_empty()).clicked() {
             ed.redo();
         }
-        if widgets::icon_button(ui, Icon::Fit, "Fit: the whole record (F, or double-click the plot)", t.control_h).clicked() {
+        if widgets::tool_button(ui, Icon::Fit, word("Fit"), "Fit: the whole record (F, or double-click the plot)", false, true).clicked() {
             ed.fit();
         }
     }
+    ui.spacing_mut().item_spacing.x = 6.0;
     // where the room runs out (a narrow window, a large interface) the buttons drop their words
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width() - 12.0;
@@ -2967,9 +3012,68 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         widgets::more(ui, "fig-note", set, |ui| look_of(ui, n, ch));
     } else if kind == NoteKind::Text {
         look_of(ui, n, ch);
+    } else if kind == NoteKind::Band {
+        ui.horizontal_wrapped(|ui| {
+            let mut shade = !n.bare;
+            if widgets::check(ui, &mut shade, "Shade").changed() {
+                n.bare = !shade;
+                // one of the two shows where it is
+                n.paint |= n.bare;
+                ch.step();
+            }
+            if widgets::check(ui, &mut n.paint, "Colour the traces").on_hover_text("The part of the traces between its ends in this colour").changed() {
+                n.bare &= n.paint;
+                ch.step();
+            }
+        });
     }
     if fit {
         fig.fit_detail(i);
+        ch.step();
+    }
+    position(ui, fig, i, ch);
+}
+
+/// Where a note is, to be typed: exact times and levels.
+fn position(ui: &mut Ui, fig: &mut Figure, i: usize, ch: &mut Changes) {
+    let Some(n) = fig.notes.get(i) else { return };
+    let (kind, a, b) = (n.kind, n.a, n.b);
+    let rows: &[(&str, usize)] = match kind {
+        NoteKind::Text => &[("At", 0)],
+        NoteKind::Arrow => &[("Points at", 1), ("Text at", 0)],
+        NoteKind::Measure => return,
+        _ => &[("From", 0), ("To", 1)],
+    };
+    // a level is in the units of the first trace that shows
+    let of = fig.visible().map(|(k, _)| k).next().unwrap_or(0);
+    let mut new: Option<(usize, usize, f64)> = None;
+    {
+        for &(label, end) in rows {
+            let p = if end == 0 { a } else { b };
+            let level = Cursor { axis: CursorAxis::Y, at: p[1], trace: of, ..Cursor::default() };
+            let (v, unit) = fig.cursor_value(&level);
+            widgets::row(ui, label, |ui| {
+                let w = if kind == NoteKind::Band { ui.available_width() } else { (ui.available_width() - ui.spacing().item_spacing.x) / 2.0 };
+                let mut field = |ui: &mut Ui, axis: usize, value: f64, unit: &str| {
+                    ui.allocate_ui(vec2(w, theme::p().control_h), |ui| {
+                        let typed = si_field(ui, egui::Id::unique(("fig-note-at", i, end, axis)), value, unit);
+                        // (a field only looked into changes nothing)
+                        if let Some(v) = typed.filter(|v| chart::fmt_value(*v, unit, 5) != chart::fmt_value(value, unit, 5)) {
+                            new = Some((end, axis, v));
+                        }
+                    });
+                };
+                field(ui, 0, p[0], &fig.x_unit);
+                if kind != NoteKind::Band {
+                    field(ui, 1, v, &unit);
+                }
+            });
+        }
+    }
+    if let Some((end, axis, v)) = new {
+        let v = if axis == 0 { v } else { fig.traces.get(of).map_or(v, |t| fig.height_of(t, v)) };
+        let n = &mut fig.notes[i];
+        (if end == 0 { &mut n.a } else { &mut n.b })[axis] = v;
         ch.step();
     }
 }
@@ -3059,6 +3163,11 @@ fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut C
     if colour_field(ui, &mut c.color, look.cursor, look) {
         ch.run(true, "cursor-colour", i);
     }
+    ch.step_if(widgets::check(ui, &mut c.tag, "Value at the axis").on_hover_text("A tag where the line meets the axis").changed());
+    if c.tag {
+        let r = symbols::line(ui, &mut c.name, "Name: \u{3c4}, t_r, V_{th}...");
+        ch.run(r.changed(), "cursor-name", i);
+    }
     widgets::about(ui, "Two cursors of a kind read the difference (and 1/Δt) in the read-out.");
 }
 
@@ -3129,6 +3238,7 @@ fn dot_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Chan
         ch.step();
     }
     ch.step_if(widgets::check(ui, &mut dd.label, "Label with the value").changed());
+    ch.step_if(widgets::check(ui, &mut dd.drops, "Lines to the axes").on_hover_text("Down to its time and across to its level, with both values at the axes").changed());
     if dd.label && dd.offset.is_some() {
         if widgets::button(ui, None, "Place the label automatically").clicked() {
             dd.offset = None;
@@ -3728,6 +3838,10 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
             Some(d) => open(app, from_record(app, d), "The screen"),
             None => app.snack("Error: no record on the screen yet"),
         },
+        Act::FromArea(a) => match d {
+            Some(d) => open(app, from_area(app, d, &a), "The part"),
+            None => app.snack("Error: no record on the screen yet"),
+        },
         Act::FromSpectrum => {
             let show = app.prefs.fft.show;
             match d.map(|d| app.with_spectra(d, show)).and_then(|d| from_spectrum(app, &d)) {
@@ -3878,19 +3992,23 @@ fn as_file_name(title: &str) -> String {
 /// Writes the figure as PNG, SVG or PDF, each with how wide it prints.
 pub fn export(app: &HusbbApp, out: Out, path: &Path) -> Result<(), String> {
     let fig = app.figure.fig.as_ref().ok_or("no figure to export")?;
-    write_figure(fig, &look_of(fig, app.prefs.theme), out, path)
+    let card = brand::card(app, curves::in_words(&fig.title), curves::in_words(&fig.caption()), fig.source.as_str());
+    write_figure(fig, &look_of(fig, app.prefs.theme), out, path, card.as_ref())
 }
 
-pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path) -> Result<(), String> {
+pub fn write_figure(fig: &Figure, look: &Look, out: Out, path: &Path, card: Option<&Card>) -> Result<(), String> {
     let scene = figure::render(fig, look);
     match out {
-        Out::Svg(letters) => std::fs::write(path, figure::svg_printed(&scene, fig.print_cm, letters)).map_err(|e| e.to_string()),
+        Out::Svg(letters) => {
+            let svg = figure::svg_printed(&scene, fig.print_cm, letters);
+            std::fs::write(path, brand::svg_with(svg, card)).map_err(|e| e.to_string())
+        }
         Out::Png(scale) => {
             let (px, w, h) = figure::png(&scene, scale.clamp(0.25, 8.0))?;
-            chart::save_png_printed(path, &px, w, h, fig.print_cm).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &px, w, h, fig.print_cm, card).map_err(|e| e.to_string())
         }
         // vector: sharp at any zoom, its text searchable, the fonts embedded
-        Out::Pdf => std::fs::write(path, husbb::pdf::write(&scene, &fig.title, fig.print_cm)).map_err(|e| e.to_string()),
+        Out::Pdf => std::fs::write(path, husbb::pdf::write_with(&scene, &fig.title, fig.print_cm, card)).map_err(|e| e.to_string()),
     }
 }
 
@@ -4452,6 +4570,33 @@ mod tests {
         finish_drag(ed, drag, &scene, false);
         ed.touch();
         note
+    }
+
+    #[test]
+    fn the_head_of_an_arrow_catches_on_a_trace() {
+        let mut ed = editor();
+        ed.edit(None, |fig| {
+            fig.traces.truncate(1);
+            fig.set_style(Style::Plot);
+            fig.fit();
+        });
+        let f = ed.scene(ThemeId::Bugra).unwrap().frame;
+        let fig = ed.fig.as_ref().unwrap();
+        let x = fig.view.x0 + 0.3 * (fig.view.x1 - fig.view.x0);
+        let on = fig.dot_point(&Dot { x, ..Dot::default() }).unwrap();
+        let near = f.at([on.0, on.1]);
+        let i = draw(&mut ed, Tool::Arrow, [near[0] - 90.0, near[1] - 90.0], [near[0], near[1] - 5.0]);
+        let fig = ed.fig.as_ref().unwrap();
+        let b = fig.notes[i].b;
+        let line = fig.dot_point(&Dot { x: b[0], ..Dot::default() }).unwrap();
+        assert!((f.at(b)[1] - f.at([line.0, line.1])[1]).abs() < 0.5, "{b:?} {line:?}");
+        // away from every trace it stays where it was let go
+        let to = [f.plot.x0 + 40.0, f.plot.y0 + 3.0];
+        let far = draw(&mut ed, Tool::Arrow, [to[0] + 90.0, to[1] + 60.0], to);
+        let fig = ed.fig.as_ref().unwrap();
+        let there = f.at(fig.notes[far].b);
+        let trace = f.at(fig.dot_point(&Dot { x: fig.notes[far].b[0], ..Dot::default() }).map(|p| [p.0, p.1]).unwrap());
+        assert!(dist(there, to) < 0.5 || (trace[1] - to[1]).abs() < 12.0);
     }
 
     #[test]

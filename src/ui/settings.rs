@@ -252,6 +252,18 @@ fn images(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         "On exported and copied screens, graphs and Bode plots, and on new figures; drawn in the style of the theme. A figure has its own switches too.",
     );
 
+    let own = &mut app.prefs.details;
+    switch(
+        ui,
+        &mut own.on,
+        "Details in the file",
+        "Title, author, link, the program and its repository, inside PNG (EXIF, XMP), SVG and PDF files: not on the picture itself",
+    );
+    if own.on {
+        setting(ui, "Author", |ui| ui.add(egui::TextEdit::singleline(&mut own.author).desired_width(220.0)));
+        setting(ui, "Link", |ui| ui.add(egui::TextEdit::singleline(&mut own.link).desired_width(220.0)));
+    }
+
     heading(ui, "New figures");
     setting(ui, "Style", |ui| {
         widgets::segmented(ui, &mut fp.style, &[(Style::Scope, "Scope"), (Style::Plot, "Plot")]);

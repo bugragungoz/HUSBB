@@ -1787,12 +1787,15 @@ pub(super) fn page(app: &HusbbApp, mut charts: Vec<Chart>, cols: usize, size: (u
 /// place it so.
 pub(super) fn write_page(app: &HusbbApp, page: &Scene, path: &Path, size: (u32, u32), title: &str) -> Result<(), String> {
     let cm = app.prefs.figure.page().print_cm;
+    let source = format!("{MODEL}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    let card = brand::card(app, title, String::new(), source);
+    let card = card.as_ref();
     match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("svg") => std::fs::write(path, figure::svg_printed(page, cm, app.prefs.figure.letters)).map_err(|e| e.to_string()),
-        Some("pdf") => std::fs::write(path, husbb::pdf::write(page, title, cm)).map_err(|e| e.to_string()),
+        Some("svg") => std::fs::write(path, brand::svg_with(figure::svg_printed(page, cm, app.prefs.figure.letters), card)).map_err(|e| e.to_string()),
+        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(page, title, cm, card)).map_err(|e| e.to_string()),
         _ => {
             let rgba = figure::png_sized(page, size.0, size.1)?;
-            chart::save_png_printed(path, &rgba, size.0, size.1, cm).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &rgba, size.0, size.1, cm, card).map_err(|e| e.to_string())
         }
     }
 }

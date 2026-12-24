@@ -9,6 +9,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use subsetter::GlyphRemapper;
 
+use crate::card::Card;
 use crate::figure::{Bx, Marker, Pen, Prim, Rgba, Scene, Text, area_corners};
 use crate::fonts::{self, Face, Font, Run};
 
@@ -17,6 +18,11 @@ const KAPPA: f32 = 0.552_284_8;
 
 /// The PDF of a rendered figure: one page, `width_cm` wide.
 pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
+    write_with(scene, title, width_cm, None)
+}
+
+/// [`write`] with the details of `card` in the file (its title, then, in place of `title`).
+pub fn write_with(scene: &Scene, title: &str, width_cm: f32, card: Option<&Card>) -> Vec<u8> {
     // the scene holds the very fonts it was measured in
     fonts::with_face(Face::Sans, || {
         let c = scene.frame.canvas;
@@ -68,7 +74,7 @@ pub fn write(scene: &Scene, title: &str, width_cm: f32) -> Vec<u8> {
         if clipped {
             page.ops.push_str("Q\n");
         }
-        page.finish(w * scale, h * scale, title)
+        page.finish(w * scale, h * scale, title, card)
     })
 }
 
@@ -251,7 +257,7 @@ impl Page {
         (i, out)
     }
 
-    fn finish(self, pw: f32, ph: f32, title: &str) -> Vec<u8> {
+    fn finish(self, pw: f32, ph: f32, title: &str, card: Option<&Card>) -> Vec<u8> {
         // 1 catalog, 2 pages, 3 the page, 4 its content, 5 the document's information, then six
         // objects for each font and one for each link
         const FIRST_FONT: usize = 6;
@@ -302,8 +308,27 @@ impl Page {
                 .into_bytes(),
             );
         }
-        crate::formats::pdf_file(&objs, Some(5))
+        let info = card.map_or(5, |c| details(&mut objs, title, c));
+        crate::formats::pdf_file(&objs, Some(info))
     }
+}
+
+/// Adds the details of `card` to the objects of a PDF whose first is its catalog: as XMP, and as the
+/// document's information, whose number it returns.
+pub(crate) fn details(objs: &mut Vec<Vec<u8>>, title: &str, card: &Card) -> usize {
+    let title = if card.title.is_empty() { title.trim() } else { &card.title };
+    let mut info = format!("<< /Producer (HUSBB {}) /Creator (HUSBB) /CreationDate ({})", env!("CARGO_PKG_VERSION"), card.made.format("D:%Y%m%d%H%M%S"));
+    for (key, text) in [("Title", title), ("Author", &card.author), ("Subject", &card.about())] {
+        if !text.is_empty() {
+            let _ = write!(info, " /{key} <{}>", utf16_hex(text, true));
+        }
+    }
+    info.push_str(" >>");
+    let xmp = card.xmp();
+    objs.push(format!("<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n{xmp}\nendstream", xmp.len()).into_bytes());
+    objs[0] = format!("<< /Type /Catalog /Pages 2 0 R /Metadata {} 0 R >>", objs.len()).into_bytes();
+    objs.push(info.into_bytes());
+    objs.len()
 }
 
 /// Objects each embedded font takes.

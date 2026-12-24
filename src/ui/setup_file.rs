@@ -62,6 +62,8 @@ pub fn merged(keep: &Prefs, analysis: Prefs) -> Prefs {
     (p.remote, p.remote_port) = (keep.remote, keep.remote_port);
     p.tips_seen = keep.tips_seen;
     p.recent.clone_from(&keep.recent);
+    p.details.clone_from(&keep.details);
+    (p.rec_auto, p.rec_csv, p.rec_minutes) = (keep.rec_auto, keep.rec_csv, keep.rec_minutes);
     p
 }
 

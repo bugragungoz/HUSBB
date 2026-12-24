@@ -62,20 +62,20 @@ closed.
 
 **Toolbar** (top):
 
-- The **logo** opens the app menu: **Open...** (Ctrl+O: a session, setup, figure or CSV), **Open
-  recent**, **Save session...**, **Close session** and **Save setup...**; the side panel, the table,
-  full screen and **Find a command**; **Settings** (Ctrl+,), **Keys and mouse** (F1) and, under
-  **Help and about**, the manuals in English and Turkish, the tips and the GitHub link.
+- The **logo** opens the app menu: **Open...** (Ctrl+O: a session, recording, setup, figure or CSV),
+  **Open recent**, **Save session...** and **Save setup...**; what the window shows (the side panel,
+  the table, full screen); **Find a command** (Ctrl+K), **Keys and mouse** (F1) and, under **Help and
+  about**, the manuals in English and Turkish and the tips.
 - **Run / Stop** (Space), **Single** (S) and **Auto** (auto setup on the scope; Ctrl+Z puts every
   setting back).
 - The views: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F steps through them)
   and **Figure** (section 11).
 - **Hold** (H): freezes the screen while the scope keeps running; the arrow keys and the slider
   under the screen step through the last records. **Resume** (or Esc) goes back to live records.
-- **Live link**, **Export** (E saves the current view to the export folder in one click; the arrow
-  next to it opens the Export menu, section 9), the side panel and table buttons, **Find a
-  command** (Ctrl+K) and **Settings**. The Figure view has a panel and an Export of its own, so
-  these are not shown there.
+- **Live link**: on, HUSBB reads the scope all the time and the scope's own keys are locked; off, it
+  sends nothing and the keys work again. **Export**: E or a click saves the current view to the export
+  folder, the arrow next to it opens the Export menu (section 9). The gear opens **Settings**
+  (Ctrl+,). The Figure view has an Export of its own.
 
 **Scope screen** (middle): the traces in the scope's colours (CH1 yellow, CH2 green, math pink), the
 markers of the channels (1, 2, M), the trigger level (T) and the trigger point (▼), and along the
@@ -135,6 +135,14 @@ The trace follows the pointer with a guide line and the value; the setting goes 
 you let go. A double-click on a marker centres it (T: the middle of the signal). **Ctrl+Z** undoes
 the change, as does the **Undo** link of the message at the bottom of the screen.
 
+**Mark a part**: drag over the background to mark a part of the record. A flat drag marks a time, a
+box a range of levels too. The screen is held while you choose what to do with it: **Send to figure**
+opens exactly this part in the figure editor, **Zoom in** shows it alone, **Measure** puts the time
+cursors at its ends and measures between them, **CSV** saves its samples. Esc lets go, and the live
+records go on. While the screen is zoomed, hold Shift to mark.
+
+![A part of the record marked by dragging, with what can be done with it (demo mode)](screenshot-area.png)
+
 **Zoom and pan the record**: the mouse wheel zooms in at the pointer, dragging the background pans
 the zoomed record, Esc or a double-click on the axes shows the whole record again. The zoom is on
 the PC only: the scope's time/div does not change.
@@ -157,7 +165,7 @@ dashed lines.
 right-click a marker to remove it.
 
 **Hold and history**: H holds the screen; ← and → step through the last records, the slider under
-the screen jumps anywhere in them, and **Back to live** (or Esc) returns. Use this to catch a glitch
+the screen jumps anywhere in them, and **Resume** (or Esc) returns. Use this to catch a glitch
 the scope has already drawn over.
 
 ## 5. Setting up the scope
@@ -231,13 +239,14 @@ right-click menu of a row copies one value or row, or the table as plain numbers
 
 ### Part of the record and per-cycle statistics
 
-The button above the table (it reads **Whole record** at first) chooses what is measured:
+**Over** in the Measure tab (or **Measure over** in the screen menu) chooses what is measured; a
+button above the table names it while it is not the whole record:
 
 - **Whole record** - every sample;
 - **Screen** - what the screen shows when zoomed in;
 - **Between the cursors** - between time cursors A and B (they come on with it).
 
-Outside the measured part the screen is dimmed. The same button switches **Statistics** between
+Outside the measured part the screen is dimmed. **Statistics**, below **Over**, switches between
 **Per record** (one value per record: the mean over its cycles) and **Per cycle** (every period,
 width, duty cycle, rise and fall of every record counts, so min, max and σ show the jitter from
 cycle to cycle).
@@ -271,7 +280,7 @@ values over time.
 
 All in the **Analysis** tab; none of it changes the scope.
 
-- **Acquisition (PC)**: **Normal** (each record as sent), **Average** (2-256 records: less noise,
+- **Averaging and envelope**: **Normal** (each record as sent), **Average** (2-256 records: less noise,
   finer than 8 bits on a stable, triggered signal), **Envelope** (min and max of every sample since
   the last change: catches jitter and glitches).
 - **Display**: **Persistence** (off, short, medium, long, infinite), drawing (**Linear**, **Sin(x)/x**,
@@ -375,8 +384,8 @@ The **Generator** tab drives the DSO2D15's built-in generator.
 
 ## 9. Records, files and reports
 
-**History** (Record tab): the last 100-5000 records stay in memory (**Keep**). **Browse** holds the
-screen so the arrow keys step through them; **Clear** empties the history.
+**History** (Record tab): the last 100-5000 records stay in memory (**Keep**). H
+holds the screen and the arrow keys step through them; **Clear** empties the history.
 
 **Sessions**: **Save session...** writes the whole history - every record with its settings - to
 one compressed `.husbb` file. **Open session...** (or dropping the file on the window) shows it in
@@ -388,10 +397,15 @@ live scope and the settings from before.
 timebase, trigger, acquisition and generator to one text file; **Open setup...** brings a bench
 back to that state. A recalled setup never turns the generator output on.
 
-**Waveform recording** (Record tab): **Start recording** writes one CSV per record (time, CH1,
-CH2 in volts) into a new folder until you stop, or until **Stop after** (10 to 1000 records). The
-panel shows the count, the running time and a **Show** button for the folder. Its **Choose** button
-sets the folder, the same export folder as in Settings; the measurement log has one too.
+**Recording** (Record tab): **Start recording** writes every record as it arrives, raw and with its
+settings, straight to the disk for minutes or days, whatever the history keeps. **One file** is one
+compressed `.husbb` file: open it like a session, on any PC and without the scope, go to any place in
+it, measure, make figures, or write it out with **As CSV...**. A long one opens in parts of up to
+5000 records; the arrow keys and **Go to** lead from part to part. The file is safe up to the last
+few seconds even if the program or the computer stops. **CSV files** writes one CSV per record into a
+new folder instead, for other programs. **Stop after** ends it by itself, **Open the last** shows
+it, and **Always record when the scope is connected** (off at first) starts one with every
+connection, so that the raw data are there when you need them later.
 
 **CSV format** (Settings > Export and files): a comma, semicolon or tab between columns, a decimal
 point or a decimal comma (for Turkish and European Excel), scientific or plain numbers, 4 to 12
@@ -416,6 +430,11 @@ opens the Export menu:
 
 Every exported image carries the title band on top and the signature at the bottom, in the style of
 the theme (section 11).
+
+**Details in the file** (Settings > Images and figures): PNG, SVG and PDF files say inside who made
+them - author, link, title, what was measured, the date and HUSBB's repository - where Windows
+(Properties > Details), photo programs and PDF readers show it. Author and link can be changed, or the
+whole switched off. A copied image is only a picture and carries none of it.
 
 ## 10. Graphs
 
@@ -573,11 +592,15 @@ S, the power factor, cos φ and both THDs in the table.
 
 - **Select** (V) picks and moves things; **Zoom** (Z) draws a box. The wheel zooms at the pointer,
   the right or middle button pans, **F** shows the whole record again.
-- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) and **Highlighted span**
+- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) and **Highlight**
   (H) are placed on the waveform, so they stay with it when zooming. A text stands on a box of its
   own (**Text on a box**), with a thin grey edge or one in the text's colour (**Coloured edge**).
+  The head of an arrow catches on a trace, a peak or a trough when it comes near (Ctrl: not). A
+  highlight can shade its span, **colour the traces** in it, or both. Every one has its exact time
+  and level in the panel, to be typed.
 - **Curves** (C): a fit to a trace, or a theory (above).
-- **Time cursor** (X) and **level cursor** (Y). The read-out names them as a textbook does: t_A,
+- **Cursor X** (a time) and **Cursor Y** (a level). **Value at the axis** puts its value in a tag
+  where it meets the axis, with a name if you like (τ = 160 µs). The read-out names them as a textbook does: t_A,
   t_B, Δt and 1/Δt, V_A, V_B and ΔV, over frequency f_A, f_B and Δf; with each time comes the value
   of every trace there (*Fit* is a fitted curve). In the Hantek look it has the scope's AX, BX and
   1/|dX|.
@@ -585,7 +608,8 @@ S, the power factor, cos φ and both THDs in the table.
   highest or lowest point nearby. Give it a **name** (Vmax, H3, -3 dB) and its label carries it. The
   label looks for the place where it hides none of the traces; drag it to put it elsewhere, and
   **Place the label automatically** lets it choose again. On an XY curve it reads as a point,
-  (0.50 V, 1.17 V).
+  (0.50 V, 1.17 V). **Lines to the axes** draws dashed lines down to its time and across to its
+  level, with both values at the axes, as in a textbook.
 - **Measuring arrow** (M): drag from one point of a trace to another. Across, the arrow tells the
   time between them (Δt); up or down, the difference of the levels (ΔV). Its ends catch on a peak, a
   trough, the trace itself, or where a trace comes to the height of the other end - so from edge to

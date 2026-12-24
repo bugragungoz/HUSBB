@@ -26,9 +26,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         let left_end = ui.min_rect().right();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // the statistics belong to the table, and the trend plots the measurements of the table
-            if app.prefs.bottom == BottomTab::Measurements
-                && widgets::icon_button(ui, Icon::Reset, "Reset statistics: mean, minimum, maximum, σ and count start again", theme::p().control_h).clicked()
-            {
+            if app.prefs.bottom == BottomTab::Measurements && named(ui, step, Icon::Reset, "Reset statistics", "Mean, minimum, maximum, σ and count start again") {
                 app.pipe.reset_stats();
                 super::session_file::reanalyse(app);
             }
@@ -46,23 +44,18 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             }
             if app.prefs.bottom == BottomTab::Measurements
                 && !app.prefs.items.is_empty()
-                && widgets::icon_button(
-                    ui,
-                    Icon::Copy,
-                    "Copy the table, tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.",
-                    theme::p().control_h,
-                )
-                .clicked()
+                && named(ui, step, Icon::Copy, "Copy table", "Tab-separated: paste it into a spreadsheet or a document.\nRight-click a row for more.")
             {
                 copy_table(app, d, false);
             }
-            if app.prefs.bottom == BottomTab::Measurements {
+            // (over the whole record there is nothing to say; the Measure tab and the screen's menu choose)
+            if app.prefs.bottom == BottomTab::Measurements && (app.prefs.gate != Gate::Record || app.prefs.per_cycle) {
                 let tip = if span_off {
                     "The time cursors are off, so the whole record is measured: turn them on, or choose another span"
                 } else {
                     "The part of the record the measurements are taken over, and whether the statistics count records or cycles"
                 };
-                let b = widgets::button_ex(ui, Some(Icon::ZoomBox), &span, true, app.prefs.gate != Gate::Record || app.prefs.per_cycle).on_hover_text(tip);
+                let b = widgets::button_ex(ui, Some(Icon::ZoomBox), &span, true, true).on_hover_text(tip);
                 egui::Popup::menu(&b).width(210.0).show(|ui| app.gate_menu(ui));
             }
             if app.prefs.bottom == BottomTab::Trend && widgets::button(ui, Some(Icon::Trash), "Clear trend").clicked() {
@@ -85,6 +78,15 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         BottomTab::Measurements => table(app, ui, d),
         BottomTab::Trend => trend(app, ui),
         BottomTab::Decode => decode_table(app, ui, d),
+    }
+}
+
+/// A button of the bar: with its word where there is room, else the icon with the word as its tip.
+fn named(ui: &mut Ui, step: usize, icon: Icon, word: &str, tip: &str) -> bool {
+    if step == 0 {
+        widgets::button(ui, Some(icon), word).on_hover_text(tip).clicked()
+    } else {
+        widgets::icon_button(ui, icon, &format!("{word}: {tip}"), theme::p().control_h).clicked()
     }
 }
 

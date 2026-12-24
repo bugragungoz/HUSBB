@@ -109,12 +109,15 @@ pub fn write(app: &mut HusbbApp, path: &Path) -> Result<(), String> {
     let scene = app.figure.panels.scene(app.prefs.theme).ok_or("no panels on the page")?;
     let sheet = &app.figure.panels.sheet;
     let cm = sheet.print_cm;
+    let first = &sheet.panels[0];
+    let card = brand::card(app, curves::in_words(&first.title), curves::in_words(&sheet.caption()), first.source.as_str());
+    let card = card.as_ref();
     match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("svg") => std::fs::write(path, figure::svg_printed(&scene, cm, app.prefs.figure.letters)).map_err(|e| e.to_string()),
-        Some("pdf") => std::fs::write(path, husbb::pdf::write(&scene, &sheet.panels[0].title, cm)).map_err(|e| e.to_string()),
+        Some("svg") => std::fs::write(path, brand::svg_with(figure::svg_printed(&scene, cm, app.prefs.figure.letters), card)).map_err(|e| e.to_string()),
+        Some("pdf") => std::fs::write(path, husbb::pdf::write_with(&scene, &first.title, cm, card)).map_err(|e| e.to_string()),
         _ => {
             let (px, w, h) = figure::png(&scene, pixels(&scene, app.prefs.figure.scale))?;
-            chart::save_png_printed(path, &px, w, h, cm).map_err(|e| e.to_string())
+            chart::save_png_printed(path, &px, w, h, cm, card).map_err(|e| e.to_string())
         }
     }
 }

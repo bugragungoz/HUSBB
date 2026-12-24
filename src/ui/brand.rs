@@ -2,10 +2,43 @@
 //! exported images: the scope screen, graphs, Bode plots and the scope's own screen. Each is a
 //! switch in Settings (Images and figures), on by default, and drawn in the style of a theme.
 
+use husbb::card::Card;
 use husbb::figure::{Bands, Look, Rgba};
+
+use serde::{Deserialize, Serialize};
 
 use super::theme::ThemeId;
 use super::{HusbbApp, MODEL, figure_view};
+
+/// Who made the images, written into their files where no one sees it but who looks: EXIF, XMP and
+/// PNG texts, SVG metadata, the PDF's information.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub on: bool,
+    pub author: String,
+    pub link: String,
+}
+
+impl Default for Details {
+    fn default() -> Self {
+        Details { on: true, author: husbb::figure::AUTHOR.into(), link: husbb::figure::LINK.into() }
+    }
+}
+
+/// The details for an image, unless they are switched off.
+pub fn card(app: &HusbbApp, title: impl Into<String>, description: impl Into<String>, source: impl Into<String>) -> Option<Card> {
+    let d = &app.prefs.details;
+    d.on.then(|| Card::new(&d.author, &d.link).titled(title, description, source))
+}
+
+/// An SVG file with the details, when there are.
+pub fn svg_with(svg: String, card: Option<&Card>) -> String {
+    match card {
+        Some(c) => c.in_svg(svg),
+        None => svg,
+    }
+}
 
 #[derive(Clone)]
 pub struct Branding {

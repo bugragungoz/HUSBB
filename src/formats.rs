@@ -1,5 +1,6 @@
 //! More data formats: text tables (TXT/CSV), NumPy `.npy`, JSON, and a one-page PDF report.
 
+use crate::card::Card;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -234,7 +235,7 @@ fn pdf_text(s: &str) -> String {
 }
 
 /// A one-page A4 landscape PDF: a title, lines of text, and an RGB image scaled to fit.
-pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: u32, height: u32) -> io::Result<()> {
+pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: u32, height: u32, card: Option<&Card>) -> io::Result<()> {
     if width == 0 || height == 0 || rgb.len() != (width as usize) * (height as usize) * 3 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "image size does not match"));
     }
@@ -251,7 +252,7 @@ pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: 
     }
     content += &format!("q {iw:.2} 0 0 {ih:.2} {margin} {margin} cm /Im1 Do Q\n");
     let image = miniz_oxide::deflate::compress_to_vec_zlib(rgb, 6);
-    let objs: Vec<Vec<u8>> = vec![
+    let mut objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
@@ -272,7 +273,8 @@ pub fn write_pdf(path: &Path, title: &str, lines: &[String], rgb: &[u8], width: 
         ]
         .concat(),
     ];
-    std::fs::write(path, pdf_file(&objs, None))
+    let info = card.map(|c| crate::pdf::details(&mut objs, title, c));
+    std::fs::write(path, pdf_file(&objs, info))
 }
 
 /// The bytes of a PDF made of these objects (numbered from 1; the first is the catalog), with the
@@ -399,7 +401,7 @@ mod tests {
         table.write_text(&tx, '\t').unwrap();
         assert!(std::fs::read_to_string(&tx).unwrap().starts_with("time_s\tch1_V\n"));
         let pdf = dir.join("a.pdf");
-        write_pdf(&pdf, "HUSBB (test)", &["line 1 µs".into()], &[255u8; 4 * 3 * 3], 4, 3).unwrap();
+        write_pdf(&pdf, "HUSBB (test)", &["line 1 µs".into()], &[255u8; 4 * 3 * 3], 4, 3, Some(&Card::new("bugra", ""))).unwrap();
         let b = std::fs::read(&pdf).unwrap();
         assert!(b.starts_with(b"%PDF-1.4") && b.ends_with(b"%%EOF\n"));
         let _ = std::fs::remove_dir_all(&dir);

@@ -38,6 +38,7 @@ use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Key, Layout, Marg
 use serde::{Deserialize, Serialize};
 
 use husbb::acquire::{Acquirer, Command, Shared, Status};
+use husbb::card::Card;
 use husbb::formats::{Table, write_pdf};
 use husbb::measure::si;
 use husbb::record::{MeasureLog, WaveRecorder, write_wav};
@@ -171,6 +172,8 @@ pub struct Prefs {
     pub gate: analysis::Gate,
     /// Statistics of timing measurements count every cycle of a record.
     pub per_cycle: bool,
+    /// Who made it, written into exported images.
+    pub details: brand::Details,
     /// How CSV and TXT exports write numbers.
     pub csv: husbb::formats::CsvFormat,
     /// The start of exported files' names; empty for HUSBB_DSO2D15.
@@ -179,6 +182,12 @@ pub struct Prefs {
     pub pace: Pace,
     /// Records a waveform recording saves before it stops; 0 until stopped.
     pub rec_limit: u64,
+    /// Minutes a recording into one file runs before it stops; 0 until stopped.
+    pub rec_minutes: u32,
+    /// A recording is one CSV file for each record, in place of one `.husbb` file.
+    pub rec_csv: bool,
+    /// Records by itself whenever the scope is read.
+    pub rec_auto: bool,
     /// Minutes a measurement log runs before it stops; 0 until stopped.
     pub log_minutes: u32,
 }
@@ -230,6 +239,10 @@ impl Default for Prefs {
             file_prefix: String::new(),
             pace: Pace::Balanced,
             rec_limit: 0,
+            rec_minutes: 0,
+            rec_csv: false,
+            rec_auto: false,
+            details: brand::Details::default(),
             log_minutes: 0,
             theme: theme::ThemeId::default(),
         }
@@ -313,6 +326,12 @@ pub struct HusbbApp {
     held_cache: Option<(u64, ProcCfg, Derived)>,
     refs: [Option<RefTrace>; 2],
     wave_rec: Option<WaveRecorder>,
+    /// The recording into one file.
+    stream: Option<husbb::recording::Recorder>,
+    /// The last one that ended, to open at a click.
+    last_recording: Option<PathBuf>,
+    /// This connection's recording has started by itself.
+    auto_recorded: bool,
     log: Option<MeasureLog>,
     /// The measurements of the running log, in the order of its columns.
     log_items: Vec<MeasItem>,
@@ -453,6 +472,9 @@ impl HusbbApp {
             held_cache: None,
             refs: [None, None],
             wave_rec: None,
+            stream: None,
+            last_recording: None,
+            auto_recorded: false,
             log: None,
             log_items: Vec::new(),
             screen_rect: Rect::NOTHING,
@@ -514,9 +536,9 @@ impl HusbbApp {
         }
         // a session named on the command line opens before the first frame (automation waits for it)
         if let Some(path) = opts.setup.iter().find_map(|s| s.strip_prefix("session=")) {
-            match husbb::session::read(Path::new(path)) {
-                Ok(s) => {
-                    session_file::install(&mut app, Path::new(path), s);
+            match session_file::read(Path::new(path)) {
+                Ok((s, part)) => {
+                    session_file::install(&mut app, Path::new(path), s, part);
                     // the command line wins over the session's own layout
                     if let Some(v) = opts.view {
                         app.prefs.view = v;
@@ -633,6 +655,7 @@ impl HusbbApp {
         let c = ctx.clone();
         let notify = move || c.request_repaint();
         let new = if demo { Acquirer::spawn_demo(notify) } else { Acquirer::spawn(self.resource.clone(), notify) };
+        session_file::stop_recording(self);
         let old = std::mem::replace(&mut self.acq, new);
         std::thread::spawn(move || drop(old));
         self.pipe = Pipeline::default();
@@ -802,11 +825,12 @@ impl HusbbApp {
         let ppp = ctx.pixels_per_point();
         let quit_ctx = ctx.clone();
         let brand = crop.map(|_| brand::Branding::new(self, self.prefs.theme));
+        let card = crop.and_then(|_| self.screen_card());
         if crop.is_some() {
             self.take_picture(ctx);
         }
         ctx.request_screenshot(move |img| {
-            match save_color_image(&img, crop, ppp, brand.as_ref(), &path) {
+            match save_color_image(&img, crop, ppp, brand.as_ref(), card.as_ref(), &path) {
                 Ok(()) => log::info!("saved {}", path.display()),
                 Err(e) => log::error!("saving {}: {e}", path.display()),
             }
@@ -814,6 +838,22 @@ impl HusbbApp {
                 quit_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
+    }
+
+    /// What an image of the scope screen says about itself in its file.
+    fn screen_card(&self) -> Option<Card> {
+        let (d, at) = match &self.hold {
+            Some(Held::Snapshot(d)) => (Some(&**d), self.pipe.history.iter().find(|s| s.frame.seq == d.frame.seq).map(|s| s.at)),
+            Some(Held::History(seq)) => (self.held_cache.as_ref().map(|(_, _, d)| d), self.pipe.history.iter().find(|s| s.frame.seq == *seq).map(|s| s.at)),
+            None => (self.pipe.live.as_ref(), None),
+        };
+        let lines = d.map_or_else(Vec::new, |d| {
+            let mut l = figure_view::settings_lines(d, self.prefs.show);
+            l.extend(self.prefs.items.iter().map(|it| format!("{}: {}", it.label(), format_value(d.value(it), d.unit_of(it)))));
+            l
+        });
+        let at = at.unwrap_or_else(chrono::Local::now).format("%Y-%m-%d %H:%M:%S");
+        brand::card(self, format!("Hantek {MODEL} oscilloscope screen"), lines.join("\n"), format!("{MODEL}, {at}"))
     }
 
     /// The next frame, which a picture asked for now is taken of, shows the measurement alone: no
@@ -918,12 +958,21 @@ impl HusbbApp {
         }
     }
 
+    /// Lets go of the area marked on the screen, and of the record held for it.
+    fn leave_area(&mut self) {
+        if self.time.area.take().is_some_and(|a| a.holds) && matches!(self.hold, Some(Held::Snapshot(_))) {
+            self.toggle_hold();
+        }
+    }
+
     fn toggle_hold(&mut self) {
         if self.session.is_some() {
             // a session is always held; Close session goes back to live
         } else if self.hold.is_some() {
             self.hold = None;
             self.held_cache = None;
+            // (marked on the record that goes)
+            self.time.area = None;
         } else if let Some(d) = self.pipe.live.clone() {
             self.hold = Some(Held::Snapshot(Box::new(d)));
         }
@@ -940,6 +989,10 @@ impl HusbbApp {
             Some(Held::Snapshot(d)) => self.pipe.history.iter().position(|s| s.frame.seq == d.frame.seq).unwrap_or(n - 1),
             None => n - 1,
         } as i64;
+        // over the end of a part of a long recording into the next one
+        if (cur + step < 0 || cur + step >= n as i64) && step != 0 && session_file::next_part(self, step > 0) {
+            return;
+        }
         let next = (cur + step).clamp(0, n as i64 - 1) as usize;
         self.hold = Some(Held::History(self.pipe.history[next].frame.seq));
     }
@@ -1069,7 +1122,9 @@ impl HusbbApp {
             self.browse(if left { -1 } else { 1 });
         }
         if esc {
-            if self.hold.is_some() && self.session.is_none() {
+            if self.time.area.is_some() {
+                self.leave_area();
+            } else if self.hold.is_some() && self.session.is_none() {
                 self.hold = None;
                 self.held_cache = None;
                 // a decoded item picked on the held record means nothing on the live ones
@@ -1158,6 +1213,19 @@ fn write_derived_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::for
     data_table_in(d, show, fmt, |t| t.write_csv(path, fmt, &csv_comments(d, show)))
 }
 
+/// [`write_derived_csv`] of the samples from `t.0` to `t.1` alone.
+fn write_part_csv(path: &Path, d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat, t: (f64, f64)) -> std::io::Result<()> {
+    let n = d.points();
+    let (a, b) = (d.index_f(t.0).ceil().max(0.0) as usize, (d.index_f(t.1).floor().max(0.0) as usize + 1).min(n));
+    if a >= b {
+        return Err(std::io::Error::other("no sample lies in this part"));
+    }
+    data_table_in(d, show, fmt, |all| {
+        let part = Table { names: all.names.clone(), columns: all.columns.iter().map(|c| &c[a.min(c.len())..b.min(c.len())]).collect() };
+        part.write_csv(path, fmt, &csv_comments(d, show))
+    })
+}
+
 /// The first rows of [`write_derived_csv`]'s file, for Settings.
 fn data_csv_preview(d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat, rows: usize) -> String {
     let mut out = String::new();
@@ -1219,14 +1287,14 @@ fn write_harmonics_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Resu
     Table { names, columns: columns.iter().map(Vec::as_slice).collect() }.write_csv(path, &prefs.csv, &comments)
 }
 
-fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, path: &Path) -> Result<(), String> {
+fn save_color_image(img: &egui::ColorImage, crop: Option<Rect>, ppp: f32, brand: Option<&brand::Branding>, card: Option<&Card>, path: &Path) -> Result<(), String> {
     let (rgb, w, h) = crop_rgb(img, crop, ppp, false);
     let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
     let (rgba, w, h) = match brand {
         Some(b) => b.pixels(rgba, w, h, ppp),
         None => (rgba, w, h),
     };
-    husbb::chart::save_png(path, &rgba, w, h).map_err(|e| e.to_string())
+    husbb::chart::save_png(path, &rgba, w, h, card).map_err(|e| e.to_string())
 }
 
 impl HusbbApp {
@@ -1290,6 +1358,7 @@ impl HusbbApp {
             self.snack(format!("Saved {} rows to {}", log.rows, log.path.display()));
         }
         let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
+        session_file::tick_recording(self, scope_ready && shared.frame.is_some());
         bode::tick(self, &shared, scope_ready);
         if scope_ready
             && shared.frame.is_some()
@@ -1654,22 +1723,8 @@ impl HusbbApp {
                 if widgets::icon_button(ui, Icon::Settings, "Settings (Ctrl+,)", t.control_h).clicked() {
                     self.settings_open = true;
                 }
-                if widgets::icon_button(ui, Icon::Search, "Find a command (Ctrl+K)", t.control_h).clicked() {
-                    self.palette = Some(palette::Palette::default());
-                }
-                widgets::divider(ui, 24.0);
-                // (the figure view has its own panel and its own Export)
+                // (the figure view has its own Export)
                 if self.prefs.view != ViewMode::Figure {
-                    let graphs = self.prefs.view == ViewMode::Graphs;
-                    let bottom = if graphs { &mut self.prefs.graph_bottom } else { &mut self.prefs.bottom_visible };
-                    let tip = if d.is_some() { "Show or hide the measurement table" } else { "Show or hide the measurement table (shown once there is a record)" };
-                    if widgets::icon_toggle(ui, Icon::BottomPanel, *bottom, tip).clicked() {
-                        *bottom = !*bottom;
-                    }
-                    if widgets::icon_toggle(ui, Icon::SidePanel, self.prefs.dock_visible, "Show or hide the side panel").clicked() {
-                        self.prefs.dock_visible = !self.prefs.dock_visible;
-                    }
-                    widgets::divider(ui, 24.0);
                     // export: one click to the folder from Settings; the caret opens Save as
                     let (export, caret) = widgets::split_button(ui, Icon::Export, if tiny { "" } else { "Export" });
                     if self.open_menu == Some("export") && d.is_some() {
@@ -1940,6 +1995,9 @@ impl HusbbApp {
             if let Some(rec) = &self.wave_rec {
                 let of = if rec.limit > 0 { format!(" of {}", rec.limit) } else { String::new() };
                 to_record_tab |= busy(ui, format!("Recording {}, {}{of} records", clock(rec.started.elapsed()), rec.count)).clicked();
+            }
+            if let Some(rec) = &self.stream {
+                to_record_tab |= busy(ui, format!("Recording {}, {} records", clock(rec.started.elapsed()), rec.records())).clicked();
             }
             if let Some(log) = &self.log {
                 to_record_tab |= busy(ui, format!("Logging {}, {} rows", clock(log.started.elapsed()), log.rows)).clicked();
@@ -2381,6 +2439,46 @@ impl HusbbApp {
             }
             ScreenAction::Export => self.export_now(ctx, Some(d)),
             ScreenAction::Autoset => undo::autoset(self),
+            ScreenAction::AreaMarked => {
+                // what was marked is what is worked on: the screen stands still meanwhile
+                if self.hold.is_none() {
+                    self.hold = Some(Held::Snapshot(Box::new(d.clone())));
+                    if let Some(a) = &mut self.time.area {
+                        a.holds = true;
+                    }
+                }
+            }
+            ScreenAction::AreaToFigure => {
+                if let Some(a) = self.time.area {
+                    figure_view::run(self, figure_view::Act::FromArea(a), Some(d));
+                }
+                self.leave_area();
+            }
+            ScreenAction::AreaZoom => {
+                if let Some(a) = &self.time.area {
+                    self.time.zoom.window = Some(a.t);
+                }
+                self.leave_area();
+            }
+            ScreenAction::AreaMeasure => {
+                if let Some(a) = self.time.area.take() {
+                    self.time.cursors.mode = screen::CursorMode::Track;
+                    self.time.cursors.t = [a.t.0, a.t.1];
+                    self.set_gate(analysis::Gate::Cursors);
+                }
+            }
+            ScreenAction::AreaCsv => {
+                if let Some(a) = &self.time.area {
+                    let r = self.save_area_csv(d, a.t);
+                    match r {
+                        Ok(Some(path)) => self.snack(format!("Saved {}", path.display())),
+                        Ok(None) => {}
+                        Err(e) => self.snack(format!("Error: {e}")),
+                    }
+                }
+                self.leave_area();
+            }
+            ScreenAction::AreaClose => self.leave_area(),
             ScreenAction::ToFigure => figure_view::run(self, figure_view::Act::FromScreen, Some(d)),
             ScreenAction::SpectrumToFigure => {
                 let act = if self.prefs.fft.harmonics.on { figure_view::Act::FromHarmonics } else { figure_view::Act::FromSpectrum };
@@ -2388,6 +2486,17 @@ impl HusbbApp {
             }
             ScreenAction::UpdateFigure => figure_view::run(self, figure_view::Act::Update(figure_view::Fresh::Screen), Some(d)),
         }
+    }
+
+    /// The part of the record from `t.0` to `t.1` as a CSV file.
+    fn save_area_csv(&self, d: &Derived, t: (f64, f64)) -> std::io::Result<Option<PathBuf>> {
+        let mut dialog = rfd::FileDialog::new().set_file_name(format!("{}_part.csv", file_stem())).add_filter("CSV", &["csv"]);
+        if let Some(dir) = &self.prefs.export_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.save_file() else { return Ok(None) };
+        write_part_csv(&path, d, self.prefs.show, &self.prefs.csv, t)?;
+        Ok(Some(path))
     }
 
     fn history_bar(&mut self, ui: &mut Ui, bar: Rect) {
@@ -2403,8 +2512,8 @@ impl HusbbApp {
         let pos = self.history_position();
         if n > 1 {
             let mut idx = pos.unwrap_or(n - 1);
-            // room for the text and the button on the right (a session's time has the date)
-            let reserve = if self.session.is_some() { 470.0 } else { 360.0 };
+            // room for the text on the right (a session's time has the date)
+            let reserve = if self.session.is_some() { 340.0 } else { 250.0 };
             ui.spacing_mut().slider_width = (ui.available_width() - reserve).max(120.0);
             // the rail in the field colour would vanish on this bar
             let t = theme::p();
@@ -2416,21 +2525,12 @@ impl HusbbApp {
         let text = match pos {
             Some(i) => {
                 let at = self.pipe.history[i].at.format(if self.session.is_some() { "%Y-%m-%d %H:%M:%S%.3f" } else { "%H:%M:%S%.3f" });
-                format!("record {} of {}   {at}", i + 1, n)
+                let (first, all) = self.session.as_ref().and_then(|s| s.part.as_ref()).map_or((0, n as u64), |p| (p.first, p.of.records()));
+                format!("record {} of {all}   {at}", first + i as u64 + 1)
             }
             None => "held view".into(),
         };
         ui.label(RichText::new(text).font(theme::mono(11.5)).color(theme::p().ink));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if self.session.is_some() {
-                if widgets::button(ui, Some(Icon::Close), "Close session").on_hover_text("Back to the live scope").clicked() {
-                    session_file::close(self);
-                }
-            } else if widgets::button(ui, Some(Icon::Play), "Back to live").on_hover_text("Esc").clicked() {
-                self.hold = None;
-                self.held_cache = None;
-            }
-        });
     }
 }
 
@@ -2608,7 +2708,8 @@ impl HusbbApp {
                     "Mouse on the scope screen",
                     &[
                         ("Wheel", "Zoom into the record at the pointer"),
-                        ("Drag", "Pan the zoomed record"),
+                        ("Drag", "Mark a part: figure, zoom, measure, CSV"),
+                        ("Drag while zoomed", "Move along (Shift: mark a part)"),
                         ("Strip at the top", "The whole record: drag the frame or its ends"),
                         ("Drag 1, 2 or M", "Move the trace (double-click: centre)"),
                         ("Drag T", "Trigger level (double-click: middle of signal)"),
@@ -2759,13 +2860,14 @@ impl HusbbApp {
         self.take_picture(ctx);
         let ppp = ctx.pixels_per_point();
         let brand = brand::Branding::new(self, self.prefs.theme);
+        let card = self.screen_card();
         ctx.request_screenshot(move |img| {
             let (rgb, w, h) = crop_rgb(&img, Some(crop), ppp, false);
             let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
             let (rgba, w, h) = brand.pixels(rgba, w, h, ppp);
             let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
             let title = format!("{APP_NAME} - Hantek {MODEL}");
-            match write_pdf(&path, &title, &lines, &rgb, w, h) {
+            match write_pdf(&path, &title, &lines, &rgb, w, h, card.as_ref()) {
                 Ok(()) => log::info!("saved {}", path.display()),
                 Err(e) => log::error!("saving {}: {e}", path.display()),
             }
@@ -2811,7 +2913,8 @@ impl HusbbApp {
         if save && let Some(path) = rfd::FileDialog::new().set_file_name(format!("{}_screen.png", file_stem())).add_filter("PNG", &["png"]).save_file() {
             // the DSO2D15's own screen, in the bands of its own look
             let (rgba, w, h) = brand::Branding::new(self, theme::ThemeId::Hantek).pixels(pixels.clone(), size[0] as u32, size[1] as u32, 1.0);
-            let r = husbb::chart::save_png(&path, &rgba, w, h).map_err(|e| e.to_string());
+            let card = brand::card(self, format!("The {MODEL}'s own screen"), String::new(), format!("{MODEL}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+            let r = husbb::chart::save_png(&path, &rgba, w, h, card.as_ref()).map_err(|e| e.to_string());
             match r {
                 Ok(()) => self.snack(format!("Saved {}", path.display())),
                 Err(e) => self.snack(format!("Error: {e}")),
@@ -3139,6 +3242,9 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
         }
         ("pace", v) => p.pace = if v == "fast" { Pace::Fast } else { Pace::Balanced },
         ("reclimit", v) => p.rec_limit = v.parse().unwrap_or(0),
+        ("recmin", v) => p.rec_minutes = v.parse().unwrap_or(0),
+        ("reccsv", v) => p.rec_csv = v == "on",
+        ("recauto", v) => p.rec_auto = v == "on",
         ("logmin", v) => p.log_minutes = v.parse().unwrap_or(0),
         ("csvsep", v) => {
             p.csv.sep = match v {

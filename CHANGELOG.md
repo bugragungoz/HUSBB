@@ -11,6 +11,20 @@ remote control, CAN, LIN and 1-Wire decoding, undo, and four more themes, among 
 **It has not been tried on a real DSO2D15 yet**, only by its automated tests and in demo mode.
 
 ### Added
+- **Recording for hours into one file.** *Start recording* in the Record tab writes every record as
+  it arrives, raw and with its settings, into one compressed `.husbb` file, whatever the history
+  keeps. It opens like a session, without the scope and in parts when it is long, and a damaged or
+  cut-off file opens up to the damage. It stops after a time if you like, can start with every
+  connection (*Always record*, off at first), and a session or a recording can be written out as CSV.
+- **A part of the screen, marked by dragging.** The screen is held, and the part goes into a figure,
+  fills the screen, is measured, or is saved as CSV.
+- **Images say who made them.** PNG (EXIF, XMP and text), SVG and PDF files carry the author, the
+  link, the title, what was measured, the date and the repository; changed or switched off in
+  Settings, Images and figures.
+- **More marks for figures**: *Lines to the axes* from a tracking dot, with its time and level at the
+  axes; the value of a cursor in a tag at the axis, with a name (τ = 160 µs); a highlight that
+  colours the traces in it; exact times and levels to type for texts, arrows, lines, boxes and
+  highlights; and arrow heads that catch on a trace, a peak or a trough.
 - **Four new themes, among them Hantek.** Hantek is the DSO2D15's own look, colour for colour
   from its screenshots: a black screen with the scope's graticule (a frame with ruler ticks every
   fifth of a division, a line of single dots on every division, a solid centre cross with ticks,
@@ -431,6 +445,11 @@ remote control, CAN, LIN and 1-Wire decoding, undo, and four more themes, among 
 - **`HUSBB --help`** lists the command-line options; `--version` prints the version.
 
 ### Changed
+- **A tidier window: each thing in one place.** The tools of the Figure view have their names under
+  their icons, and the buttons over the measurement table say what they do. The side panel, the
+  table and the command search are in the app menu alone, Settings is the gear alone, Resume and
+  Close session are in the toolbar alone; the eye beside a channel is *Draw the trace* under *More*,
+  and what the measurements are taken over shows above the table only when it is not the whole record.
 - **A tidier window.** Each tab of the side panel opens with what is used all the time; what is
   seldom set (name, current, 20 MHz limit, invert, holdoff, noise reject) is under *More*, which
   says when something in there is not as usual. Explanations are behind an info mark beside the

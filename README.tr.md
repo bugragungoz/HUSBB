@@ -218,8 +218,14 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 
 **Kayıt ve dışa aktarma**
 - Son 100-5000 kaydın **geçmişi**: ekranı dondurup ok tuşlarıyla geriye gidin.
-- **Her kaydı** CSV'ye kaydetme veya uzun ölçümler için **ölçüm logu**; ikisi de belli sayıda
-  kayıttan ya da belli bir süreden sonra kendiliğinden durabilir. Bir log, değerlerin zamana göre
+- **Saatlerce kayıt**: her kayıt ham hâliyle ve ayarlarıyla doğrudan sıkıştırılmış tek bir dosyaya
+  yazılır; sonra osiloskop olmadan açın, istediğiniz yerine gidin, ölçün, figür yapın. Ya da kayıt
+  başına bir CSV veya **ölçüm logu**; hepsi belli bir süreden sonra kendiliğinden durabilir.
+- **Ekranda sürükleyerek bir kesit seçin**; figür düzenleyiciye gönderin, yakınlaştırın, ölçün ya da
+  CSV olarak kaydedin.
+- **Görüntüler kimin yaptığını taşır**: yazar, bağlantı, başlık ve ne ölçüldüğü PNG (EXIF, XMP), SVG
+  ve PDF dosyalarının içindedir; adı Ayarlar'dan değiştirin ya da kapatın.
+- Bir log, değerlerin zamana göre
   figürü olarak açılır.
 - **Tablonun istediği gibi CSV**, HUSBB'nin yazdığı her CSV için: virgül, noktalı virgül ya da
   sekme; ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i), bilimsel ya da düz sayılar,

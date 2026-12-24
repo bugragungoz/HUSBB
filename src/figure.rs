@@ -30,6 +30,7 @@ mod renew;
 mod sheet;
 mod span;
 mod taken;
+mod ticks;
 use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
 pub use detail::Detail;
@@ -774,13 +775,16 @@ pub struct Cursor {
     pub color: Option<Rgba>,
     /// The trace a Y cursor reads its value from (scope style).
     pub trace: usize,
+    /// Its value stands in a tag at the axis, after `name` when it has one: "τ = 160 µs".
+    pub tag: bool,
+    pub name: String,
     /// Where the data have what it was put on (a −3 dB point); moved, it marks a place of its own.
     pub found: Option<f64>,
 }
 
 impl Default for Cursor {
     fn default() -> Self {
-        Cursor { axis: CursorAxis::X, at: 0.0, color: None, trace: 0, found: None }
+        Cursor { axis: CursorAxis::X, at: 0.0, color: None, trace: 0, tag: false, name: String::new(), found: None }
     }
 }
 
@@ -806,6 +810,8 @@ pub struct Dot {
     /// Where the label's centre was put, in canvas pixels from the dot at text size 1; without
     /// it the label looks for the best place itself.
     pub offset: Option<[f32; 2]>,
+    /// Dashed lines down to the time and across to the level, with the values at the axes.
+    pub drops: bool,
     /// What of the data it was put on, a peak of a spectrum: where that is, and what it was called.
     pub found: Option<(f64, String)>,
 }
@@ -866,6 +872,10 @@ pub struct Note {
     pub width: f32,
     /// Boxes and ellipses: filled lightly.
     pub fill: bool,
+    /// A highlight: the traces between its ends are drawn in its colour.
+    pub paint: bool,
+    /// A highlight without the shade behind the traces.
+    pub bare: bool,
     /// Text: on a box.
     pub boxed: bool,
     /// The box has a thin grey edge, like the legend's, in place of one in the note's colour.
@@ -923,6 +933,8 @@ impl Default for Note {
             size: 18.0,
             width: 2.0,
             fill: false,
+            paint: false,
+            bare: false,
             boxed: true,
             plain_edge: false,
             dashed: false,
@@ -3221,6 +3233,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         }
     }
     p.out.append(&mut drawn.out);
+    ticks::coloured_parts(&mut p, fig, &frame);
+    ticks::drops(&mut p, fig, &frame);
     // the values over the bars, and no line of the grid through a number
     let lines = lines_from..crowd.len();
     let marks_at: Vec<Bx> = marked.iter().flat_map(mark_boxes).collect();
@@ -3339,6 +3353,7 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     if has_right {
         right_axis(&mut p, &frame, &g.r_ticks, tick_size, axis_size, axis_colours[1]);
     }
+    ticks::tags(&mut p, fig, &frame, [pad * 0.5, x_end]);
 
     // boxes beside the plot, at the scale the column fits at
     let side_x = w - pad - g.side_w;
@@ -4672,6 +4687,13 @@ fn band_body(p: &mut Painter, f: &Frame, i: usize, n: &Note) {
     let (k, col) = (p.k, note_colour(n, p.look));
     let (x0, x1) = (f.px(n.a[0].min(n.b[0])), f.px(n.a[0].max(n.b[0])));
     let r = Bx::new(x0, f.plot.y0, x1, f.plot.y1);
+    if n.bare {
+        // its ends are still to be picked
+        for x in [x0, x1] {
+            p.hits.push(Hit { item: Item::Note(i), bx: Bx::new(x - 4.0 * k, r.y0, x + 4.0 * k, r.y1), seg: None });
+        }
+        return;
+    }
     p.rect(r, Some(col.alpha(0.13)), None, 0.0);
     let edge = Pen::new((1.2 * k).max(0.8), col.alpha(0.8)).dashed(6.0 * k, 4.0 * k);
     p.seg([x0, r.y0], [x0, r.y1], edge);

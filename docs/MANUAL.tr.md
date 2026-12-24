@@ -65,20 +65,20 @@ kapattığınızda bir daha çıkmaz.
 
 **Araç çubuğu** (üstte):
 
-- **Logo** uygulama menüsünü açar: **Open...** (Ctrl+O: oturum, ayar dosyası, figür veya CSV),
-  **Open recent**, **Save session...**, **Close session** ve **Save setup...**; yan panel, tablo, tam
-  ekran ve **Find a command**; **Settings** (Ctrl+,), **Keys and mouse** (F1) ve **Help and about**
-  altında İngilizce ve Türkçe kılavuzlar, ipuçları ve GitHub bağlantısı.
+- **Logo** uygulama menüsünü açar: **Open...** (Ctrl+O: oturum, uzun kayıt, ayar dosyası, figür veya
+  CSV), **Open recent**, **Save session...** ve **Save setup...**; pencerede neyin görüneceği (yan
+  panel, tablo, tam ekran); **Find a command** (Ctrl+K), **Keys and mouse** (F1) ve **Help and
+  about** altında İngilizce ve Türkçe kılavuzlar ile ipuçları.
 - **Run / Stop** (Space), **Single** (S) ve **Auto** (osiloskopta otomatik ayar; Ctrl+Z bütün
   ayarları geri getirir).
 - Görünümler: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F tuşu sırayla
   geçer) ve **Figure** (bölüm 11).
 - **Hold** (H): osiloskop çalışmaya devam ederken ekranı dondurur; ok tuşları ve ekranın altındaki
   kaydırıcı son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
-- **Live link**, **Export** (E, geçerli görünümü tek tıkla dışa aktarma klasörüne kaydeder;
-  yanındaki ok Export menüsünü açar, bölüm 9), yan panel ve tablo düğmeleri, **Find a command**
-  (Ctrl+K) ve **Settings**. Figure görünümünün kendi paneli ve kendi Export'u vardır; bu düğmeler
-  orada görünmez.
+- **Live link**: açıkken HUSBB osiloskobu sürekli okur ve osiloskobun kendi tuşları kilitlidir;
+  kapalıyken hiçbir şey göndermez, tuşlar yeniden çalışır. **Export**: E veya tek tık geçerli
+  görünümü dışa aktarma klasörüne kaydeder, yanındaki ok Export menüsünü açar (bölüm 9). Dişli simgesi
+  **Settings**'i açar (Ctrl+,). Figure görünümünün kendi Export'u vardır.
 
 **Osiloskop ekranı** (ortada): osiloskobun renklerinde izler (CH1 sarı, CH2 yeşil, matematik
 pembe), kanal işaretçileri (1, 2, M), tetik seviyesi (T) ve tetik noktası (▼); üstte durum
@@ -138,6 +138,14 @@ dönüşür; adını görmek için simgenin üzerine gelin. Ölçüm tablosu sı
 osiloskoba gider. İşaretçiye çift tıklamak onu ortalar (T için: sinyalin ortası). **Ctrl+Z** veya
 ekranın altındaki mesajda çıkan **Undo** bağlantısı değişikliği geri alır.
 
+**Bir kesit seçme**: arka planı sürükleyerek kaydın bir kısmını seçin. Yatay bir çekiş yalnızca zamanı,
+kutu şeklinde bir çekiş genlik aralığını da seçer. Siz karar verirken ekran tutulur: **Send to figure**
+tam bu kesiti figür düzenleyicide açar, **Zoom in** yalnızca onu gösterir, **Measure** zaman
+imleçlerini uçlarına koyup arasını ölçer, **CSV** örneklerini kaydeder. Esc seçimi bırakır ve canlı
+kayıtlar sürer. Ekran yakınlaştırılmışken seçmek için Shift'i basılı tutun.
+
+![Sürükleyerek seçilmiş bir kesit ve onunla yapılabilecekler (demo modu)](screenshot-area.png)
+
 **Kaydı yakınlaştırma ve kaydırma**: fare tekerleği işaretçinin olduğu yere yakınlaştırır, arka
 planı sürüklemek yakınlaştırılmış kaydı kaydırır, Esc veya eksenlere çift tıklamak bütün kaydı
 yeniden gösterir. Yakınlaştırma yalnızca bilgisayardadır: osiloskobun time/div ayarı değişmez.
@@ -162,7 +170,7 @@ iz üzerinde iki seviyedir. Kesikli çizgileri sürükleyin.
 kaldırmak için işarete sağ tıklayın.
 
 **Tutma ve geçmiş**: H ekranı tutar; ← ve → son kayıtlar arasında gezer, ekranın altındaki
-kaydırıcı herhangi birine atlar, **Back to live** (veya Esc) geri döner. Osiloskobun üzerine çoktan
+kaydırıcı herhangi birine atlar, **Resume** (veya Esc) geri döner. Osiloskobun üzerine çoktan
 yenisini çizdiği bir aksaklığı yakalamak için kullanın.
 
 ## 5. Osiloskobu ayarlama
@@ -239,13 +247,14 @@ birim sütunuyla düz sayılar olarak kopyalar.
 
 ### Kaydın bir kısmı ve döngü başına istatistik
 
-Tablonun üstündeki düğme (başta **Whole record** yazar) neyin ölçüleceğini seçer:
+Neyin ölçüleceğini Measure sekmesindeki **Over** (veya ekran menüsündeki **Measure over**) seçer;
+bütün kayıt ölçülmüyorsa tablonun üstündeki bir düğme bunu yazar:
 
 - **Whole record** - bütün örnekler;
 - **Screen** - yakınlaştırılmışken ekranın gösterdiği kısım;
 - **Between the cursors** - A ve B zaman imleçlerinin arası (bu seçimle imleçler açılır).
 
-Ölçülen kısmın dışı ekranda karartılır. Aynı düğme **Statistics** ayarını **Per record** (kayıt
+Ölçülen kısmın dışı ekranda karartılır. **Over**'ın altındaki **Statistics** ayarı **Per record** (kayıt
 başına bir değer: döngülerinin ortalaması) ile **Per cycle** (her kaydın her periyodu, genişliği,
 doluluk oranı, yükselmesi ve düşmesi sayılır; böylece min, max ve σ döngüden döngüye titreşimi
 (jitter) gösterir) arasında değiştirir.
@@ -282,7 +291,7 @@ seçilen sürenin sonunda kendiliğinden durdurur; dosya Settings'teki CSV biçi
 
 Hepsi **Analysis** sekmesindedir; hiçbiri osiloskobu değiştirmez.
 
-- **Acquisition (PC)**: **Normal** (her kayıt geldiği gibi), **Average** (2-256 kayıt: daha az
+- **Averaging and envelope**: **Normal** (her kayıt geldiği gibi), **Average** (2-256 kayıt: daha az
   gürültü, kararlı ve tetiklenmiş bir sinyalde 8 bitten daha ince çözünürlük), **Envelope** (son
   değişiklikten bu yana her örneğin min ve max'ı: titreşimi ve aksaklıkları yakalar).
 - **Display**: **Persistence** (kalıcılık: kapalı, kısa, orta, uzun, sonsuz), çizim (**Linear**,
@@ -388,8 +397,8 @@ diferansiyel prob ya da trafo olmadan asla şebekeye bağlamayın.
 
 ## 9. Kayıtlar, dosyalar ve raporlar
 
-**History** (Record sekmesi): son 100-5000 kayıt bellekte tutulur (**Keep**). **Browse** ekranı
-tutar, böylece ok tuşlarıyla kayıtlar arasında gezilebilir; **Clear** geçmişi boşaltır.
+**History** (Record sekmesi): son 100-5000 kayıt bellekte tutulur (**Keep**). H ekranı
+tutar, ok tuşları kayıtlar arasında gezer; **Clear** geçmişi boşaltır.
 
 **Oturumlar**: **Save session...** bütün geçmişi - her kaydı ayarlarıyla birlikte - sıkıştırılmış
 tek bir `.husbb` dosyasına yazar. **Open session...** (veya dosyayı pencereye sürükleyip bırakmak)
@@ -402,11 +411,16 @@ zaman tabanını, tetiğini, edinim ayarlarını ve üretecini tek bir metin dos
 setup...** düzeneği o duruma geri getirir. Geri yüklenen bir ayar dosyası üreteç çıkışını asla
 açmaz.
 
-**Waveform recording** (Record sekmesi): **Start recording**, siz durdurana ya da **Stop after**
-sınırına (10-1000 kayıt) gelene kadar her kayıt için yeni bir klasöre bir CSV (zaman, volt
-cinsinden CH1, CH2) yazar. Panel kayıt sayısını, geçen süreyi ve klasörü açan bir **Show** düğmesini
-gösterir. **Choose** düğmesi klasörü seçer; bu, Settings'teki export folder ile aynıdır. Ölçüm
-logunda da aynı düğme vardır.
+**Uzun kayıt** (Record sekmesi, **Recording**): **Start recording** gelen her kaydı ham hâliyle ve
+ayarlarıyla doğrudan diske yazar; dakikalarca ya da günlerce, geçmişin ne kadar tuttuğundan bağımsız.
+**One file** sıkıştırılmış tek bir `.husbb` dosyasıdır: oturum gibi, herhangi bir bilgisayarda ve
+osiloskop olmadan açılır; istediğiniz yerine gidip ölçebilir, figür yapabilir ya da **As CSV...** ile
+CSV'ye dökebilirsiniz. Uzun bir kayıt en çok 5000 kayıtlık parçalar hâlinde açılır; ok tuşları ve
+**Go to** parçadan parçaya geçer. Program ya da bilgisayar kapansa bile son birkaç saniyeye kadar
+yazılanlar durur. **CSV files** ise başka programlar için yeni bir klasöre kayıt başına bir CSV yazar.
+**Stop after** kaydı kendiliğinden bitirir, **Open the last** son kaydı açar; **Always record when the
+scope is connected** (başta kapalı) her bağlantıda kaydı kendisi başlatır, ham veri sonradan gerektiğinde
+elinizde olur.
 
 **CSV biçimi** (Settings > Export and files): sütunlar arasında virgül, noktalı virgül ya da sekme;
 ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i için), bilimsel ya da düz sayılar,
@@ -431,6 +445,12 @@ vardır. Export'un yanındaki ok Export menüsünü açar:
 
 Dışa aktarılan her görüntünün üstünde başlık bandı, altında imza bulunur; ikisi de temanın
 stilindedir (bölüm 11).
+
+**Dosyanın içindeki bilgiler** (Settings > Images and figures, **Details in the file**): PNG, SVG ve
+PDF dosyaları kimin yaptığını içinde taşır - yazar, bağlantı, başlık, ne ölçüldüğü, tarih ve
+HUSBB'nin deposu. Windows (Özellikler > Ayrıntılar), fotoğraf programları ve PDF okuyucular bunu
+gösterir. Yazar ve bağlantı değiştirilebilir, tümü kapatılabilir. Panoya kopyalanan görüntü yalnızca
+resimdir, bu bilgileri taşımaz.
 
 ## 10. Grafikler
 
@@ -584,11 +604,15 @@ faktörü, cos φ ve iki THD bulunur.
 
 - **Select** (V) seçer ve taşır; **Zoom** (Z) bir kutu çizer. Tekerlek imlecin olduğu yerde
   yakınlaştırır, sağ ya da orta tuş kaydırır, **F** bütün kaydı yeniden gösterir.
-- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) ve **Highlighted span** (H)
+- **Text** (T), **Arrow** (A), **Line** (L), **Box** (R), **Ellipse** (O) ve **Highlight** (H)
   dalga biçiminin üzerine yerleşir; zoom yapınca onunla birlikte kalırlar. Bir metin kendi kutusunda
   durur (**Text on a box**); kenarı ince gri ya da metnin renginde olur (**Coloured edge**).
+  Okun ucu bir ize, tepeye ya da çukura yaklaşınca ona yapışır (Ctrl: yapışmaz). Highlight kendi
+  aralığını gölgeler, içindeki **izleri renklendirir** (**Colour the traces**) ya da ikisini birden
+  yapar. Hepsinin tam zamanı ve seviyesi panelde yazar, elle de girilir.
 - **Eğriler** (C): bir ize uydurulan eğri ya da bir kuram (yukarıda).
-- **Zaman imleci** (X) ve **seviye imleci** (Y). Okuma kutusu onları ders kitaplarındaki gibi
+- **Cursor X** (zaman) ve **Cursor Y** (seviye) imleçleri. **Value at the axis** değeri, çizginin
+  ekseni kestiği yerde bir etikete yazar; isterseniz adıyla (τ = 160 µs). Okuma kutusu onları ders kitaplarındaki gibi
   adlandırır: t_A, t_B, Δt ve 1/Δt, V_A, V_B ve ΔV, frekansta f_A, f_B ve Δf; her zamanın yanında bütün
   izlerin oradaki değeri vardır (*Fit*, uydurulmuş eğridir). Hantek görünümünde osiloskobun AX, BX ve
   1/|dX| yazımı kalır.
@@ -596,7 +620,8 @@ faktörü, cos φ ve iki THD bulunur.
   en yüksek ya da en alçak noktaya taşır. Ona bir **ad** verin (Vmax, H3, -3 dB), etiketinde yazar.
   Etiket, izleri örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label
   automatically** seçimi yine ona bırakır. XY eğrisinde etiket bir nokta olarak yazılır:
-  (0.50 V, 1.17 V).
+  (0.50 V, 1.17 V). **Lines to the axes** noktadan zaman eksenine ve kendi genlik eksenine kesikli
+  çizgiler indirir, iki değeri de eksenlere yazar; ders kitaplarındaki gibi.
 - **Ölçü oku** (M): bir izin bir noktasından ötekine sürükleyin. Yatayda ok aradaki zamanı (Δt),
   dikeyde seviye farkını (ΔV) yazar. Uçları bir tepeye, bir çukura, izin kendisine ya da bir izin öteki
   ucun yüksekliğine geldiği yere yapışır; yani kenardan kenara ölçmek tek sürüklemedir (Ctrl basılıyken

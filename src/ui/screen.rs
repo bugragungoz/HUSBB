@@ -13,6 +13,7 @@ use husbb::record::Waveform;
 use husbb::scope::{Slope, Sweep};
 
 use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source, TraceData};
+use super::icons::Icon;
 use super::meas_marks::{Mark, Marks};
 use super::overview::{self, Strip};
 use super::{theme, widgets};
@@ -87,6 +88,20 @@ pub struct TimeView {
     menu_source: Option<Source>,
     /// The measurement under the pointer in that menu: the screen shows where it would be taken.
     pub menu_hover: Option<MeasItem>,
+    /// The part marked by dragging over the plot, and one being marked: from where.
+    pub area: Option<Area>,
+    marking: Option<Pos2>,
+    area_holds: bool,
+}
+
+/// A part of the record marked on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub t: (f64, f64),
+    /// In divisions; without them the whole height.
+    pub y: Option<(f64, f64)>,
+    /// The record is held for it, and let go with it.
+    pub holds: bool,
 }
 
 /// A marker at the edge of the screen being dragged; sent to the scope on release.
@@ -124,6 +139,13 @@ pub enum ScreenAction {
     Copy,
     Export,
     Autoset,
+    /// An area was marked on the plot, and what is to be done with it.
+    AreaMarked,
+    AreaToFigure,
+    AreaZoom,
+    AreaMeasure,
+    AreaCsv,
+    AreaClose,
     /// The record into the figure view.
     ToFigure,
     /// The spectrum, or its harmonics, into the figure view.
@@ -254,6 +276,9 @@ impl Geom {
     }
     fn y(&self, div: f64) -> f32 {
         self.plot.center().y - (div as f32) * self.plot.height() / V_DIVS
+    }
+    fn div(&self, y: f32) -> f64 {
+        f64::from((self.plot.center().y - y) * V_DIVS / self.plot.height())
     }
 }
 
@@ -454,13 +479,22 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
 
     // zoom with the wheel, pan by dragging the background
     if let Some(ptr) = resp.hover_pos().filter(|p| plot.contains(*p)) {
-        let scroll = super::widgets::wheel(ui);
+        let scroll = widgets::wheel(ui);
         if scroll.abs() > 0.5 && n > 8 {
             let k = (1.0 - scroll as f64 * 0.0015).clamp(0.5, 2.0);
             st.zoom.window = part(overview::zoomed(g.t(ptr.x), (t0, t1), k, least, full));
         }
     }
+    // dragging over the whole record marks a part of it; while zoomed, with Shift
+    if resp.drag_started_by(egui::PointerButton::Primary) && (st.zoom.window.is_none() || ui.input(|i| i.modifiers.shift)) {
+        st.marking = ui.input(|i| i.pointer.press_origin()).filter(|p| plot.contains(*p));
+        if st.marking.is_some() {
+            // (what was held for the one before stays held for this one)
+            st.area_holds = st.area.take().is_some_and(|a| a.holds);
+        }
+    }
     if resp.dragged_by(egui::PointerButton::Primary)
+        && st.marking.is_none()
         && let Some((a, b)) = st.zoom.window
     {
         let dt = -(resp.drag_delta().x / plot.width()) as f64 * (b - a);
@@ -631,6 +665,9 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         }
     }
 
+    if let Some(a) = mark_area(ui, &resp, &clip, &g, input, st, least) {
+        action = Some(a);
+    }
     let dragging = cursors(ui, &painter, &g, d, input.show, &mut st.cursors) || st.grab.is_some();
     let removed = markers(&resp, &painter, &g, d, input.show, &mut st.markers);
     // the menu sets it again while a measurement in it is under the pointer
@@ -665,6 +702,69 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
     }
     let view_divs = ((g.t0 / tb) as f32, (g.t1 / tb) as f32);
     TimeOut { rect: outer, view_divs, action }
+}
+
+/// The part of the record being marked, or marked, and what can be done with it.
+fn mark_area(ui: &egui::Ui, resp: &egui::Response, p: &egui::Painter, g: &Geom, input: &TimeInput, st: &mut TimeView, least: f64) -> Option<ScreenAction> {
+    let mut action = None;
+    if let Some(from) = st.marking {
+        if let Some(to) = resp.interact_pointer_pos() {
+            let r = Rect::from_two_pos(from, to).intersect(g.plot);
+            // a flat stroke marks a time alone
+            let flat = r.height() < 24.0;
+            st.area =
+                (r.width() > 4.0).then(|| Area { t: (g.t(r.left()), g.t(r.right())), y: (!flat).then(|| (g.div(r.bottom()), g.div(r.top()))), holds: st.area_holds });
+        }
+        if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            st.marking = None;
+            st.area = st.area.take().filter(|a| a.t.1 - a.t.0 >= least);
+            action = Some(if st.area.is_some() { ScreenAction::AreaMarked } else { ScreenAction::AreaClose });
+        }
+    }
+    let a = st.area?;
+    if !input.hover {
+        return action;
+    }
+    let (y0, y1) = a.y.map_or((g.plot.top(), g.plot.bottom()), |(lo, hi)| (g.y(hi), g.y(lo)));
+    let r = Rect::from_min_max(pos2(g.x(a.t.0), y0), pos2(g.x(a.t.1), y1));
+    let t = theme::p();
+    p.rect_filled(r, CornerRadius::ZERO, t.accent.gamma_multiply(0.12));
+    p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    let size = format!("{}  ({})", si(a.t.1 - a.t.0, "s"), si(1.0 / (a.t.1 - a.t.0), "Hz"));
+    if st.marking.is_some() {
+        text_panel(p, r.center_top() + vec2(0.0, 6.0), Align2::CENTER_TOP, &[(size, t.ink)]);
+        return action;
+    }
+    // under it, over it, or in it where there is no room for either
+    let y = match (r.bottom() + 56.0 <= g.plot.bottom(), r.top() - 52.0 >= g.plot.top()) {
+        (true, _) => r.bottom() + 8.0,
+        (false, true) => r.top() - 48.0,
+        _ => g.plot.bottom() - 48.0,
+    };
+    let at = pos2(r.center().x.clamp(g.plot.left() + 230.0, (g.plot.right() - 230.0).max(g.plot.left() + 230.0)), y);
+    egui::Area::new(egui::Id::unique("marked-area")).fixed_pos(at).pivot(Align2::CENTER_TOP).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+        theme::dialog(6).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(size).font(theme::mono(11.5)).color(t.muted));
+                let buttons = [
+                    (Icon::Figure, "Send to figure", "This part in the figure editor: mark it, label it, export it", ScreenAction::AreaToFigure),
+                    (Icon::Magnify, "Zoom in", "Only this part on the screen", ScreenAction::AreaZoom),
+                    (Icon::Measure, "Measure", "Cursors at its ends, and the measurements over what is between them", ScreenAction::AreaMeasure),
+                    (Icon::SaveAs, "CSV", "The samples of this part as a file", ScreenAction::AreaCsv),
+                ];
+                for (icon, label, tip, what) in buttons {
+                    let r = if what == ScreenAction::AreaToFigure { widgets::primary(ui, Some(icon), label, true) } else { widgets::button(ui, Some(icon), label) };
+                    if r.on_hover_text(tip).clicked() {
+                        action = Some(what);
+                    }
+                }
+                if widgets::icon_button(ui, Icon::Close, "Let go (Esc)", 24.0).clicked() {
+                    action = Some(ScreenAction::AreaClose);
+                }
+            });
+        });
+    });
+    action
 }
 
 /// Positions are set in steps of 0.02 division.

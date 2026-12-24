@@ -8,6 +8,7 @@
 use std::io::{self, Write as _};
 use std::path::Path;
 
+use crate::card::Card;
 use crate::measure::{si_prefix, si_sig, si_step, step_digits};
 
 // --- data model ------------------------------------------------------------------------------
@@ -912,9 +913,9 @@ pub fn histogram(values: &[f64], bins: usize) -> Option<(Vec<f64>, Vec<f64>, f64
 
 // --- files -------------------------------------------------------------------------------------
 
-/// Saves rendered pixels as PNG.
-pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> io::Result<()> {
-    std::fs::write(path, png_bytes(rgba, w, h)?)
+/// Saves rendered pixels as PNG, with the details of `card` in the file.
+pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32, card: Option<&Card>) -> io::Result<()> {
+    std::fs::write(path, with_card(png_bytes(rgba, w, h)?, card))
 }
 
 /// Rendered pixels as a PNG file: greys alone (a figure in black and white) as a greyscale image,
@@ -934,8 +935,16 @@ fn png_bytes(rgba: &[u8], w: u32, h: u32) -> io::Result<Vec<u8>> {
 
 /// Saves rendered pixels as PNG that prints `width_cm` wide: the file carries the resolution,
 /// so a program that reads it places the image at that size.
-pub fn save_png_printed(path: &Path, rgba: &[u8], w: u32, h: u32, width_cm: f32) -> io::Result<()> {
-    std::fs::write(path, with_resolution(png_bytes(rgba, w, h)?, (w as f32 / width_cm.max(0.1) * 100.0).round() as u32))
+pub fn save_png_printed(path: &Path, rgba: &[u8], w: u32, h: u32, width_cm: f32, card: Option<&Card>) -> io::Result<()> {
+    let png = with_card(png_bytes(rgba, w, h)?, card);
+    std::fs::write(path, with_resolution(png, (w as f32 / width_cm.max(0.1) * 100.0).round() as u32))
+}
+
+fn with_card(png: Vec<u8>, card: Option<&Card>) -> Vec<u8> {
+    match card {
+        Some(c) => c.in_png(png),
+        None => png,
+    }
 }
 
 /// A PNG file with its resolution in pixels per metre, in a `pHYs` chunk after the header's.
@@ -945,15 +954,9 @@ fn with_resolution(mut png: Vec<u8>, per_metre: u32) -> Vec<u8> {
     if png.len() < AFTER_HEADER || &png[12..16] != b"IHDR" {
         return png;
     }
-    let mut body = b"pHYs".to_vec();
-    body.extend(per_metre.to_be_bytes());
-    body.extend(per_metre.to_be_bytes());
-    body.push(1);
-    let crc = !body.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }));
-    let mut chunk = 9u32.to_be_bytes().to_vec();
-    chunk.extend(body);
-    chunk.extend(crc.to_be_bytes());
-    png.splice(AFTER_HEADER..AFTER_HEADER, chunk);
+    let [a, b] = [per_metre.to_be_bytes(); 2];
+    let size = [&a[..], &b, &[1]].concat();
+    png.splice(AFTER_HEADER..AFTER_HEADER, crate::card::chunk(b"pHYs", &size));
     png
 }
 
@@ -1246,7 +1249,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("printed.png");
         let px: Vec<u8> = (0..320 * 180).flat_map(|i| [(i % 256) as u8, 40, 200, 255]).collect();
-        save_png_printed(&path, &px, 320, 180, 16.0).unwrap();
+        save_png_printed(&path, &px, 320, 180, 16.0, None).unwrap();
         let png = std::fs::read(&path).unwrap();
         // 320 px across 16 cm: 2000 px per metre both ways, right after the header
         assert_eq!(&png[33..41], b"\x00\x00\x00\x09pHYs");
@@ -1257,11 +1260,11 @@ mod tests {
         assert_eq!(back.into_raw(), px);
         // greys alone are a greyscale image, unless something shows through
         let grey: Vec<u8> = (0..320 * 180).flat_map(|i| [(i % 256) as u8, (i % 256) as u8, (i % 256) as u8, 255]).collect();
-        save_png_printed(&path, &grey, 320, 180, 16.0).unwrap();
+        save_png_printed(&path, &grey, 320, 180, 16.0, Some(&Card::new("a", ""))).unwrap();
         let back = image::open(&path).unwrap();
         assert_eq!((back.color(), back.to_rgba8().into_raw()), (image::ColorType::L8, grey.clone()));
         let clear: Vec<u8> = grey.iter().enumerate().map(|(i, v)| if i % 4 == 3 { 128 } else { *v }).collect();
-        save_png(&path, &clear, 320, 180).unwrap();
+        save_png(&path, &clear, 320, 180, None).unwrap();
         assert_eq!(image::open(&path).unwrap().to_rgba8().into_raw(), clear);
         std::fs::remove_dir_all(&dir).unwrap();
         // the checksum of a known chunk: 2835 px per metre (72 dpi)
