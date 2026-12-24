@@ -1002,8 +1002,9 @@ fn measurement_grid(ui: &mut Ui, id: &str, items: &mut Vec<MeasItem>, kinds: imp
 fn record_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
     let n = app.pipe.history.len();
     if let Some(s) = &app.session {
+        let all = s.part.as_ref().map_or(n as u64, |p| p.of.records());
         let (name, span, by, analysed) = (s.name.clone(), super::session_file::duration(s.span_s), s.written_by.clone(), s.analysed);
-        widgets::section(ui, "history", "Session", Some(&format!("{n} records")), true, |ui| {
+        widgets::section(ui, "history", "Session", Some(&format!("{all} records")), true, |ui| {
             widgets::value_row(ui, "File", &name, theme::p().ink);
             widgets::value_row(ui, "Span", &span, theme::p().ink);
             part_rows(app, ui);
@@ -1186,30 +1187,14 @@ fn recording_setup(app: &mut HusbbApp, ui: &mut Ui) {
 }
 
 /// Which part of a long recording is open, and the way to the others.
-fn part_rows(app: &mut HusbbApp, ui: &mut Ui) {
+fn part_rows(app: &HusbbApp, ui: &mut Ui) {
     let n = app.pipe.history.len() as u64;
     let Some(p) = app.session.as_ref().and_then(|s| s.part.clone()) else { return };
     let all = p.of.records();
     if n >= all {
         return;
     }
-    let id = egui::Id::unique("part-at");
-    let mut at = ui.data(|d| d.get_temp::<u64>(id)).unwrap_or(p.first);
-    widgets::value_row(ui, "In view", &format!("{} to {} of {all}", p.first + 1, p.first + n), theme::p().ink);
-    widgets::row(ui, "Go to", |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
-        let r = ui.add_enabled(app.session_job.is_none(), egui::Slider::new(&mut at, 0..=all - 1).show_value(false));
-        if r.dragged() || r.has_focus() {
-            ui.data_mut(|d| d.insert_temp(id, at));
-            if let Some(t) = p.of.time_of(at) {
-                r.show_tooltip_text(format!("record {}, {}", at + 1, t.format("%H:%M:%S")));
-            }
-        }
-        if r.drag_stopped() || r.clicked() {
-            ui.data_mut(|d| d.remove::<u64>(id));
-            super::session_file::go_to_part(app, at, false);
-        }
-    });
+    widgets::value_row(ui, "In memory", &format!("{} to {} of {all}", p.first + 1, p.first + n), theme::p().ink);
 }
 
 /// "840 kB", "12.4 MB".

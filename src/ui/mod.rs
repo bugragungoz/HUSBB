@@ -28,6 +28,7 @@ mod setup_file;
 mod spectrum_view;
 mod symbols;
 pub mod theme;
+mod timeline;
 mod undo;
 mod widgets;
 
@@ -392,6 +393,8 @@ pub struct HusbbApp {
     last_zoom: f32,
     /// Automation of the graph view (see `apply_graph_auto`).
     graph_auto: Vec<String>,
+    /// The strip of all records under a held screen.
+    timeline: timeline::Timeline,
     /// A saved session shown in place of the live scope.
     session: Option<session_file::OpenSession>,
     /// A session being saved or opened in the background.
@@ -523,6 +526,7 @@ impl HusbbApp {
             last_zoom: 0.0,
             graph_auto: opts.setup.iter().filter(|s| s.split_once('=').is_some_and(|(k, _)| WHILE_RUNNING.contains(&k))).cloned().collect(),
             session: None,
+            timeline: timeline::Timeline::default(),
             session_job: None,
             title: window_title(),
             remote: remote_ctl::RemoteCtl::default(),
@@ -809,7 +813,8 @@ impl HusbbApp {
             (analysis::Gate::Screen, Some(w)) => (format!("Screen {w}"), false),
             (analysis::Gate::Screen, None) => ("Screen (whole record)".into(), false),
             (analysis::Gate::Cursors, Some(w)) => (format!("Cursors {w}"), false),
-            (analysis::Gate::Cursors, None) => ("Cursors off: whole record".into(), true),
+            // (off, or one on the other)
+            (analysis::Gate::Cursors, None) => ("No cursor span: whole record".into(), true),
         }
     }
 
@@ -995,6 +1000,12 @@ impl HusbbApp {
         }
         let next = (cur + step).clamp(0, n as i64 - 1) as usize;
         self.hold = Some(Held::History(self.pipe.history[next].frame.seq));
+    }
+
+    /// The number of the first record in memory, from 0, and how many there are in all: more than
+    /// in memory while a part of a long recording is open.
+    fn numbering(&self) -> (u64, u64) {
+        self.session.as_ref().and_then(|s| s.part.as_ref()).map_or((0, self.pipe.history.len() as u64), |p| (p.first, p.of.records()))
     }
 
     fn history_position(&self) -> Option<usize> {
@@ -2169,7 +2180,7 @@ impl HusbbApp {
     fn central(&mut self, ui: &mut Ui, shared: &Shared, d: Option<&Derived>) {
         let full = ui.max_rect();
         // the history bar takes the bottom of the screen area while on hold
-        let hist_h = if self.hold.is_some() { 36.0 } else { 0.0 };
+        let hist_h = if self.hold.is_some() { 52.0 } else { 0.0 };
         let screen_area = Rect::from_min_max(full.min, full.max - vec2(0.0, hist_h));
         if self.prefs.view == ViewMode::Bode {
             let ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
@@ -2203,7 +2214,8 @@ impl HusbbApp {
         }
         if let Some(pos) = self.history_position() {
             let what = if self.session.is_some() { "Session" } else { "Held" };
-            left_tags.push((format!("{what} {}/{}", pos + 1, self.pipe.history.len()), theme::p().info));
+            let (first, all) = self.numbering();
+            left_tags.push((format!("{what} {}/{all}", first + pos as u64 + 1), theme::p().info));
         } else if self.hold.is_some() {
             left_tags.push(("Held".into(), theme::p().info));
         }
@@ -2343,7 +2355,9 @@ impl HusbbApp {
             let ctx = ui.ctx().clone();
             connect::first_run_tips(self, &ctx, self.screen_rect);
         }
-        if self.hold.is_some() {
+        if self.hold.is_none() {
+            self.timeline.clear();
+        } else {
             let bar = Rect::from_min_max(pos2(full.left(), full.bottom() - hist_h), full.max);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(12.0, 5.0))).layout(Layout::left_to_right(Align::Center)));
             self.history_bar(&mut child, bar);
@@ -2511,21 +2525,26 @@ impl HusbbApp {
         }
         let pos = self.history_position();
         if n > 1 {
-            let mut idx = pos.unwrap_or(n - 1);
             // room for the text on the right (a session's time has the date)
-            let reserve = if self.session.is_some() { 340.0 } else { 250.0 };
-            ui.spacing_mut().slider_width = (ui.available_width() - reserve).max(120.0);
-            // the rail in the field colour would vanish on this bar
-            let t = theme::p();
-            ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(t.bg, t.ink, 0.16);
-            if ui.add(egui::Slider::new(&mut idx, 0..=n - 1).show_value(false)).changed() {
-                self.hold = Some(Held::History(self.pipe.history[idx].frame.seq));
+            let width = (ui.available_width() - if self.session.is_some() { 350.0 } else { 260.0 }).max(120.0);
+            let part = self.session.as_ref().and_then(|s| s.part.as_ref());
+            let (first, all) = self.numbering();
+            let of = part.map(|p| p.of.clone());
+            let units = self.prefs.sensors.map(|s| (s.divisor().map_or(1.0, |r| 1.0 / r), s.unit()));
+            let history = &self.pipe.history;
+            let describe = |k: u64| {
+                let at = k.checked_sub(first).and_then(|i| history.get(i as usize)).map(|s| s.at).or_else(|| of.as_ref().and_then(|of| of.time_of(k)));
+                at.map(|t| t.format("%H:%M:%S%.3f").to_string()).unwrap_or_default()
+            };
+            let records = timeline::Records { loaded: &mut history.iter(), first, all, at: pos.map(|i| first + i as u64), recording: of.clone() };
+            if let Some(k) = self.timeline.show(ui, width, records, units, describe) {
+                session_file::go_to(self, k);
             }
         }
         let text = match pos {
             Some(i) => {
                 let at = self.pipe.history[i].at.format(if self.session.is_some() { "%Y-%m-%d %H:%M:%S%.3f" } else { "%H:%M:%S%.3f" });
-                let (first, all) = self.session.as_ref().and_then(|s| s.part.as_ref()).map_or((0, n as u64), |p| (p.first, p.of.records()));
+                let (first, all) = self.numbering();
                 format!("record {} of {all}   {at}", first + i as u64 + 1)
             }
             None => "held view".into(),

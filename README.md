@@ -208,6 +208,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 **Recording and export**
 - **History** of the last 100-5000 records: hold the screen and step back with the arrow keys.
+- **All records at a glance**: the strip under a held screen draws thousands of them in small, so
+  that a spike or a dropout stands out; click it to go there, or have the highest, lowest or largest
+  found.
 - **Record for hours**: every record, raw and with its settings, goes straight into one compressed
   file; open it later without the scope, go to any place in it, measure and make figures. Or one CSV
   per record, or a **log of the measurements**; each can stop by itself after a time.
@@ -442,6 +445,7 @@ cargo test
 | `src/chart.rs` | graph model, axes and ticks, statistics, SVG / PNG / CSV export |
 | `src/ui/` | window, screens (time, FFT, harmonics, XY), docks, measurement table, trend |
 | `src/ui/graph.rs`, `plot.rs` | the graph workspace and its interactive plot |
+| `src/ui/timeline.rs` | the strip of all records under a held screen |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode view, mask test, limits, setup and session files, remote commands |
 | `src/ui/figure_view.rs`, `figure_view/`, `brand.rs` | the figure editor, and the bands on every exported image |
 | `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Settings, the app menu, command search |

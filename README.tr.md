@@ -218,6 +218,9 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
 
 **Kayıt ve dışa aktarma**
 - Son 100-5000 kaydın **geçmişi**: ekranı dondurup ok tuşlarıyla geriye gidin.
+- **Bütün kayıtlar bir bakışta**: tutulan ekranın altındaki şerit binlercesini küçük hâliyle çizer,
+  bir sıçrama ya da kesinti göze çarpar; tıklayıp oraya gidin ya da en yüksek, en düşük, en büyük
+  olanı buldurun.
 - **Saatlerce kayıt**: her kayıt ham hâliyle ve ayarlarıyla doğrudan sıkıştırılmış tek bir dosyaya
   yazılır; sonra osiloskop olmadan açın, istediğiniz yerine gidin, ölçün, figür yapın. Ya da kayıt
   başına bir CSV veya **ölçüm logu**; hepsi belli bir süreden sonra kendiliğinden durabilir.
@@ -225,8 +228,7 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   CSV olarak kaydedin.
 - **Görüntüler kimin yaptığını taşır**: yazar, bağlantı, başlık ve ne ölçüldüğü PNG (EXIF, XMP), SVG
   ve PDF dosyalarının içindedir; adı Ayarlar'dan değiştirin ya da kapatın.
-- Bir log, değerlerin zamana göre
-  figürü olarak açılır.
+- Bir log, değerlerin zamana göre figürü olarak açılır.
 - **Tablonun istediği gibi CSV**, HUSBB'nin yazdığı her CSV için: virgül, noktalı virgül ya da
   sekme; ondalık nokta ya da ondalık virgül (Türkçe ve Avrupa Excel'i), bilimsel ya da düz sayılar,
   4-12 basamak, s, ms ya da µs cinsinden zaman ve en üstte `#` satırlarıyla osiloskobun ayarları.
@@ -457,6 +459,7 @@ cargo test
 | `src/chart.rs` | grafik modeli, eksenler ve çentikler, istatistik, SVG / PNG / CSV çıktısı |
 | `src/ui/` | pencere, ekranlar (zaman, FFT, harmonikler, XY), paneller, ölçüm tablosu, trend |
 | `src/ui/graph.rs`, `plot.rs` | grafik çalışma alanı ve etkileşimli çizimi |
+| `src/ui/timeline.rs` | tutulan ekranın altındaki, bütün kayıtları gösteren şerit |
 | `src/ui/bode.rs`, `mask_test.rs`, `limit_test.rs`, `setup_file.rs`, `session_file.rs`, `remote_ctl.rs` | Bode görünümü, maske testi, limitler, kurulum ve oturum dosyaları, uzaktan komutlar |
 | `src/ui/figure_view.rs`, `figure_view/`, `brand.rs` | figür editörü ve dışa aktarılan her görüntüdeki bantlar |
 | `src/ui/settings.rs`, `app_menu.rs`, `palette.rs` | Ayarlar, uygulama menüsü, komut arama |

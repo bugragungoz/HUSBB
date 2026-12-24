@@ -70,7 +70,7 @@ closed.
   setting back).
 - The views: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F steps through them)
   and **Figure** (section 11).
-- **Hold** (H): freezes the screen while the scope keeps running; the arrow keys and the slider
+- **Hold** (H): freezes the screen while the scope keeps running; the arrow keys and the strip
   under the screen step through the last records. **Resume** (or Esc) goes back to live records.
 - **Live link**: on, HUSBB reads the scope all the time and the scope's own keys are locked; off, it
   sends nothing and the keys work again. **Export**: E or a click saves the current view to the export
@@ -164,9 +164,14 @@ dashed lines.
 **Markers**: double-click a trace to mark a sample (its time and value stay on the screen);
 right-click a marker to remove it.
 
-**Hold and history**: H holds the screen; ← and → step through the last records, the slider under
-the screen jumps anywhere in them, and **Resume** (or Esc) returns. Use this to catch a glitch
-the scope has already drawn over.
+**Hold and history**: H holds the screen; ← and → step through the last records and **Resume** (or
+Esc) returns. Use this to catch a glitch the scope has already drawn over.
+
+The **strip** under a held screen shows all records at once, each as a column from its lowest to its
+highest value with a lane for each channel, so that a dropout or a spike stands out among thousands.
+Point at it for the time and the values, click or drag to go there. A right-click finds the record
+with the highest or lowest value or the largest or smallest peak-peak. A long recording has all of it
+there, the part in memory a little lighter.
 
 ## 5. Setting up the scope
 
@@ -400,8 +405,8 @@ back to that state. A recalled setup never turns the generator output on.
 **Recording** (Record tab): **Start recording** writes every record as it arrives, raw and with its
 settings, straight to the disk for minutes or days, whatever the history keeps. **One file** is one
 compressed `.husbb` file: open it like a session, on any PC and without the scope, go to any place in
-it, measure, make figures, or write it out with **As CSV...**. A long one opens in parts of up to
-5000 records; the arrow keys and **Go to** lead from part to part. The file is safe up to the last
+it on the strip under the screen (section 4), measure, make figures, or write it out with **As CSV...**. A long one opens in parts of up to
+5000 records; the arrow keys and the strip lead from part to part. The file is safe up to the last
 few seconds even if the program or the computer stops. **CSV files** writes one CSV per record into a
 new folder instead, for other programs. **Stop after** ends it by itself, **Open the last** shows
 it, and **Always record when the scope is connected** (off at first) starts one with every

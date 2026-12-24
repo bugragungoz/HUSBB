@@ -74,7 +74,7 @@ kapattığınızda bir daha çıkmaz.
 - Görünümler: **Time**, **Time + FFT**, **FFT**, **XY**, **Graphs**, **Bode** (F tuşu sırayla
   geçer) ve **Figure** (bölüm 11).
 - **Hold** (H): osiloskop çalışmaya devam ederken ekranı dondurur; ok tuşları ve ekranın altındaki
-  kaydırıcı son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
+  şerit son kayıtlar arasında gezer. **Resume** (veya Esc) canlı kayıtlara döner.
 - **Live link**: açıkken HUSBB osiloskobu sürekli okur ve osiloskobun kendi tuşları kilitlidir;
   kapalıyken hiçbir şey göndermez, tuşlar yeniden çalışır. **Export**: E veya tek tık geçerli
   görünümü dışa aktarma klasörüne kaydeder, yanındaki ok Export menüsünü açar (bölüm 9). Dişli simgesi
@@ -169,9 +169,15 @@ iz üzerinde iki seviyedir. Kesikli çizgileri sürükleyin.
 **İşaretler**: bir örneği işaretlemek için ize çift tıklayın (zamanı ve değeri ekranda kalır);
 kaldırmak için işarete sağ tıklayın.
 
-**Tutma ve geçmiş**: H ekranı tutar; ← ve → son kayıtlar arasında gezer, ekranın altındaki
-kaydırıcı herhangi birine atlar, **Resume** (veya Esc) geri döner. Osiloskobun üzerine çoktan
-yenisini çizdiği bir aksaklığı yakalamak için kullanın.
+**Tutma ve geçmiş**: H ekranı tutar; ← ve → son kayıtlar arasında gezer, **Resume** (veya Esc) geri
+döner. Osiloskobun üzerine çoktan yenisini çizdiği bir aksaklığı yakalamak için kullanın.
+
+Tutulan ekranın altındaki **şerit** bütün kayıtları bir arada gösterir: her kayıt, en düşük
+değerinden en yükseğine bir sütundur ve her kanalın kendi satırı vardır. Böylece binlerce kaydın
+içindeki tek bir kesinti ya da sıçrama göze çarpar. Üzerine gelince zamanı ve değerleri yazar;
+tıklamak ya da sürüklemek oraya götürür. Sağ tık en yüksek ya da en düşük değerli, tepeden tepeye en
+büyük ya da en küçük kaydı bulur. Uzun bir kaydın tamamı şerittedir, bellekteki kısmı biraz daha açık
+renktedir.
 
 ## 5. Osiloskobu ayarlama
 
@@ -416,7 +422,7 @@ ayarlarıyla doğrudan diske yazar; dakikalarca ya da günlerce, geçmişin ne k
 **One file** sıkıştırılmış tek bir `.husbb` dosyasıdır: oturum gibi, herhangi bir bilgisayarda ve
 osiloskop olmadan açılır; istediğiniz yerine gidip ölçebilir, figür yapabilir ya da **As CSV...** ile
 CSV'ye dökebilirsiniz. Uzun bir kayıt en çok 5000 kayıtlık parçalar hâlinde açılır; ok tuşları ve
-**Go to** parçadan parçaya geçer. Program ya da bilgisayar kapansa bile son birkaç saniyeye kadar
+ekranın altındaki şerit (bölüm 4) parçadan parçaya geçer. Program ya da bilgisayar kapansa bile son birkaç saniyeye kadar
 yazılanlar durur. **CSV files** ise başka programlar için yeni bir klasöre kayıt başına bir CSV yazar.
 **Stop after** kaydı kendiliğinden bitirir, **Open the last** son kaydı açar; **Always record when the
 scope is connected** (başta kapalı) her bağlantıda kaydı kendisi başlatır, ham veri sonradan gerektiğinde

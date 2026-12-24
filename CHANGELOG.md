@@ -16,6 +16,10 @@ remote control, CAN, LIN and 1-Wire decoding, undo, and four more themes, among 
   keeps. It opens like a session, without the scope and in parts when it is long, and a damaged or
   cut-off file opens up to the damage. It stops after a time if you like, can start with every
   connection (*Always record*, off at first), and a session or a recording can be written out as CSV.
+- **All records at a glance.** The strip under a held screen draws every record of the history, a
+  session or a long recording from its lowest to its highest value: a spike or a dropout among
+  thousands is seen and one click away, and a right-click finds the highest, the lowest and the
+  largest.
 - **A part of the screen, marked by dragging.** The screen is held, and the part goes into a figure,
   fills the screen, is measured, or is saved as CSV.
 - **Images say who made them.** PNG (EXIF, XMP and text), SVG and PDF files carry the author, the

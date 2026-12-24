@@ -308,6 +308,20 @@ impl Recording {
         }
         Ok(out)
     }
+
+    /// Goes through all records from the first to the last, a block at a time: `take` has the number
+    /// of the first of them, and says whether to go on. Damaged blocks are left out.
+    pub fn scan(&self, mut take: impl FnMut(u64, &[Record]) -> bool) -> Result<(), SessionError> {
+        let mut file = File::open(&self.path)?;
+        for b in &self.blocks {
+            match unpack(&mut file, b) {
+                Ok(s) if !take(b.first, &s.records) => return Ok(()),
+                Ok(_) | Err(SessionError::Damaged(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -374,6 +388,14 @@ mod tests {
         let r = Recording::open(&path).unwrap();
         assert_eq!(r.read(0, 64, usize::MAX).unwrap().len(), 64);
         assert!(matches!(r.read(64, 64, usize::MAX), Err(SessionError::Damaged(_))));
+        // going through all of it leaves the damaged block out
+        let mut seen = Vec::new();
+        r.scan(|first, records| {
+            seen.push((first, records.len()));
+            true
+        })
+        .unwrap();
+        assert_eq!(seen, [(0, 64), (128, 2)]);
         // not one at all, and one stopped before its first record
         std::fs::write(&path, b"something").unwrap();
         assert!(!is_recording(&path) && matches!(Recording::open(&path), Err(SessionError::NotASession)));

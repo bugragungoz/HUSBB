@@ -218,6 +218,8 @@ mod tests {
         let all = texts(&s);
         let at = |t: &str| all.iter().find(|(s, _)| s.starts_with(t)).unwrap_or_else(|| panic!("{t} in {all:?}")).1;
         assert!(at("160")[1] > plot.y1 && at("t_s = 700")[1] > plot.y1);
+        // the read-out has it by the same name
+        assert!(fig.readout_lines(&Look::light())[0].starts_with("t_s = 700"), "{:?}", fig.readout_lines(&Look::light()));
         // 63.2 % of 3 V, beside the axis
         let v = at("1.896");
         assert!(v[0] < plot.x0 && (v[1] - s.frame.py(1.896)).abs() < 10.0 * s.frame.k);

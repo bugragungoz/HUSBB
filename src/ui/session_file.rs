@@ -50,8 +50,8 @@ pub struct OpenSession {
 pub enum Job {
     Saved(PathBuf, Result<usize, SessionError>),
     Opened(PathBuf, Result<(Session, Option<Part>), SessionError>),
-    /// Another part of the open recording, held at its first record or its last.
-    Moved(Part, bool, Result<Vec<Record>, SessionError>),
+    /// Another part of the open recording, and the number of the record to hold.
+    Moved(Part, u64, Result<Vec<Record>, SessionError>),
     /// The records as CSV files in a folder.
     Tables(Result<(PathBuf, u64), std::io::Error>),
 }
@@ -133,18 +133,23 @@ pub fn read(path: &Path) -> Result<(Session, Option<Part>), SessionError> {
     Ok((Session { written_by: of.written_by.clone(), setup: of.setup.clone(), records }, Some(Part { of: Arc::new(of), first: 0 })))
 }
 
-/// Reads the part of the open recording from record `first` on in the background; the screen then
-/// holds its first record, or its last.
-pub fn go_to_part(app: &mut HusbbApp, first: u64, at_end: bool) {
+/// Reads the part of the open recording from record `first` on in the background, or from `hold`
+/// where it would not reach that far; the screen then holds the record `hold`.
+fn go_to_part(app: &mut HusbbApp, first: u64, hold: u64) {
     let Some(of) = app.session.as_ref().and_then(|s| s.part.as_ref()).map(|p| p.of.clone()) else { return };
     if app.session_job.is_some() {
         return;
     }
-    let first = first.min(of.records().saturating_sub(1));
+    let hold = hold.min(of.records().saturating_sub(1));
+    let mut first = first.min(hold);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let r = of.read(first, PART, PART_BYTES);
-        let _ = tx.send(Job::Moved(Part { of, first }, at_end, r));
+        let mut r = of.read(first, PART, PART_BYTES);
+        if r.as_ref().is_ok_and(|r| first + r.len() as u64 <= hold) {
+            first = hold;
+            r = of.read(first, PART, PART_BYTES);
+        }
+        let _ = tx.send(Job::Moved(Part { of, first }, hold, r));
     });
     app.session_job = Some(rx);
 }
@@ -155,13 +160,23 @@ pub fn next_part(app: &mut HusbbApp, forward: bool) -> bool {
     let Some(p) = app.session.as_ref().and_then(|s| s.part.as_ref()) else { return false };
     let (first, n) = (p.first, app.pipe.history.len() as u64);
     if forward && first + n < p.of.records() {
-        go_to_part(app, first + n, false);
+        go_to_part(app, first + n, first + n);
         true
     } else if !forward && first > 0 {
-        go_to_part(app, first.saturating_sub(n.max(1)), true);
+        go_to_part(app, first.saturating_sub(n.max(1)), first - 1);
         true
     } else {
         false
+    }
+}
+
+/// Holds record `n` of all there are, counted from 0: at once when it is in memory, else once the
+/// part of the recording around it is read.
+pub fn go_to(app: &mut HusbbApp, n: u64) {
+    let first = app.session.as_ref().and_then(|s| s.part.as_ref()).map_or(0, |p| p.first);
+    match n.checked_sub(first).and_then(|i| app.pipe.history.get(i as usize)) {
+        Some(s) => app.hold = Some(Held::History(s.frame.seq)),
+        None => go_to_part(app, n.saturating_sub(PART as u64 / 4), n),
     }
 }
 
@@ -284,7 +299,7 @@ pub fn poll(app: &mut HusbbApp) {
             app.snack(format!("Saved {n} records to {}", path.display()));
         }
         Job::Opened(path, Ok((s, part))) => install(app, &path, s, part),
-        Job::Moved(part, at_end, Ok(records)) => move_to(app, part, at_end, records),
+        Job::Moved(part, hold, Ok(records)) => move_to(app, part, hold, records),
         Job::Tables(Ok((dir, n))) => app.snack(format!("Wrote {n} CSV files to {}", dir.display())),
         Job::Tables(Err(e)) => app.snack(format!("Error: the CSV files: {e}")),
         Job::Saved(path, Err(e)) | Job::Opened(path, Err(e)) => app.snack(format!("Error: {}: {e}", file_name(&path))),
@@ -310,7 +325,7 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session, part: Option<Part>) 
     let span_s = s.span_s();
     let t0 = s.records.first().map_or_else(chrono::Local::now, |r| r.at);
     let n = s.records.len();
-    show(app, s.records, 0, false);
+    show(app, s.records, 0, 0);
     let name = file_name(path);
     let said = match &part {
         Some(p) if p.of.cut => format!("Opened {name}: {} records over {}; its end was cut off", p.of.records(), duration(p.of.span_s())),
@@ -323,29 +338,29 @@ pub fn install(app: &mut HusbbApp, path: &Path, s: Session, part: Option<Part>) 
     app.remember(path);
 }
 
-/// The records in place of those in memory, numbered from `first`, the first or the last held.
-fn show(app: &mut HusbbApp, records: Vec<Record>, first: u64, at_end: bool) {
+/// The records in place of those in memory, numbered from `first`, the one with the number `hold` held.
+fn show(app: &mut HusbbApp, records: Vec<Record>, first: u64, hold: u64) {
     let now = Instant::now();
     let mut pipe = Pipeline::default();
     pipe.history_cap = app.prefs.history_cap;
     let seq = |i: usize| SEQ_BASE + first + i as u64;
-    let last = records.len().saturating_sub(1);
+    let held = (hold.saturating_sub(first) as usize).min(records.len().saturating_sub(1));
     pipe.history =
         records.into_iter().enumerate().map(|(i, r)| Stored { frame: Frame { acq: r.acq, settings: r.settings, changed_at: now, seq: seq(i) }, at: r.at }).collect();
     app.pipe = pipe;
-    app.hold = Some(Held::History(seq(if at_end { last } else { 0 })));
+    app.hold = Some(Held::History(seq(held)));
     app.held_cache = None;
     app.limits.reset_counts();
 }
 
 /// Another part of the open recording; the settings stay as they are.
-fn move_to(app: &mut HusbbApp, part: Part, at_end: bool, records: Vec<Record>) {
+fn move_to(app: &mut HusbbApp, part: Part, hold: u64, records: Vec<Record>) {
     let Some(t0) = records.first().map(|r| r.at) else { return };
     // (closed, or another file opened, in the meantime)
     if !app.session.as_ref().and_then(|s| s.part.as_ref()).is_some_and(|p| Arc::ptr_eq(&p.of, &part.of)) {
         return;
     }
-    show(app, records, part.first, at_end);
+    show(app, records, part.first, hold);
     if let Some(s) = &mut app.session {
         (s.t0, s.analysed, s.basis, s.part) = (t0, 0, None, Some(part));
     }

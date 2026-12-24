@@ -145,6 +145,11 @@ impl Figure {
             let symbol = |unit: &str| if mixed { other } else { letter(unit, other) };
             let at = |i: usize, value: f64, unit: &str| {
                 let name = self.cursor_name(i);
+                // (one named at the axis has that name here too)
+                let own = self.cursors.get(i).filter(|c| c.tag && !look.hantek).map_or("", |c| c.name.trim());
+                if !own.is_empty() {
+                    return equation(own.to_string(), fmt(value, unit));
+                }
                 equation(if look.hantek { format!("{name}{on_scope}") } else { format!("{}_{name}", symbol(unit)) }, fmt(value, unit))
             };
             let place = |&(i, c): &(usize, &Cursor)| -> Vec<Cell> {

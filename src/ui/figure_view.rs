@@ -3014,6 +3014,7 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         look_of(ui, n, ch);
     } else if kind == NoteKind::Band {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
             let mut shade = !n.bare;
             if widgets::check(ui, &mut shade, "Shade").changed() {
                 n.bare = !shade;
