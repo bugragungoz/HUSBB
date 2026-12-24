@@ -6,8 +6,9 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sens
 
 use husbb::harmonics::{Harmonic, Harmonics};
 use husbb::measure::{ceil_125, si, si_sig, typeset};
+use husbb::standards::{Standard, Verdict};
 
-use super::analysis::{Derived, FftCfg, Level, Source};
+use super::analysis::{Derived, FftCfg, HarmCfg, Level, Source};
 use super::screen::{self, ScreenAction, text_panel};
 use super::spectrum_view::{self, BESIDE_LIST, BOTTOM, Extras, LEFT, RIGHT, SpecView, TOP};
 use super::theme;
@@ -34,6 +35,21 @@ pub fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
         Level::Rms => l.rms,
         Level::Db => 20.0 * h.share(l).max(1e-9).log10(),
     }
+}
+
+/// The limit that `s` has for harmonic `k` of a signal in `unit`, as the bars show levels.
+fn limit_level(s: Standard, kind: Level, h: &Harmonics, unit: &str, k: usize) -> Option<f64> {
+    let share = |rms: f64| rms / h.base().rms;
+    s.allowed(h, unit, k).map(|rms| match kind {
+        Level::Percent => 100.0 * share(rms),
+        Level::Rms => rms,
+        Level::Db => 20.0 * share(rms).max(1e-9).log10(),
+    })
+}
+
+/// What `s` says of each of the sources that it is for.
+fn verdicts<'a>(s: Standard, shown: &[Of<'a>], units: &[&str]) -> Vec<(Of<'a>, Verdict)> {
+    shown.iter().zip(units).filter_map(|(o, unit)| Some((*o, s.check(&o.1, unit)?))).collect()
 }
 
 /// A distortion, a ratio, as its number of percent: three digits, no more than three of them
@@ -192,6 +208,12 @@ pub fn columns(d: &Derived, of: &[Of], orders: usize) -> (Vec<String>, Vec<Vec<f
         }
         names.extend([format!("{name}_{}rms", if unit.is_empty() { String::new() } else { unit.to_string() }), format!("{name}_percent"), format!("{name}_phase_deg")]);
         columns.extend([each(&|l| l.rms), each(&|l| 100.0 * h.share(l)), each(&|l| l.phase)]);
+        // (what is allowed of each, in the unit of its level)
+        let limits = d.cfg.fft.harmonics.limits;
+        if (2..=lines).any(|k| limits.allowed(h, unit, k).is_some()) {
+            names.push(format!("{name}_limit_{unit}rms"));
+            columns.push((1..=lines).map(|k| limits.allowed(h, unit, k).unwrap_or(f64::NAN)).collect());
+        }
     }
     (names, columns)
 }
@@ -202,7 +224,9 @@ pub fn summary(d: &Derived, of: &[Of]) -> Vec<String> {
         let unit = d.trace(*s).map_or("V", |t| t.unit);
         let thd = h.thd().map_or(String::new(), |_| format!("  THD {}", typeset(&thd_of(h))));
         let count = format!("{} period{}", h.periods, if h.periods == 1 { "" } else { "s" });
-        format!("Harmonics of {}: fundamental {}  {} RMS{thd}  DC {}  over {count}", s.label(), si(h.f0, "Hz"), si(h.lines[0].rms, unit), si(h.dc, unit))
+        let limits = d.cfg.fft.harmonics.limits;
+        let limits = limits.check(h, unit).map_or(String::new(), |v| format!("  {}: {}", limits.name(), v.text()));
+        format!("Harmonics of {}: fundamental {}  {} RMS{thd}  DC {}  over {count}{limits}", s.label(), si(h.f0, "Hz"), si(h.lines[0].rms, unit), si(h.dc, unit))
     };
     let combined = (d.spectra_averaged > 1).then(|| format!("Harmonics: {} records combined", d.spectra_averaged));
     of.iter().copied().map(line).chain(combined).collect()
@@ -247,6 +271,14 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, update_figure:
             }
         }
         ui.weak("Any other in Analysis, Spectrum");
+    });
+    ui.menu_button("Limits", |ui| {
+        for s in Standard::ALL {
+            if ui.add(egui::Button::new(s.label()).selected(h.limits == s)).on_hover_text(s.about()).clicked() {
+                h.limits = s;
+                ui.close();
+            }
+        }
     });
     spectrum_view::combine_menu(ui, cfg);
     ui.separator();
@@ -359,8 +391,10 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         }
     }
     paint_bars(&p, &bars, &scale, h.level, &shown);
-    values(&p, &bars, &scale, h.level, &shown, &units);
-    orders(&p, &bars, pointed.or(st.kept), seen(&first.1));
+    let verdicts = verdicts(h.limits, &shown, &units);
+    limits(&p, &bars, &scale, &h, &shown, &units);
+    values(&p, &bars, &scale, &h, &shown, &units);
+    orders(&p, &bars, pointed.or(st.kept), seen(&first.1), |k| shown.iter().zip(&units).any(|((_, x), unit)| h.limits.is_over(x, unit, k)));
 
     if beside {
         table.paint(&p, column, &rows, [pointed, st.kept]);
@@ -384,7 +418,24 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         Level::Db => h.depth != 60.0,
         _ => h.top != 1.0,
     };
+    let limits = (h.limits != Standard::Off).then(|| match &verdicts[..] {
+        [] => {
+            let need = if h.limits == Standard::Iec61000 && !units.contains(&"A") { "needs a channel in amperes" } else { "nothing here to hold against it" };
+            (format!("{}: {need}", h.limits.label()), t.muted)
+        }
+        all => {
+            let one = |((s, _), v): &(Of, Verdict)| if shown.len() > 1 { format!("{} {}", s.display(), v.text()) } else { v.text() };
+            let color = if all.iter().all(|(_, v)| v.passed()) { t.ink } else { t.stop };
+            let long = format!("{}: {}", h.limits.label(), all.iter().map(one).collect::<Vec<_>>().join("; "));
+            // (where that is too long for the line)
+            let word = if color == t.ink { "within" } else { "over" };
+            let room = right - x - 18.0;
+            let fits = p.layout_no_wrap(long.clone(), theme::mono(11.0), color).size().x < room;
+            (if fits { long } else { format!("{}: {word}", h.limits.label()) }, color)
+        }
+    });
     let notes = [
+        limits,
         zoomed.then(|| ("double-click: the whole scale".to_string(), t.faint)),
         (!without.is_empty()).then(|| (without.join(", "), t.muted)),
         (d.spectra_averaged > 0).then(|| (format!("{} records", d.spectra_averaged), t.muted)),
@@ -398,7 +449,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         }
     }
     if let (Some(k), Some(at)) = (pointed, pointer.filter(|at| bars.order_at(*at).is_some())) {
-        read_out(&p, &bars, at, k, &shown, &units);
+        read_out(&p, &bars, at, k, &shown, &units, h.limits);
     }
     (outer, action)
 }
@@ -451,7 +502,7 @@ fn grid(p: &egui::Painter, scale: &Scale, kind: Level, unit: &str) {
 }
 
 /// The numbers under the bars; `last` is the last one the record reaches.
-fn orders(p: &egui::Painter, bars: &Bars, pointed: Option<usize>, last: usize) {
+fn orders(p: &egui::Painter, bars: &Bars, pointed: Option<usize>, last: usize, over: impl Fn(usize) -> bool) {
     let t = theme::p();
     let y = bars.plot.bottom() + 4.0;
     let step = [1, 2, 4, 8].into_iter().find(|s| bars.pitch() * *s as f32 >= 19.0).unwrap_or(8);
@@ -461,7 +512,13 @@ fn orders(p: &egui::Painter, bars: &Bars, pointed: Option<usize>, last: usize) {
         // the one pointed at takes the place of those beside it
         let covered = pointed.is_some_and(|o| o != k && (bars.centre(o) - bars.centre(k)).abs() < 17.0);
         if own || (k - 1) % step == 0 && !covered {
-            let color = if own { t.ink } else { t.faint };
+            let color = if over(k) {
+                t.stop
+            } else if own {
+                t.ink
+            } else {
+                t.faint
+            };
             p.text(pos2(bars.centre(k), y), Align2::CENTER_TOP, k.to_string(), theme::mono(10.5), color);
         }
     }
@@ -510,6 +567,33 @@ fn paint_bars(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown:
     p.line_segment([pos2(scale.plot.left(), bottom), pos2(scale.plot.right(), bottom)], Stroke::new(1.0, t.muted));
 }
 
+/// The most that is allowed of harmonic `k` on the scale: a line across the bar of each source that
+/// there is a limit for.
+fn limit_lines(bars: &Bars, scale: &Scale, cfg: &HarmCfg, shown: &[Of], units: &[&str], k: usize) -> Vec<[Pos2; 2]> {
+    let line = |(i, ((_, h), unit)): (usize, (&Of, &&str))| {
+        let v = limit_level(cfg.limits, cfg.level, h, unit, k).filter(|v| *v > scale.lo && !scale.cuts(*v))?;
+        let (l, r) = bars.bar(k, i);
+        // (seen beside the bar as well as on it)
+        let (y, out) = (scale.y(v), ((bars.pitch() - (r - l)) / 2.0).clamp(1.0, 4.0) / shown.len() as f32);
+        Some([pos2(l - out, y), pos2(r + out, y)])
+    };
+    shown.iter().zip(units).enumerate().filter_map(line).collect()
+}
+
+fn limits(p: &egui::Painter, bars: &Bars, scale: &Scale, cfg: &HarmCfg, shown: &[Of], units: &[&str]) {
+    let t = theme::p();
+    let last = shown.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(bars.orders);
+    for ends in (2..=last).flat_map(|k| limit_lines(bars, scale, cfg, shown, units, k)) {
+        p.line_segment(ends, Stroke::new(4.0, t.screen));
+        p.line_segment(ends, Stroke::new(1.6, t.ink));
+    }
+}
+
+/// Points down at what is over its limit.
+fn over_mark(p: &egui::Painter, c: Pos2) {
+    p.add(Shape::convex_polygon(vec![c + vec2(-4.0, -3.0), c + vec2(4.0, -3.0), c + vec2(0.0, 4.0)], theme::p().stop, Stroke::NONE));
+}
+
 /// Finds room for the labels `at` over the bars of one order, from left to right: each where it
 /// is, or as little aside as clears its neighbours and what is not `free`, with the middle of its
 /// bar still under it. `None` when one of them has none.
@@ -544,6 +628,7 @@ struct Label {
     r: Rect,
     text: String,
     cut: bool,
+    color: Color32,
 }
 
 /// Room for the labels of one order, from left to right: for all of them, or else for the highest
@@ -552,7 +637,7 @@ fn over_bars(labels: Vec<Label>, free: impl Fn(Rect) -> bool) -> Vec<Label> {
     let mut all: Vec<Label> = Vec::new();
     for l in labels {
         match all.last_mut() {
-            Some(a) if a.text == l.text && a.cut == l.cut && (a.r.top() - l.r.top()).abs() < 2.0 => {
+            Some(a) if a.text == l.text && a.cut == l.cut && a.color == l.color && (a.r.top() - l.r.top()).abs() < 2.0 => {
                 let bar = (a.bar.0, l.bar.1);
                 let r = if l.cut { l.r } else { l.r.translate(vec2((bar.0 + bar.1) / 2.0 - l.r.center().x, 0.0)) };
                 *a = Label { bar, r, ..l };
@@ -570,8 +655,8 @@ fn over_bars(labels: Vec<Label>, free: impl Fn(Rect) -> bool) -> Vec<Label> {
 }
 
 /// The levels over the bars, the strongest first, where they cover neither a bar nor each other.
-fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[Of], units: &[&str]) {
-    let t = theme::p();
+fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, cfg: &HarmCfg, shown: &[Of], units: &[&str]) {
+    let (t, kind) = (theme::p(), cfg.level);
     let font = theme::mono(10.0);
     let fine = scale.hi < 5.0;
     let last = shown.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(bars.orders);
@@ -592,9 +677,11 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[O
     let mut order: Vec<usize> = (1..=last).filter(|k| height(*k).is_finite()).collect();
     order.sort_by(|a, b| height(*b).total_cmp(&height(*a)));
     for k in order {
+        let lines = limit_lines(bars, scale, cfg, shown, units, k);
         let labels: Vec<Label> = (0..shown.len())
             .filter_map(|i| {
                 let (v, _) = top_of(k, i)?;
+                let color = if cfg.limits.is_over(&shown[i].1, units[i], k) { t.stop } else { t.ink };
                 let text = match kind {
                     Level::Percent if v > 99.95 => format!("{v:.0}"),
                     Level::Percent => percent(v, fine),
@@ -609,9 +696,16 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[O
                     // beside a bar that runs off the top
                     at = Align2::LEFT_TOP.anchor_size(pos2(r + 3.0, scale.plot.top() + 2.0), size);
                 }
+                // over a limit that would run through it
+                let through = |at: &Rect| lines.iter().find(|[a, b]| at.expand(2.0).intersects(Rect::from_two_pos(*a, *b))).copied();
+                for _ in 0..lines.len() {
+                    if let Some([a, _]) = through(&at) {
+                        at = at.translate(vec2(0.0, a.y - 3.0 - at.bottom()));
+                    }
+                }
                 // (the first and the last one may stand a little to the side)
                 let aside = (scale.plot.left() + 1.0 - at.left()).max(0.0) - (at.right() - scale.plot.right() + 1.0).max(0.0);
-                Some(Label { bar: (l, r), r: at.translate(vec2(aside, 0.0)), text, cut })
+                Some(Label { bar: (l, r), r: at.translate(vec2(aside, 0.0)), text, cut, color })
             })
             .collect();
         let free = |r: Rect| {
@@ -620,14 +714,14 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, kind: Level, shown: &[O
         };
         let placed = over_bars(labels, free);
         for l in placed {
-            p.text(l.r.min, Align2::LEFT_TOP, l.text, font.clone(), t.ink);
+            p.text(l.r.min, Align2::LEFT_TOP, l.text, font.clone(), l.color);
             taken.push(l.r);
         }
     }
 }
 
 /// All about one order, beside the pointer.
-fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], units: &[&str]) {
+fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], units: &[&str], limits: Standard) {
     let main = &shown[0].1;
     let own = shown.iter().any(|(_, h)| (h.f0 / main.f0 - 1.0).abs() > 1e-3);
     let mut lines = vec![(if own { format!("H{k}") } else { format!("H{k}   {}", si(k as f64 * main.f0, "Hz")) }, theme::p().ink)];
@@ -637,6 +731,12 @@ fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], un
         let db = level_of(Level::Db, h, l);
         let (share, volts) = (percent(100.0 * h.share(l), true), si_sig(l.rms, unit, 3, false));
         lines.push((format!("{:<4} {share:>6}%  {volts:>7}  {:>7}  {:>5}{f}", s.display(), format!("{db:.1}dB"), phase_text(h, l)), s.color()));
+        if let Some(most) = limits.allowed(h, unit, k) {
+            let over = limits.is_over(h, unit, k);
+            let (share, volts) = (percent(100.0 * most / h.base().rms, true), si_sig(most, unit, 3, false));
+            let color = if over { theme::p().stop } else { theme::p().muted };
+            lines.push((format!("{:<4} {share:>6}%  {volts:>7}  {}", "most", if over { "over the limit" } else { "allowed" }), color));
+        }
     }
     let right_side = at.x + 300.0 < bars.plot.right();
     let below = at.y < bars.plot.center().y;
@@ -679,6 +779,11 @@ impl Table<'_> {
         }
     }
 
+    /// One of the sources has more of harmonic `k` than is allowed.
+    fn is_over(&self, k: usize) -> bool {
+        self.shown.iter().zip(self.units).any(|((_, h), unit)| self.cfg.harmonics.limits.is_over(h, unit, k))
+    }
+
     /// Where the rows of the table go and which orders they show: those worth listing, the
     /// strongest when there is no room for all, in their order.
     fn rows(&self, column: Rect) -> Vec<(Rect, usize)> {
@@ -687,8 +792,9 @@ impl Table<'_> {
         let last = self.shown.iter().map(|(_, h)| h.lines.len()).max().unwrap_or(0).min(self.cfg.harmonics.orders);
         // a thousandth is what an oscilloscope of 8 bits can tell
         let least = if self.cfg.harmonics.top <= 0.02 { 1e-4 } else { 1e-3 };
-        let mut orders: Vec<usize> = (1..=last).filter(|k| *k == 1 || share(*k) >= least).collect();
-        orders.sort_by(|a, b| share(*b).total_cmp(&share(*a)));
+        let mut orders: Vec<usize> = (1..=last).filter(|k| *k == 1 || share(*k) >= least || self.is_over(*k)).collect();
+        // (first those over a limit)
+        orders.sort_by(|a, b| self.is_over(*b).cmp(&self.is_over(*a)).then(share(*b).total_cmp(&share(*a))));
         orders.truncate(room);
         orders.sort_unstable();
         let top = column.top() + PAD + NAMES + THD + figures as f32 * ROW + 12.0 + ROW;
@@ -717,11 +823,15 @@ impl Table<'_> {
             p.text(at, align, s, font.clone(), c);
         };
         let mut y = panel.top() + PAD - 2.0;
+        let thd_color = |i: usize| {
+            let v = self.cfg.harmonics.limits.check(&self.shown[i].1, self.units[i]);
+            if v.is_some_and(|v| v.thd_over) { t.stop } else { t.ink }
+        };
         // the names and the THD
         if one {
             let (s, h) = self.shown[0];
             text(pos2(left, y), Align2::LEFT_TOP, s.display(), &bold(12.5), s.color());
-            let r = p.text(pos2(left, y + NAMES - 3.0), Align2::LEFT_TOP, typeset(&thd_of(h)), bold(18.0), t.ink);
+            let r = p.text(pos2(left, y + NAMES - 3.0), Align2::LEFT_TOP, typeset(&thd_of(h)), bold(18.0), thd_color(0));
             text(pos2(r.right() + 8.0, r.bottom() - 3.0), Align2::LEFT_BOTTOM, "THD".into(), &small, t.muted);
         } else {
             text(pos2(left, y + NAMES + 4.0), Align2::LEFT_TOP, "THD".into(), &small, t.muted);
@@ -729,7 +839,7 @@ impl Table<'_> {
                 let g = p.layout_no_wrap(clipped(&s.display(), if n == 2 { 11 } else { 7 }), bold(12.5), s.color());
                 p.galley(pos2(edge(i) - g.size().x, y), g, s.color());
                 let thd = thd_of(h);
-                text(pos2(edge(i), y + NAMES), Align2::RIGHT_TOP, thd, &bold(if n == 2 { 15.0 } else { 13.0 }), t.ink);
+                text(pos2(edge(i), y + NAMES), Align2::RIGHT_TOP, thd, &bold(if n == 2 { 15.0 } else { 13.0 }), thd_color(i));
             }
         }
         y += NAMES + THD;
@@ -787,7 +897,11 @@ impl Table<'_> {
                 }
             }
             let y = r.top() + 1.0;
+            let over = |h: &Harmonics, unit: &str| self.cfg.harmonics.limits.is_over(h, unit, *k);
             text(pos2(left, y), Align2::LEFT_TOP, k.to_string(), &mono, t.muted);
+            if self.is_over(*k) {
+                over_mark(p, pos2(left + 24.0, r.center().y));
+            }
             let number = |h: &Harmonics, l: &Harmonic, unit: &str, kind: Level| match kind {
                 Level::Percent => percent(100.0 * h.share(l), fine),
                 Level::Db => format!("{:.1}", level_of(Level::Db, h, l) + 0.0),
@@ -798,12 +912,12 @@ impl Table<'_> {
                 let Some(l) = h.line(*k) else { continue };
                 let share = if kind == Level::Db { Level::Db } else { Level::Percent };
                 for (x, s) in thirds.into_iter().zip([number(h, l, unit, share), volts(l.rms, unit), phase_text(h, l)]) {
-                    text(pos2(x, y), Align2::RIGHT_TOP, s, &mono, t.ink);
+                    text(pos2(x, y), Align2::RIGHT_TOP, s, &mono, if over(h, unit) { t.stop } else { t.ink });
                 }
             } else {
                 for (i, ((_, h), unit)) in self.shown.iter().zip(self.units).enumerate() {
                     let s = h.line(*k).map_or(String::new(), |l| number(h, l, unit, kind));
-                    text(pos2(edge(i), y), Align2::RIGHT_TOP, s, &mono, t.ink);
+                    text(pos2(edge(i), y), Align2::RIGHT_TOP, s, &mono, if over(h, unit) { t.stop } else { t.ink });
                 }
             }
         }
@@ -935,6 +1049,7 @@ mod tests {
             r: Rect::from_min_size(pos2(x - 12.0, top), vec2(24.0, 12.0)),
             text: text.into(),
             cut: false,
+            color: Color32::WHITE,
         };
         let texts = |l: &[Label]| l.iter().map(|l| (l.text.clone(), l.r.center().x)).collect::<Vec<_>>();
         // three of 100 % are one over the middle one, two with other values in between are not
@@ -957,5 +1072,23 @@ mod tests {
         }
         assert_eq!(Table::plan(480.0).0, 3);
         assert!(Table::plan(200.0).1 >= 4);
+    }
+
+    #[test]
+    fn limits_are_in_the_file_and_in_the_unit_of_the_bars() {
+        use super::super::analysis::tests::{square, taken_apart};
+        let mut d = taken_apart(square(1000.0, 2.0), |_| 0.0, husbb::dsp::MathOp::Off);
+        let of: Vec<Of> = d.harmonics.iter().collect();
+        assert!(!columns(&d, &of, 25).0.iter().any(|n| n.contains("limit")));
+        d.cfg.fft.harmonics.limits = Standard::En50160;
+        let of: Vec<Of> = d.harmonics.iter().take(1).collect();
+        let (names, cols) = columns(&d, &of, 30);
+        let limit = &cols[names.iter().position(|n| n == "ch1_limit_Vrms").unwrap()];
+        let h = &of[0].1;
+        assert!(limit[0].is_nan() && limit[25].is_nan() && (limit[2] - 0.05 * h.lines[0].rms).abs() < 1e-12);
+        assert!(summary(&d, &of)[0].ends_with("EN 50160:2010: 12 harmonics, THD over"), "{:?}", summary(&d, &of));
+        let level = |kind| limit_level(Standard::En50160, kind, h, "V", 3).unwrap();
+        assert!((level(Level::Percent) - 5.0).abs() < 1e-9 && (level(Level::Db) + 26.02).abs() < 0.01 && level(Level::Rms) == limit[2]);
+        assert!(limit_level(Standard::Iec61000, Level::Rms, h, "V", 3).is_none());
     }
 }

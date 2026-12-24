@@ -12,6 +12,7 @@ use husbb::props::{Prop, Value};
 use husbb::record::{MeasureLog, WaveRecorder, Waveform};
 use husbb::scope::{Slope, Sweep};
 use husbb::spectrum::{Combine, Window};
+use husbb::standards::Standard;
 
 use super::analysis::{AcqMode, Derived, FftSpan, Gate, Level, MeasItem, MeasKind, Persist, Protocol, Source, format_value};
 use super::controls::{self, current_word, reply_on};
@@ -516,6 +517,10 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             widgets::row(ui, "Height", |ui| {
                 widgets::segmented(ui, &mut h.level, &[(Level::Percent, "%"), (Level::Rms, "RMS"), (Level::Db, "dB")]);
             });
+            widgets::row(ui, "Limits", |ui| {
+                let items: Vec<(Standard, String)> = Standard::ALL.iter().map(|&s| (s, s.label().to_string())).collect();
+                widgets::combo(ui, "harm_limits", &mut h.limits, 150.0, &items);
+            });
         }
         // (the spectrum's list and the THD measured go by one that is told as well)
         if bars || p.fft.harmonics.f0.is_some() {
@@ -589,7 +594,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
         widgets::about(
             ui,
             if bars {
-                "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again."
+                "Taken over whole periods of the main trace: each bar is one multiple of its fundamental. The wheel makes small harmonics larger, a double-click shows the whole scale again. Limits puts a line across each bar at the most a standard allows: EN 50160 (2010) for the voltage of the mains, IEC 61000-3-2 class A for the current of a device, on a channel in amperes."
             } else {
                 "Harmonics follows the source the peaks are of, up to its 10th. The wheel zooms, a drag moves along, a double-click goes back or switches the span; Shift+wheel moves the dB scale."
             },

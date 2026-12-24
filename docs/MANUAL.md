@@ -330,6 +330,13 @@ harmonic, with its value over it.
   **Fundamental** (50 Hz, 60 Hz or any other in the Analysis tab or the right-click menu); **Find**
   goes back to looking for it.
 - **Several records**: **Combine** averages 4, 16 or 64 of them, or holds the highest.
+- **Limits** (the Analysis tab, the right-click menu or the search) puts a line across each bar at the
+  most a standard allows. What is over it is red, in the table with a mark, and the line above the
+  bars says which harmonics these are. *EN 50160* is for the voltage of the low-voltage mains, up to
+  the 25th harmonic, with a THD of 8 % at most. *IEC 61000-3-2* (class A) is for the current a device
+  draws from the mains, in amperes up to the 40th; it needs a channel set to a current probe or a
+  shunt. *Within, 4 in the noise* means that four of the limits are lower than what the noise of the
+  record can hide.
 - **Taking it along**: **Copy the table** (right-click) for a spreadsheet, **Export** (E, or
   *Harmonics as CSV* in its menu) for a file with order, frequency, RMS, percent and phase up to the
   50th, **Send to figure** for a report (section 11).
@@ -337,6 +344,13 @@ harmonic, with its value over it.
 Let the signal take most of the height of the screen (V/div): small harmonics need all of the scope's
 8 bits. Its converter also adds some distortion of its own; the harmonics of a clean sine show how
 much.
+
+The limits show at a glance where a signal stands; they are no test of conformity, which the
+standards describe with 10-minute means over a week, or a set-up of its own. Those of EN 50160 are of
+the edition of 2010: its amendment of 2019 and the edition of 2022 have other values for the 15th and
+the 21st harmonic (0.5 % here), so look these two up. IEC 61000-3-2 has other limits for lighting,
+portable tools, PCs and television sets (classes B to D). Never connect the scope to the mains
+without a differential probe or a transformer.
 
 ## 8. The generator
 
@@ -530,6 +544,10 @@ formula of your own in `n`, the order. A dash marks where each bar should end; t
 frequency `f1` and the level of the first harmonic come from the measured wave it suits best. With
 **Curve: Bars** the theory stands beside the measurement as bars of its own, and with a line it is an
 envelope.
+
+With **Limits** on in the harmonics view the figure has them too: a dash across each bar and a row of
+the table that says what is over. The curve button adds the dashes later. They follow a new record,
+and are formulas like the others: `en50160(n)` in percent, `iec61000a(n)` in amperes.
 
 ![Harmonics of a square wave before and behind an RC low-pass, with the theory for both (demo mode)](figure-harmonics.png)
 

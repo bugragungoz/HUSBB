@@ -5,7 +5,8 @@
 //! power), parentheses, the constants `pi` and `e`, and the functions sin cos tan asin acos atan
 //! atan2 sinh cosh tanh exp ln (log) log10 sqrt abs sign floor ceil round frac min max pow hypot
 //! clamp step (0 before 0, 1 from it on) db (a ratio in decibels), plus the period-1 shapes sq
-//! (square), tri (triangle), saw and sinp (sine).
+//! (square), tri (triangle), saw and sinp (sine), and the limits of harmonic n in the standards:
+//! en50160 (percent of the fundamental) and iec61000a (amperes).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Func {
@@ -40,6 +41,8 @@ enum Func {
     Tri,
     Saw,
     Sinp,
+    En50160,
+    Iec61000a,
 }
 
 impl Func {
@@ -77,6 +80,8 @@ impl Func {
             "tri" => (Tri, 1),
             "saw" => (Saw, 1),
             "sinp" => (Sinp, 1),
+            "en50160" => (En50160, 1),
+            "iec61000a" => (Iec61000a, 1),
             _ => return None,
         })
     }
@@ -124,6 +129,8 @@ impl Func {
                 }
             }
             Db => 20.0 * x.abs().log10(),
+            En50160 => crate::standards::en50160(x),
+            Iec61000a => crate::standards::iec61000a(x),
             Sq => {
                 if x.rem_euclid(1.0) < 0.5 {
                     1.0

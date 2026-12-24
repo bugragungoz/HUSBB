@@ -1764,6 +1764,8 @@ pub enum Act {
     FitRows(usize, bool),
     /// One of the theories that suit the figure; none: a formula still to be typed.
     Theory(Option<usize>),
+    /// The limits of a standard at the bars of harmonics.
+    Limits(husbb::standards::Standard),
     RemoveTrace(usize),
     /// Black ink on white, or back to the theme's colours.
     Ink,
@@ -3819,7 +3821,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
                 Err(e) => app.snack(format!("Error: {e}")),
             }
         }
-        Act::Fit { .. } | Act::FitAgain(_) | Act::FitNote(..) | Act::FitRows(..) | Act::Theory(_) | Act::RemoveTrace(_) => curves::run(app, act),
+        Act::Fit { .. } | Act::FitAgain(_) | Act::FitNote(..) | Act::FitRows(..) | Act::Theory(_) | Act::Limits(_) | Act::RemoveTrace(_) => curves::run(app, act),
     }
 }
 

@@ -359,7 +359,8 @@ Command-line options, mainly for automation:
 --set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              start with this theme
 --set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
-                             --set harmlevel=percent|rms|db and --set f0=<Hz>|auto say how
+                             --set harmlevel=percent|rms|db, --set f0=<Hz>|auto and
+                             --set harmlimits=en50160|iec61000 say how
 --set shunt1=<ohms>|off      CH1 measures a current through this shunt (shunt2: CH2)
 <file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig, .husbbpage)
                              or data (CSV, TXT, an LTspice export), as "Open with" does

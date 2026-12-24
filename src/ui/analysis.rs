@@ -18,6 +18,7 @@ use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
 use husbb::power::Power;
 use husbb::protocol::COUNTS_PER_DIV;
 use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window, db};
+use husbb::standards::Standard;
 
 use super::theme;
 
@@ -187,11 +188,13 @@ pub struct HarmCfg {
     pub top: f64,
     /// Where the scale in decibels starts, under the fundamental.
     pub depth: f64,
+    /// Whose limits stand at the bars.
+    pub limits: Standard,
 }
 
 impl Default for HarmCfg {
     fn default() -> Self {
-        Self { on: false, orders: 25, level: Level::Percent, f0: None, top: 1.0, depth: 60.0 }
+        Self { on: false, orders: 25, level: Level::Percent, f0: None, top: 1.0, depth: 60.0, limits: Standard::Off }
     }
 }
 

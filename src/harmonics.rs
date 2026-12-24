@@ -277,6 +277,12 @@ impl Harmonics {
         (self.base().order == 1).then(|| self.distorting() / self.lines[0].rms)
     }
 
+    /// The same with the harmonics up to `last` alone.
+    pub fn thd_to(&self, last: usize) -> Option<f64> {
+        let sum: f64 = self.lines.iter().take(last).skip(1).map(|l| l.rms * l.rms).sum();
+        (self.base().order == 1).then(|| sum.sqrt() / self.lines[0].rms)
+    }
+
     /// No harmonic stands clear of the noise: the distortion is somewhere below what
     /// [`Harmonics::thd`] makes of it.
     pub fn is_pure(&self) -> bool {

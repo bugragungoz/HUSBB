@@ -3035,6 +3035,13 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
                 _ => analysis::Level::Percent,
             }
         }
+        ("harmlimits", v) => {
+            p.fft.harmonics.limits = match v {
+                "en50160" => husbb::standards::Standard::En50160,
+                "iec61000" => husbb::standards::Standard::Iec61000,
+                _ => husbb::standards::Standard::Off,
+            }
+        }
         // where the scale ends, in percent of its whole height
         ("harmtop", v) => p.fft.harmonics.top = v.parse().map_or(1.0, |x: f64| (x / 100.0).clamp(1e-3, 1.0)),
         ("f0", v) => p.fft.harmonics.f0 = v.parse().ok().filter(|f| *f > 0.0),

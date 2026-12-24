@@ -248,6 +248,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   Time + FFT the sum of the harmonics up to it is drawn over the trace: how a square wave is put
   together, on the record itself. The table goes to a spreadsheet through the clipboard, or to a CSV
   file (Export, or E).
+- **The limits of the standards at the harmonics.** *Limits* puts a line across each bar at the most
+  that EN 50160 (edition of 2010) allows in the voltage of the mains, or IEC 61000-3-2 class A in the
+  current of a device. What is over it is red, a line above the bars names it - *H3, H15, THD over* -
+  and says how many limits lie in the noise. They go into figures, as dashes with a row of the table
+  that follow a new record, and into the CSV file; a formula has them as `en50160(n)` and
+  `iec61000a(n)`.
 - **THD as a measurement**, in the table with the others: the 2nd to the 50th harmonic together, in
   percent of the fundamental, with statistics, limits, trend and log like any other, the periods it
   is taken over marked on the screen, and `:MEASure:THD? CH1` for scripts. The spectrum's list and its

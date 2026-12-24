@@ -315,6 +315,7 @@ impl Figure {
                 (self.view.x0, self.view.x1) = (measured.view.x0, measured.view.x1);
             }
         }
+        self.renew_limits();
         self.calculate();
 
         // the curves, fitted to the new data

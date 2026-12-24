@@ -23,6 +23,7 @@ use crate::measure::{ceil_125, si, si_sig, si_step, typeset_with};
 mod bars;
 mod curves;
 mod detail;
+mod limits;
 mod orders;
 mod readout;
 mod renew;

@@ -6,6 +6,7 @@ use super::super::analysis::Level;
 use super::super::harmonics_view::{HEAD, ORDERS, full_height, level_of, thd_of};
 use super::*;
 use husbb::harmonics::{Harmonic, Harmonics};
+use husbb::standards::Standard;
 
 type Of<'a> = &'a (Source, Harmonics);
 
@@ -17,7 +18,9 @@ pub fn from_harmonics(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let cfg = &app.prefs.fft;
     let shown = cfg.shown(&d.harmonics);
     let show = Source::ALL.map(|s| shown.iter().any(|(o, _)| *o == s));
-    figure(&app.prefs, d, show, cfg.harmonics.level, cfg.harmonics.orders, &[])
+    let mut fig = figure(&app.prefs, d, show, cfg.harmonics.level, cfg.harmonics.orders, &[], cfg.harmonics.limits)?;
+    fig.add_limits(cfg.harmonics.limits, &look(theme_of(&fig, app.prefs.theme)));
+    Some(fig)
 }
 
 /// What the scope has now for the figure `fig` of harmonics: of its channels, in its level and up to
@@ -30,10 +33,13 @@ pub(super) fn again(app: &HusbbApp, d: &Derived, fig: &Figure, show: [bool; 3]) 
     };
     let most = fig.traces.iter().filter(|t| t.given.is_some()).map(Trace::len).max().unwrap_or(0);
     let orders = ORDERS.into_iter().find(|n| *n >= most).unwrap_or(ORDERS[2]);
-    figure(&app.prefs, d, show, level, orders, &fig.table)
+    // those that its table tells of
+    let told = |s: &Standard| *s != Standard::Off && fig.table.iter().any(|r| r.item.starts_with(&format!("harmonics {}", s.name())));
+    let limits = Standard::ALL.into_iter().find(told).unwrap_or_default();
+    figure(&app.prefs, d, show, level, orders, &fig.table, limits)
 }
 
-fn figure(prefs: &Prefs, d: &Derived, show: [bool; 3], level: Level, orders: usize, kept: &[Row]) -> Option<Figure> {
+fn figure(prefs: &Prefs, d: &Derived, show: [bool; 3], level: Level, orders: usize, kept: &[Row], limits: Standard) -> Option<Figure> {
     let shown: Vec<Of> = d.harmonics.iter().filter(|(s, _)| show[s.index()]).collect();
     if shown.is_empty() {
         return None;
@@ -64,7 +70,7 @@ fn figure(prefs: &Prefs, d: &Derived, show: [bool; 3], level: Level, orders: usi
         }
         fig.traces.push(Trace { name: s.display(), unit: own, role: role_of(*s), curve: Curve::Bars, values: true, right, data: Arc::new(data), ..Trace::default() });
     }
-    fig.table = rows(d, &shown, orders, kept);
+    fig.table = rows(d, &shown, orders, kept, limits);
     fig.source = source_line();
     fig.fit();
     // the scale of the view, where it is not simply all there is
@@ -112,7 +118,7 @@ fn subtitle(d: &Derived, shown: &[Of]) -> String {
 /// The figures of the sources, those of the same thing below each other: the distortion, the
 /// fundamental, the mean. The strongest harmonics wait hidden, to be shown where the bars have no
 /// values over them, with those that `kept`, the table of a figure that is updated, has already.
-fn rows(d: &Derived, shown: &[Of], orders: usize, kept: &[Row]) -> Vec<Row> {
+fn rows(d: &Derived, shown: &[Of], orders: usize, kept: &[Row], limits: Standard) -> Vec<Row> {
     let several = shown.len() > 1;
     let unit = |s: Source| d.trace(s).map_or("V", |t| t.unit);
     let item = |what: &str, s: Source| format!("harmonics {what} {}", s.label());
@@ -124,11 +130,13 @@ fn rows(d: &Derived, shown: &[Of], orders: usize, kept: &[Row]) -> Vec<Row> {
     let volts = |v: f64, s: Source| format_sig(Some(v), unit(s), 3);
 
     let mut out: Vec<Row> = shown.iter().map(|(s, h)| row("THD", *s, thd_of(h), false)).collect();
+    out.extend(shown.iter().filter_map(|(s, h)| Some(row(limits.name(), *s, limits.check(h, unit(*s))?.text(), false))));
     // (one for all where they have the same)
+    let at = out.len();
     let common = several && alike(shown);
     out.extend(shown.iter().map(|(s, h)| row("Fundamental", *s, format_sig(Some(h.f0), "Hz", 4), common)));
     if common {
-        let first = &mut out[shown.len()];
+        let first = &mut out[at];
         (first.name, first.role, first.hidden) = ("Fundamental".into(), None, false);
     }
     out.extend(shown.iter().map(|(s, h)| row("H1 RMS", *s, volts(h.lines[0].rms, *s), false)));
@@ -156,7 +164,7 @@ mod tests {
     const BOTH: [bool; 3] = [true, true, false];
 
     fn of(d: &Derived, show: [bool; 3], level: Level, orders: usize) -> Figure {
-        figure(&Prefs::default(), d, show, level, orders, &[]).unwrap()
+        figure(&Prefs::default(), d, show, level, orders, &[], Standard::Off).unwrap()
     }
 
     fn table(fig: &Figure) -> Vec<(&str, &str)> {
@@ -203,7 +211,7 @@ mod tests {
         assert!(fig.subtitle.starts_with("CH1 1") && fig.subtitle.contains("CH2 3"), "{}", fig.subtitle);
         assert_eq!(table(&fig).iter().filter(|r| r.0.starts_with("Fundamental CH")).count(), 2);
         // none of them repeats: nothing to show
-        assert!(figure(&Prefs::default(), &d, [false; 3], Level::Percent, 10, &[]).is_none());
+        assert!(figure(&Prefs::default(), &d, [false; 3], Level::Percent, 10, &[], Standard::Off).is_none());
     }
 
     #[test]
@@ -221,9 +229,9 @@ mod tests {
         assert!((fig.view.y1 - 4.8).abs() < 0.01 && fig.traces[0].data.y[0].abs() < 1e-9);
         let mut prefs = Prefs::default();
         prefs.fft.harmonics.top = 0.2;
-        let zoomed = figure(&prefs, &d, CH1, Level::Percent, 10, &[]).unwrap();
+        let zoomed = figure(&prefs, &d, CH1, Level::Percent, 10, &[], Standard::Off).unwrap();
         assert!((zoomed.view.y1 - 21.6).abs() < 0.01 && zoomed.view.y0 == 0.0);
-        let zoomed = figure(&prefs, &d, CH1, Level::Rms, 10, &[]).unwrap();
+        let zoomed = figure(&prefs, &d, CH1, Level::Rms, 10, &[], Standard::Off).unwrap();
         assert!((zoomed.view.y1 - 0.4 * 1.08).abs() < 0.001, "{}", zoomed.view.y1);
         // without a fundamental the shares are of the strongest one
         let mut odd = d.clone();
@@ -242,7 +250,7 @@ mod tests {
         // the wave has hardly a ninth harmonic now, and its row stays
         let clipped = |t: f64| (3.0 * sine(1000.0, 1.0)(t)).clamp(-1.8, 1.8);
         let after = taken_apart(clipped, sine(1000.0, 1.0), MathOp::Off);
-        let new = figure(&Prefs::default(), &after, CH1, Level::Percent, 10, &fig.table).unwrap();
+        let new = figure(&Prefs::default(), &after, CH1, Level::Percent, 10, &fig.table, Standard::Off).unwrap();
         let expected = |name: &str| new.table.iter().find(|r| r.name == name).unwrap().value.clone();
         let (thd, h3, h9) = (expected("THD"), expected("H3"), expected("H9"));
         let was = fig.view;
@@ -250,5 +258,23 @@ mod tests {
         assert_eq!(table(&fig), [("THD", thd.as_str()), ("H3", h3.as_str()), ("H9", h9.as_str())]);
         assert!(fig.title == "Inverter output" && fig.traces[0].has_bars() && fig.view == was && !thd.starts_with("47"));
         assert!(fig.traces[0].data.y[2] < 25.0);
+    }
+
+    #[test]
+    fn limits_stand_at_the_bars_and_in_the_table() {
+        let before = taken_apart(square(1000.0, 2.0), sine(1000.0, 1.0), MathOp::Off);
+        let with = |d: &Derived, kept: &[Row]| figure(&Prefs::default(), d, BOTH, Level::Percent, 25, kept, Standard::En50160).unwrap();
+        let mut fig = with(&before, &[]);
+        fig.add_limits(Standard::En50160, &Look::light()).unwrap();
+        let told = |fig: &Figure| fig.table.iter().filter(|r| r.name.starts_with("EN 50160")).map(|r| (r.name.clone(), r.value.clone(), r.hidden)).collect::<Vec<_>>();
+        let rows = told(&fig);
+        assert_eq!((rows[0].0.as_str(), rows[0].1.as_str(), rows[0].2), ("EN 50160:2010 CH1", "12 harmonics, THD over", false));
+        assert!(rows.len() == 2 && rows[1].1.starts_with("within"), "{rows:?}");
+        // one mark for both, and the fundamental is still in its place
+        assert!(fig.traces.len() == 3 && fig.table.iter().any(|r| r.name == "Fundamental" && !r.hidden));
+        // a clean record brings another verdict
+        let after = taken_apart(sine(1000.0, 3.0), sine(1000.0, 1.0), MathOp::Off);
+        assert_eq!(fig.renew(with(&after, &fig.table)), Ok(Vec::new()));
+        assert!(told(&fig)[0].1.starts_with("within") && fig.traces.len() == 3, "{:?}", told(&fig));
     }
 }

@@ -344,6 +344,13 @@ kaçıncı harmonikten ne kadar içerdiğini bir enerji analizörü gibi göster
   frekans); **Find** yeniden aramaya döner.
 - **Birkaç kayıt birlikte**: **Combine** 4, 16 ya da 64 kaydın ortalamasını alır ya da en yüksek
   değerleri tutar.
+- **Limits** (Analysis sekmesi, sağ tık menüsü ya da arama) her çubuğun üstüne, bir standardın izin
+  verdiği en büyük değere bir çizgi çeker. Sınırı aşanlar kırmızıdır, tabloda işaretlenir;
+  çubukların üstündeki satır hangi harmonikler olduğunu söyler. *EN 50160* alçak gerilim şebekesinin
+  gerilimi içindir: 25'inci harmoniğe kadar, THD en çok %8. *IEC 61000-3-2* (A sınıfı) bir cihazın
+  şebekeden çektiği akım içindir: 40'ıncıya kadar amper olarak; akım probuna ya da şönte ayarlanmış
+  bir kanal ister. *Within, 4 in the noise*, sınırlardan dördünün kayıttaki gürültünün
+  gizleyebileceği düzeyin altında kaldığını söyler.
 - **Dışarı alma**: hesap tablosu için **Copy the table** (sağ tık); sıra, frekans, RMS, yüzde ve fazı
   50'nciye kadar içeren bir dosya için **Export** (E ya da menüsündeki *Harmonics as CSV*); rapor için
   **Send to figure** (bölüm 11).
@@ -351,6 +358,13 @@ kaçıncı harmonikten ne kadar içerdiğini bir enerji analizörü gibi göster
 Sinyal ekran yüksekliğinin çoğunu kaplasın (V/div): küçük harmonikler osiloskobun 8 bitinin tamamını
 ister. Osiloskobun dönüştürücüsü de kendinden biraz bozulma ekler; ne kadar olduğunu temiz bir
 sinüsün harmonikleri gösterir.
+
+Sınırlar bir sinyalin nerede durduğunu bir bakışta gösterir, uygunluk testi değildir: standartlar
+bunu bir hafta boyunca 10 dakikalık ortalamalarla ya da kendine özgü bir düzenekle tarif eder. EN 50160
+değerleri 2010 baskısınındır; 2019 değişikliğinde ve 2022 baskısında 15'inci ve 21'inci harmoniğin
+değerleri farklıdır (burada %0,5), bu ikisine standarttan bakın. IEC 61000-3-2'nin aydınlatma, taşınabilir
+aletler, bilgisayar ve televizyon için başka sınırları vardır (B, C ve D sınıfları). Osiloskobu
+diferansiyel prob ya da trafo olmadan asla şebekeye bağlamayın.
 
 ## 8. Sinyal üreteci
 
@@ -543,6 +557,10 @@ ya da sıra numarası `n` ile kendi formülünüz. Her çubuğun bitmesi gereken
 doluluk oranı `D`, frekans `f1` ve birinci harmoniğin düzeyi, kurama en çok uyan ölçülmüş dalgadan
 alınır. **Curve: Bars** ile kuram ölçümün yanında kendi çubukları olarak durur, bir çizgi seçilirse
 zarf eğrisi olur.
+
+Harmonik görünümünde **Limits** açıksa sınırlar figüre de geçer: her çubuğun üstünde bir çizgi,
+tabloda neyin aştığını söyleyen bir satır. Eğri düğmesi çizgileri sonradan da ekler. Yeni kaydı izlerler
+ve öbürleri gibi formüldürler: `en50160(n)` yüzde, `iec61000a(n)` amper olarak.
 
 ![Bir kare dalganın RC alçak geçirenden önceki ve sonraki harmonikleri, ikisinin de kuramıyla (demo modu)](figure-harmonics.png)
 

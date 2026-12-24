@@ -58,6 +58,16 @@ pub(super) fn theories(ui: &mut Ui, fig: &Figure) -> Option<Act> {
             ui.close();
         }
     }
+    let limits = fig.standards();
+    if !limits.is_empty() {
+        ui.separator();
+        for s in limits {
+            if ui.button(format!("Limits: {}", s.label())).on_hover_text(s.about()).clicked() {
+                act = Some(Act::Limits(s));
+                ui.close();
+            }
+        }
+    }
     ui.separator();
     if ui.button("A formula of my own").clicked() {
         act = Some(Act::Theory(None));
@@ -106,6 +116,7 @@ pub(super) fn commands(fig: &Figure) -> Vec<(String, &'static str, Act, bool)> {
         v.push((format!("Theory: {}", t.label), "", Act::Theory(Some(k)), true));
     }
     v.push(("Theory: a formula of my own".into(), "", Act::Theory(None), true));
+    v.extend(fig.standards().into_iter().map(|s| (format!("Harmonics: limits of {}", s.label()), "", Act::Limits(s), true)));
     v
 }
 
@@ -274,6 +285,10 @@ pub(super) fn run(app: &mut HusbbApp, act: Act) {
             };
             (Some((i, true)), said.to_string())
         }
+        Act::Limits(s) => match fig.add_limits(s, &look) {
+            Some(i) => (Some((i, false)), format!("The limits of {} are at the bars", s.name())),
+            None => return app.snack(format!("Error: {} has no limits for these bars", s.name())),
+        },
         Act::RemoveTrace(i) => {
             let name = fig.traces.get(i).map(|t| in_words(&t.name)).unwrap_or_default();
             fig.remove_trace(i);

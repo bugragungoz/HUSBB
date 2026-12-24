@@ -165,7 +165,9 @@ impl Figure {
     pub(super) fn level_of(&self, i: usize) -> Option<usize> {
         let t = self.traces.get(i)?;
         let levels = t.is_calculated() && t.marker.is_shape() && t.line == LineStyle::Off && !t.has_bars();
-        let of = self.lies_over(i).filter(|_| levels && self.counted().is_some())?;
+        // (a limit that is the same for all goes across the bars of all)
+        let common = Figure::is_limit(t) && t.calc.as_deref().is_some_and(|c| c.of.is_none());
+        let of = self.lies_over(i).filter(|_| levels && !common && self.counted().is_some())?;
         self.traces[of].has_bars().then_some(of)
     }
 

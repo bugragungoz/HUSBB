@@ -292,7 +292,7 @@ impl Figure {
     /// the list already: the ink of the texts, as books draw a theory; where that is too much like
     /// the trace (white on yellow), of the colours that no other trace looks like the one that
     /// shows best. Those in ink are told by their lines.
-    fn dress(&self, over: usize, own: Option<usize>, look: &Look) -> (Role, LineStyle) {
+    pub(super) fn dress(&self, over: usize, own: Option<usize>, look: &Look) -> (Role, LineStyle) {
         let under = self.traces.get(over).map_or(look.plot, |t| look.trace(t));
         let others = || self.traces.iter().enumerate().filter(|(k, _)| Some(*k) != own).map(|(_, t)| t);
         let line = [LineStyle::Dashed, LineStyle::DashDot, LineStyle::Dotted].into_iter().find(|l| others().all(|t| t.role != Role::Ink || t.line != *l));
