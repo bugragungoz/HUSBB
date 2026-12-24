@@ -423,9 +423,34 @@ pub struct HusbbApp {
     instance: Option<std::sync::Arc<husbb::single::Instance>>,
 }
 
+/// A copy of the settings as they were last read, next to the file eframe keeps them in.
+const KEPT_PREFS: &str = "settings-kept.ron";
+
+/// The settings of the last run. eframe writes them in place, so a computer that goes off at that
+/// moment leaves half a file; the copy at `kept` then stands in for it.
+fn load_prefs(stored: Option<String>, kept: Option<&Path>) -> Prefs {
+    if let Some((text, prefs)) = stored.and_then(|t| ron::from_str::<Prefs>(&t).ok().map(|p| (t, p))) {
+        if let Some(kept) = kept
+            && std::fs::read_to_string(kept).ok().as_ref() != Some(&text)
+        {
+            let new = kept.with_extension("new");
+            if let Err(e) = std::fs::write(&new, &text).and_then(|()| std::fs::rename(&new, kept)) {
+                log::warn!("no copy of the settings: {e}");
+            }
+        }
+        return prefs;
+    }
+    let copy = kept.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| ron::from_str(&t).ok());
+    if copy.is_some() {
+        log::warn!("the settings could not be read; using the copy of the last start");
+    }
+    copy.unwrap_or_default()
+}
+
 impl HusbbApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, instance: Option<std::sync::Arc<husbb::single::Instance>>) -> Self {
-        let mut prefs: Prefs = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        let kept = eframe::storage_dir(APP_NAME).filter(|_| opts.screenshot.is_none()).map(|d| d.join(KEPT_PREFS));
+        let mut prefs = load_prefs(cc.storage.and_then(|s| s.get_string(eframe::APP_KEY)), kept.as_deref());
         set_file_prefix(&prefs.file_prefix);
         let ctx = cc.egui_ctx.clone();
         let notify = move || ctx.request_repaint();
@@ -2321,11 +2346,17 @@ impl HusbbApp {
         if let Some(k) = upto {
             right_tags.insert(0, (if k == 1 { "H1".to_string() } else { format!("H1 to H{k}") }, theme::p().ink));
         }
-        let tags = || Tags { running: Some(d.frame.acq.header.running), triggered: d.frame.acq.header.triggered, left: left_tags.clone(), right: right_tags.clone() };
-        let overlay: Vec<(String, String, Color32)> =
-            if self.prefs.overlay { self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect() } else { Vec::new() };
         let scope_ready = self.acq.link() && matches!(shared.status, Status::Connected { .. } | Status::Demo);
         let live = self.hold.is_none() && self.session.is_none();
+        let tags = || Tags {
+            last: live && !scope_ready,
+            running: Some(d.frame.acq.header.running),
+            triggered: d.frame.acq.header.triggered,
+            left: left_tags.clone(),
+            right: right_tags.clone(),
+        };
+        let overlay: Vec<(String, String, Color32)> =
+            if self.prefs.overlay { self.prefs.items.iter().map(|it| (it.label(), format_value(d.value(it), d.unit_of(it)), it.color())).collect() } else { Vec::new() };
         let edge = controls::current_word(husbb::props::Prop::TrigMode, &shared.props).is_none_or(|m| m == "EDGE");
         let gate_span = self.gate_span();
         // where the measurement under the pointer in the table or the screen's menu (or the
@@ -3574,4 +3605,28 @@ pub(crate) fn clipboard_text(text: String) -> Result<(), String> {
 /// Puts an RGBA image on the system clipboard.
 pub(crate) fn clipboard_image(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
     with_clipboard(|cb| cb.set_image(arboard::ImageData { width, height, bytes: std::borrow::Cow::Owned(rgba) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_a_broken_file() {
+        let dir = std::env::temp_dir().join(format!("husbb-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.join(KEPT_PREFS);
+        // the first start: nothing there, nothing kept
+        assert_eq!(load_prefs(None, Some(&kept)).file_prefix, Prefs::default().file_prefix);
+        assert!(!kept.exists());
+        let mine = ron::to_string(&Prefs { file_prefix: "lab3".into(), theme: theme::ThemeId::Hantek, ..Prefs::default() }).unwrap();
+        assert_eq!(load_prefs(Some(mine.clone()), Some(&kept)).file_prefix, "lab3");
+        for broken in [None, Some(mine[..mine.len() / 2].to_string()), Some(String::new())] {
+            let p = load_prefs(broken, Some(&kept));
+            assert_eq!((p.file_prefix.as_str(), p.theme), ("lab3", theme::ThemeId::Hantek));
+        }
+        // settings of an older version, with less in them, are read as they are
+        assert_eq!(load_prefs(Some("(file_prefix:\"old\")".into()), None).file_prefix, "old");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -160,6 +160,9 @@ impl Assembler {
         if raw.starts_with(b"#9000000128") {
             let header = parse_header(raw)?;
             self.reset();
+            if header.enabled_channels().next().is_none() {
+                return Ok(Feed::Complete(Acquisition { header, traces: Vec::new() })); // both channels off
+            }
             self.received = 99;
             self.header = Some(header);
             return Ok(Feed::Pending);
@@ -241,6 +244,16 @@ mod tests {
         assert_eq!(a.feed(b"#9000000000").unwrap(), Feed::NoSnapshot);
         // the half-built stream is dropped
         assert_eq!(a.feed(CH1).unwrap(), Feed::Pending);
+    }
+
+    #[test]
+    fn both_channels_off_is_a_record_without_traces() {
+        let mut header = HDR.to_vec();
+        header[75..79].copy_from_slice(b"0000");
+        let mut a = Assembler::default();
+        assert!(matches!(a.feed(&header).unwrap(), Feed::Complete(acq) if acq.traces.is_empty() && acq.points() == 0));
+        // and the next one starts afresh
+        assert_eq!(a.feed(HDR).unwrap(), Feed::Pending);
     }
 
     #[test]

@@ -219,15 +219,19 @@ pub(crate) fn unpack(packed: &[u8]) -> Result<Session, SessionError> {
     Ok(Session { written_by: index.written_by, setup: index.setup, records })
 }
 
-pub fn write(path: &Path, session: &Session) -> Result<(), SessionError> {
-    let bytes = to_bytes(session)?;
-    // a crash or a full disk while writing must not destroy an older file of the same name
-    let tmp = path.with_extension("husbb.part");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+/// Writes a file whole or not at all: a crash or a full disk while writing must not destroy an
+/// older file of the same name.
+pub fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    let tmp = path.with_file_name(name);
+    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    })
+}
+
+pub fn write(path: &Path, session: &Session) -> Result<(), SessionError> {
+    Ok(write_whole(path, to_bytes(session)?)?)
 }
 
 pub fn read(path: &Path) -> Result<Session, SessionError> {

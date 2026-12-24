@@ -7,7 +7,7 @@
 //! link off hands the scope back to its own keys.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -21,6 +21,13 @@ use crate::recording::Tapped;
 use crate::scope::{self, Scope, ScopeError, Setting, Settings, Slope, Sweep};
 use crate::session::Record;
 use crate::visa::{ResourceManager, VisaError};
+
+/// How long an error stays in the status bar once records arrive again.
+const ERROR_STAYS: Duration = Duration::from_secs(10);
+
+/// The number of the last record. One count for the whole program: the numbers go on after the
+/// scope was unplugged, so a record in the history is never taken for a newer one.
+static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// How long after the last USB command the scope unlocks its front panel.
 pub const PANEL_UNLOCK_AFTER: Duration = Duration::from_millis(5000);
@@ -229,16 +236,17 @@ struct Worker {
 
 /// Turns records into published frames: sequence numbers, change times, record rate.
 struct Publisher {
-    seq: u64,
     prev: Option<Arc<Acquisition>>,
     changed_at: Instant,
     window_start: Instant,
     window_records: u32,
+    /// The error on show, and since when.
+    error: Option<(String, Instant)>,
 }
 
 impl Publisher {
     fn new() -> Self {
-        Self { seq: 0, prev: None, changed_at: Instant::now(), window_start: Instant::now(), window_records: 0 }
+        Self { prev: None, changed_at: Instant::now(), window_start: Instant::now(), window_records: 0, error: None }
     }
 
     fn publish(&mut self, worker: &Worker, acq: Arc<Acquisition>, settings: &Settings) {
@@ -249,18 +257,24 @@ impl Publisher {
             }
         }
         self.prev = Some(acq.clone());
-        self.seq += 1;
         self.window_records += 1;
         let elapsed = self.window_start.elapsed().as_secs_f64();
         let rate = (elapsed >= 2.0).then_some(self.window_records as f64 / elapsed);
         if rate.is_some() {
             (self.window_start, self.window_records) = (Instant::now(), 0);
         }
-        let frame = Frame { acq, settings: settings.clone(), changed_at: self.changed_at, seq: self.seq };
+        let frame = Frame { acq, settings: settings.clone(), changed_at: self.changed_at, seq: LAST_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
         worker.set(|s| {
             s.frame = Some(frame);
             if let Some(r) = rate {
                 s.records_per_s = r;
+            }
+            // an error that did not come back is over
+            match &s.last_error {
+                Some(e) if self.error.as_ref().is_none_or(|(known, _)| known != e) => self.error = Some((e.clone(), Instant::now())),
+                Some(_) if self.error.as_ref().is_some_and(|(_, since)| since.elapsed() > ERROR_STAYS) => (s.last_error, self.error) = (None, None),
+                Some(_) => {}
+                None => self.error = None,
             }
         });
     }
@@ -457,8 +471,11 @@ impl Worker {
         // is refreshed round-robin, one item per record.
         let mut settings = Settings::default();
         for s in [Setting::Timebase, Setting::XIncrement, Setting::XOrigin, Setting::TriggerSource, Setting::TriggerLevel] {
-            if let Err(e) = scope.poll(s, &mut settings) {
-                return End::Lost(e.to_string());
+            match scope.poll(s, &mut settings) {
+                Ok(()) => {}
+                // the trigger is asked for again later; without the time axis there is no record
+                Err(e) if !e.is_lost() && matches!(s, Setting::TriggerSource | Setting::TriggerLevel) => self.set(|s| s.last_error = Some(e.to_string())),
+                Err(e) => return End::Lost(e.to_string()),
             }
         }
         if let Ok(fields) = scope.dds_setup() {
@@ -493,14 +510,15 @@ impl Worker {
             refresh.dedup();
             let step = (|| -> Result<Option<Arc<Acquisition>>, ScopeError> {
                 for s in &refresh {
-                    scope.poll(*s, &mut settings)?;
+                    scope.poll(*s, &mut settings).inspect_err(|_| last_rate = 0.0)?;
                 }
                 let Some(acq) = scope.read_display()? else { return Ok(None) };
                 if acq.header.sample_rate != last_rate {
                     // the sample rate follows the timebase knob: refresh the time axis right away
                     last_rate = acq.header.sample_rate;
+                    // (a record without its time axis is worth nothing: read again with the next)
                     for s in [Setting::Timebase, Setting::XIncrement, Setting::XOrigin] {
-                        scope.poll(s, &mut settings)?;
+                        scope.poll(s, &mut settings).inspect_err(|_| last_rate = 0.0)?;
                     }
                 } else {
                     since_poll += 1;
@@ -511,20 +529,21 @@ impl Worker {
                             polls = cycle(&mode);
                             poll_i = 0;
                         }
-                        match polls[poll_i] {
-                            Poll::Setting(s) => scope.poll(s, &mut settings)?,
-                            Poll::Prop(p) => {
-                                let v = scope.read_prop(p)?;
-                                self.store([(p, v)]);
-                            }
-                            Poll::Generator => {
-                                // older firmware may not answer; that is not a lost connection
-                                if let Ok(fields) = scope.dds_setup() {
-                                    self.store(fields);
-                                }
-                            }
-                        }
+                        // the next one next time, whatever comes of this one: a setting this scope
+                        // does not answer must not hold up the records
+                        let poll = polls[poll_i];
                         poll_i += 1;
+                        let done = match poll {
+                            Poll::Setting(s) => scope.poll(s, &mut settings),
+                            Poll::Prop(p) => scope.read_prop(p).map(|v| self.store([(p, v)])),
+                            // older firmware may not answer; that is not a lost connection
+                            Poll::Generator => scope.dds_setup().map(|fields| self.store(fields)).or_else(|e| if e.is_lost() { Err(e) } else { Ok(()) }),
+                        };
+                        match done {
+                            Err(e) if e.is_lost() => return Err(e),
+                            Err(e) => self.set(|s| s.last_error = Some(format!("reading the scope's settings: {e}"))),
+                            Ok(()) => {}
+                        }
                     }
                 }
                 Ok(Some(Arc::new(acq)))

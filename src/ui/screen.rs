@@ -192,6 +192,8 @@ pub const QUICK_MEASURE: [MeasKind; 12] = [
 
 /// Status shown on the screen's top line.
 pub struct Tags {
+    /// The scope sends nothing at the moment (link off, unplugged): this is the last it sent.
+    pub last: bool,
     pub running: Option<bool>,
     pub triggered: bool,
     pub left: Vec<(String, Color32)>,
@@ -1298,6 +1300,7 @@ fn tags(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags) {
     let mut x = g.plot.left();
     let pal = theme::p();
     let (run_text, dot) = match t.running {
+        _ if t.last => ("Last record", pal.faint),
         Some(true) if t.triggered => ("Triggered", pal.run),
         Some(true) => ("Not triggered", pal.warn),
         Some(false) => ("Stopped", pal.stop),

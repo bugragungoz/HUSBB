@@ -35,7 +35,7 @@ def query(cmd):
     write(cmd)
     return reply.readline().strip()
 
-print(query("*IDN?"))                       # HUSBB,DSO2D15 bridge,CN2xxxxxxxx,0.5.0
+print(query("*IDN?"))                       # HUSBB,DSO2D15 bridge,CN2xxxxxxxx,0.5.1
 query(":ACQuire:NEXT? 5")                   # wait for a new record
 print(float(query(":MEAS:FREQ? CH1")))      # 1000.4
 ```

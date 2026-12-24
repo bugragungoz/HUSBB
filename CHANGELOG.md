@@ -2,6 +2,25 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-24
+
+**Not yet tried on a real DSO2D15**, like 0.4.0 to 0.5.0. The way to the scope is now tested
+against a simulated VISA library that plays packets recorded from the real one and fails as USB does.
+
+### Fixed
+- A setting the scope answers badly, or not at all, no longer stops the records: HUSBB asked for the
+  same one again and again.
+- After the USB cable was unplugged, or the link switched off and on, the numbers of the records
+  started again at 1. The history could then show another record than the one chosen, and a running
+  Bode sweep waited for ever.
+- A record is not shown with the time axis of the one before when reading the new one failed.
+- An error message leaves the status bar 10 s after the last trouble.
+- Both channels switched off is a record without traces, not an error every few seconds.
+- While the scope is unplugged the panel says so (it said that the link was off), and the screen is
+  marked *Last record* instead of *Triggered*.
+- Settings survive a computer that goes off while they are written: a copy of the last ones is kept.
+- Figures, pages and setups are written whole or not at all, as sessions already were.
+
 ## [0.5.0] - 2026-12-24
 
 **Not yet tried on a real DSO2D15**, like 0.4.0 to 0.4.2.

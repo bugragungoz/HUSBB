@@ -42,7 +42,7 @@ pub fn from_text(text: &str) -> Result<SetupFile, String> {
 }
 
 pub fn save(app: &HusbbApp, path: &Path) -> Result<(), String> {
-    std::fs::write(path, to_text(&current(app, true))?).map_err(|e| e.to_string())
+    husbb::session::write_whole(path, to_text(&current(app, true))?).map_err(|e| e.to_string())
 }
 
 pub fn read(path: &Path) -> Result<SetupFile, String> {

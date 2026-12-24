@@ -4024,7 +4024,7 @@ fn save(app: &mut HusbbApp, as_new: bool) {
             }
         }
     };
-    let r = figure::write(fig).and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()));
+    let r = figure::write(fig).and_then(|text| husbb::session::write_whole(&path, text).map_err(|e| e.to_string()));
     if r.is_ok() {
         app.figure.path = Some(path.clone());
         app.figure.dirty = false;

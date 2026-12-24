@@ -32,6 +32,13 @@ pub enum ScopeError {
     Invalid(String),
 }
 
+impl ScopeError {
+    /// Whether the connection is gone; anything else is one exchange that went wrong.
+    pub fn is_lost(&self) -> bool {
+        matches!(self, ScopeError::Disconnected(_) | ScopeError::NotFound | ScopeError::Visa(_))
+    }
+}
+
 pub type Result<T> = std::result::Result<T, ScopeError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

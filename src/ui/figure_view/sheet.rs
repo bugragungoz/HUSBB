@@ -64,7 +64,7 @@ pub fn open_page(app: &mut HusbbApp, path: &Path) {
 }
 
 fn save_page(app: &mut HusbbApp, path: &Path) {
-    let r = app.figure.panels.sheet.write().and_then(|t| std::fs::write(path, t).map_err(|e| e.to_string()));
+    let r = app.figure.panels.sheet.write().and_then(|t| husbb::session::write_whole(path, t).map_err(|e| e.to_string()));
     if r.is_ok() {
         app.figure.panels.path = Some(path.to_path_buf());
         app.remember(path);

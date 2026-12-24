@@ -78,6 +78,14 @@ Unit tests (signal processing, and packets recorded from a real DSO2D15 in `test
 cargo test
 ```
 
+`tests/usb.rs` (Linux, needs a C compiler) drives the whole way to the scope against `tests/fake_visa.c`,
+a VISA library that plays those packets and can be unplugged. `tests/damaged.rs` feeds every file
+reader some fourteen thousand damaged files.
+
+To see the window on that library: `cc -shared -fPIC -o /tmp/libfakevisa.so tests/fake_visa.c`, then start
+HUSBB with `HUSBB_VISA=/tmp/libfakevisa.so FAKE_VISA_DATA=tests/data FAKE_VISA_CTL=/tmp/visa.txt`; the
+word `unplugged` in that last file pulls the cable, `ok` plugs it in.
+
 ## Layout
 
 | | |

@@ -128,7 +128,12 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
     let editable = scope_ready && app.hold.is_none();
     if !editable {
         ui.add_space(6.0);
-        widgets::caption(ui, if app.hold.is_some() { "On hold: scope controls are off until you go back to live." } else { "Live link off: scope controls are off." });
+        let why = match () {
+            () if app.hold.is_some() => "On hold: scope controls are off until you go back to live.",
+            () if !app.acq.link() => "Live link off: scope controls are off.",
+            () => "Not connected: scope controls are off until the DSO2D15 is back.",
+        };
+        widgets::caption(ui, why);
     }
     let h = d.frame.acq.header.clone();
     let s = d.frame.settings.clone();
