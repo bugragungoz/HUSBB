@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Aún sin probar en el osciloscopio:** la versión de `main` (0.4.0, en desarrollo) supera las pruebas automáticas y funciona en modo demo, pero todavía no se ha probado con un DSO2D15 real.
+
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="Logo de HUSBB: una onda senoidal verde en una pantalla de osciloscopio oscura">
 </p>
@@ -416,7 +419,7 @@ cargo test
 
 ## Cómo se hizo
 
-HUSBB se construyó con **Claude Opus 5.5**. El protocolo del DSO2D15 se obtuvo mediante ingeniería
+HUSBB se construyó con **Claude Opus 5.5 y 5.6**. El protocolo del DSO2D15 se obtuvo mediante ingeniería
 inversa de la actualización de firmware original del osciloscopio y del software de PC de Hantek,
 solo con análisis estático de los archivos; no se escribió ni se flasheó nada en el osciloscopio.
 HUSBB solo envía lo que también se puede hacer desde el panel frontal.

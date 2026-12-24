@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Noch nicht am Oszilloskop getestet:** Die Version auf `main` (0.4.0, in Entwicklung) besteht die automatischen Tests und läuft im Demo-Modus, wurde aber noch nicht an einem echten DSO2D15 ausprobiert.
+
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB-Logo: eine grüne Sinuswelle auf einem dunklen Oszilloskop-Bildschirm">
 </p>
@@ -415,7 +418,7 @@ cargo test
 
 ## Wie es entstanden ist
 
-HUSBB wurde mit **Claude Opus 5.5** gebaut. Das Protokoll des DSO2D15 wurde durch Reverse
+HUSBB wurde mit **Claude Opus 5.5 und 5.6** gebaut. Das Protokoll des DSO2D15 wurde durch Reverse
 Engineering des originalen Firmware-Updates und der Hantek-PC-Software ermittelt - ausschließlich
 statische Analyse der Dateien; auf das Oszilloskop wurde nichts geschrieben oder geflasht. HUSBB
 sendet nur, was auch die Frontplatte kann.

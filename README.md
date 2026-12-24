@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Not tested on the scope yet:** the version on `main` (0.4.0, in development) has passed its automated tests and runs in demo mode, but has not been tried on a real DSO2D15.
+
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logo: a green sine wave on a dark scope screen">
 </p>
@@ -437,7 +440,7 @@ cargo test
 
 ## How it was made
 
-HUSBB was built with **Claude Opus 5.5**. The DSO2D15's protocol was recovered by reverse
+HUSBB was built with **Claude Opus 5.5 and 5.6**. The DSO2D15's protocol was recovered by reverse
 engineering the scope's original firmware update and Hantek's PC software - static analysis of the
 files only; nothing was written to or flashed onto the scope. HUSBB only sends what the front
 panel could do.

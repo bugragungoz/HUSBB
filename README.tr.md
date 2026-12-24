@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Henüz cihazda test edilmedi:** `main` dalındaki sürüm (0.4.0, geliştiriliyor) otomatik testlerden geçti ve demo modunda çalışıyor, ama gerçek bir DSO2D15 ile henüz denenmedi.
+
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB logosu: koyu osiloskop ekranında yeşil bir sinüs dalgası">
 </p>
@@ -452,7 +455,7 @@ cargo test
 
 ## Nasıl yapıldı
 
-HUSBB **Claude Opus 5.5** ile geliştirildi. DSO2D15'in protokolü, osiloskobun orijinal firmware
+HUSBB **Claude Opus 5.5 ve 5.6** ile geliştirildi. DSO2D15'in protokolü, osiloskobun orijinal firmware
 güncellemesi ve Hantek'in PC yazılımı tersine mühendislikle analiz edilerek çıkarıldı - yalnızca
 dosyalar üzerinde statik analiz; osiloskoba hiçbir şey yazılmadı veya yüklenmedi. HUSBB yalnızca ön
 panelin de yapabildiği komutları gönderir.
