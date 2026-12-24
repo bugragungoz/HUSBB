@@ -24,6 +24,7 @@ mouse action is also listed in the program under **F1**, and **Ctrl+K** finds an
 13. [Pass/fail tests: limits and masks](#13-passfail-tests-limits-and-masks)
 14. [Remote control](#14-remote-control)
 15. [Troubleshooting](#15-troubleshooting)
+16. [Keys and mouse](#16-keys-and-mouse)
 
 ## 1. Before you start
 
@@ -805,3 +806,30 @@ trigger on the reset pulse.
 **The window is black or the program closes at start** - the graphics driver. HUSBB uses
 Direct3D 12 and falls back to Vulkan; set the environment variable `WGPU_BACKEND=vulkan` to force
 Vulkan.
+
+## 16. Keys and mouse
+
+| | |
+|---|---|
+| Space / S | run-stop / single (on the scope) |
+| H, ← / → | hold, step through the history |
+| E | export (Graphs: the selected graph as PNG) |
+| F11 | full screen |
+| F | next view (time, time + FFT, FFT, XY, graphs, Bode) |
+| Esc | back to live, unselect the measurement, reset zoom |
+| Delete | remove the selected measurement |
+| F1 | all keys and mouse actions |
+| Ctrl+K | find and run any command |
+| Ctrl+O / Ctrl+, | open a file (session, setup, figure, CSV) / Settings |
+| Ctrl+Z | undo the last change: a setting dragged on the screen, auto setup, a measurement removed or moved, a removed marker |
+| Ctrl + / Ctrl - / Ctrl 0 | interface bigger / smaller / 100 % |
+| Drag 1, 2, M, T, ▼ | move a trace, the trigger level, the trigger point |
+| Wheel, drag | zoom and pan time (spectrum: frequency; Shift+wheel: dB scale) |
+| Double-click / right-click | add a marker / remove it or open the screen menu |
+| Graphs: V Z M N | inspect, zoom box, markers A/B, note |
+| Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
+| Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
+| Harmonics: wheel, click a bar | look closer at the small ones; draw the sum up to it over the trace |
+| Figure: V Z, T A L R O H, X Y D, M I | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot; measuring arrow, magnified detail |
+| Figure: C, U | fit a curve or draw a theory; put new data into the figure |
+| Figure: F, B, E, Ctrl+S | whole record, black and white and back, save a PNG, save the figure |

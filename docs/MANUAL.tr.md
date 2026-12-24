@@ -25,6 +25,7 @@ Tüm tuş ve fare işlemleri programda **F1** ile listelenir, **Ctrl+K** ise her
 13. [Geçti/kaldı testleri: limitler ve maskeler](#13-geçtikaldı-testleri-limitler-ve-maskeler)
 14. [Uzaktan kontrol](#14-uzaktan-kontrol)
 15. [Sorun giderme](#15-sorun-giderme)
+16. [Tuşlar ve fare](#16-tuşlar-ve-fare)
 
 ## 1. Başlamadan önce
 
@@ -822,3 +823,30 @@ için reset darbesinde tetikleyin.
 **Pencere siyah ya da program açılışta kapanıyor** - ekran kartı sürücüsü. HUSBB Direct3D 12
 kullanır, olmazsa Vulkan'a geçer; Vulkan'ı zorlamak için `WGPU_BACKEND=vulkan` ortam değişkenini
 ayarlayın.
+
+## 16. Tuşlar ve fare
+
+| | |
+|---|---|
+| Space / S | run-stop / single (osiloskopta) |
+| H, ← / → | dondur, geçmişte gez |
+| E | dışa aktar (Grafikler: seçili grafik PNG olarak) |
+| F11 | tam ekran |
+| F | sonraki görünüm (zaman, zaman + FFT, FFT, XY, grafikler, Bode) |
+| Esc | canlıya dön, ölçüm seçimini kaldır, zoom'u sıfırla |
+| Delete | seçili ölçümü kaldır |
+| F1 | tüm tuşlar ve fare işlemleri |
+| Ctrl+K | komut bul ve çalıştır |
+| Ctrl+O / Ctrl+, | dosya aç (oturum, ayar dosyası, figür, CSV) / Ayarlar |
+| Ctrl+Z | son değişikliği geri al: ekranda sürüklenen ayar, otomatik ayar, kaldırılan ya da taşınan ölçüm, kaldırılan işaret |
+| Ctrl + / Ctrl - / Ctrl 0 | arayüzü büyüt / küçült / %100 |
+| 1, 2, M, T, ▼ sürükle | izi, tetik seviyesini, tetik konumunu kaydır |
+| Tekerlek, sürükleme | zamanda zoom ve kaydırma (spektrumda frekans; Shift+tekerlek: dB ölçeği) |
+| Çift tık / sağ tık | işaretçi ekle / sil ya da ekran menüsünü aç |
+| Grafikler: V Z M N | inceleme, kutu zoom, A/B işaretçileri, not |
+| Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
+| Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
+| Harmonikler: tekerlek, çubuğa tık | küçükleri büyüt; ona kadarkilerin toplamını izin üstüne çiz |
+| Figür: V Z, T A L R O H, X Y D, M I | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası; ölçü oku, büyütülmüş ayrıntı |
+| Figür: C, U | eğri uydur ya da kuram çiz; figüre yeni veri koy |
+| Figür: F, B, E, Ctrl+S | tüm kayıt, siyah-beyaz ve geri, PNG kaydet, figürü kaydet |

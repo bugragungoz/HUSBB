@@ -735,7 +735,7 @@ fn husbb_own(app: &mut HusbbApp, ctx: &egui::Context, _shared: &Shared, c: &Comm
         let Some(kv) = c.arg(0) else { return Some(Err(missing())) };
         let before = app.prefs.theme;
         if !super::apply_setup(&mut app.prefs, kv) {
-            return Some(Err(bad_value(format!("'{kv}' is not a setting this command changes (see --set in the README)"))));
+            return Some(Err(bad_value(format!("'{kv}' is not a setting this command changes (see --set in docs/DEVELOPMENT.md)"))));
         }
         if app.prefs.theme != before {
             theme::apply(ctx, app.prefs.theme);
