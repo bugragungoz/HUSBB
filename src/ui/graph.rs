@@ -418,6 +418,9 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                 c.series.push(Series::new(s.name.clone(), s.unit.clone(), s.color, s.times(), s.ys.clone()).dashed(true));
             }
             set_y_unit(&mut c, "Voltage");
+            if matches!(c.y.unit.as_str(), "A" | "W") {
+                c.y.label = quantity(&c.y.unit).into();
+            }
             c.empty = if d.is_none() { "No record yet".into() } else { "Choose CH1, CH2 or MATH above".into() };
         }
         Kind::Spectrum => {
@@ -432,7 +435,8 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                     let n = sp.vrms.len();
                     let xs: Vec<f64> = (1..n).map(|i| i as f64 * sp.df).collect();
                     let ys: Vec<f64> = sp.vrms[1..].iter().map(|&v| conv(v)).collect();
-                    let unit = if cfg.db { "dBV" } else { "V" };
+                    let own = d.trace(*src).map_or("V", |t| t.unit);
+                    let unit = if cfg.db { super::analysis::level_unit(own) } else { own };
                     c.series.push(Series::new(src.display(), unit, rgb(src.color()), xs, ys));
                 }
             }
@@ -440,8 +444,12 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
                 if let Some((df, vrms)) = &s.spectrum {
                     let xs: Vec<f64> = (1..vrms.len()).map(|i| i as f64 * df).collect();
                     let ys: Vec<f64> = vrms[1..].iter().map(|&v| conv(v)).collect();
-                    c.series.push(Series::new(s.name.clone(), if cfg.db { "dBV" } else { "V" }, s.color, xs, ys).dashed(true));
+                    c.series.push(Series::new(s.name.clone(), if cfg.db { super::analysis::level_unit(&s.unit) } else { &s.unit }, s.color, xs, ys).dashed(true));
                 }
+            }
+            if let Some(unit) = c.series.first().map(|s| s.unit.clone()) {
+                let one = c.series.iter().all(|s| s.unit == unit);
+                c.y.unit = if one { unit } else { if cfg.db { "dB" } else { "" }.into() };
             }
             if cfg.db {
                 c.y_span_max = Some(140.0);
@@ -476,7 +484,15 @@ fn build(cfg: &PanelCfg, d: Option<&Derived>, pipe: &Pipeline, items: &[MeasItem
             c.empty = "XY needs CH1 and CH2".into();
         }
         Kind::Histogram => {
-            c.x = Axis::new("Voltage", "V");
+            // (volts and amperes beside each other are values)
+            let of = |t: &&str| t.to_string();
+            let live = d.into_iter().flat_map(|d| Source::ALL.into_iter().filter(|s| cfg.sources[s.index()]).filter_map(|s| d.trace(s)).map(|t| t.unit));
+            let units: Vec<String> = live.collect::<Vec<_>>().iter().map(of).chain(visible_snaps().map(|s| s.unit.clone())).collect();
+            c.x = match units.split_first() {
+                Some((u, rest)) if rest.iter().all(|r| r == u) => Axis::new(quantity(u), u),
+                None => Axis::new("Voltage", "V"),
+                _ => Axis::new("Value", ""),
+            };
             c.y = Axis::new("Samples", "%");
             c.zero_y = true;
             let mut tb = Table { cols: ["", "Samples", "Mean", "σ", "Min", "Max", "Median"].map(String::from).to_vec(), ..Default::default() };

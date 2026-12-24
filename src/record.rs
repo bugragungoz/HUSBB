@@ -34,15 +34,23 @@ impl WaveRecorder {
         Ok(Self { dir, count: 0, limit, started: Instant::now(), fmt })
     }
 
-    /// Saves the next record: time, then the channels in volts. `comments` (the first one a title)
+    /// Saves the next record: time, then the channels in volts, or in
+    /// amperes where `ohms` has the volts for each. `comments` (the first one a title)
     /// go above the columns as `#` lines when the format has them, with the record's number.
-    pub fn write(&mut self, acq: &Acquisition, settings: &Settings, channels: &[usize], comments: &[String]) -> io::Result<()> {
+    pub fn write(&mut self, acq: &Acquisition, settings: &Settings, channels: &[usize], ohms: [Option<f64>; 2], comments: &[String]) -> io::Result<()> {
         self.count += 1;
         let k = self.fmt.time_scale();
         let time: Vec<f64> = time_axis(acq, settings).into_iter().map(|t| t * k).collect();
-        let volts: Vec<(usize, Vec<f64>)> = channels.iter().filter_map(|&ch| acq.volts(ch).map(|v| (ch, v))).collect();
+        let shunt = |ch: usize| ohms.get(ch - 1).copied().flatten();
+        let volts: Vec<(usize, Vec<f64>)> = channels
+            .iter()
+            .filter_map(|&ch| {
+                let v = acq.volts(ch)?;
+                Some((ch, if let Some(r) = shunt(ch) { v.into_iter().map(|x| x / r).collect() } else { v }))
+            })
+            .collect();
         let mut names = vec![format!("time_{}", self.fmt.time_unit())];
-        names.extend(volts.iter().map(|(ch, _)| format!("ch{ch}_V")));
+        names.extend(volts.iter().map(|(ch, _)| format!("ch{ch}_{}", if shunt(*ch).is_some() { "A" } else { "V" })));
         let mut columns: Vec<&[f64]> = vec![&time];
         columns.extend(volts.iter().map(|(_, v)| v.as_slice()));
         let mut lines = comments.to_vec();
@@ -236,9 +244,9 @@ mod tests {
         let fmt = CsvFormat { decimal_comma: true, time_exp: -3, header: true, ..CsvFormat::default() };
         let settings = Settings::default();
         let mut rec = WaveRecorder::start(&dir, "T", fmt, 2).unwrap();
-        rec.write(&acq(), &settings, &[1, 2], &["HUSBB test".into(), "CH1 1 V/div".into()]).unwrap();
+        rec.write(&acq(), &settings, &[1, 2], [None; 2], &["HUSBB test".into(), "CH1 1 V/div".into()]).unwrap();
         assert!(!rec.done());
-        rec.write(&acq(), &settings, &[1], &[]).unwrap();
+        rec.write(&acq(), &settings, &[1], [Some(0.1), None], &[]).unwrap();
         assert!(rec.done());
         let first = rec.dir.join("rec_000001.csv");
         let text = std::fs::read_to_string(&first).unwrap();

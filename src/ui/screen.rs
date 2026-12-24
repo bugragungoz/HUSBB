@@ -106,6 +106,7 @@ pub enum ScreenAction {
     /// A trace's new vertical position, divisions.
     Offset(Source, f64),
     /// New trigger level, volts.
+    /// In volts at the scope, whatever the channel shows.
     TriggerLevel(f64),
     /// Trigger level to the middle of the source signal.
     TriggerMid,
@@ -744,15 +745,16 @@ fn grab_markers(ui: &mut egui::Ui, g: &Geom, d: &Derived, input: &TimeInput, st:
     if input.edge
         && let Some(t) = d.trace(tsrc)
     {
+        let set = s.trigger_level / t.per_unit;
         let level = match st.grab {
             Some(Grab::Level(v)) => v,
-            _ => s.trigger_level,
+            _ => set,
         };
         let y = g.y(t.y_div(level).clamp(-4.0, 4.0));
         let hit = Rect::from_min_max(pos2(r.right() - 3.0, y - 9.0), pos2(r.right() + 26.0, y + 9.0));
         let resp = ui.interact(hit, id.with("level"), Sense::click_and_drag());
         if resp.drag_started() {
-            st.grab = Some(Grab::Level(s.trigger_level));
+            st.grab = Some(Grab::Level(set));
         }
         if resp.dragged()
             && let Some(Grab::Level(v)) = &mut st.grab
@@ -766,8 +768,8 @@ fn grab_markers(ui: &mut egui::Ui, g: &Geom, d: &Derived, input: &TimeInput, st:
             // steps of 1/50 division, like the level knob
             let step = t.vdiv / 50.0;
             let v = (v / step).round() * step;
-            if (v - s.trigger_level).abs() > step * 0.5 {
-                action = Some(ScreenAction::TriggerLevel(v));
+            if (v - set).abs() > step * 0.5 {
+                action = Some(ScreenAction::TriggerLevel(v * t.per_unit));
             }
         }
         if resp.double_clicked() {
@@ -1136,12 +1138,12 @@ fn level_markers(p: &egui::Painter, g: &Geom, d: &Derived, show: [bool; 3], grab
     if let Some(t) = d.trace(if src == 2 { Source::Ch2 } else { Source::Ch1 }) {
         let level = match grab {
             Some(Grab::Level(v)) => v,
-            _ => s.trigger_level,
+            _ => s.trigger_level / t.per_unit,
         };
         let y = g.y(t.y_div(level).clamp(-4.0, 4.0));
         if matches!(grab, Some(Grab::Level(_))) {
             p.extend(Shape::dashed_line(&[pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, pal.trigger.gamma_multiply(0.8)), 6.0, 4.0));
-            tag(p, pos2(r.right() - 6.0, y - 4.0), Align2::RIGHT_BOTTOM, &format!("Trigger {}", si(level, "V")), pal.screen, pal.trigger);
+            tag(p, pos2(r.right() - 6.0, y - 4.0), Align2::RIGHT_BOTTOM, &format!("Trigger {}", si(level, t.unit)), pal.screen, pal.trigger);
         }
         let flag = if theme::hantek_screen() { t.source.color() } else { pal.trigger };
         flag_right(p, y, r.right() + 1.0, "T", flag);
@@ -1250,7 +1252,7 @@ fn tags_hantek(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags, d: &Derived) 
     x = sr.right() + 16.0;
     let delay = (d.time(0.0) + d.time(d.points().saturating_sub(1) as f64)) / 2.0;
     let delay = if delay.abs() < d.dt / 2.0 { "0.00s".to_string() } else { signed_time(delay).trim_start_matches('+').to_string() };
-    let trig = d.trace(if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 }).map(|tr| (si(s.trigger_level, "V"), tr.source.color()));
+    let trig = d.trace(if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 }).map(|tr| (d.trigger_level(), tr.source.color()));
     let mut groups: Vec<(&str, Vec<(String, Color32)>)> =
         vec![("H", vec![(si(s.timebase, "s"), pal.ink), (si(1.0 / d.dt, "Sa/s"), pal.ink), (points_label(d.points()), pal.ink)]), ("D", vec![(delay, pal.ink)])];
     if let Some((level, c)) = trig {
@@ -1339,7 +1341,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
         let ch = src.channel().unwrap_or(1);
         let coupling = &s.coupling[ch - 1];
         let probe = s.probe[ch - 1];
-        let mut text = format!("{}/div", si(t.vdiv, "V"));
+        let mut text = format!("{}/div", si(t.vdiv, t.unit));
         if !coupling.is_empty() {
             text += &format!(" {coupling}");
         }
@@ -1360,7 +1362,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
         Slope::Falling => "↓",
         Slope::Either => "↕",
     };
-    let _ = badge(p, x, "T", format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), theme::p().trigger);
+    let _ = badge(p, x, "T", format!("CH{} {slope} {}  {}", s.trigger_source, d.trigger_level(), s.trigger_sweep.label()), theme::p().trigger);
 }
 
 /// Decoded bytes as boxes along the bottom of the screen.

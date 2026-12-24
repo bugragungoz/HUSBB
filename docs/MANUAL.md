@@ -162,6 +162,12 @@ the panel always shows what the scope really does.
   the trace (Vin, Vout... shown at its marker, in the table, graphs and report), **Scale** (V/div),
   **Position**, **Coupling** (DC, AC, GND), **Probe** (1x-1000x), **20 MHz limit** and **Invert**.
   Click the value of a scale to pick from the list, or use − and +.
+- **Current**: with **Measures** on *Current* a channel shows amperes everywhere - on the screen, in
+  the measurements, figures and files. **Shunt** is the resistor the voltage is taken across; for a
+  current probe enter its volts per ampere (100 mV/A is 100 mΩ). Mind the ground clips: both probes
+  share the scope's ground, so the shunt goes where one end of it may be grounded. **Measure
+  power** puts the power in the table (section 6), and *CH1 x CH2* in Math is then the power over
+  time in watts. The scope itself, its trigger level included, goes on working in volts.
 - **Horizontal**: **Time/div**, **Position** (0 puts the trigger point back in the middle), **Mode**
   (YT, XY, Roll), the sample rate and record length, and the PC zoom with **Reset**.
 - **Acquisition (scope)**: the scope's own acquisition **Type** - normal, average, peak detect (keeps
@@ -237,6 +243,12 @@ cycle to cycle).
 - **Rise and fall times** are 10 % to 90 % of base to top, averaged over the edges in the record.
 - **THD** is the 2nd to the 50th harmonic together in percent of the fundamental, taken over the
   whole periods in the record (*Harmonics* in section 7); the screen marks them.
+- **Power** needs a voltage on one channel and a current on the other (*Measures* in the Scope tab).
+  Over whole periods, **real power** P is the mean of voltage times current, **apparent power** S
+  the product of the two RMS values and **reactive power** Q the root of S² - P², negative where the
+  current leads. **Power factor** is P / S with the harmonics in it, **cos φ** that of the
+  fundamentals alone: they differ where the current is distorted. A negative P means that one of
+  the two is connected the other way round (**Invert** turns it), or that power flows back.
 - Times shorter than about two samples are at the resolution limit: use a faster time/div.
 
 ### Trend and log

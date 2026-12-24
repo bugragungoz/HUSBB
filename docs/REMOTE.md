@@ -90,7 +90,7 @@ Named as in the DSO2D15's own programming manual. A query answers what the scope
 | Command | |
 |---|---|
 | `:CHANnel<n>:DISPlay ON\|OFF` | channel on or off |
-| `:CHANnel<n>:SCALe <V/div>` | vertical scale at the probe tip |
+| `:CHANnel<n>:SCALe <V/div>` | vertical scale at the probe tip, in volts for a current as well |
 | `:CHANnel<n>:OFFSet <V>` | vertical position |
 | `:CHANnel<n>:COUPling DC\|AC\|GND`, `:PROBe 1\|10\|100\|1000`, `:BWLimit ON\|OFF`, `:INVert ON\|OFF` | |
 | `:TIMebase:SCALe <s/div>`, `:TIMebase:POSition <s>`, `:TIMebase:MODE MAIN\|XY\|ROLL` | |
@@ -170,17 +170,22 @@ are always from CH1 to CH2.
 | `FEDGes` | `FEDG` | Falling edges |
 | `BWIDth` | `BWID` | Burst width |
 | `THD` | `THD` | Total harmonic distortion, % |
+| `PACTive` | `PACT` | Real power; this and the next four need a voltage on one channel and a current on the other |
+| `PAPParent` | `PAPP` | Apparent power |
+| `PREactive` | `PRE` | Reactive power |
+| `PFACtor` | `PFAC` | Power factor |
+| `COSPhi` | `COSP` | cos φ |
 
 ### Waveforms
 
 | Command | |
 |---|---|
 | `:WAVeform:SOURce CH1\|CH2\|MATH`, `:WAVeform:SOURce?` | the trace the queries below read when none is named |
-| `:WAVeform:DATA? [<source>]` | the trace on the screen in volts (the math trace in its unit), separated by commas |
+| `:WAVeform:DATA? [<source>]` | the trace on the screen in volts (a current in amperes, the math trace in its unit), separated by commas |
 | `:WAVeform:POINts? [<source>]` | number of samples |
 | `:WAVeform:XINCrement?` | seconds between samples |
 | `:WAVeform:XORigin?` | time of the first sample, from the trigger |
-| `:WAVeform:UNIT? [<source>]` | `V`, or the unit of the math trace |
+| `:WAVeform:UNIT? [<source>]` | `V`, `A` for a channel that measures a current, or the unit of the math trace |
 
 ### HUSBB
 

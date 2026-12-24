@@ -15,6 +15,7 @@ use husbb::decode::{self, Annotation, CanCfg, SpiCfg, UartCfg};
 use husbb::dsp::{self, MathOp, Stats};
 use husbb::harmonics::{self, About, Harmonics};
 use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
+use husbb::power::Power;
 use husbb::protocol::COUNTS_PER_DIV;
 use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window, db};
 
@@ -342,6 +343,8 @@ pub fn gate_range(t: (f64, f64), t0: f64, dt: f64, n: usize) -> Option<(usize, u
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProcCfg {
+    /// Volts at the probe for each ampere, of a channel that shows a current.
+    pub ohms: [Option<f64>; 2],
     /// Measurements over this time span only (seconds on the screen's axis); `None`: the whole
     /// record.
     pub gate: Option<(f64, f64)>,
@@ -379,6 +382,38 @@ pub fn formula_hash(text: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.trim().hash(&mut h);
     h.finish()
+}
+
+/// What a channel is connected to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sensor {
+    /// A shunt or a current probe: the channel shows amperes.
+    pub current: bool,
+    /// Volts for each ampere: the shunt in ohms.
+    pub ohms: f64,
+}
+
+impl Default for Sensor {
+    fn default() -> Self {
+        Self { current: false, ohms: 1.0 }
+    }
+}
+
+impl Sensor {
+    pub fn divisor(&self) -> Option<f64> {
+        (self.current && self.ohms.is_finite() && self.ohms > 0.0).then_some(self.ohms)
+    }
+
+    /// The unit the channel shows.
+    pub fn unit(&self) -> &'static str {
+        if self.divisor().is_some() { "A" } else { "V" }
+    }
+}
+
+/// The unit of a level in decibels of something in `unit`: over 1 V, or over 1 A or whatever it is.
+pub fn level_unit(unit: &str) -> &'static str {
+    if unit == "V" { "dBV" } else { "dB" }
 }
 
 // --- measurements ---------------------------------------------------------------------------
@@ -427,6 +462,11 @@ pub enum MeasKind {
     FallingEdges,
     BurstWidth,
     Thd,
+    RealPower,
+    ApparentPower,
+    ReactivePower,
+    PowerFactor,
+    CosPhi,
 }
 
 impl MeasKind {
@@ -476,9 +516,12 @@ impl MeasKind {
     ];
     pub const PAIR: [MeasKind; 2] = [MeasKind::Delay, MeasKind::Phase];
 
+    /// Of a voltage and a current.
+    pub const POWER: [MeasKind; 5] = [MeasKind::RealPower, MeasKind::ApparentPower, MeasKind::ReactivePower, MeasKind::PowerFactor, MeasKind::CosPhi];
+
     /// Every kind, in the order of the lists above.
     pub fn all() -> impl Iterator<Item = MeasKind> {
-        MeasKind::VOLTAGE.into_iter().chain(MeasKind::TIME).chain(MeasKind::PAIR)
+        MeasKind::VOLTAGE.into_iter().chain(MeasKind::TIME).chain(MeasKind::PAIR).chain(MeasKind::POWER)
     }
 
     /// The name in remote commands, SCPI style: the short form in capitals (`FREQuency` takes
@@ -527,6 +570,11 @@ impl MeasKind {
             MeasKind::FallingEdges => "FEDGes",
             MeasKind::BurstWidth => "BWIDth",
             MeasKind::Thd => "THD",
+            MeasKind::RealPower => "PACTive",
+            MeasKind::ApparentPower => "PAPParent",
+            MeasKind::ReactivePower => "PREactive",
+            MeasKind::PowerFactor => "PFACtor",
+            MeasKind::CosPhi => "COSPhi",
         }
     }
 
@@ -574,6 +622,11 @@ impl MeasKind {
             MeasKind::FallingEdges => "Falling edges",
             MeasKind::BurstWidth => "Burst width",
             MeasKind::Thd => "THD",
+            MeasKind::RealPower => "Real power",
+            MeasKind::ApparentPower => "Apparent power",
+            MeasKind::ReactivePower => "Reactive power",
+            MeasKind::PowerFactor => "Power factor",
+            MeasKind::CosPhi => "cos φ",
         }
     }
 
@@ -622,11 +675,20 @@ impl MeasKind {
             MeasKind::FallingEdges => "Falling edges at 50 % of base to top",
             MeasKind::BurstWidth => "From the first to the last edge",
             MeasKind::Thd => "Total harmonic distortion: the 2nd to the 50th harmonic together, percent of the fundamental",
+            MeasKind::RealPower => "P: the mean of voltage times current over whole periods. One channel has to measure a current",
+            MeasKind::ApparentPower => "S: RMS voltage times RMS current. One channel has to measure a current",
+            MeasKind::ReactivePower => "Q: root of S² - P², negative where the current leads (a capacitor). One channel has to measure a current",
+            MeasKind::PowerFactor => "P / S, with all harmonics in it. One channel has to measure a current",
+            MeasKind::CosPhi => "Cosine of the angle between the fundamentals of voltage and current. One channel has to measure a current",
         }
     }
 
     pub fn is_pair(self) -> bool {
-        matches!(self, MeasKind::Delay | MeasKind::Phase)
+        matches!(self, MeasKind::Delay | MeasKind::Phase) || self.is_power()
+    }
+
+    pub fn is_power(self) -> bool {
+        MeasKind::POWER.contains(&self)
     }
 
     /// Unit for a source whose vertical unit is `vunit`.
@@ -648,6 +710,9 @@ impl MeasKind {
                 "Vs" => "V",
                 "V/s" => "V/s²",
                 "A" => "A/s",
+                "A²" => "A²/s",
+                "As" => "A",
+                "S" => "S/s",
                 "W" => "W/s",
                 "Ω" => "Ω/s",
                 "dB" => "dB/s",
@@ -660,12 +725,18 @@ impl MeasKind {
                 "V²" => "V²s",
                 "V/s" => "V",
                 "Vs" => "Vs²",
+                "A²" => "A²s",
+                "A/s" => "A",
+                "S" => "Ss",
                 "A" => "As",
                 "W" => "J",
                 "Ω" => "Ωs",
                 _ => "s",
             },
-            MeasKind::Crest => "",
+            MeasKind::Crest | MeasKind::PowerFactor | MeasKind::CosPhi => "",
+            MeasKind::RealPower => "W",
+            MeasKind::ApparentPower => "VA",
+            MeasKind::ReactivePower => "var",
             MeasKind::PosPulses | MeasKind::NegPulses | MeasKind::RisingEdges | MeasKind::FallingEdges => "#",
             MeasKind::Duty | MeasKind::NegDuty | MeasKind::Overshoot | MeasKind::Preshoot | MeasKind::Thd => "%",
             MeasKind::Phase => "°",
@@ -719,7 +790,14 @@ impl MeasKind {
             MeasKind::FallingEdges => Some(m.falling_edges as f64),
             MeasKind::BurstWidth => m.burst_width,
             // (from more than one trace, or from its harmonics)
-            MeasKind::Delay | MeasKind::Phase | MeasKind::Thd => None,
+            MeasKind::Delay
+            | MeasKind::Phase
+            | MeasKind::Thd
+            | MeasKind::RealPower
+            | MeasKind::ApparentPower
+            | MeasKind::ReactivePower
+            | MeasKind::PowerFactor
+            | MeasKind::CosPhi => None,
         }
     }
 }
@@ -738,10 +816,17 @@ impl MeasItem {
 
     /// The source as people read it: the user's names where there are some.
     pub fn source_label(&self) -> String {
+        if self.kind.is_power() {
+            return format!("{}, {}", Source::Ch1.display(), Source::Ch2.display());
+        }
         if self.kind.is_pair() { format!("{}→{}", Source::Ch1.display(), Source::Ch2.display()) } else { self.source.display() }
     }
 
     pub fn label(&self) -> String {
+        // (there is one power)
+        if self.kind.is_power() {
+            return self.kind.name().to_string();
+        }
         format!("{} {}", self.kind.name(), self.source_label())
     }
 
@@ -798,6 +883,9 @@ pub struct TraceData {
     pub label: String,
     /// Volts per ADC count (resolution), for flat-trace detection.
     pub lsb: f64,
+    /// Volts at the scope for each unit of `volts`: 1, or the shunt of a current. What is sent to
+    /// the scope is in its volts.
+    pub per_unit: f64,
     pub envelope: Option<(Vec<f64>, Vec<f64>)>,
 }
 
@@ -830,6 +918,8 @@ pub struct Derived {
     /// The THD of each source in this record alone; of one not asked for it is worked out when
     /// somebody wants to know.
     thd: [OnceLock<Option<f64>>; 3],
+    /// The power of a voltage and a current, worked out when somebody wants to know.
+    power: OnceLock<Option<Power>>,
     /// Records combined into the traces (averaging) or the spectra.
     pub averaged: usize,
     pub spectra_averaged: usize,
@@ -914,6 +1004,13 @@ impl Derived {
         Some(Purity { noise: lines.filter(|_| p.is_sine()), ..p })
     }
 
+    /// The trigger level as its source shows it: "1.6V", or "160mA".
+    pub fn trigger_level(&self) -> String {
+        let s = &self.frame.settings;
+        let (k, unit) = self.trace(if s.trigger_source == 2 { Source::Ch2 } else { Source::Ch1 }).map_or((1.0, "V"), |t| (t.per_unit, t.unit));
+        measure::si(s.trigger_level / k, unit)
+    }
+
     pub fn time(&self, i: f64) -> f64 {
         self.t0 + i * self.dt
     }
@@ -968,8 +1065,29 @@ impl Derived {
         self.harmonics.iter().find(|(s, _)| *s == self.cfg.fft.main).map(|(_, h)| h.f0)
     }
 
+    /// The power, where one channel shows a voltage and the other a current.
+    pub fn power(&self) -> Option<Power> {
+        *self.power.get_or_init(|| {
+            let (a, b) = (self.trace(Source::Ch1)?, self.trace(Source::Ch2)?);
+            let (v, i) = match (a.unit, b.unit) {
+                ("V", "A") => (a, b),
+                ("A", "V") => (b, a),
+                _ => return None,
+            };
+            let freq = |t: &TraceData| self.meas.get(&t.source).and_then(|m| m.freq);
+            Power::of(&self.gated(v)?.0, &self.gated(i)?.0, 1.0 / self.dt, (v.lsb, i.lsb), freq(v).or(freq(i)))
+        })
+    }
+
     pub fn value(&self, item: &MeasItem) -> Option<f64> {
         match item.kind {
+            MeasKind::RealPower => self.power().map(|p| p.real),
+            MeasKind::ApparentPower => self.power().map(|p| p.apparent),
+            MeasKind::ReactivePower => self.power().map(|p| p.reactive),
+            MeasKind::PowerFactor => self.power()?.factor(),
+            MeasKind::CosPhi => self.power()?.cos_phi,
+            // (decibels of a voltage)
+            MeasKind::Dbv | MeasKind::Dbu | MeasKind::Dbm if self.trace(item.source)?.unit != "V" => None,
             MeasKind::Delay => self.pair.delay,
             MeasKind::Phase => self.pair.phase,
             MeasKind::Thd => {
@@ -1275,8 +1393,8 @@ impl Pipeline {
     pub fn update(&mut self, frame: Option<&Frame>, cfg: &ProcCfg, items: &[MeasItem]) -> Option<Ingest> {
         let cfg_changed = self.cfg.as_ref() != Some(cfg);
         if cfg_changed {
-            let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math || c.formula != cfg.formula || c.formula_unit != cfg.formula_unit);
-            let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || !c.fft.combines_like(&cfg.fft));
+            let math_changed = self.cfg.is_none_or(|c| c.math != cfg.math || c.formula != cfg.formula || c.formula_unit != cfg.formula_unit || c.ohms != cfg.ohms);
+            let mode_changed = self.cfg.is_none_or(|c| c.mode != cfg.mode || c.avg_n != cfg.avg_n || !c.fft.combines_like(&cfg.fft) || c.ohms != cfg.ohms);
             if math_changed {
                 self.math_scale = None;
                 self.math_auto = true;
@@ -1286,8 +1404,12 @@ impl Pipeline {
             }
             // statistics over another part of the record, or counted otherwise, would mix two
             // measurements
-            if self.cfg.is_some_and(|c| c.gate != cfg.gate || c.per_cycle != cfg.per_cycle) {
+            if self.cfg.is_some_and(|c| c.gate != cfg.gate || c.per_cycle != cfg.per_cycle || c.ohms != cfg.ohms) {
                 self.reset_stats();
+            }
+            // (volts and amperes on one curve)
+            if self.cfg.is_some_and(|c| c.ohms != cfg.ohms) {
+                self.trend.clear();
             }
             self.cfg = Some(*cfg);
         }
@@ -1378,13 +1500,15 @@ impl Pipeline {
         if cfg == *had {
             return None;
         }
-        let of = |s: Source| d.trace(s).map(|t| t.volts.clone());
-        let env = |s: Source| d.trace(s).and_then(|t| t.envelope.clone());
+        // (in volts, as they came)
+        let volts = |v: &[f64], k: f64| v.iter().map(|x| x * k).collect::<Vec<f64>>();
+        let of = |s: Source| d.trace(s).map(|t| volts(&t.volts, t.per_unit));
+        let env = |s: Source| d.trace(s).and_then(|t| t.envelope.as_ref().map(|(lo, hi)| (volts(lo, t.per_unit), volts(hi, t.per_unit))));
         let held = ([of(Source::Ch1), of(Source::Ch2)], Some([env(Source::Ch1), env(Source::Ch2)]));
         let mut new = self.build(&d.frame, &cfg, Some(held));
         (new.averaged, new.raw) = (d.averaged, d.raw);
         // spectra combined of several records stay so
-        if d.spectra_averaged > 1 && (cfg.fft.window, cfg.fft.combine) == (had.fft.window, had.fft.combine) {
+        if d.spectra_averaged > 1 && cfg.ohms == had.ohms && (cfg.fft.window, cfg.fft.combine) == (had.fft.window, had.fft.combine) {
             let math = (cfg.math, cfg.formula) == (had.math, had.formula);
             for (s, sp) in new.spectra.iter_mut().filter(|(s, _)| math || *s != Source::Math) {
                 if let Some((_, old)) = d.spectra.iter().find(|(o, _)| o == s) {
@@ -1499,19 +1623,34 @@ impl Pipeline {
             Some((c, e)) => (c, e),
             None => ([f.acq.volts(1), f.acq.volts(2)], None),
         };
+        // the lines of a bus are read in volts
+        let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
+        let units = cfg.ohms.map(|r| if r.is_some() { "A" } else { "V" });
+        let mut chans = chans;
+        for (v, r) in chans.iter_mut().zip(cfg.ohms) {
+            if let (Some(v), Some(r)) = (v, r) {
+                v.iter_mut().for_each(|x| *x /= r);
+            }
+        }
         let mut traces = Vec::new();
         for (c, v) in chans.iter().enumerate() {
             let Some(v) = v else { continue };
             let ch = c + 1;
+            let per_unit = cfg.ohms[c].unwrap_or(1.0);
+            let scaled = |(lo, hi): (Vec<f64>, Vec<f64>)| {
+                let k = |v: Vec<f64>| if per_unit == 1.0 { v } else { v.into_iter().map(|x| x / per_unit).collect() };
+                (k(lo), k(hi))
+            };
             traces.push(TraceData {
                 source: if ch == 1 { Source::Ch1 } else { Source::Ch2 },
                 volts: v.clone(),
-                vdiv: h.volts_per_div[c],
+                vdiv: h.volts_per_div[c] / per_unit,
                 offset_div: h.offsets[c] as f64 / COUNTS_PER_DIV,
-                unit: "V",
+                unit: units[c],
                 label: format!("CH{ch}"),
-                lsb: f.acq.volts_per_count(ch),
-                envelope: env.as_ref().and_then(|e| e[c].clone()),
+                lsb: f.acq.volts_per_count(ch) / per_unit,
+                per_unit,
+                envelope: env.as_ref().and_then(|e| e[c].clone()).map(scaled),
             });
         }
         let m = cfg.math;
@@ -1521,11 +1660,11 @@ impl Pipeline {
                 Some(Ok(e)) => dsp::formula(e, chans[0].as_deref(), chans[1].as_deref(), t0, dt).map(|v| (v, cfg.formula_unit, clip(self.formula_text.trim(), 28))),
                 _ => None,
             },
-            op => dsp::math(op, chans[0].as_deref(), chans[1].as_deref(), m.src, dt, m.cutoff).map(|v| (v, op.unit(), op.label(m.src))),
+            op => dsp::math(op, chans[0].as_deref(), chans[1].as_deref(), m.src, dt, m.cutoff).map(|v| (v, op.unit(units, m.src), op.label(m.src))),
         };
         if let Some((v, unit, label)) = math {
             let (vdiv, off) = self.math_scale_for(&v);
-            traces.push(TraceData { source: Source::Math, volts: v, vdiv, offset_div: off, unit, label, lsb: vdiv / COUNTS_PER_DIV, envelope: None });
+            traces.push(TraceData { source: Source::Math, volts: v, vdiv, offset_div: off, unit, label, lsb: vdiv / COUNTS_PER_DIV, per_unit: 1.0, envelope: None });
         }
         // the gate: the samples measured (none when the span holds too few)
         let n = traces.iter().map(|t| t.volts.len()).max().unwrap_or(0);
@@ -1568,7 +1707,6 @@ impl Pipeline {
             }
         }
 
-        let (decoded, decode_info) = decode_record(&cfg.decode, chans[0].as_deref(), chans[1].as_deref(), rate);
         let mut d = Derived {
             frame: f.clone(),
             dt,
@@ -1582,6 +1720,7 @@ impl Pipeline {
             tone: None,
             harmonics: Vec::new(),
             thd: Default::default(),
+            power: OnceLock::new(),
             averaged: 0,
             spectra_averaged: 0,
             raw: false,
@@ -1758,6 +1897,7 @@ pub(super) mod tests {
 
     fn cfg(op: MathOp, formula: &str, unit: &str) -> ProcCfg {
         ProcCfg {
+            ohms: [None; 2],
             gate: None,
             per_cycle: false,
             mode: AcqMode::Normal,
@@ -1770,6 +1910,34 @@ pub(super) mod tests {
             harmonics: [false; 3],
             decode: DecodeCfg::default(),
         }
+    }
+
+    #[test]
+    fn a_channel_across_a_shunt_shows_amperes_and_gives_the_power() {
+        let f = frame();
+        let mut pipe = Pipeline::default();
+        let volts = pipe.derive_raw(&f, &cfg(MathOp::Mul, "", "V"));
+        assert_eq!((volts.trace(Source::Math).unwrap().unit, volts.power()), ("V²", None));
+        let amps = ProcCfg { ohms: [None, Some(0.1)], ..cfg(MathOp::Mul, "", "V") };
+        // a record that is held follows the setting, there and back
+        let d = pipe.derive_again(&volts, &amps).unwrap();
+        let (was, is) = (volts.trace(Source::Ch2).unwrap(), d.trace(Source::Ch2).unwrap());
+        assert_eq!((is.unit, d.trace(Source::Ch1).unwrap().unit, d.trace(Source::Math).unwrap().unit), ("A", "V", "W"));
+        assert!((is.volts[3] - 10.0 * was.volts[3]).abs() < 1e-9 && (is.vdiv - 10.0 * was.vdiv).abs() < 1e-9);
+        assert!((is.y_div(is.volts[3]) - was.y_div(was.volts[3])).abs() < 1e-9);
+        let back = pipe.derive_again(&d, &volts.cfg).unwrap();
+        assert!(back.trace(Source::Ch2).unwrap().volts.iter().zip(&was.volts).all(|(a, b)| (a - b).abs() < 1e-12));
+        // the power is the mean of the math trace, and its measurements have units of their own
+        let of = |k: MeasKind| d.value(&MeasItem::new(k, Source::Ch2));
+        let mean = d.value(&MeasItem::new(MeasKind::Vavg, Source::Math)).unwrap();
+        assert!((of(MeasKind::RealPower).unwrap() - mean).abs() < 0.05 * of(MeasKind::ApparentPower).unwrap());
+        assert_eq!(d.unit_of(&MeasItem::new(MeasKind::ReactivePower, Source::Ch1)), "var");
+        assert_eq!((of(MeasKind::Dbv), of(MeasKind::Vrms).is_some()), (None, true));
+        assert_eq!(volts.value(&MeasItem::new(MeasKind::PowerFactor, Source::Ch1)), None);
+        // the trigger level is in what its source shows
+        let mut f = f;
+        (f.settings.trigger_source, f.settings.trigger_level) = (2, 0.05);
+        assert_eq!(pipe.derive_raw(&f, &amps).trigger_level(), "500mA");
     }
 
     #[test]
@@ -1806,7 +1974,7 @@ pub(super) mod tests {
         }
         let distinct: std::collections::HashSet<&String> = forms.iter().collect();
         assert_eq!(distinct.len(), forms.len());
-        assert_eq!(MeasKind::all().count(), 42);
+        assert_eq!(MeasKind::all().count(), 47);
 
         assert_eq!(math_unit("Ω"), "Ω");
         assert_eq!(math_unit("parsecs"), "V");
@@ -2018,6 +2186,7 @@ mod speed {
 
     fn cfg() -> ProcCfg {
         ProcCfg {
+            ohms: [None; 2],
             gate: None,
             per_cycle: false,
             mode: AcqMode::Normal,

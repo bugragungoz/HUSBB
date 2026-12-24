@@ -95,6 +95,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
   çizimde gösterilen **-3 dB bant genişliği, faz ve kazanç payı**; PNG, SVG, PDF ya da CSV olarak
   kaydetme.
+- **Akım ve güç:** şönt üzerinden ya da akım probuyla ölçen kanal her yerde **amper** gösterir; diğer
+  kanalda gerilim varken HUSBB **aktif, görünür ve reaktif gücü, güç faktörünü ve cos φ'yi** ölçer.
 - **Maske testi (geçti/kaldı):** bir izin etrafında tolerans bandı; her yeni kayıt banda göre
   denetlenir, banttan çıkan örnekler işaretlenir, geçti/kaldı sayaçları, hatada durdurup dondurma,
   maskeyi CSV olarak kaydetme ve yükleme.
@@ -373,6 +375,7 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set harmonics=on           FFT görünümleri harmonikleri çubuklarla göstersin; nasıl olacağını
                              --set orders=10|25|50, --set harmlevel=percent|rms|db ve
                              --set f0=<Hz>|auto söyler
+--set shunt1=<ohm>|off       CH1 bu şönt üzerinden akım ölçer (shunt2: CH2)
 --set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)
 --set session=<dosya.husbb>  kaydedilmiş bir oturumu aç
 --set limit=<satır>:<alt>:<üst>

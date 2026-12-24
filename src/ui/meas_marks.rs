@@ -49,6 +49,14 @@ pub fn marks(d: &Derived, item: &MeasItem, view: (f64, f64)) -> Marks {
     let name = src.display();
     let kind = item.kind;
 
+    if let (true, Some(p)) = (kind.is_power(), d.power()) {
+        out.note = format!("P {}, S {}, Q {} of {}", si(p.real, "W"), si(p.apparent, "VA"), si(p.reactive, "var"), item.source_label());
+        return out;
+    }
+    if kind.is_power() {
+        out.note = "Needs a voltage on one channel and a current on the other: Scope tab, Measures".into();
+        return out;
+    }
     if kind.is_pair() {
         let (Some((ma, la, _)), Some((mb, lb, _))) = (landmarks(Source::Ch1), landmarks(Source::Ch2)) else { return out };
         let edges = la.period_edges();
@@ -269,7 +277,7 @@ pub fn marks(d: &Derived, item: &MeasItem, view: (f64, f64)) -> Marks {
                 out.note = "The harmonics over the fundamental, for a signal that repeats: show a period and a half of it or more".into();
             }
         }
-        MeasKind::Delay | MeasKind::Phase => {}
+        MeasKind::Delay | MeasKind::Phase | MeasKind::RealPower | MeasKind::ApparentPower | MeasKind::ReactivePower | MeasKind::PowerFactor | MeasKind::CosPhi => {}
     }
     out.marks = marks;
     if d.measured != Some((0, d.points())) {

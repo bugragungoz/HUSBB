@@ -157,6 +157,8 @@ pub struct Prefs {
     pub recent: Vec<PathBuf>,
     /// Names for CH1, CH2 and MATH ("Vin", "Vout"), empty for none.
     pub names: [String; 3],
+    /// What CH1 and CH2 measure: a voltage, or a current through a shunt.
+    pub sensors: [analysis::Sensor; 2],
     /// The part of the record the measurements are taken over.
     pub gate: analysis::Gate,
     /// Statistics of timing measurements count every cycle of a record.
@@ -213,6 +215,7 @@ impl Default for Prefs {
             tips_seen: false,
             recent: Vec::new(),
             names: Default::default(),
+            sensors: Default::default(),
             gate: analysis::Gate::Record,
             per_cycle: false,
             csv: husbb::formats::CsvFormat::default(),
@@ -663,6 +666,7 @@ impl HusbbApp {
         }
         let formula = self.prefs.math.op == husbb::dsp::MathOp::Formula;
         ProcCfg {
+            ohms: self.prefs.sensors.map(|s| s.divisor()),
             gate: self.gate_span(),
             per_cycle: self.prefs.per_cycle,
             mode: self.prefs.mode,
@@ -1159,7 +1163,7 @@ fn data_table_in(d: &Derived, show: [bool; 3], fmt: &husbb::formats::CsvFormat, 
     let time: Vec<f64> = (0..d.points()).map(|i| d.time(i as f64) * k).collect();
     let cols: Vec<&analysis::TraceData> = d.traces.iter().filter(|t| show[t.source.index()]).collect();
     let mut names = vec![format!("time_{}", fmt.time_unit())];
-    names.extend(cols.iter().map(|t| format!("{}_{}", t.source.label().to_lowercase(), t.unit.replace('\u{b2}', "2"))));
+    names.extend(cols.iter().map(|t| format!("{}_{}", t.source.label().to_lowercase(), t.unit.replace('\u{b2}', "2").replace('Ω', "ohm"))));
     let mut columns: Vec<&[f64]> = vec![&time];
     columns.extend(cols.iter().map(|t| t.volts.as_slice()));
     write(&Table { names, columns })
@@ -1181,7 +1185,7 @@ fn write_spectrum_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Resul
     let freq: Vec<f64> = (0..first.len()).map(|i| i as f64 * first.df).collect();
     let levels: Vec<Vec<f64>> = shown.iter().map(|(_, s)| (0..first.len()).map(|i| s.vrms.get(i).map_or(f64::NAN, |v| db(*v))).collect()).collect();
     let mut names = vec!["freq_Hz".to_string()];
-    names.extend(shown.iter().map(|(s, _)| format!("{}_dBV", s.label().to_lowercase())));
+    names.extend(shown.iter().map(|(s, _)| format!("{}_{}", s.label().to_lowercase(), analysis::level_unit(d.trace(*s).map_or("V", |t| t.unit)))));
     let mut columns: Vec<&[f64]> = vec![&freq];
     columns.extend(levels.iter().map(Vec::as_slice));
     Table { names, columns }.write_csv(path, &prefs.csv, &csv_comments(d, prefs.show))
@@ -1232,7 +1236,7 @@ impl HusbbApp {
             if let Some(rec) = &mut self.wave_rec {
                 let chans: Vec<usize> = (1..=2).filter(|&c| d.frame.acq.trace(c).is_some()).collect();
                 let comments = if self.prefs.csv.header { csv_comments(d, [true, true, false]) } else { Vec::new() };
-                if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans, &comments) {
+                if let Err(e) = rec.write(&d.frame.acq, &d.frame.settings, &chans, d.cfg.ohms, &comments) {
                     self.wave_rec = None;
                     self.snack = Some(Snack::new(format!("Error: recording stopped: {e}"), None));
                 }
@@ -2261,8 +2265,8 @@ impl HusbbApp {
             ScreenAction::Offset(src, div) => {
                 if let Some(t) = d.trace(src) {
                     let ch = src.index() + 1;
-                    let before = undo::Change::Scope(vec![Command::ChannelOffset(ch, t.offset_div * t.vdiv)]);
-                    self.acq.send(Command::ChannelOffset(ch, div * t.vdiv));
+                    let before = undo::Change::Scope(vec![Command::ChannelOffset(ch, t.offset_div * t.vdiv * t.per_unit)]);
+                    self.acq.send(Command::ChannelOffset(ch, div * t.vdiv * t.per_unit));
                     let name = src.display();
                     undo::record(self, moved(&name, div), format!("the {name} position"), before);
                 }
@@ -2277,8 +2281,13 @@ impl HusbbApp {
                 match d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0).filter(|v| v.is_finite()) {
                     Some(mid) => {
                         let before = undo::Change::Scope(vec![Command::TriggerLevel(d.frame.settings.trigger_level)]);
-                        self.acq.send(Command::TriggerLevel(mid));
-                        undo::record(self, format!("Trigger level {} (middle of {})", si(mid, "V"), src.display()), "the trigger level", before);
+                        self.acq.send(Command::TriggerLevel(mid * d.trace(src).map_or(1.0, |t| t.per_unit)));
+                        undo::record(
+                            self,
+                            format!("Trigger level {} (middle of {})", si(mid, d.trace(src).map_or("V", |t| t.unit)), src.display()),
+                            "the trigger level",
+                            before,
+                        );
                     }
                     None => self.snack(format!("{} has no signal to put the trigger level in the middle of.", src.display())),
                 }
@@ -2651,7 +2660,7 @@ impl HusbbApp {
             let name = t.source.user_name().map_or_else(|| t.label.clone(), |n| format!("{} ({n})", t.label));
             lines.push(format!("{name:<5} {}/div  offset {:+.2} div", si(t.vdiv, t.unit), t.offset_div));
         }
-        lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, si(s.trigger_level, "V"), s.trigger_sweep.label()));
+        lines.push(format!("Trigger CH{} {:?} {}  {}", s.trigger_source, s.trigger_slope, d.trigger_level(), s.trigger_sweep.label()));
         if self.prefs.gate != analysis::Gate::Record || self.prefs.per_cycle {
             let (span, _) = self.gate_text();
             lines.push(format!("Measured over: {span}; statistics {}", if self.prefs.per_cycle { "per cycle" } else { "per record" }));
@@ -2926,6 +2935,12 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             if let Some(t) = theme::ThemeId::from_key(v) {
                 p.theme = t;
             }
+        }
+        // a current: volts for each ampere, or "off"
+        ("shunt1" | "shunt2", v) => {
+            let s = &mut p.sensors[usize::from(kv.starts_with("shunt2"))];
+            s.current = v.parse().is_ok_and(|r: f64| r > 0.0);
+            s.ohms = v.parse().ok().filter(|r| *r > 0.0).unwrap_or(s.ohms);
         }
         ("persist", "on") => p.persist = Persist::Medium,
         ("persist", "inf") => p.persist = Persist::Infinite,

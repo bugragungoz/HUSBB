@@ -75,12 +75,28 @@ impl MathOp {
         }
     }
 
-    pub fn unit(self) -> &'static str {
+    /// The unit of the result, of channels in volts or amperes.
+    pub fn unit(self, channels: [&str; 2], src: usize) -> &'static str {
+        let amps = channels.map(|u| u == "A");
+        let one = amps[usize::from(src == 2)];
         match self {
-            MathOp::Mul => "V²",
-            MathOp::Div => "V/V",
+            MathOp::Mul => match amps {
+                [false, false] => "V²",
+                [true, true] => "A²",
+                _ => "W",
+            },
+            MathOp::Div => match amps {
+                [false, true] => "Ω",
+                [true, false] => "S",
+                _ => "V/V",
+            },
+            MathOp::Derivative if one => "A/s",
             MathOp::Derivative => "V/s",
+            MathOp::Integral if one => "As",
             MathOp::Integral => "Vs",
+            MathOp::Add | MathOp::Sub | MathOp::SubRev if amps == [true, true] => "A",
+            MathOp::Add | MathOp::Sub | MathOp::SubRev => "V",
+            _ if one => "A",
             _ => "V",
         }
     }

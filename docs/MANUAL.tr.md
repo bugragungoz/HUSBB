@@ -166,6 +166,12 @@ böylece panel her zaman osiloskobun gerçekte ne yaptığını gösterir.
   ize bir **ad** (Vin, Vout... işaretçisinin yanında, tabloda, grafiklerde ve raporda görünür),
   **Scale** (V/div), **Position**, **Coupling** (DC, AC, GND), **Probe** (1x-1000x), **20 MHz
   limit** ve **Invert**. Listeden seçmek için ölçek değerine tıklayın ya da − ve + kullanın.
+- **Akım**: **Measures** ayarı *Current* olan kanal her yerde amper gösterir: ekranda, ölçümlerde,
+  figürlerde ve dosyalarda. **Shunt**, gerilimin üzerinden alındığı dirençtir; akım probu için amper
+  başına voltunu girin (100 mV/A, 100 mΩ demektir). Toprak kıskaçlarına dikkat: iki probun toprağı
+  osiloskopta birleşiktir, bu yüzden şöntü bir ucu topraklanabilecek yere koyun. **Measure power**
+  güç ölçümlerini tabloya ekler (bölüm 6); Math'teki *CH1 x CH2* de o zaman watt olarak gücün zamana
+  göre değişimidir. Osiloskobun kendisi, tetik seviyesi dahil, voltla çalışmaya devam eder.
 - **Horizontal**: **Time/div**, **Position** (0, tetik noktasını ortaya geri getirir), **Mode** (YT,
   XY, Roll), örnekleme hızı ve kayıt uzunluğu, ayrıca bilgisayardaki yakınlaştırma ve **Reset**.
 - **Acquisition (scope)**: osiloskobun kendi edinim **Type** ayarı - normal, ortalama, tepe algılama
@@ -246,6 +252,12 @@ doluluk oranı, yükselmesi ve düşmesi sayılır; böylece min, max ve σ dön
 - **THD**, 2'nciden 50'nciye kadar bütün harmoniklerin toplamının temel bileşene oranıdır, yüzde
   olarak; kayıttaki tam periyotlar üzerinden alınır (bölüm 7, *Harmonikler*) ve ekran onları
   işaretler.
+- **Güç** için bir kanalda gerilim, diğerinde akım olmalıdır (Scope sekmesindeki *Measures*). Tam
+  periyotlar üzerinden **real power** (aktif güç, P) gerilim ile akımın çarpımının ortalaması,
+  **apparent power** (görünür güç, S) iki RMS değerinin çarpımı, **reactive power** (reaktif güç, Q)
+  S² - P²'nin kareköküdür; akım öndeyse eksidir. **Power factor** harmonikler dahil P / S'dir, **cos
+  φ** ise yalnızca temel bileşenlerinkidir: akım bozuksa ikisi farklı çıkar. P eksi çıkıyorsa
+  ikisinden biri ters bağlıdır (**Invert** çevirir) ya da güç geri akıyordur.
 - Yaklaşık iki örnekten kısa süreler çözünürlük sınırındadır: daha hızlı bir time/div kullanın.
 
 ### Trend ve günlük

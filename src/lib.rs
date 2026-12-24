@@ -20,6 +20,7 @@ pub mod limits;
 pub mod mask;
 pub mod measure;
 pub mod pdf;
+pub mod power;
 pub mod props;
 pub mod protocol;
 pub mod record;

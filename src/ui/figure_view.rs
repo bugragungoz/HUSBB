@@ -639,7 +639,15 @@ fn spectrum(app: &HusbbApp, d: &Derived, show: [bool; 3], close: Option<(f64, f6
     fig.style = Style::Plot;
     (fig.title, fig.subtitle) = ("Spectrum".into(), spectrum_line(d, first));
     (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Frequency".into(), "Hz".into(), 0.0, cfg.log_freq);
-    (fig.y_label, fig.y_unit) = ("Level".into(), "dBV".into());
+    let own: Vec<&str> = shown.iter().map(|(s, _)| d.trace(*s).map_or("V", |t| t.unit)).collect();
+    let alike = own.iter().all(|u| *u == own[0]);
+    let unit = if alike { super::analysis::level_unit(own[0]) } else { "dB" };
+    let label = match own[0] {
+        "V" | "" if alike => "Level".to_string(),
+        u if alike => format!("Level re 1 {u}"),
+        _ => "Level re 1 of the unit".to_string(),
+    };
+    (fig.y_label, fig.y_unit) = (label, unit.into());
     let start = if cfg.log_freq { first.resolution() } else { 0.0 };
     let view = app.spec.shown(d, cfg).filter(|(a, b)| b > a && (!cfg.log_freq || *a > 0.0)).unwrap_or((start, first.nyquist()));
     let span = close.filter(|(a, b)| b > a && *a < first.nyquist()).unwrap_or(view);
@@ -649,7 +657,7 @@ fn spectrum(app: &HusbbApp, d: &Derived, show: [bool; 3], close: Option<(f64, f6
             main = Some((fig.traces.len(), sp));
         }
         let data = Arc::new(spectrum_samples(sp.df, 1..sp.vrms.len(), |i| rounded_db(husbb::spectrum::db(sp.vrms[i])), span));
-        fig.traces.push(Trace { name: src.display(), unit: "dBV".into(), role: role_of(*src), width: 1.6, data, ..Trace::default() });
+        fig.traces.push(Trace { name: src.display(), unit: unit.into(), role: role_of(*src), width: 1.6, data, ..Trace::default() });
     }
     // the main source's strongest peaks among the frequencies shown, as on the screen's list
     if let Some((k, sp)) = main {
@@ -676,7 +684,7 @@ pub fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
             continue;
         }
         let ch = src.channel().unwrap_or(1) - 1;
-        let mut text = format!("{}/div", si(t.vdiv, "V"));
+        let mut text = format!("{}/div", si(t.vdiv, t.unit));
         if !s.coupling[ch].is_empty() {
             text += &format!("  {}", s.coupling[ch]);
         }
@@ -696,7 +704,7 @@ pub fn settings_line(d: &Derived, show: [bool; 3]) -> Vec<Info> {
         Slope::Falling => "↓",
         Slope::Either => "↕",
     };
-    out.push(Info { tag: "T".into(), text: format!("CH{} {slope} {}  {}", s.trigger_source, si(s.trigger_level, "V"), s.trigger_sweep.label()), role: None });
+    out.push(Info { tag: "T".into(), text: format!("CH{} {slope} {}  {}", s.trigger_source, d.trigger_level(), s.trigger_sweep.label()), role: None });
     out
 }
 

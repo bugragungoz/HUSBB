@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sens
 use husbb::measure::{ceil_125, si};
 use husbb::spectrum::{Combine, Spectrum, Window, db};
 
-use super::analysis::{Derived, FftCfg, FftSpan, Purity};
+use super::analysis::{Derived, FftCfg, FftSpan, Purity, level_unit};
 use super::harmonics_view::thd_percent;
 use super::overview::{self, Strip};
 use super::screen::{self, ScreenAction, text_panel};
@@ -388,7 +388,9 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         (ax.f0, ax.f1) = whole;
     }
 
-    grid(&p, &ax);
+    let mut levels = spectra.iter().map(|(s, _)| level_unit(d.trace(*s).map_or("V", |t| t.unit)));
+    let level = levels.next().unwrap_or("dBV");
+    grid(&p, &ax, if levels.all(|u| u == level) { level } else { "dB" });
     if waterfall && let Some((tex, (t0, t1))) = &st.waterfall {
         let r = Rect::from_min_max(pos2(plot.left(), plot.bottom() + BOTTOM), pos2(plot.right(), outer.bottom() - 6.0));
         let u = |f: f64| ((f - t0) / (t1 - t0)) as f32;
@@ -455,8 +457,9 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
                 clip.text(label, align, number, theme::mono(10.5), color);
                 taken.push(room);
             }
+            let level = level_unit(d.trace(*src).map_or("V", |t| t.unit));
             let order = d.tone.and_then(|f| harmonic(pk.freq, f, s.resolution())).map_or(String::new(), |h| format!("H{h}"));
-            lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1}dBV  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
+            lines.push((if k < 3 { 1 } else { 3 }, format!("{:<2} {:>9}  {:>7.1}{level}  {order:<3}", k + 1, si(pk.freq, "Hz"), db(pk.vrms)), color));
         }
         // (noise has no fundamental, and so no distortion)
         if !peaks.is_empty()
@@ -495,7 +498,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         }
     }
     if with.hover {
-        hover(&p, &ax, &spectra, resp.hover_pos());
+        hover(&p, &ax, d, &spectra, resp.hover_pos());
     }
     (outer, action)
 }
@@ -518,7 +521,7 @@ fn decimated(s: &Spectrum, ax: &Axis) -> Vec<Pos2> {
     cols.into_iter().map(|(x, v)| pos2(x, ax.y(db(v)))).collect()
 }
 
-fn grid(p: &egui::Painter, ax: &Axis) {
+fn grid(p: &egui::Painter, ax: &Axis, unit: &str) {
     let r = ax.plot;
     let font = theme::mono(10.5);
     let every = if r.height() / DB_DIVS as f32 >= 15.0 { 1 } else { 2 };
@@ -532,7 +535,7 @@ fn grid(p: &egui::Painter, ax: &Axis) {
             p.text(pos2(r.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{level:.0}"), font.clone(), theme::p().faint);
         }
     }
-    p.text(pos2(r.left() - 6.0, r.top() - 14.0), Align2::RIGHT_CENTER, "dBV", font.clone(), theme::p().faint);
+    p.text(pos2(r.left() - 6.0, r.top() - 14.0), Align2::RIGHT_CENTER, unit, font.clone(), theme::p().faint);
     // under its line, and all of it on the view at the ends of the axis
     let frequency = |x: f32, f: f64| {
         let text = if f == 0.0 { "0".to_string() } else { si(f, "Hz") };
@@ -572,14 +575,15 @@ fn grid(p: &egui::Painter, ax: &Axis) {
     p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::p().grid_axis), StrokeKind::Outside);
 }
 
-fn hover(p: &egui::Painter, ax: &Axis, spectra: &[&(super::analysis::Source, Spectrum)], at: Option<Pos2>) {
+fn hover(p: &egui::Painter, ax: &Axis, d: &Derived, spectra: &[&(super::analysis::Source, Spectrum)], at: Option<Pos2>) {
     let Some(pos) = at.filter(|pt| ax.plot.contains(*pt)) else { return };
     let f = ax.f(pos.x);
     let mut lines = vec![(format!("f  {}", si(f, "Hz")), theme::p().ink)];
     for (src, s) in spectra {
         let i = (f / s.df).round() as usize;
         if let Some(&v) = s.vrms.get(i) {
-            lines.push((format!("{:<4} {:>7.1}dBV  {}", src.display(), db(v), si(v, "V")), src.color()));
+            let unit = d.trace(*src).map_or("V", |t| t.unit);
+            lines.push((format!("{:<4} {:>7.1}{}  {}", src.display(), db(v), level_unit(unit), si(v, unit)), src.color()));
         }
     }
     p.line_segment([pos2(pos.x, ax.plot.top()), pos2(pos.x, ax.plot.bottom())], Stroke::new(1.0, theme::p().border));

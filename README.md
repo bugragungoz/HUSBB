@@ -92,6 +92,9 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
   **-3 dB bandwidth, phase and gain margins** drawn on the plots, saved as PNG, SVG, PDF or CSV.
+- **Current and power:** a channel across a shunt or behind a current probe reads in **amperes**
+  everywhere, and with a voltage on the other channel HUSBB measures **real, apparent and reactive
+  power, power factor and cos φ**.
 - **Mask test (pass/fail):** a band around a trace, every new record checked against it, failing
   samples marked, pass/fail counts, stop and hold on failure, masks saved and loaded as CSV.
 - **Limits on measurements:** a low and a high limit for any measurement of the table; values turn
@@ -355,6 +358,7 @@ Command-line options, mainly for automation:
                              start with this theme
 --set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
                              --set harmlevel=percent|rms|db and --set f0=<Hz>|auto say how
+--set shunt1=<ohms>|off      CH1 measures a current through this shunt (shunt2: CH2)
 <file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig, .husbbpage)
                              or data (CSV, TXT, an LTspice export), as "Open with" does
 --set setup=<file.ron>       open a setup file (the scope part is sent once it is connected)

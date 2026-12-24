@@ -224,6 +224,11 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   carries; the peaks of a spectrum come named after their harmonics.
 - **The command search (Ctrl+K) knows the open figure**: every fit and theory by its name ("vout
   expo", "theory rc"), adding traces, black and white, PNG, SVG and PDF, and its undo.
+- **Current and power.** A channel can measure a current: with the shunt in ohms (or the volts per
+  ampere of a probe) it shows amperes on the screen, in measurements, spectra, figures and files.
+  With a voltage on the other channel there are real, apparent and reactive power, power factor and
+  cos φ, over whole periods, with statistics, trend, limits, log and remote commands like any other
+  measurement; *CH1 x CH2* is then in watts and *CH1 / CH2* in ohms.
 - **Harmonics as bars, the way a power analyser shows them.** *Spectrum | Harmonics*, at the top of
   the FFT and the Time + FFT view, puts a bar for each multiple of the fundamental in place of the
   spectrum: up to the 10th, 25th or 50th, in percent of the fundamental, as RMS or in decibels, side

@@ -62,6 +62,41 @@ fn name_row(ui: &mut Ui, names: &mut [String; 3], src: Source) {
     });
 }
 
+/// The power measurements in one click, once one channel is a current and the other a voltage.
+fn power_row(ui: &mut Ui, app: &mut HusbbApp) {
+    let missing: Vec<MeasItem> = MeasKind::POWER.into_iter().map(|k| MeasItem::new(k, Source::Ch1)).filter(|it| !app.prefs.items.contains(it)).collect();
+    if missing.is_empty() {
+        return;
+    }
+    widgets::row(ui, "", |ui| {
+        let tip = "Puts the real, apparent and reactive power, the power factor and cos φ at the top of the measurement table";
+        if widgets::button(ui, None, "Measure power").on_hover_text(tip).clicked() {
+            let before = super::undo::items(app);
+            app.prefs.items.splice(0..0, missing);
+            super::undo::record(app, "Power added to the table", "the measurements", before);
+        }
+    });
+}
+
+/// What the channel measures: a voltage, or the current through a shunt or a current probe.
+fn sensor_row(ui: &mut Ui, ch: usize, s: &mut super::analysis::Sensor) {
+    widgets::row(ui, "Measures", |ui| {
+        widgets::segmented(ui, &mut s.current, &[(false, "Voltage"), (true, "Current")]);
+    });
+    if s.current {
+        widgets::row(ui, "Shunt", |ui| {
+            let r = ui.scope(|ui| controls::num_entry(ui, ("shunt", ch), Some(s.ohms), "Ω", 100.0, true));
+            r.response.on_hover_text(
+                "The resistor the voltage is taken across. For a current probe its volts per ampere: 100 mV/A is 100mΩ. The probe factor comes on top of it.",
+            );
+            if let Some(v) = r.inner.filter(|v| *v > 0.0) {
+                s.ohms = v;
+            }
+            ui.label(RichText::new(format!("1V is {}", si(1.0 / s.ohms, "A"))).size(12.0).color(theme::p().muted));
+        });
+    }
+}
+
 fn ladder(lo: f64, hi: f64, unit: &str, suffix: &str) -> Vec<(f64, String)> {
     ladder_125().into_iter().filter(|v| *v >= lo * 0.999 && *v <= hi * 1.001).map(|v| (v, format!("{}{suffix}", si(v, unit)))).collect()
 }
@@ -99,7 +134,9 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
     for ch in 1..=2usize {
         let on = h.enabled[ch - 1];
         let vdiv = h.volts_per_div[ch - 1];
-        let summary = if on { format!("{}/div", si(vdiv, "V")) } else { "off".into() };
+        // what is shown for a volt of the scope's
+        let (k, unit) = app.prefs.sensors[ch - 1].divisor().map_or((1.0, "V"), |r| (1.0 / r, "A"));
+        let summary = if on { format!("{}/div", si(vdiv * k, unit)) } else { "off".into() };
         let src = if ch == 1 { Source::Ch1 } else { Source::Ch2 };
         widgets::group(ui, &format!("ch{ch}"), &format!("Channel {ch}"), Some(&summary), Some(theme::channel(ch)), true, |ui| {
             widgets::row(ui, "Channel", |ui| {
@@ -119,11 +156,17 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
                 }
             });
             name_row(ui, &mut app.prefs.names, src);
+            sensor_row(ui, ch, &mut app.prefs.sensors[ch - 1]);
+            let [a, b] = app.prefs.sensors.map(|s| s.divisor().is_some());
+            if app.prefs.sensors[ch - 1].divisor().is_some() && a != b {
+                power_row(ui, app);
+            }
             ui.add_enabled_ui(editable && on, |ui| {
                 let probe = if s.probe[ch - 1] > 0.0 { s.probe[ch - 1] } else { 1.0 };
-                let values = ladder(1e-3 * probe, 10.0 * probe, "V", "/div");
+                let mut values = ladder(1e-3 * probe, 10.0 * probe, "V", "/div");
+                values.iter_mut().for_each(|(v, text)| *text = format!("{}/div", si(*v * k, unit)));
                 widgets::row(ui, "Scale", |ui| {
-                    let r = widgets::spin(ui, ("vdiv", ch), &format!("{}/div", si(vdiv, "V")), 168.0, Some(&values));
+                    let r = widgets::spin(ui, ("vdiv", ch), &format!("{}/div", si(vdiv * k, unit)), 168.0, Some(&values));
                     if r.step != 0 {
                         app.acq.send(Command::ChannelScale(ch, step_125(vdiv, r.step)));
                     }
@@ -209,7 +252,7 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
         Slope::Falling => "↓",
         Slope::Either => "↕",
     };
-    let summary = format!("CH{} {slope_sym} {}", s.trigger_source, si(s.trigger_level, "V"));
+    let summary = format!("CH{} {slope_sym} {}", s.trigger_source, d.trigger_level());
     let mode = current_word(Prop::TrigMode, &shared.props).unwrap_or("EDGE");
     let summary = if mode == "EDGE" { summary } else { controls::word_label(mode) };
     widgets::group(ui, "trigger", "Trigger", Some(&summary), Some(theme::p().trigger), true, |ui| {
@@ -248,11 +291,11 @@ fn scope_tab(app: &mut HusbbApp, ui: &mut Ui, ctx: &egui::Context, shared: &Shar
             let step = 0.2 * h.volts_per_div[s.trigger_source.clamp(1, 2) - 1];
             if mode == "EDGE" {
                 widgets::row(ui, "Level", |ui| {
-                    let r = widgets::spin(ui, "level", &si(s.trigger_level, "V"), 140.0, None);
+                    let r = widgets::spin(ui, "level", &d.trigger_level(), 140.0, None);
                     if r.step != 0 {
                         app.acq.send(Command::TriggerLevel(s.trigger_level + step * r.step as f64));
                     }
-                    let mid = d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0);
+                    let mid = d.meas.get(&src).map(|m| (m.vtop + m.vbase) / 2.0 * d.trace(src).map_or(1.0, |t| t.per_unit));
                     if widgets::button_ex(ui, None, "50%", mid.is_some(), false).on_hover_text("Level to the middle of the source signal (computed on the PC)").clicked()
                         && let Some(m) = mid
                     {
@@ -397,7 +440,7 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
                 }
             });
             if let Some((vdiv, off)) = app.pipe.math_scale {
-                let unit = if p.math.op == MathOp::Formula { super::analysis::math_unit(&p.math_unit) } else { p.math.op.unit() };
+                let unit = if p.math.op == MathOp::Formula { super::analysis::math_unit(&p.math_unit) } else { p.math.op.unit(p.sensors.map(|s| s.unit()), p.math.src) };
                 let values = ladder(1e-9, 1e9, unit, "/div");
                 widgets::row(ui, "Scale", |ui| {
                     let r = widgets::spin(ui, "mvdiv", &format!("{}/div", si(vdiv, unit)), 140.0, Some(&values));
@@ -893,8 +936,9 @@ pub fn measurement_matrix(ui: &mut Ui, items: &mut Vec<MeasItem>) -> Option<Meas
             }
             ui.end_row();
         }
-        for kind in MeasKind::PAIR {
-            ui.label(RichText::new(format!("{} CH1→CH2", kind.name())).size(12.0).color(theme::p().ink)).on_hover_text(kind.about());
+        for kind in MeasKind::PAIR.into_iter().chain(MeasKind::POWER) {
+            ui.label(RichText::new(if kind.is_power() { kind.name().to_string() } else { format!("{} CH1→CH2", kind.name()) }).size(12.0).color(theme::p().ink))
+                .on_hover_text(kind.about());
             let it = MeasItem::new(kind, Source::Ch1);
             let mut on = items.contains(&it);
             let r = widgets::check(ui, &mut on, "");

@@ -156,10 +156,15 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         None => vec![Source::Ch1, Source::Ch2],
     };
     // in the order of the Measure tab: timing first, then levels, then the pair
-    for kind in MeasKind::TIME.into_iter().chain(MeasKind::VOLTAGE).chain(MeasKind::PAIR) {
+    for kind in MeasKind::TIME.into_iter().chain(MeasKind::VOLTAGE).chain(MeasKind::PAIR).chain(MeasKind::POWER) {
         if kind.is_pair() {
             let there = app.prefs.items.contains(&MeasItem::new(kind, Source::Ch1));
-            v.push(Entry::new(format!("Measure {} CH1→CH2", kind.name()), if there { "in table" } else { "" }, Act::Measure(kind, Source::Ch1), true));
+            v.push(Entry::new(
+                if kind.is_power() { format!("Measure {}", kind.name().to_lowercase()) } else { format!("Measure {} CH1→CH2", kind.name()) },
+                if there { "in table" } else { "" },
+                Act::Measure(kind, Source::Ch1),
+                true,
+            ));
             continue;
         }
         for &src in &sources {
