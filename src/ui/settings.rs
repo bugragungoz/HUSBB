@@ -9,7 +9,7 @@ use super::analysis::Derived;
 use super::figure_view;
 use super::icons::{self, Icon};
 use super::theme::{self, ThemeId};
-use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, Pace, widgets};
+use super::{APP_NAME, HusbbApp, MANUAL_TR_URL, MANUAL_URL, MODEL, Pace, THEMES_URL, widgets};
 
 /// The project's page and the author's.
 const REMOTE_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/REMOTE.md";
@@ -175,7 +175,7 @@ fn nav_item(ui: &mut Ui, s: Section, on: bool) -> egui::Response {
     ui.painter().rect_filled(r, CornerRadius::same(t.r_field), fill);
     if on {
         let bar = Rect::from_min_size(pos2(r.left(), r.top() + 8.0), vec2(3.0, r.height() - 16.0));
-        ui.painter().rect_filled(bar, CornerRadius::same(2), t.accent_ink);
+        ui.painter().rect_filled(bar, theme::round(2), t.accent_ink);
     }
     let ink = if on { t.ink } else { t.muted };
     icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(17.0, 17.0)), s.icon(), if on { t.accent_ink } else { t.muted });
@@ -604,10 +604,10 @@ fn remote(app: &mut HusbbApp, ui: &mut Ui) {
         ("Sweep", "step the generator's frequency or amplitude and note the output at each step"),
         ("Calculate further", "fetch the trace into Python or MATLAB and work on it there"),
     ] {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(132.0, 18.0), Sense::hover());
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, what, FontId::proportional(12.5), t.ink);
-            text(ui, how);
+            ui.vertical(|ui| text(ui, how));
         });
     }
 
@@ -669,7 +669,7 @@ fn about(app: &mut HusbbApp, ui: &mut Ui) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(14), t.selected);
+        ui.painter().rect_filled(r, theme::round(14), t.selected);
         icons::paint_logo(ui.painter(), r.shrink(12.0));
         ui.add_space(8.0);
         ui.vertical(|ui| {
@@ -735,4 +735,5 @@ fn about(app: &mut HusbbApp, ui: &mut Ui) {
     });
     ui.add_space(6.0);
     ui.label(RichText::new("Built with Rust and egui. Not affiliated with Hantek.").size(11.5).color(t.faint));
+    ui.hyperlink_to(RichText::new("The themes and the projects they come from").size(11.5), THEMES_URL);
 }

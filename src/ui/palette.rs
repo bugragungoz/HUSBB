@@ -83,7 +83,7 @@ pub enum Act {
 
 pub struct Entry {
     pub label: String,
-    /// The key that does the same, shown on the right.
+    /// The key that does the same, shown on the right; for a theme its name in files.
     pub keys: &'static str,
     pub act: Act,
     pub enabled: bool,
@@ -229,7 +229,7 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
     v.push(Entry::new("Kullanım kılavuzu (Türkçe, online)", "", Act::Manual(true), true));
     v.push(Entry::new("Getting started tips", "", Act::Tips, app.prefs.tips_seen));
     for id in theme::ThemeId::ALL {
-        v.push(Entry::new(format!("Theme: {}", id.label()), "", Act::Theme(id), app.prefs.theme != id));
+        v.push(Entry::new(format!("Theme: {}", id.label()), id.key(), Act::Theme(id), app.prefs.theme != id));
     }
     let demo = app.acq.is_demo();
     v.push(Entry::new(if demo { "Demo mode off (use the DSO2D15)" } else { "Demo mode (a simulated scope)" }, "", Act::Demo(!demo), true));
@@ -251,7 +251,10 @@ pub fn filter<'a>(all: &'a [Entry], query: &str) -> Vec<&'a Entry> {
         .enumerate()
         .filter_map(|(i, e)| {
             let label = e.label.to_lowercase();
-            words.iter().all(|w| label.contains(w.as_str())).then(|| (!words.first().is_some_and(|w| label.starts_with(w.as_str())), i, e))
+            words
+                .iter()
+                .all(|w| label.contains(w.as_str()) || matches!(e.act, Act::Theme(_)) && e.keys.contains(w.as_str()))
+                .then(|| (!words.first().is_some_and(|w| label.starts_with(w.as_str())), i, e))
         })
         .collect();
     hits.sort_by_key(|(later, i, _)| (*later, *i));
@@ -296,12 +299,12 @@ pub fn show(ctx: &egui::Context, p: &mut Palette, all: &[Entry], open: &mut bool
                 let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let on = k == p.selected;
                 if on {
-                    ui.painter().rect_filled(rect, 6.0, t.selected);
+                    ui.painter().rect_filled(rect, theme::round(6), t.selected);
                     if up || down {
                         ui.scroll_to_rect(rect, None);
                     }
                 } else if row.hovered() {
-                    ui.painter().rect_filled(rect, 6.0, t.hover);
+                    ui.painter().rect_filled(rect, theme::round(6), t.hover);
                 }
                 let color = if e.enabled { t.ink } else { t.faint };
                 ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, &e.label, FontId::proportional(13.0), color);

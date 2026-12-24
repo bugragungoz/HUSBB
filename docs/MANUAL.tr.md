@@ -116,9 +116,10 @@ açılır - ile github.com/bugragungoz'u açan düğme.
 
 **Settings** (dişli simgesi, Ctrl+,) her konu için bir sayfa sunar:
 
-- **Appearance**: yedi tema - **Bugra**, **Bugra light** (iyi yazdırılan beyaz ekran), **Lab**,
-  **Hantek** (DSO2D15'in kendi ekranı, renk renk), **Graphite**, **Midnight** ve **Paper** (baskı
-  için beyaz) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
+- **Appearance**: üç grupta 33 tema - **HUSBB** (kendi yedisi: Bugra, Bugra light, Lab, DSO2D15'in
+  kendi ekranıyla Hantek, Graphite, Midnight, Paper), **With a design** (köşesi, çerçevesi ve yazı
+  tipi kendine özgü olanlar) ve **Well-known** (kod düzenleyicilerden tanıdık olanlar); üstüne gelince
+  kısa açıklaması çıkar, Ctrl+K da adıyla bulur ([liste](THEMES.md)) - arayüz boyutu (%90-150, ayrıca Ctrl + / Ctrl - / Ctrl 0), yakınlaştırılmış ekranın
   üstündeki **genel bakış şeridi** (bölüm 4), **başlık çubuğu** (HUSBB'nin kendisininki veya
   sistemin), pencerenin açılışta ekranı kaplaması ve kanalların adları.
 - **Images and figures**: her yeni figürün başlangıç ayarları (mürekkep, tema, stil, boyut, baskı
@@ -669,7 +670,7 @@ Kapalı bölümler başlıklarına tıklayınca açılır.
 
 - **Figure**: başlık ve alt başlık; stil - **Scope** (sekiz bölme, osiloskoptaki gibi her iz kendi
   ölçeği ve konumunda) ya da **Plot** (izlerin birimlerinde düz eksenler); **mürekkep** (**Ink**,
-  aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da yedisinden biri); boyut.
+  aşağıda *Siyah-beyaz*) ve tema (uygulamadaki gibi ya da başka bir tema); boyut.
 - **Page and text**: piksel sayısı, baskıdaki genişlik ve etiketlerin boyutu (aşağıda *Baskı için*);
   yazı tipi (**Sans**, ya da Times ile dizilmiş
   raporlar için Times New Roman genişliklerinde **Serif**); ızgara; başlık bandındaki kaynak ve imza. **Save as

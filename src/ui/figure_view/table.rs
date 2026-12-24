@@ -40,7 +40,7 @@ pub(super) fn rows(ui: &mut Ui, fig: &mut Figure, look: &Look, ch: &mut Changes)
                 let colour = c32(colours[k]);
                 if look.dark != t.dark {
                     // as on the figure: its colours are made for that ground
-                    ui.painter().rect_filled(mark.expand(3.0), CornerRadius::same(3), c32(look.plot));
+                    ui.painter().rect_filled(mark.expand(3.0), theme::round(3), c32(look.plot));
                 }
                 ui.painter().rect_filled(mark, CornerRadius::same(1), if r.hidden { colour.gamma_multiply(0.35) } else { colour });
                 if resp.drag_started() {

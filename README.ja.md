@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.4.2 はまだ実際のオシロスコープでテストしていません。** 前のバージョン [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0) は、手元の DSO2D15 で少し試しました。新しいバージョンは自動テストに合格し、デモモードで動かしただけなので、重要な値はオシロスコープ本体の画面と比べてください。うまく動かない場合は v0.3.0 に戻し、issue を作成してください。
+> **v0.5.0 はまだ実際のオシロスコープでテストしていません。** 前のバージョン [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0) は、手元の DSO2D15 で少し試しました。新しいバージョンは自動テストに合格し、デモモードで動かしただけなので、重要な値はオシロスコープ本体の画面と比べてください。うまく動かない場合は v0.3.0 に戻し、issue を作成してください。
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="HUSBB ロゴ：暗いオシロスコープ画面上の緑のサイン波">
@@ -38,13 +38,13 @@ HUSBB は **Hantek DSO2D15** オシロスコープ用の Windows アプリです
 
 ![オシロスコープの画面からレポート用の図へ](docs/demo-figure.gif)
 
-| 高調波 | 7 種類のテーマ（うち 1 つはオシロスコープ本体と同じ配色） |
+| 高調波 | 33 種類のテーマ（うち 1 つはオシロスコープ本体と同じ配色） |
 |---|---|
-| ![高調波](docs/figure-harmonics.png) | ![7 種類のテーマ（うち 1 つはオシロスコープ本体と同じ配色）](docs/demo-themes.gif) |
+| ![高調波](docs/figure-harmonics.png) | ![33 種類のテーマ（うち 1 つはオシロスコープ本体と同じ配色）](docs/demo-themes.gif) |
 
 ## インストール
 
-1. [Releases](https://github.com/bugragungoz/HUSBB/releases) から**どちらか一つ**をダウンロードします：`HUSBB-0.4.2-x64.msi`（インストーラー）または `HUSBB-0.4.2.exe`（インストール不要）。
+1. [Releases](https://github.com/bugragungoz/HUSBB/releases) から**どちらか一つ**をダウンロードします：`HUSBB-0.5.0-x64.msi`（インストーラー）または `HUSBB-0.5.0.exe`（インストール不要）。
 2. VISA がなければインストールします：Keysight IO Libraries または R&S VISA。ない場合は HUSBB がリンクを表示します。
 3. オシロスコープの**背面** USB ポートを 64 ビットの Windows 10 / 11 の PC につなぎ、HUSBB を起動します。
 4. HUSBB は署名されていません。SmartScreen が表示されたら **詳細情報** > **実行** を選びます。

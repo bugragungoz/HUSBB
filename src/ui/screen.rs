@@ -329,7 +329,7 @@ fn line_boxes(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, 
     for (g, (text, _)) in galleys.into_iter().zip(lines) {
         if !text.is_empty() {
             let r = Rect::from_min_size(pos2(rect.left(), y), vec2(w, row));
-            p.rect_filled(r, CornerRadius::same(4), pal.overlay);
+            p.rect_filled(r, theme::round(4), pal.overlay);
             p.galley(pos2(r.left() + 7.0, r.center().y - g.size().y / 2.0), g, pal.ink);
         }
         y += step(text);
@@ -341,7 +341,7 @@ fn line_boxes(p: &egui::Painter, anchor: Pos2, align: Align2, lines: &[(String, 
 fn tag(p: &egui::Painter, pos: Pos2, align: Align2, text: &str, fg: Color32, bg: Color32) -> Rect {
     let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), fg);
     let r = align.anchor_size(pos, g.size() + vec2(12.0, 6.0));
-    p.rect_filled(r, CornerRadius::same(if theme::p().pill { (r.height() / 2.0) as u8 } else { 3 }), bg);
+    p.rect_filled(r, theme::round(if theme::p().pill { (r.height() / 2.0) as u8 } else { 3 }), bg);
     p.galley(r.min + vec2(6.0, 3.0), g, fg);
     r
 }
@@ -595,6 +595,11 @@ pub fn show_time(ui: &mut egui::Ui, input: &TimeInput, st: &mut TimeView) -> Tim
         // (behind the curves of its harmonics)
         let color = if parts.is_some() { src.color().gamma_multiply(0.55) } else { src.color() };
         for run in trace_points(d, t, &g, i0, i1, input.interp) {
+            if theme::neon() {
+                for (more, light) in [(5.0, 0.10), (2.4, 0.18)] {
+                    clip.line(run.clone(), Stroke::new(width + more, color.gamma_multiply(light)));
+                }
+            }
             clip.line(run, Stroke::new(width, color));
         }
         if let Some((k, h)) = parts {
@@ -1349,7 +1354,7 @@ fn tags_hantek(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags, d: &Derived) 
     let mut x = g.plot.left();
     let gl = p.layout_no_wrap(state.to_string(), box_font.clone(), Color32::BLACK);
     let sr = Rect::from_min_size(pos2(x, y - 10.0), vec2((gl.size().x + 18.0).max(58.0), 20.0));
-    p.rect_filled(sr, CornerRadius::same(2), fill);
+    p.rect_filled(sr, theme::round(2), fill);
     p.galley(sr.center() - gl.size() / 2.0, gl, Color32::BLACK);
     x = sr.right() + 16.0;
     let delay = (d.time(0.0) + d.time(d.points().saturating_sub(1) as f64)) / 2.0;
@@ -1366,7 +1371,7 @@ fn tags_hantek(p: &egui::Painter, outer: Rect, g: &Geom, t: &Tags, d: &Derived) 
             return;
         }
         let lr = Rect::from_min_size(pos2(x, y - 10.0), vec2(20.0, 20.0));
-        p.rect_filled(lr, CornerRadius::same(2), pal.accent);
+        p.rect_filled(lr, theme::round(2), pal.accent);
         p.text(lr.center(), Align2::CENTER_CENTER, letter, box_font.clone(), Color32::BLACK);
         x = lr.right() + 8.0;
         for (s, c) in items {
@@ -1404,9 +1409,9 @@ fn footer_hantek(p: &egui::Painter, r: Rect, plot: Rect, d: &Derived, show: [boo
         let on = show[src.index()];
         let ink = if on { Color32::BLACK } else { c };
         if on {
-            p.rect_filled(b, CornerRadius::same(2), c);
+            p.rect_filled(b, theme::round(2), c);
         } else {
-            p.rect_stroke(b, CornerRadius::same(2), Stroke::new(1.0, c), StrokeKind::Inside);
+            p.rect_stroke(b, theme::round(2), Stroke::new(1.0, c), StrokeKind::Inside);
         }
         let n = p.layout_no_wrap(name.to_string(), big.clone(), ink);
         let nw = n.size().x;
@@ -1431,7 +1436,7 @@ fn footer(p: &egui::Painter, r: Rect, d: &Derived, show: [bool; 3]) {
     let badge = |p: &egui::Painter, x: f32, name: &str, text: String, c: Color32| -> f32 {
         let g = p.layout_no_wrap(name.to_string(), FontId::new(11.0, theme::mono_bold()), theme::p().screen);
         let b = Rect::from_min_size(pos2(x, y - 8.0), vec2(g.size().x + 8.0, 16.0));
-        p.rect_filled(b, CornerRadius::same(4), c);
+        p.rect_filled(b, theme::round(4), c);
         p.galley(b.min + vec2(4.0, (16.0 - g.size().y) / 2.0), g, theme::p().screen);
         let t = p.layout_no_wrap(text, font.clone(), c);
         let w = t.size().x;
@@ -1495,7 +1500,7 @@ fn decode_lane(p: &egui::Painter, d: &Derived, g: &Geom, items: &[Annotation]) {
             continue;
         }
         let r = Rect::from_min_max(pos2(x0, lane.top() + 3.0), pos2(x1, lane.bottom() - 3.0));
-        p.rect(r, CornerRadius::same(3), color.gamma_multiply(0.18), Stroke::new(1.0, color), StrokeKind::Inside);
+        p.rect(r, theme::round(3), color.gamma_multiply(0.18), Stroke::new(1.0, color), StrokeKind::Inside);
         // the whole text, else the short form: the value ("ID 123" -> "123"), or the text without
         // its first word ("CRC 0C8B" -> "0C8B")
         let short = match a.value {
@@ -1530,7 +1535,7 @@ fn highlight(p: &egui::Painter, g: &Geom, (a, b): (f64, f64), lane: bool) {
     }
     if lane {
         let r = Rect::from_min_max(pos2(x0, g.plot.bottom() - 22.0), pos2(x1, g.plot.bottom() - 2.0));
-        p.rect_stroke(r, CornerRadius::same(3), Stroke::new(2.0, c), StrokeKind::Outside);
+        p.rect_stroke(r, theme::round(3), Stroke::new(2.0, c), StrokeKind::Outside);
     }
 }
 

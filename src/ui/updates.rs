@@ -121,7 +121,7 @@ pub fn in_status_bar(app: &mut HusbbApp, ui: &mut Ui, muted: Color32) {
     let t = theme::p();
     let own = env!("CARGO_PKG_VERSION");
     let (text, ink, tip) = match app.updates.newer() {
-        Some(v) => (format!("v{own}, {v} is available"), if theme::is_floating() { t.ink } else { t.accent_ink }, "See what is new and update"),
+        Some(v) => (format!("v{own}, {v} is available"), if theme::is_glowing() { t.ink } else { t.accent_ink }, "See what is new and update"),
         None => (format!("v{own}"), muted, "About HUSBB and its versions"),
     };
     let label = egui::Label::new(RichText::new(text).font(theme::mono(11.0)).color(ink)).selectable(false).sense(Sense::click());
@@ -216,10 +216,10 @@ pub fn group(app: &mut HusbbApp, ui: &mut Ui) {
             let n = app.updates.so_far.load(Ordering::Relaxed).min(all);
             line(ui, format!("Downloading {APP_NAME} {}: {} of {}", r.version, mb(n), mb(all)), t.ink);
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width().min(420.0), 6.0), Sense::hover());
-            ui.painter().rect_filled(bar, CornerRadius::same(3), t.selected);
+            ui.painter().rect_filled(bar, theme::round(3), t.selected);
             let mut done = bar;
             done.set_width(bar.width() * (n as f32 / all as f32));
-            ui.painter().rect_filled(done, CornerRadius::same(3), t.accent);
+            ui.painter().rect_filled(done, theme::round(3), t.accent);
             if widgets::button(ui, None, "Cancel").clicked() {
                 app.updates.cancel.store(true, Ordering::Relaxed);
             }

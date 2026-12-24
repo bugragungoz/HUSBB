@@ -113,9 +113,10 @@ and a button to github.com/bugragungoz.
 
 **Settings** (gear icon, Ctrl+,) has a page for each part:
 
-- **Appearance**: seven themes - **Bugra**, **Bugra light** (a white screen that prints well),
-  **Lab**, **Hantek** (the DSO2D15's own screen, colour for colour), **Graphite**, **Midnight** and
-  **Paper** (white, for print) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
+- **Appearance**: 33 themes in three groups - **HUSBB** (its own seven: Bugra, Bugra light, Lab,
+  Hantek with the DSO2D15's own screen, Graphite, Midnight, Paper), **With a design** (corners, frame
+  and typeface of their own) and **Well-known** (from code editors); point at one to read about it, and
+  Ctrl+K finds them by name ([list](THEMES.md)) - the interface size (90-150 %, also Ctrl + / Ctrl - / Ctrl 0), the
   **title bar** (HUSBB's own or the system's), whether the window fills the screen at the start, the
   **overview strip** over a zoomed screen (section 4) and names for the channels.
 - **Images and figures**: what every new figure starts with (ink, theme, style, size, print width,
@@ -655,7 +656,7 @@ The sections that are closed open with a click on their title.
 
 - **Figure**: the title and subtitle; the style - **Scope** (eight divisions, each trace on its own
   scale and position, as on the scope) or **Plot** (plain axes in the traces' units); the **ink**
-  (see *Black and white* below) and the theme (like the app, or any of the seven); and the size.
+  (see *Black and white* below) and the theme (like the app, or any other); and the size.
 - **Page and text**: the pixels, the width in print and the size of the labels (see *For print*
   below); the font (**Sans**, or
   **Serif** with the widths of Times New Roman, for reports set in Times); the grid; the source in the title

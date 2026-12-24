@@ -98,7 +98,7 @@ pub fn view(app: &mut HusbbApp, ui: &mut Ui, shared: &Shared, ready: bool) -> Re
 
     let body = Rect::from_min_max(pos2(full.left(), bar.bottom() + 1.0), full.max);
     let side = Rect::from_min_max(body.min, pos2(body.left() + 286.0, body.bottom()));
-    ui.painter().rect_filled(side, CornerRadius::ZERO, t.panel);
+    ui.painter().rect_filled(side, theme::pane_corners(false, false, true, false), t.panel);
     ui.painter().line_segment([side.right_top(), side.right_bottom()], Stroke::new(1.0, t.line));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(14.0, 10.0))).layout(Layout::top_down(Align::Min)));
     egui::ScrollArea::vertical().id_salt("bode_side").auto_shrink([false, false]).show(&mut child, |ui| settings(app, ui));

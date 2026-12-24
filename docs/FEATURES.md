@@ -196,12 +196,15 @@
 **Safe by design** - HUSBB only sends commands from a fixed list; the firmware's factory, EEPROM and
 calibration commands are refused in code. **Demo mode** simulates a DSO2D15, generator included.
 
-**Seven themes**, switched in Settings: **Bugra** (default) - warm black, one green accent, rounded
-controls; **Bugra light** - warm paper with a white screen that prints well; **Lab** - slate panes on
-deep blue with channel cards; **Hantek** - the DSO2D15's own screen, colour for colour, graticule,
-boxes and labels included; **Graphite** - neutral greys and blue; **Midnight** - deep navy and teal;
-**Paper** - cool white for print. Figures and exported images follow the theme, or one of their
-own.
+**33 themes**, switched in Settings. Seven are HUSBB's own: **Bugra** (default) - warm black, one
+green accent, rounded controls; **Bugra light** - warm paper with a white screen that prints well;
+**Lab** - slate panes on deep blue with channel cards; **Hantek** - the DSO2D15's own screen, colour
+for colour, graticule, boxes and labels included; **Graphite**, **Midnight** and **Paper**. Eight
+bring a design of their own, down to the corners, the frame and the typeface: **Tonal** (purple,
+light, green), **Peach**, **Bronze**, **Synthwave '84**, **Ink** and **Blueprint**. Eighteen are known
+from code editors: Nord, Dracula, Catppuccin, Tokyo Night, Gruvbox, Solarized and more
+([all of them](THEMES.md)). The traces of every theme are told apart by colour-blind readers too.
+Figures and exported images follow the theme, or one of their own.
 
 **Quick to work with** - the **app menu** on the logo holds the files (open, recent, sessions,
 setups), the layout, the manuals and Settings, and the Export menu only exports (Image, Data).

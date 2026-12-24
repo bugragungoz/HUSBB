@@ -175,7 +175,7 @@ fn upload_row(app: &mut HusbbApp, ui: &mut Ui, ready: bool) {
 }
 
 fn mini_plot(p: &egui::Painter, r: Rect, v: &[f64]) {
-    p.rect(r, CornerRadius::same(2), theme::p().screen, Stroke::new(1.0, theme::p().line), StrokeKind::Inside);
+    p.rect(r, theme::round(2), theme::p().screen, Stroke::new(1.0, theme::p().line), StrokeKind::Inside);
     p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0, theme::p().grid));
     let n = v.len().max(2);
     let pts: Vec<Pos2> = v
@@ -322,7 +322,7 @@ pub fn editor_view(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>, ready: 
     // the drawing canvas
     let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let outer = resp.rect;
-    p.rect_filled(outer, CornerRadius::same(2), theme::p().screen);
+    p.rect_filled(outer, theme::round(2), theme::p().screen);
     let plot = outer.shrink2(vec2(44.0, 18.0));
     for j in -4..=4 {
         let y = plot.center().y - plot.height() / 8.0 * j as f32;

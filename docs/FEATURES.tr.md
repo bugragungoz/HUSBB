@@ -206,12 +206,15 @@
 EEPROM ve kalibrasyon komutları kodda reddedilir. **Demo modu**, jeneratörüyle birlikte bir DSO2D15'i
 simüle eder.
 
-Ayarlar'dan değiştirilen **yedi tema**: **Bugra** (varsayılan) - sıcak siyah, tek yeşil vurgu,
-yuvarlak kontroller; **Bugra light** - baskıya uygun beyaz ekranlı sıcak kâğıt tonu; **Lab** - koyu
-mavi zemin üzerinde arduvaz paneller ve kanal kartları; **Hantek** - DSO2D15'in kendi ekranı, renk
-renk, ızgarası, kutuları ve etiketleriyle; **Graphite** - nötr griler ve mavi; **Midnight** - koyu
-lacivert ve turkuaz; **Paper** - baskı için soğuk beyaz. Figürler ve dışa aktarılan görüntüler
-temayı ya da kendilerine seçilen bir temayı izler.
+Ayarlar'dan değiştirilen **33 tema**. Yedisi HUSBB'nin kendisinin: **Bugra** (varsayılan) - sıcak
+siyah, tek yeşil vurgu, yuvarlak kontroller; **Bugra light** - baskıya uygun beyaz ekranlı sıcak
+kâğıt tonu; **Lab** - koyu mavi zemin üzerinde arduvaz paneller ve kanal kartları; **Hantek** -
+DSO2D15'in kendi ekranı, renk renk, ızgarası, kutuları ve etiketleriyle; **Graphite**, **Midnight**
+ve **Paper**. Sekizinin köşesi, çerçevesi ve yazı tipi de kendine özgü: **Tonal** (purple, light,
+green), **Peach**, **Bronze**, **Synthwave '84**, **Ink** ve **Blueprint**. On sekizi kod
+düzenleyicilerden tanıdık: Nord, Dracula, Catppuccin, Tokyo Night, Gruvbox, Solarized ve diğerleri
+([hepsi](THEMES.md)). Her temanın izleri renk körlüğünde de birbirinden ayrılır. Figürler ve dışa
+aktarılan görüntüler temayı ya da kendilerine seçilen bir temayı izler.
 
 **Hızlı kullanım** - logodaki **uygulama menüsü** dosyaları (açma, son açılanlar, oturumlar,
 ayar dosyaları), yerleşimi, kılavuzları ve Ayarlar'ı toplar; Export menüsü yalnızca dışa aktarır

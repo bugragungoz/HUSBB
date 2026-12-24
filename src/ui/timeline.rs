@@ -161,7 +161,7 @@ impl Timeline {
         let whole = r.recording.is_some() && loaded < all;
         let levels = self.levels(ui.ctx(), r);
         let p = ui.painter_at(rect.expand(1.0));
-        let round = CornerRadius::same(4);
+        let round = theme::round(4);
         p.rect_filled(rect, round, theme::mix(t.bg, t.ink, 0.07));
         let x = |n: f64| rect.left() + (n / all as f64) as f32 * rect.width();
         if whole {

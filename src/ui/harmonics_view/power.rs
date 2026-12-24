@@ -265,7 +265,7 @@ impl Table {
         for (r, o) in rows {
             for (of, light) in marked.into_iter().zip([0.1, 0.14]) {
                 if of == Some(o.order) {
-                    p.rect_filled(*r, CornerRadius::same(3), t.ink.gamma_multiply(light));
+                    p.rect_filled(*r, theme::round(3), t.ink.gamma_multiply(light));
                 }
             }
             let y = r.top() + 1.0;

@@ -28,6 +28,7 @@ mod setup_file;
 mod spectrum_view;
 mod symbols;
 pub mod theme;
+mod themes;
 mod timeline;
 mod undo;
 mod updates;
@@ -57,6 +58,7 @@ pub const APP_NAME: &str = "HUSBB";
 /// The user manual online, in English and in Turkish.
 const MANUAL_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/MANUAL.md";
 const MANUAL_TR_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/MANUAL.tr.md";
+const THEMES_URL: &str = "https://github.com/bugragungoz/HUSBB/blob/main/docs/THEMES.md";
 pub const MODEL: &str = "DSO2D15";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1551,7 +1553,7 @@ impl HusbbApp {
             .exact_size(if floating { 60.0 } else { 52.0 })
             .show_separator_line(!floating)
             .frame(theme::pane(
-                if floating { t.panel } else { t.toolbar },
+                t.toolbar,
                 Margin { left: 14, right: if own { bar_end } else { 14 }, top: 0, bottom: 0 },
                 Margin { left: gap, right: gap, top: gap, bottom: 0 },
             ))
@@ -2039,8 +2041,8 @@ impl HusbbApp {
 
     fn status_bar(&mut self, ui: &mut Ui, shared: &Shared) {
         let t = theme::p();
-        // on the floating backdrop the text sits on blue: keep it light
-        let (ink, muted) = if theme::is_floating() { (t.ink, t.ink.gamma_multiply(0.62)) } else { (t.ink, t.muted) };
+        // on Lab's backdrop the text sits on blue: keep it light
+        let (ink, muted) = if theme::is_glowing() { (t.ink, t.ink.gamma_multiply(0.62)) } else { (t.ink, t.muted) };
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             let small = |s: String, c: Color32| RichText::new(s).font(theme::mono(11.0)).color(c);
@@ -2815,7 +2817,7 @@ impl HusbbApp {
                     "Tools of the figure",
                     &[
                         ("V  Z", "Select and move; zoom box"),
-                        ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
+                        ("T A L R O H", "Text, arrow, line, box, ellipse, highlight"),
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
                         ("M  I", "Measuring arrow, magnified detail"),
                         ("C", "Curves: fit one to a trace, or draw a theory"),
@@ -2996,7 +2998,7 @@ fn help_list(ui: &mut egui::Ui, groups: &[(&str, &[(&str, &str)])]) {
             for (k, (key, (name, what))) in keys.into_iter().zip(rows.iter()).enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 20.0), egui::Sense::hover());
                 if k % 2 == 1 {
-                    ui.painter().rect_filled(r, egui::CornerRadius::same(3), ui.visuals().faint_bg_color);
+                    ui.painter().rect_filled(r, theme::round(3), ui.visuals().faint_bg_color);
                 }
                 let at = |x: f32, g: &egui::Galley| pos2(r.left() + x, r.center().y - g.size().y / 2.0);
                 let what_it_does = ui.painter().layout_no_wrap(what.to_string(), egui::FontId::proportional(12.0), t.muted);

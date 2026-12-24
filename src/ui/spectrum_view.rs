@@ -270,7 +270,7 @@ pub(super) fn top_line(ui: &mut egui::Ui, p: &egui::Painter, at: Pos2, on: &mut 
     let tag = |x: f32, text: &str, c: Color32| -> f32 {
         let g = p.layout_no_wrap(text.to_string(), FontId::new(11.0, theme::mono_bold()), c);
         let r = Align2::LEFT_CENTER.anchor_size(pos2(x, at.y), g.size() + vec2(12.0, 6.0));
-        p.rect_filled(r, CornerRadius::same(2), theme::p().overlay);
+        p.rect_filled(r, theme::round(2), theme::p().overlay);
         p.galley(r.min + vec2(6.0, 3.0), g, c);
         r.right() + 6.0
     };

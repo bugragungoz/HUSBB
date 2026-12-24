@@ -31,8 +31,8 @@ Command-line options, mainly for automation:
                              start with this tab under the screen
 --cursors track|voltage      start with cursors shown
 --screenshot <file.png>      save the window after --after seconds (default 8) and quit
---set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
-                             start with this theme
+--set theme=<name>           start with this theme: bugra, bugra-light, lab, hantek, nord... (all
+                             names in docs/THEMES.md)
 --set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
                              --set harmlevel=percent|rms|db|watts, --set f0=<Hz>|auto and
                              --set harmlimits=en50160|iec61000 say how
@@ -165,5 +165,5 @@ Feature ideas came from other open Hantek projects (no code was taken from them)
 Fonts: [Geist](https://github.com/vercel/geist-font),
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) and
 [Liberation Serif](https://github.com/liberationfonts/liberation-fonts), all under the SIL Open Font
-License 1.1 (`assets/fonts/OFL-*.txt`). Not affiliated with Hantek; no Hantek software or firmware is
+License 1.1 (`assets/fonts/OFL-*.txt`). Themes: [THEMES.md](THEMES.md). Not affiliated with Hantek; no Hantek software or firmware is
 included in this repository.

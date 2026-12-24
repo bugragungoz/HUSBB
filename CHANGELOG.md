@@ -2,6 +2,28 @@
 
 All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-24
+
+**Not yet tried on a real DSO2D15**, like 0.4.0 to 0.4.2.
+
+### Added
+- **33 themes** in place of seven, for the window, for figures and for exported images. Eight have a
+  design of their own, with corners, a frame and a typeface: three in tones after Material 3, Peach (a
+  terminal), Bronze (a double frame), Synthwave '84 (glowing traces), Ink and Blueprint. Eighteen are
+  known from code editors, among them Nord, Dracula, Catppuccin, Tokyo Night, Gruvbox and Solarized.
+  [docs/THEMES.md](docs/THEMES.md) has the list and the projects they come from.
+- The traces of every theme are told apart by readers who are colour-blind; where a theme's own
+  colours are not, they are moved a little.
+- The command search finds a theme by its name in the gallery as well (Ctrl+K, *ozalit*).
+
+### Changed
+- *Settings > Appearance* shows the themes in three groups, each on smaller cards.
+- Images of the other brightness (white paper from a dark window) use the theme's own counterpart
+  where there is one: Catppuccin Latte for Mocha, Gruvbox light for Gruvbox.
+
+### Fixed
+- Long lines in *Settings > Remote control* wrap.
+
 ## [0.4.2] - 2026-12-24
 
 **Not yet tried on a real DSO2D15**, like 0.4.0 and 0.4.1.

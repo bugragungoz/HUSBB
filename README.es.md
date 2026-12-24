@@ -1,5 +1,5 @@
 > [!WARNING]
-> **La v0.4.2 todavía no se ha probado con un osciloscopio real.** La versión anterior, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), la probé un poco con mi propio DSO2D15. La nueva solo ha pasado las pruebas automáticas y se ha usado en modo demo, así que compara los valores importantes con la pantalla del osciloscopio. Si algo no funciona, vuelve a la v0.3.0 y abre un issue.
+> **La v0.5.0 todavía no se ha probado con un osciloscopio real.** La versión anterior, [v0.3.0](https://github.com/bugragungoz/HUSBB/releases/tag/v0.3.0), la probé un poco con mi propio DSO2D15. La nueva solo ha pasado las pruebas automáticas y se ha usado en modo demo, así que compara los valores importantes con la pantalla del osciloscopio. Si algo no funciona, vuelve a la v0.3.0 y abre un issue.
 
 <p align="center">
   <img src="assets/icon.svg" width="96" alt="Logo de HUSBB: una onda senoidal verde en una pantalla de osciloscopio oscura">
@@ -40,13 +40,13 @@ DSO2D15.
 
 ![De la pantalla del osciloscopio a una figura para el informe](docs/demo-figure.gif)
 
-| Armónicos | Siete temas, uno de ellos como el propio osciloscopio |
+| Armónicos | 33 temas, uno de ellos como el propio osciloscopio |
 |---|---|
-| ![Armónicos](docs/figure-harmonics.png) | ![Siete temas, uno de ellos como el propio osciloscopio](docs/demo-themes.gif) |
+| ![Armónicos](docs/figure-harmonics.png) | ![33 temas, uno de ellos como el propio osciloscopio](docs/demo-themes.gif) |
 
 ## Instalación
 
-1. Descarga **uno** de estos archivos de [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.4.2-x64.msi` (instalador) o `HUSBB-0.4.2.exe` (portátil, sin instalación).
+1. Descarga **uno** de estos archivos de [Releases](https://github.com/bugragungoz/HUSBB/releases): `HUSBB-0.5.0-x64.msi` (instalador) o `HUSBB-0.5.0.exe` (portátil, sin instalación).
 2. Instala una VISA si no la tienes: Keysight IO Libraries o R&S VISA. Si falta, HUSBB muestra un enlace.
 3. Conecta el puerto USB **trasero** del osciloscopio a un PC con Windows 10 u 11 de 64 bits y abre HUSBB.
 4. HUSBB no está firmado. Si SmartScreen pregunta: **Más información** > **Ejecutar de todas formas**.

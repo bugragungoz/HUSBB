@@ -267,7 +267,7 @@ pub(super) fn window(app: &mut HusbbApp, ctx: &egui::Context) {
 /// The page as it prints, as large as it goes in `area`.
 fn preview(ui: &Ui, area: Rect, scene: Option<&Scene>) {
     let t = theme::p();
-    ui.painter().rect_filled(area, CornerRadius::same(6), t.bg);
+    ui.painter().rect_filled(area, theme::round(6), t.bg);
     let Some(scene) = scene else {
         let text = "Add the open figure or saved ones: each becomes a panel";
         ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, text, FontId::proportional(13.0), t.muted);

@@ -1869,7 +1869,7 @@ pub fn show(app: &mut HusbbApp, ui: &mut Ui, area: Rect, d: Option<&Derived>) ->
 
 fn toolbar(app: &mut HusbbApp, ui: &mut Ui, r: Rect, have_record: bool) -> Option<Act> {
     let t = theme::p();
-    ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
+    ui.painter().rect_filled(r, theme::pane_corners(true, true, false, false), t.panel);
     ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, t.line));
     let quick_tip = match &app.prefs.export_dir {
         Some(dir) => format!("Save a PNG ({}x) to {} (E)", app.prefs.figure.scale, dir.display()),
@@ -2603,12 +2603,12 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, scene: &Scene) -> Option<Act
 fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item>, page: Rect) {
     let t = theme::p();
     let pa = ui.painter_at(page.expand(8.0));
-    let accent = if theme::is_floating() { t.accent } else { t.accent_ink };
+    let accent = if theme::is_glowing() { t.accent } else { t.accent_ink };
     let f = scene.frame;
     if let Some(h) = hover.filter(|h| Some(*h) != ed.sel)
         && let Some(b) = item_box(scene, h)
     {
-        pa.rect_stroke(xf.r(b).expand(2.0), CornerRadius::same(3), Stroke::new(1.0, accent.gamma_multiply(0.55)), StrokeKind::Outside);
+        pa.rect_stroke(xf.r(b).expand(2.0), theme::round(3), Stroke::new(1.0, accent.gamma_multiply(0.55)), StrokeKind::Outside);
     }
     if let Some(sel) = ed.sel {
         let grips = ed.fig.as_ref().map(|fig| handles(fig, &f, sel)).unwrap_or_default();
@@ -2643,7 +2643,7 @@ fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item
         Some(Drag::Place { item, from, at }) => {
             if let Some(b) = item_box(scene, item) {
                 let r = xf.r(b).translate(xf.p(at) - xf.p(from));
-                pa.rect(r, CornerRadius::same(4), accent.gamma_multiply(0.10), Stroke::new(1.2, accent), StrokeKind::Inside);
+                pa.rect(r, theme::round(4), accent.gamma_multiply(0.10), Stroke::new(1.2, accent), StrokeKind::Inside);
                 let place = place_at(&f, at);
                 widgets::chip(&pa, r.center(), egui::Align2::CENTER_CENTER, place.label(), t.on_accent, accent, None);
             }
@@ -2722,7 +2722,7 @@ impl Changes {
 
 fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, prefs: &FigurePrefs, have_record: bool) -> Option<Act> {
     let t = theme::p();
-    ui.painter().rect_filled(r, CornerRadius::ZERO, t.panel);
+    ui.painter().rect_filled(r, theme::pane_corners(false, false, false, true), t.panel);
     ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, t.line));
     let fitted = ed.cache.as_ref().map(|c| c.2.fitted).unwrap_or_default();
     let frame = ed.frame();
@@ -2750,7 +2750,7 @@ fn inspector(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId, pr
             } else {
                 sel = None;
             }
-            ask = ask.take().or(page_section(ui, fig, app_theme, prefs, &mut ch, focus_title));
+            ask = ask.take().or(page_section(ui, fig, prefs, &mut ch, focus_title));
             traces_section(ui, fig, &look, &inked, &mut ch, from, show, &mut ask);
             boxes_section(ui, fig, fitted, &mut ch);
             // (of the one that is selected they are above)
@@ -2808,9 +2808,9 @@ fn swatch(ui: &mut Ui, c: Rgba, on: bool, square: bool, tip: &str) -> egui::Resp
         None
     };
     if square {
-        pa.rect(inner, CornerRadius::same(3), c32(c), Stroke::new(1.0, t.line_strong), StrokeKind::Outside);
+        pa.rect(inner, theme::round(3), c32(c), Stroke::new(1.0, t.line_strong), StrokeKind::Outside);
         if let Some(s) = ring {
-            pa.rect_stroke(r.shrink(1.0), CornerRadius::same(5), s, StrokeKind::Inside);
+            pa.rect_stroke(r.shrink(1.0), theme::round(5), s, StrokeKind::Inside);
         }
     } else {
         pa.circle(inner.center(), inner.width() / 2.0, c32(c), Stroke::new(1.0, t.line_strong));
@@ -2931,7 +2931,7 @@ const DRAG_HINT: &str = "Drag it on the page to another corner.";
 
 fn look_accent() -> Color32 {
     let t = theme::p();
-    if theme::is_floating() { t.accent } else { t.accent_ink }
+    if theme::is_glowing() { t.accent } else { t.accent_ink }
 }
 
 fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus: &mut bool) {
@@ -3265,7 +3265,7 @@ fn place_row(ui: &mut Ui, label: &str, value: &mut Place, options: &[Place], ch:
     });
 }
 
-fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &FigurePrefs, ch: &mut Changes, focus_title: bool) -> Option<Act> {
+fn page_section(ui: &mut Ui, fig: &mut Figure, prefs: &FigurePrefs, ch: &mut Changes, focus_title: bool) -> Option<Act> {
     let mut act = None;
     widgets::group(ui, "fig-page", "Figure", None, None, true, |ui| {
         let r = symbols::line(ui, &mut fig.title, "Title");
@@ -3287,7 +3287,7 @@ fn page_section(ui: &mut Ui, fig: &mut Figure, app_theme: ThemeId, prefs: &Figur
         if !fig.mono {
             widgets::row(ui, "Theme", |ui| {
                 let mut th = ThemeId::from_key(&fig.theme);
-                let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, format!("Like the app ({})", app_theme.label()))];
+                let mut items: Vec<(Option<ThemeId>, String)> = vec![(None, "Like the app".to_string())];
                 items.extend(ThemeId::ALL.iter().map(|t| (Some(*t), t.label().to_string())));
                 if widgets::combo(ui, "fig-theme", &mut th, 170.0, &items) {
                     fig.theme = th.map_or_else(String::new, |t| t.key().to_string());
@@ -3356,7 +3356,7 @@ fn trace_header(ui: &mut Ui, tr: &mut Trace, inked: Option<&Trace>, i: usize, lo
         let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
         // black ink, and colours made for the other ground than the panel's, on a slip of paper
         if look.mono || look.dark != theme::p().dark {
-            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 16.0)), CornerRadius::same(3), c32(look.plot));
+            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 16.0)), theme::round(3), c32(look.plot));
         }
         paint_prims(ui.painter(), &figure::legend_sample(inked.unwrap_or(tr), look), Xf { origin: r.left_center(), k: 1.0 });
         clicked |= resp.clicked();

@@ -1355,7 +1355,7 @@ fn shortened(text: &str, font: FontId, ink: Color32, width: f32) -> egui::text::
 
 fn stats_strip(ui: &mut Ui, r: Rect, t: &Table) {
     let p = ui.painter_at(r);
-    p.rect_filled(r, CornerRadius::ZERO, theme::p().panel);
+    p.rect_filled(r, theme::pane_corners(true, true, false, false), theme::p().panel);
     p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, theme::p().line));
     let inner = r.shrink2(vec2(14.0, 6.0));
     let mut y = inner.top();

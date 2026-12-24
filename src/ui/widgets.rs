@@ -87,7 +87,7 @@ pub fn more(ui: &mut Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, set: &
 
 /// A status lamp.
 pub fn led(pa: &egui::Painter, c: Pos2, color: Color32, r: f32) {
-    if theme::is_floating() {
+    if theme::is_glowing() {
         pa.circle_filled(c, r + 2.5, color.gamma_multiply(0.22));
     }
     pa.circle_filled(c, r, color);
@@ -489,16 +489,16 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
         let pa = ui.painter();
         let track = theme::mix(t.hover, t.accent, k);
         let outline = if *on {
-            if theme::is_floating() { t.accent } else { t.accent_ink }
+            if theme::is_glowing() { t.accent } else { t.accent_ink }
         } else if resp.hovered() {
             t.ink.gamma_multiply(0.7)
         } else {
             t.border
         };
-        pa.rect(rect, CornerRadius::same(10), track, Stroke::new(1.0, outline), StrokeKind::Inside);
+        pa.rect(rect, theme::round(10), track, Stroke::new(1.0, outline), StrokeKind::Inside);
         let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, k);
-        let knob = if theme::is_floating() { Color32::WHITE } else { theme::mix(t.muted, t.on_accent, k) };
-        pa.circle_filled(pos2(x, rect.center().y), 6.5, knob);
+        let knob = if theme::is_glowing() { Color32::WHITE } else { theme::mix(t.muted, t.on_accent, k) };
+        pa.rect_filled(Rect::from_center_size(pos2(x, rect.center().y), Vec2::splat(13.0)), theme::round(7), knob);
     }
     resp
 }
@@ -515,11 +515,11 @@ pub fn check(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let pa = ui.painter();
     let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), vec2(16.0, 16.0));
     if *value {
-        pa.rect_filled(b, CornerRadius::same(4), if resp.hovered() { t.accent_hover } else { t.accent });
+        pa.rect_filled(b, theme::round(4), if resp.hovered() { t.accent_hover } else { t.accent });
         icons::paint(pa, b.shrink(1.0), Icon::Check, t.on_accent);
     } else {
         let stroke = if resp.hovered() { t.ink.gamma_multiply(0.8) } else { t.border };
-        pa.rect(b, CornerRadius::same(4), t.field, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        pa.rect(b, theme::round(4), t.field, Stroke::new(1.0, stroke), StrokeKind::Inside);
     }
     pa.galley(pos2(rect.left() + 24.0, rect.center().y - g.size().y / 2.0), g, t.ink);
     resp
@@ -670,7 +670,7 @@ pub fn group(ui: &mut Ui, id_salt: &str, title: &str, summary: Option<&str>, col
             egui::Frame::new()
                 .fill(t.card)
                 .stroke(stroke)
-                .corner_radius(CornerRadius::same(10))
+                .corner_radius(theme::round(10))
                 .inner_margin(Margin { left: 10, right: 8, top: 2, bottom: if open { 10 } else { 2 } })
                 .show(ui, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
@@ -704,7 +704,7 @@ fn header(ui: &Ui, rect: Rect, resp: &Response, title: &str, summary: Option<&st
         Some(c) if tab => {
             let g = pa.layout_no_wrap(title.to_string(), FontId::new(12.0, theme::semibold()), Color32::BLACK);
             let r = Rect::from_min_size(pos2(rect.left() - 2.0, cy - 10.0), vec2(g.size().x + 16.0, 20.0));
-            pa.rect_filled(r, CornerRadius::same(10), c);
+            pa.rect_filled(r, theme::round(10), c);
             pa.galley(pos2(r.left() + 8.0, cy - g.size().y / 2.0), g, Color32::from_rgb(0x14, 0x14, 0x18));
             r.right()
         }
@@ -808,7 +808,7 @@ pub fn divider(ui: &mut Ui, h: f32) {
 pub fn chip(pa: &egui::Painter, pos: Pos2, align: Align2, text: &str, fg: Color32, fill: Color32, outline: Option<Color32>) -> Rect {
     let g = pa.layout_no_wrap(text.to_string(), FontId::new(11.5, theme::medium()), fg);
     let r = align.anchor_size(pos, vec2(g.size().x + 18.0, 20.0));
-    let cr = if theme::p().pill { CornerRadius::same(10) } else { CornerRadius::same(4) };
+    let cr = theme::round(if theme::p().pill { 10 } else { 4 });
     pa.rect(r, cr, fill, outline.map_or(Stroke::NONE, |c| Stroke::new(1.0, c)), StrokeKind::Inside);
     pa.galley(pos2(r.left() + 9.0, r.center().y - g.size().y / 2.0), g, fg);
     r
@@ -819,38 +819,42 @@ pub fn status_chip(pa: &egui::Painter, pos: Pos2, align: Align2, text: &str, dot
     let t = theme::p();
     let g = pa.layout_no_wrap(text.to_string(), FontId::new(11.5, theme::medium()), t.ink);
     let r = align.anchor_size(pos, vec2(g.size().x + 30.0, 20.0));
-    let cr = if t.pill { CornerRadius::same(10) } else { CornerRadius::same(4) };
+    let cr = theme::round(if t.pill { 10 } else { 4 });
     pa.rect(r, cr, t.overlay, Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
     pa.circle_filled(pos2(r.left() + 11.0, r.center().y), 3.5, dot);
     pa.galley(pos2(r.left() + 21.0, r.center().y - g.size().y / 2.0), g, t.ink);
     r
 }
 
-/// The theme cards, each a small picture of the window in that theme, in rows of four (three
-/// when narrow). Returns true on a change.
+/// The themes, a group at a time: each a small picture of the window in that theme with its name,
+/// and a line about the one in use. Returns true on a change.
 pub fn theme_picker(ui: &mut Ui, value: &mut theme::ThemeId) -> bool {
+    use theme::{Group, ThemeId};
     let mut changed = false;
+    // the group last looked at, or that of a theme chosen elsewhere
+    let at = egui::Id::unique("husbb_theme_group");
+    let kept: Option<(ThemeId, Group)> = ui.data(|d| d.get_temp(at));
+    let mut group = kept.filter(|k| k.0 == *value).map_or(value.group(), |k| k.1);
+    segmented(ui, &mut group, &Group::ALL.map(|g| (g, g.label())));
+    ui.add_space(6.0);
     let gap = 10.0;
-    let cols = if ui.available_width() >= 600.0 { 4 } else { 3 };
+    let cols = if ui.available_width() >= 560.0 { 5 } else { 4 };
     let w = ((ui.available_width() - (cols - 1) as f32 * gap) / cols as f32).floor();
-    for (k, row) in theme::ThemeId::ALL.chunks(cols).enumerate() {
-        if k > 0 {
-            ui.add_space(gap);
-        }
+    let themes: Vec<ThemeId> = group.themes().collect();
+    for row in themes.chunks(cols) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &id in row {
-                // (the picture, the name and two lines about it)
-                let (rect, resp) = ui.allocate_exact_size(vec2(w, 138.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, 94.0), Sense::click());
                 if resp.clicked() && *value != id {
                     *value = id;
                     changed = true;
                 }
+                let resp = resp.on_hover_text(id.blurb()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let cur = theme::p();
-                let pal = theme::palette(id);
                 let pa = ui.painter();
-                let shot = Rect::from_min_size(rect.min, vec2(w, 82.0));
-                paint_theme_preview(pa, shot.shrink(1.0), pal);
+                let shot = Rect::from_min_size(rect.min, vec2(w, 68.0));
+                paint_theme_preview(pa, shot.shrink(1.0), theme::palette(id));
                 let selected = *value == id;
                 let edge = if selected {
                     Stroke::new(2.0, cur.accent_ink)
@@ -859,45 +863,60 @@ pub fn theme_picker(ui: &mut Ui, value: &mut theme::ThemeId) -> bool {
                 } else {
                     Stroke::new(1.0, cur.line_strong)
                 };
-                pa.rect_stroke(shot, CornerRadius::same(10), edge, StrokeKind::Inside);
+                pa.rect_stroke(shot, theme::round(10), edge, StrokeKind::Inside);
+                let y = shot.bottom() + 13.0;
                 let mut x = rect.left() + 2.0;
                 if selected {
-                    let b = Rect::from_center_size(pos2(x + 7.0, shot.bottom() + 15.0), Vec2::splat(14.0));
-                    pa.circle_filled(b.center(), 7.0, cur.accent);
-                    icons::paint(pa, b.shrink(1.5), Icon::Check, cur.on_accent);
-                    x += 20.0;
+                    let b = Rect::from_center_size(pos2(x + 6.0, y), Vec2::splat(12.0));
+                    icons::paint(pa, b, Icon::Check, cur.accent_ink);
+                    x += 16.0;
                 }
-                pa.text(pos2(x, shot.bottom() + 15.0), Align2::LEFT_CENTER, id.label(), FontId::new(12.5, theme::semibold()), cur.ink);
-                let g = pa.layout(id.blurb().to_string(), FontId::proportional(11.0), cur.muted, w - 4.0);
-                pa.galley(pos2(rect.left() + 2.0, shot.bottom() + 26.0), g, cur.muted);
+                let font = FontId::new(12.0, if selected { theme::semibold() } else { egui::FontFamily::Proportional });
+                let mut job = egui::text::LayoutJob::simple_singleline(id.label().to_string(), font, cur.ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - x);
+                let g = pa.layout_job(job);
+                pa.galley(pos2(x, y - g.size().y / 2.0), g, cur.ink);
             }
         });
     }
+    ui.data_mut(|d| d.insert_temp(at, (*value, group)));
+    caption(ui, format!("{}: {}", value.label(), value.blurb()));
     changed
 }
 
 /// A miniature of the main window in palette `t`: toolbar, screen with two traces, side panel.
 fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
-    let round = CornerRadius::same(9);
+    // (its corners are those of the card it is on)
+    let round = theme::round(9);
+    let k = round.nw;
     pa.rect_filled(r, round, t.bg);
-    if t.chrome == Chrome::Floating {
+    if t.frame == theme::Frame::Glow {
         // a hint of the backdrop's glow
-        pa.rect_filled(Rect::from_min_max(pos2(r.center().x, r.top()), r.right_bottom()), CornerRadius { nw: 0, sw: 0, ne: 9, se: 9 }, theme::mix(t.bg, t.bg2, 0.45));
+        pa.rect_filled(Rect::from_min_max(pos2(r.center().x, r.top()), r.right_bottom()), CornerRadius { nw: 0, sw: 0, ne: k, se: k }, theme::mix(t.bg, t.bg2, 0.45));
     }
     let g = if t.chrome == Chrome::Floating { 4.0 } else { 0.0 };
-    let pane_r = if t.chrome == Chrome::Floating { CornerRadius::same(4) } else { CornerRadius::ZERO };
-    let bar = Rect::from_min_size(r.min + vec2(g, g), vec2(r.width() - 2.0 * g, 14.0));
-    let bar_fill = if t.chrome == Chrome::Floating { t.panel } else { t.toolbar };
-    pa.rect_filled(bar, if g > 0.0 { pane_r } else { CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 } }, bar_fill);
+    let pane_r = CornerRadius::same(t.r_pane.min(4));
+    let rim = |r: Rect| {
+        let c = match t.frame {
+            theme::Frame::Double => t.border,
+            theme::Frame::Drawing => t.line_strong,
+            _ => return,
+        };
+        pa.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, c), StrokeKind::Inside);
+    };
+    let bar = Rect::from_min_size(r.min + vec2(g, g), vec2(r.width() - 2.0 * g, 12.0));
+    pa.rect_filled(bar, if g > 0.0 { pane_r } else { CornerRadius { nw: k, ne: k, sw: 0, se: 0 } }, t.toolbar);
+    rim(bar);
     pa.circle_filled(pos2(bar.left() + 8.0, bar.center().y), 2.5, t.accent);
-    for k in 0..3 {
-        let pill = Rect::from_min_size(pos2(bar.left() + 16.0 + k as f32 * 15.0, bar.center().y - 3.0), vec2(12.0, 6.0));
-        pa.rect_stroke(pill, CornerRadius::same(if t.pill { 3 } else { 1 }), Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
+    for i in 0..3 {
+        let pill = Rect::from_min_size(pos2(bar.left() + 16.0 + i as f32 * 15.0, bar.center().y - 3.0), vec2(12.0, 6.0));
+        pa.rect_stroke(pill, CornerRadius::same(if t.pill { 3 } else { t.r_most.min(1) }), Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
     }
     let dock = Rect::from_min_max(pos2(r.right() - g - r.width() * 0.28, bar.bottom() + g), pos2(r.right() - g, r.bottom() - g));
-    pa.rect_filled(dock, if g > 0.0 { pane_r } else { CornerRadius { nw: 0, ne: 0, sw: 0, se: 9 } }, t.panel);
+    pa.rect_filled(dock, if g > 0.0 { pane_r } else { CornerRadius { nw: 0, ne: 0, sw: 0, se: k } }, t.panel);
+    rim(dock);
     for (k, c) in [t.ch1, t.ch2].into_iter().enumerate() {
-        let y = dock.top() + 7.0 + k as f32 * 13.0;
+        let y = dock.top() + 5.0 + k as f32 * 12.0;
         let card = Rect::from_min_size(pos2(dock.left() + 4.0, y), vec2(dock.width() - 8.0, 10.0));
         if t.cards {
             pa.rect(card, CornerRadius::same(3), t.card, Stroke::new(1.0, c), StrokeKind::Inside);
@@ -907,7 +926,8 @@ fn paint_theme_preview(pa: &egui::Painter, r: Rect, t: &theme::Palette) {
         }
     }
     let screen = Rect::from_min_max(pos2(r.left() + g, bar.bottom() + g), pos2(dock.left() - g, r.bottom() - g));
-    pa.rect_filled(screen, if g > 0.0 { pane_r } else { CornerRadius { nw: 0, ne: 0, sw: 9, se: 0 } }, t.screen);
+    pa.rect_filled(screen, if g > 0.0 { pane_r } else { CornerRadius { nw: 0, ne: 0, sw: k, se: 0 } }, t.screen);
+    rim(screen);
     if t.chrome == Chrome::Flat {
         pa.line_segment([pos2(r.left(), bar.bottom()), pos2(r.right(), bar.bottom())], Stroke::new(1.0, t.line));
         pa.line_segment([pos2(dock.left(), dock.top()), pos2(dock.left(), dock.bottom())], Stroke::new(1.0, t.line));

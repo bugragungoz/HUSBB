@@ -523,7 +523,7 @@ fn paint_notes(p: &egui::Painter, notes: impl Iterator<Item = (String, Color32)>
 fn table_panel(p: &egui::Painter, panel: Rect) {
     let t = theme::p();
     if theme::hantek_screen() {
-        p.rect_filled(panel, CornerRadius::same(4), t.overlay);
+        p.rect_filled(panel, theme::round(4), t.overlay);
     } else {
         p.rect(panel, CornerRadius::same(t.r_field.min(8)), t.overlay, Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
     }
@@ -953,7 +953,7 @@ impl Table<'_> {
         for (r, k) in rows {
             for (of, light) in lit.into_iter().zip([0.1, 0.14]) {
                 if of == Some(*k) {
-                    p.rect_filled(*r, CornerRadius::same(3), t.ink.gamma_multiply(light));
+                    p.rect_filled(*r, theme::round(3), t.ink.gamma_multiply(light));
                 }
             }
             let y = r.top() + 1.0;

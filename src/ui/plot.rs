@@ -491,7 +491,7 @@ pub fn show(ui: &mut Ui, outer: Rect, id: Id, chart: &Chart, view: &mut PlotView
                 let col = theme::p().markers[k];
                 clip.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(1.2, col));
                 let tag = Rect::from_min_size(pos2(px - 7.0, plot.top()), vec2(14.0, 15.0));
-                p.rect_filled(tag, CornerRadius::same(2), col);
+                p.rect_filled(tag, theme::round(2), col);
                 p.text(tag.center(), Align2::CENTER_CENTER, ["A", "B"][k], FontId::new(10.5, theme::semibold()), theme::p().screen);
             }
         }
@@ -668,7 +668,7 @@ fn draw_lines(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &A
     let ground = theme::p().screen.gamma_multiply(0.92);
     let label = |text: &str, col: Color32| p.layout_no_wrap(text.to_string(), theme::mono(11.0), col);
     let boxed = |at: Pos2, g: std::sync::Arc<egui::Galley>, col: Color32| {
-        p.rect_filled(Rect::from_min_size(at, g.size() + vec2(6.0, 2.0)), CornerRadius::same(2), ground);
+        p.rect_filled(Rect::from_min_size(at, g.size() + vec2(6.0, 2.0)), theme::round(2), ground);
         p.galley(at + vec2(3.0, 1.0), g, col);
     };
     let shown: Vec<(&VLine, f32)> = chart.vlines.iter().filter(|v| within(v.x)).map(|v| (v, to_x(v.x))).collect();
@@ -722,7 +722,7 @@ fn draw_note(p: &egui::Painter, at: Pos2, text: &str) {
     let r = note_rect(p, at, text);
     p.line_segment([at, pos2(r.left(), r.bottom())], Stroke::new(1.0, theme::p().muted));
     p.circle_filled(at, 3.0, theme::p().ink);
-    p.rect(r, CornerRadius::same(2), theme::p().overlay, Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
+    p.rect(r, theme::round(2), theme::p().overlay, Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     p.text(r.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(11.5), theme::p().ink);
 }
 
@@ -759,7 +759,7 @@ fn legend(p: &egui::Painter, plot: Rect, chart: &Chart, (xa, ya): (&Axis, &Axis)
         *corner = k;
     }
     let r = place(*corner);
-    p.rect(r, CornerRadius::same(2), theme::p().bg.gamma_multiply(0.92), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
+    p.rect(r, theme::round(2), theme::p().bg.gamma_multiply(0.92), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     for (k, s) in named.iter().enumerate() {
         let y = r.top() + 12.5 + 17.0 * k as f32;
         let col = c32(s.color);
@@ -831,7 +831,7 @@ fn readout(p: &egui::Painter, plot: Rect, q: Pos2, c: &Chart, xa: &Axis, ya: &Ax
         at.y = q.y - 14.0 - h;
     }
     let r = Rect::from_min_size(at, vec2(w, h));
-    p.rect(r, CornerRadius::same(3), theme::p().bg.gamma_multiply(0.95), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
+    p.rect(r, theme::round(3), theme::p().bg.gamma_multiply(0.95), Stroke::new(1.0, theme::p().border), StrokeKind::Inside);
     let mut y0 = r.top() + 5.0;
     for (g, (_, col)) in galleys.into_iter().zip(&rows) {
         let gh = g.size().y;

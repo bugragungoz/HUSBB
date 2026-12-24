@@ -11,6 +11,8 @@
 //! - **Graphite**: neutral greys with a blue accent, square controls.
 //! - **Midnight**: deep navy with a teal accent.
 //! - **Paper**: cool white with a blue accent, for printing and daylight.
+//! - The rest come as lists of colours in [`super::themes`]; some bring corners, a frame and a
+//!   typeface of their own ([`Frame`]).
 //!
 //! Colour carries meaning: trace colours, run and stop, the live link, the one primary action.
 //! Everything else stays neutral. Code reads tokens through [`p`]; nothing outside this file
@@ -20,9 +22,13 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, LayerId, Mesh, Pos2, Stroke, TextStyle, pos2, vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, LayerId, Mesh, Pos2, Stroke, StrokeKind, TextStyle, pos2, vec2,
+};
 use husbb::fonts::Font;
 use serde::{Deserialize, Serialize};
+
+use super::themes::{self, Published};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub enum ThemeId {
@@ -34,10 +40,102 @@ pub enum ThemeId {
     Graphite,
     Midnight,
     Paper,
+    TonalPurple,
+    TonalPurpleLight,
+    TonalGreen,
+    Peach,
+    Bronze,
+    Synthwave,
+    Ink,
+    Blueprint,
+    Nord,
+    Dracula,
+    Mocha,
+    TokyoNight,
+    Gruvbox,
+    RosePine,
+    Everforest,
+    Kanagawa,
+    OneDark,
+    NightOwl,
+    Ayu,
+    SolarizedDark,
+    Latte,
+    GruvboxLight,
+    RosePineDawn,
+    EverforestLight,
+    SolarizedLight,
+    Flexoki,
+}
+
+/// Where the picker shows a theme.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    /// Made for HUSBB.
+    Own,
+    /// With corners, a frame or a typeface of their own.
+    Design,
+    /// Known from code editors.
+    Editor,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Own, Group::Design, Group::Editor];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Own => "HUSBB",
+            Group::Design => "With a design",
+            Group::Editor => "Well-known",
+        }
+    }
+
+    pub fn themes(self) -> impl Iterator<Item = ThemeId> {
+        ThemeId::ALL.into_iter().filter(move |t| t.group() == self)
+    }
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 7] = [ThemeId::Bugra, ThemeId::BugraLight, ThemeId::Lab, ThemeId::Hantek, ThemeId::Graphite, ThemeId::Midnight, ThemeId::Paper];
+    /// In the order of the enum: the own ones, then those of [`themes::PUBLISHED`].
+    pub const ALL: [ThemeId; 33] = [
+        ThemeId::Bugra,
+        ThemeId::BugraLight,
+        ThemeId::Lab,
+        ThemeId::Hantek,
+        ThemeId::Graphite,
+        ThemeId::Midnight,
+        ThemeId::Paper,
+        ThemeId::TonalPurple,
+        ThemeId::TonalPurpleLight,
+        ThemeId::TonalGreen,
+        ThemeId::Peach,
+        ThemeId::Bronze,
+        ThemeId::Synthwave,
+        ThemeId::Ink,
+        ThemeId::Blueprint,
+        ThemeId::Nord,
+        ThemeId::Dracula,
+        ThemeId::Mocha,
+        ThemeId::TokyoNight,
+        ThemeId::Gruvbox,
+        ThemeId::RosePine,
+        ThemeId::Everforest,
+        ThemeId::Kanagawa,
+        ThemeId::OneDark,
+        ThemeId::NightOwl,
+        ThemeId::Ayu,
+        ThemeId::SolarizedDark,
+        ThemeId::Latte,
+        ThemeId::GruvboxLight,
+        ThemeId::RosePineDawn,
+        ThemeId::EverforestLight,
+        ThemeId::SolarizedLight,
+        ThemeId::Flexoki,
+    ];
+
+    fn published(self) -> Option<&'static Published> {
+        self.index().checked_sub(ThemeId::ALL.len() - themes::PUBLISHED.len()).map(|i| &themes::PUBLISHED[i])
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -48,6 +146,7 @@ impl ThemeId {
             ThemeId::Graphite => "Graphite",
             ThemeId::Midnight => "Midnight",
             ThemeId::Paper => "Paper",
+            _ => self.published().map_or("", |p| p.label),
         }
     }
 
@@ -60,9 +159,11 @@ impl ThemeId {
             ThemeId::Graphite => "Neutral greys, a blue accent, square controls.",
             ThemeId::Midnight => "Deep navy with a teal accent.",
             ThemeId::Paper => "Cool white with a blue accent, made for print.",
+            _ => self.published().map_or("", |p| p.blurb),
         }
     }
 
+    /// Its name in files and on the command line, that of the gallery (there Hantek is "scope").
     pub fn key(self) -> &'static str {
         match self {
             ThemeId::Bugra => "bugra",
@@ -72,11 +173,42 @@ impl ThemeId {
             ThemeId::Graphite => "graphite",
             ThemeId::Midnight => "midnight",
             ThemeId::Paper => "paper",
+            _ => self.published().map_or("", |p| p.key),
         }
     }
 
     pub fn from_key(s: &str) -> Option<Self> {
+        if s == "scope" {
+            return Some(ThemeId::Hantek);
+        }
         ThemeId::ALL.into_iter().find(|t| t.key() == s)
+    }
+
+    pub fn group(self) -> Group {
+        match self {
+            _ if self.published().is_none() => Group::Own,
+            _ if palette(self).frame != Frame::Plain || palette(self).r_most < 255 => Group::Design,
+            _ => Group::Editor,
+        }
+    }
+
+    /// The same theme by day or by night, for images of the other brightness: its own
+    /// counterpart, or Paper and Graphite.
+    pub fn counterpart(self) -> ThemeId {
+        const PAIRS: [(ThemeId, ThemeId); 7] = [
+            (ThemeId::Bugra, ThemeId::BugraLight),
+            (ThemeId::TonalPurple, ThemeId::TonalPurpleLight),
+            (ThemeId::Mocha, ThemeId::Latte),
+            (ThemeId::Gruvbox, ThemeId::GruvboxLight),
+            (ThemeId::RosePine, ThemeId::RosePineDawn),
+            (ThemeId::Everforest, ThemeId::EverforestLight),
+            (ThemeId::SolarizedDark, ThemeId::SolarizedLight),
+        ];
+        PAIRS.iter().find_map(|&(night, day)| if night == self { Some(day) } else { (day == self).then_some(night) }).unwrap_or(if palette(self).dark {
+            ThemeId::Paper
+        } else {
+            ThemeId::Graphite
+        })
     }
 
     fn index(self) -> usize {
@@ -89,6 +221,25 @@ impl ThemeId {
 pub enum Chrome {
     Flat,
     Floating,
+}
+
+/// What marks the edges of the window and its panes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Frame {
+    /// Hairlines between flat panes.
+    Plain,
+    /// Lab: floating panes with a light rim and a shadow on a glowing backdrop.
+    Glow,
+    /// Rounded panes set apart by their tone alone.
+    Tonal,
+    /// Square blocks of a terminal, without lines.
+    Terminal,
+    /// A double line around the window, a single one around each pane.
+    Double,
+    /// As a technical drawing: the frame line inside the edge of the sheet, panes in outline.
+    Drawing,
+    /// As plain; the traces glow.
+    Neon,
 }
 
 /// How the scope screen is drawn.
@@ -105,6 +256,7 @@ pub struct Palette {
     pub id: ThemeId,
     pub dark: bool,
     pub chrome: Chrome,
+    pub frame: Frame,
     /// The side panel's sections are cards (otherwise ruled blocks).
     pub cards: bool,
     pub screen_style: ScreenStyle,
@@ -186,14 +338,18 @@ pub struct Palette {
     pub decode: Color32,
 
     // shape
-    /// Cards and dialogs.
+    /// Dialogs.
     pub r_box: u8,
+    /// Floating panes.
+    pub r_pane: u8,
     /// Fields, menus, notes, snackbars.
     pub r_field: u8,
     /// Buttons, segmented controls, chips (ignored where `pill` is set).
     pub r_ctl: u8,
     /// Menu rows and inner segments.
     pub r_row: u8,
+    /// No corner is rounder than this, whatever it is on ([`round`]).
+    pub r_most: u8,
     /// Buttons, chips and toggles are fully rounded.
     pub pill: bool,
     pub control_h: f32,
@@ -206,6 +362,8 @@ pub enum FontSet {
     Geist,
     /// Segoe UI from Windows with JetBrains Mono; falls back to Geist.
     System,
+    /// JetBrains Mono for everything.
+    Mono,
 }
 
 const fn rgb(hex: u32) -> Color32 {
@@ -222,6 +380,7 @@ fn bugra() -> Palette {
         id: ThemeId::Bugra,
         dark: true,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: false,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0x131110),
@@ -267,9 +426,11 @@ fn bugra() -> Palette {
         cursor: rgb(0x8ab8e8),
         decode: rgb(0xc9a2f2),
         r_box: 14,
+        r_pane: 0,
         r_field: 10,
         r_ctl: 10,
         r_row: 7,
+        r_most: 255,
         pill: true,
         control_h: 28.0,
         fonts: FontSet::Geist,
@@ -281,6 +442,7 @@ fn bugra_light() -> Palette {
         id: ThemeId::BugraLight,
         dark: false,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: false,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0xf6f3ee),
@@ -326,9 +488,11 @@ fn bugra_light() -> Palette {
         cursor: rgb(0x1a5a94),
         decode: rgb(0x6a3fb0),
         r_box: 14,
+        r_pane: 0,
         r_field: 10,
         r_ctl: 10,
         r_row: 7,
+        r_most: 255,
         pill: true,
         control_h: 28.0,
         fonts: FontSet::Geist,
@@ -340,6 +504,7 @@ fn lab() -> Palette {
         id: ThemeId::Lab,
         dark: true,
         chrome: Chrome::Floating,
+        frame: Frame::Glow,
         cards: true,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0x0b1733),
@@ -385,9 +550,11 @@ fn lab() -> Palette {
         cursor: rgb(0x64d2ff),
         decode: rgb(0xd0a2ff),
         r_box: 12,
+        r_pane: 12,
         r_field: 6,
         r_ctl: 6,
         r_row: 5,
+        r_most: 255,
         pill: false,
         control_h: 28.0,
         fonts: FontSet::System,
@@ -403,6 +570,7 @@ fn hantek() -> Palette {
         id: ThemeId::Hantek,
         dark: true,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: true,
         screen_style: ScreenStyle::Hantek,
         bg: rgb(0x000000),
@@ -448,9 +616,11 @@ fn hantek() -> Palette {
         cursor: rgb(0x8c8884),
         decode: rgb(0x18d0e0),
         r_box: 8,
+        r_pane: 0,
         r_field: 10,
         r_ctl: 6,
         r_row: 5,
+        r_most: 255,
         pill: true,
         control_h: 28.0,
         fonts: FontSet::Geist,
@@ -462,6 +632,7 @@ fn graphite() -> Palette {
         id: ThemeId::Graphite,
         dark: true,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: false,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0x1e1f22),
@@ -507,9 +678,11 @@ fn graphite() -> Palette {
         cursor: rgb(0x6ea0ff),
         decode: rgb(0xc77dff),
         r_box: 10,
+        r_pane: 0,
         r_field: 6,
         r_ctl: 6,
         r_row: 5,
+        r_most: 255,
         pill: false,
         control_h: 28.0,
         fonts: FontSet::Geist,
@@ -521,6 +694,7 @@ fn midnight() -> Palette {
         id: ThemeId::Midnight,
         dark: true,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: false,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0x0b1020),
@@ -566,9 +740,11 @@ fn midnight() -> Palette {
         cursor: rgb(0x60a5fa),
         decode: rgb(0xa78bfa),
         r_box: 12,
+        r_pane: 0,
         r_field: 8,
         r_ctl: 8,
         r_row: 6,
+        r_most: 255,
         pill: true,
         control_h: 28.0,
         fonts: FontSet::Geist,
@@ -580,6 +756,7 @@ fn paper() -> Palette {
         id: ThemeId::Paper,
         dark: false,
         chrome: Chrome::Flat,
+        frame: Frame::Plain,
         cards: false,
         screen_style: ScreenStyle::Modern,
         bg: rgb(0xf4f5f7),
@@ -625,17 +802,95 @@ fn paper() -> Palette {
         cursor: rgb(0x1f5fd1),
         decode: rgb(0x6b3fb0),
         r_box: 10,
+        r_pane: 0,
         r_field: 6,
         r_ctl: 6,
         r_row: 5,
+        r_most: 255,
         pill: false,
         control_h: 28.0,
         fonts: FontSet::Geist,
     }
 }
 
+/// The palette of a published list of colours.
+fn published(id: ThemeId, t: &Published) -> Palette {
+    let s = &t.shape;
+    let line = t.line.map(|c| rgba(c >> 8, (c & 0xff) as f32 / 255.0));
+    let (surface, ink) = (rgb(t.surface), rgb(t.ink));
+    let framed = matches!(s.frame, Frame::Tonal | Frame::Terminal | Frame::Double | Frame::Drawing);
+    // white lines on the drawing's blue show their squares; elsewhere the grid stays behind
+    let grid = match s.frame {
+        Frame::Drawing => [0.14, 0.34],
+        _ if t.dark => [0.07, 0.2],
+        _ => [0.08, 0.24],
+    };
+    Palette {
+        id,
+        dark: t.dark,
+        chrome: if framed { Chrome::Floating } else { Chrome::Flat },
+        frame: s.frame,
+        cards: false,
+        screen_style: ScreenStyle::Modern,
+        bg: rgb(t.bg),
+        bg2: rgb(t.bg),
+        toolbar: if s.frame == Frame::Terminal { surface } else { rgb(t.bg) },
+        panel: if s.frame == Frame::Drawing { rgb(t.bg) } else { surface },
+        surface,
+        card: surface,
+        field: rgb(t.field),
+        field_ink: ink,
+        edit_bg: rgb(t.field),
+        hover: rgb(t.surface_2),
+        selected: rgb(t.selected),
+        seg_on: rgb(t.selected),
+        seg_on_ink: ink,
+        screen: rgb(t.screen),
+        overlay: rgba(t.screen, if t.dark { 0.92 } else { 0.94 }),
+        ink,
+        muted: rgb(t.muted),
+        faint: rgb(t.faint),
+        disabled: mix(surface, ink, 0.38),
+        title_ink: if s.frame == Frame::Double { rgb(t.accent_ink) } else { ink },
+        brand: if matches!(s.frame, Frame::Double | Frame::Neon) { rgb(t.accent_ink) } else { ink },
+        line: line[0],
+        line_strong: line[1],
+        border: rgb(t.border),
+        accent: rgb(t.accent),
+        accent_hover: rgb(t.accent_hover),
+        accent_ink: rgb(t.accent_ink),
+        on_accent: rgb(t.on_accent),
+        run: rgb(t.ok),
+        stop: rgb(t.warn),
+        warn: rgb(t.caution),
+        info: rgb(t.info),
+        ch1: rgb(t.traces[0]),
+        ch2: rgb(t.traces[1]),
+        math: rgb(t.traces[2]),
+        trigger: rgb(t.trigger),
+        more: t.more.map(rgb),
+        markers: [rgb(t.info), rgb(t.trigger)],
+        grid: rgba(t.ink, grid[0]),
+        grid_axis: rgba(t.ink, grid[1]),
+        cursor: rgb(t.info),
+        decode: rgb(t.traces[2]),
+        r_box: s.window,
+        r_pane: s.panel,
+        r_field: s.control,
+        r_ctl: s.button.min(s.control),
+        r_row: s.control - s.control / 4,
+        r_most: s.button,
+        pill: s.button == 255,
+        control_h: 28.0,
+        fonts: if s.mono { FontSet::Mono } else { FontSet::Geist },
+    }
+}
+
 /// Indexed by [`ThemeId::index`].
-static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| vec![bugra(), bugra_light(), lab(), hantek(), graphite(), midnight(), paper()]);
+static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| {
+    let own = vec![bugra(), bugra_light(), lab(), hantek(), graphite(), midnight(), paper()];
+    own.into_iter().chain(ThemeId::ALL.into_iter().filter_map(|id| id.published().map(|t| published(id, t)))).collect()
+});
 
 impl Palette {
     /// The place of reference `k` (R1, R2) in [`Palette::more`].
@@ -650,7 +905,7 @@ impl Palette {
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
-/// The font set in the context now: 0 none yet, 1 Geist, 2 system.
+/// The font set in the context now: 0 none yet, 1 Geist, 2 system, 3 mono.
 static FONTS_IN: AtomicU8 = AtomicU8::new(0);
 
 /// The active palette.
@@ -689,6 +944,11 @@ pub fn field_hover() -> Color32 {
 /// A colour faded into the pane ground: a fill behind text in that colour.
 pub fn dim(c: Color32, k: f32) -> Color32 {
     mix(p().panel, c, k)
+}
+
+/// `r` pixels round, or as round as the theme allows.
+pub fn round(r: u8) -> CornerRadius {
+    CornerRadius::same(r.min(p().r_most))
 }
 
 /// Corner radius for a control `h` high: a pill, or the theme's control radius.
@@ -754,6 +1014,10 @@ fn set_fonts(ctx: &egui::Context, set: FontSet) {
     for f in Font::ALL {
         add(font_key(f), FontData::from_static(f.data()));
     }
+    // one width for all letters takes more room: a little smaller, the lines stay as long
+    for f in [Font::Mono, Font::MonoBold] {
+        add(if f == Font::Mono { "ui-mono" } else { "ui-mono-semibold" }, FontData::from_static(f.data()).tweak(FontTweak { scale: 0.92, ..Default::default() }));
+    }
     let (regular, mid, strong) = match set {
         FontSet::System => match (system_font("segoeui.ttf"), system_font("seguisb.ttf")) {
             (Some(r), Some(sb)) => {
@@ -764,6 +1028,7 @@ fn set_fonts(ctx: &egui::Context, set: FontSet) {
             _ => ("geist", "geist-medium", "geist-semibold"),
         },
         FontSet::Geist => ("geist", "geist-medium", "geist-semibold"),
+        FontSet::Mono => ("ui-mono", "ui-mono", "ui-mono-semibold"),
     };
     let fallback_prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let fallback_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
@@ -793,7 +1058,11 @@ pub fn without_a_window() -> egui::Context {
 pub fn apply(ctx: &egui::Context, id: ThemeId) {
     CURRENT.store(id.index() as u8, Ordering::Relaxed);
     let p = p();
-    let want = if p.fonts == FontSet::System { 2 } else { 1 };
+    let want = match p.fonts {
+        FontSet::Geist => 1,
+        FontSet::System => 2,
+        FontSet::Mono => 3,
+    };
     if FONTS_IN.swap(want, Ordering::Relaxed) != want {
         set_fonts(ctx, p.fonts);
     }
@@ -872,8 +1141,22 @@ pub fn paint_backdrop(ctx: &egui::Context) {
     let p = p();
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(LayerId::background());
-    if p.chrome == Chrome::Flat {
+    if p.frame != Frame::Glow {
         painter.rect_filled(screen, CornerRadius::ZERO, p.bg);
+        let edge = |inset: f32, width: f32, c: Color32| {
+            painter.rect_stroke(screen.shrink(inset), CornerRadius::ZERO, Stroke::new(width, c), StrokeKind::Inside);
+        };
+        match p.frame {
+            Frame::Double => {
+                edge(0.0, 1.0, p.border);
+                edge(2.0, 1.0, p.border);
+            }
+            Frame::Drawing => {
+                edge(0.0, 1.0, p.line_strong);
+                edge(3.0, 1.0, p.line_strong);
+            }
+            _ => {}
+        }
         return;
     }
     let (nx, ny) = (12, 8);
@@ -906,14 +1189,24 @@ pub fn pane(fill: Color32, inner: egui::Margin, gap: egui::Margin) -> egui::Fram
     let p = p();
     match p.chrome {
         Chrome::Flat => egui::Frame::new().fill(fill).inner_margin(inner),
-        Chrome::Floating => egui::Frame::new()
-            .fill(fill)
-            .inner_margin(inner)
-            .outer_margin(gap)
-            .corner_radius(CornerRadius::same(p.r_box))
-            .stroke(Stroke::new(1.0, p.line))
-            .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(90) }),
+        Chrome::Floating => {
+            let pane = egui::Frame::new().fill(fill).inner_margin(inner).outer_margin(gap).corner_radius(CornerRadius::same(p.r_pane));
+            match p.frame {
+                Frame::Glow => {
+                    pane.stroke(Stroke::new(1.0, p.line)).shadow(egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(90) })
+                }
+                Frame::Double => pane.stroke(Stroke::new(1.0, p.border)),
+                Frame::Drawing => pane.stroke(Stroke::new(1.0, p.line_strong)),
+                _ => pane,
+            }
+        }
     }
+}
+
+/// The corners of a fill that reaches to these corners of its pane.
+pub fn pane_corners(nw: bool, ne: bool, sw: bool, se: bool) -> CornerRadius {
+    let r = |at: bool| if at && is_floating() { p().r_pane } else { 0 };
+    CornerRadius { nw: r(nw), ne: r(ne), sw: r(sw), se: r(se) }
 }
 
 /// A dialog sheet: surface, a visible edge, box corners, a deep shadow.
@@ -927,8 +1220,19 @@ pub fn dialog(margin: i8) -> egui::Frame {
         .shadow(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(if p.dark { 150 } else { 50 }) })
 }
 
+/// Panes with gaps between them.
 pub fn is_floating() -> bool {
     p().chrome == Chrome::Floating
+}
+
+/// Lab's glow: halos around lamps, white knobs, the accent as it is for outlines.
+pub fn is_glowing() -> bool {
+    p().frame == Frame::Glow
+}
+
+/// Traces with a soft light around them.
+pub fn neon() -> bool {
+    p().frame == Frame::Neon
 }
 
 #[cfg(test)]
@@ -969,6 +1273,52 @@ mod tests {
         };
         let (a, b) = (light(ink), light(ground));
         a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_theme_of_the_gallery_is_there_under_its_name() {
+        for (key, id) in [
+            ("bugra", ThemeId::Bugra),
+            ("paper", ThemeId::Paper),
+            ("scope", ThemeId::Hantek),
+            ("tonal-mor", ThemeId::TonalPurple),
+            ("tonal-mor-acik", ThemeId::TonalPurpleLight),
+            ("tonal-yesil", ThemeId::TonalGreen),
+            ("seftali", ThemeId::Peach),
+            ("tunc", ThemeId::Bronze),
+            ("synthwave-84", ThemeId::Synthwave),
+            ("murekkep", ThemeId::Ink),
+            ("ozalit", ThemeId::Blueprint),
+            ("nord", ThemeId::Nord),
+            ("dracula", ThemeId::Dracula),
+            ("mocha", ThemeId::Mocha),
+            ("tokyo-night", ThemeId::TokyoNight),
+            ("gruvbox-dark", ThemeId::Gruvbox),
+            ("rose-pine", ThemeId::RosePine),
+            ("everforest", ThemeId::Everforest),
+            ("kanagawa", ThemeId::Kanagawa),
+            ("one-dark", ThemeId::OneDark),
+            ("night-owl", ThemeId::NightOwl),
+            ("ayu-dark", ThemeId::Ayu),
+            ("solarized-dark", ThemeId::SolarizedDark),
+            ("latte", ThemeId::Latte),
+            ("gruvbox-light", ThemeId::GruvboxLight),
+            ("rose-pine-dawn", ThemeId::RosePineDawn),
+            ("everforest-light", ThemeId::EverforestLight),
+            ("solarized-light", ThemeId::SolarizedLight),
+            ("flexoki", ThemeId::Flexoki),
+        ] {
+            assert_eq!(ThemeId::from_key(key), Some(id), "{key}");
+        }
+        for (i, id) in ThemeId::ALL.into_iter().enumerate() {
+            assert_eq!((id.index(), palette(id).id, ThemeId::from_key(id.key())), (i, id, Some(id)));
+            assert!(!id.label().is_empty() && !id.blurb().is_empty(), "{id:?}");
+            let other = id.counterpart();
+            assert_ne!(palette(other).dark, palette(id).dark, "{id:?} and {other:?}");
+        }
+        assert_eq!(Group::ALL.map(|g| g.themes().count()), [7, 8, 18]);
+        // the settings file has them by these names
+        assert_eq!(ron::from_str::<ThemeId>("BugraLight").unwrap(), ThemeId::BugraLight);
     }
 
     #[test]

@@ -65,17 +65,11 @@ pub fn paper(theme: ThemeId) -> Look {
     Look { page: white, plot: white, panel: white, band: white, ..look_for(theme, true) }
 }
 
-/// The look of `theme`, or of its counterpart of the other brightness: Bugra and Bugra light
-/// pair up, other dark themes print on Paper, and Paper shows dark on Graphite.
+/// The look of `theme`, or of its counterpart of the other brightness.
 pub fn look_for(theme: ThemeId, light: bool) -> Look {
     let own = figure_view::look(theme);
     if own.dark != light {
         return own;
     }
-    figure_view::look(match (theme, light) {
-        (ThemeId::Bugra, true) => ThemeId::BugraLight,
-        (_, true) => ThemeId::Paper,
-        (ThemeId::BugraLight, false) => ThemeId::Bugra,
-        (_, false) => ThemeId::Graphite,
-    })
+    figure_view::look(theme.counterpart())
 }
