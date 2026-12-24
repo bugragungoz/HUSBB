@@ -84,7 +84,7 @@ fn said(row: &[Cell]) -> Vec<String> {
 }
 
 /// The letter for a quantity in `unit`; for one that has none, `other`.
-fn letter<'a>(unit: &str, other: &'a str) -> &'a str {
+pub(super) fn letter<'a>(unit: &str, other: &'a str) -> &'a str {
     match unit {
         "s" => "t",
         "Hz" => "f",

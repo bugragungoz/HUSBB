@@ -2477,6 +2477,7 @@ impl HusbbApp {
                 "figtake" if self.figure.fig.is_some() => figure_view::take_auto(&mut self.figure, v),
                 "figsel" if self.figure.fig.is_some() => figure_view::select_auto(&mut self.figure, v),
                 "figtrace" if self.figure.fig.is_some() => figure_view::style_auto(&mut self.figure, v),
+                "fignote" if self.figure.fig.is_some() => figure_view::note_auto(&mut self.figure, v, self.prefs.theme),
                 "figcursors" if self.figure.fig.is_some() => figure_view::cursors_auto(&mut self.figure, v),
                 "figfit" if self.figure.fig.is_some() => figure_view::curve_auto(self, v),
                 "figadd" if self.figure.fig.is_some() => figure_view::add_path(self, Path::new(v)),
@@ -2605,6 +2606,7 @@ impl HusbbApp {
                         ("V  Z", "Select and move; zoom box"),
                         ("T A L R O H", "Text, arrow, line, box, ellipse, highlighted span"),
                         ("X  Y  D", "Time cursor, level cursor, tracking dot"),
+                        ("M  I", "Measuring arrow, magnified detail"),
                         ("C", "Curves: fit one to a trace, or draw a theory"),
                         ("U", "Update: new data, its words and looks stay"),
                         ("Wheel, right drag", "Zoom at the pointer, pan"),
@@ -3094,7 +3096,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
 }
 
 /// The keys of `--set` that wait for a record or a figure, or for the picture at the end.
-const WHILE_RUNNING: [&str; 28] = [
+const WHILE_RUNNING: [&str; 29] = [
     "snap",
     "markers",
     "note",
@@ -3116,6 +3118,7 @@ const WHILE_RUNNING: [&str; 28] = [
     "figsel",
     "figtrace",
     "figcursors",
+    "fignote",
     "figfit",
     "figadd",
     "figaddscreen",

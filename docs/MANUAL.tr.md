@@ -553,6 +553,23 @@ zarf eğrisi olur.
   Etiket, izleri örtmeyeceği yeri kendisi arar; başka yere koymak için sürükleyin, **Place the label
   automatically** seçimi yine ona bırakır. XY eğrisinde etiket bir nokta olarak yazılır:
   (0.50 V, 1.17 V).
+- **Ölçü oku** (M): bir izin bir noktasından ötekine sürükleyin. Yatayda ok aradaki zamanı (Δt),
+  dikeyde seviye farkını (ΔV) yazar. Uçları bir tepeye, bir çukura, izin kendisine ya da bir izin öteki
+  ucun yüksekliğine geldiği yere yapışır; yani kenardan kenara ölçmek tek sürüklemedir (Ctrl basılıyken
+  hiçbir şeye yapışmaz). Bir kenara **tıklamak** oradan başlayan periyodu ölçer. Bir **ad** yazın - T,
+  t_r, V_{pp} - ve T = 1.000 ms diye okunur; **Frequency too** 1/T'yi ekler. İzin üstündeki uç orada
+  kalır, değer yeni veriyi (U) izler. Oku izden uzaklaştırmak için kendisini ya da yazısını sürükleyin,
+  noktalara ince çizgiler iner; başka bir şey ölçmek için bir ucunu sürükleyin.
+- **Büyütülmüş ayrıntı** (I): bir kenarın, bir çınlamanın, bir bozulmanın üzerine kutu çizin; o parça
+  çizimin üstünde, en az şeyi örttüğü yerde, kendi sayılarıyla bir pencerede daha büyük çizilir.
+  Çerçeve ve pencere ayrı ayrı taşınır ve boyutlanır; **As high as the traces** çerçeveyi izlerin
+  yüksekliğine uydurur.
+
+![Ölçülmüş bir periyot ve tepeden tepeye değer, bir pencerede büyütülmüş kenar (demo modu)](figure-detail.png)
+
+- **Hizalama**: sürüklenen bir yazı, kutu ya da pencere, kenarı ya da ortası bir başkasıyla veya çizimin
+  ortasıyla aynı hizaya gelince yakalanır ve ince bir çizgi bunu gösterir. Çizgi ve oklar yatay ya da
+  dikey olunca yakalanır. Ctrl hepsini serbest bırakır.
 - Ctrl+Z ve Ctrl+Y her değişikliği geri alır ve yineler; Delete seçileni siler, Ctrl+D çoğaltır, ok
   tuşları taşır (Shift: daha uzağa).
 

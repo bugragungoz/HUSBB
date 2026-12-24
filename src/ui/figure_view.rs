@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use husbb::chart;
 use husbb::figure::{
     self, Anchor, BandStyle, Bx, Cursor, CursorAxis, Curve, Dot, Face, Figure, Grid, Info, Item, Letters, LineStyle, Look, Marker, Note, NoteKind, Origin, Page, Place,
-    Prim, Rgba, Role, Row, Samples, Scene, Style, Trace, Units, View,
+    Prim, Rgba, Role, Row, Samples, Scene, Span, Style, Trace, Units, View,
 };
 use husbb::measure::{parse_si, si, step_125, typeset};
 use husbb::scope::Slope;
@@ -742,13 +742,31 @@ pub enum Tool {
     CursorX,
     CursorY,
     Dot,
+    Measure,
+    Detail,
 }
 
 impl Tool {
-    const ALL: [Tool; 11] =
-        [Tool::Select, Tool::Zoom, Tool::Text, Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Band, Tool::CursorX, Tool::CursorY, Tool::Dot];
-    const GROUPS: [&'static [Tool]; 3] =
-        [&[Tool::Select, Tool::Zoom], &[Tool::Text, Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Band], &[Tool::CursorX, Tool::CursorY, Tool::Dot]];
+    const ALL: [Tool; 13] = [
+        Tool::Select,
+        Tool::Zoom,
+        Tool::Text,
+        Tool::Arrow,
+        Tool::Line,
+        Tool::Rect,
+        Tool::Ellipse,
+        Tool::Band,
+        Tool::CursorX,
+        Tool::CursorY,
+        Tool::Dot,
+        Tool::Measure,
+        Tool::Detail,
+    ];
+    const GROUPS: [&'static [Tool]; 3] = [
+        &[Tool::Select, Tool::Zoom],
+        &[Tool::Text, Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Band],
+        &[Tool::CursorX, Tool::CursorY, Tool::Dot, Tool::Measure, Tool::Detail],
+    ];
 
     fn icon(self) -> Icon {
         match self {
@@ -763,6 +781,8 @@ impl Tool {
             Tool::CursorX => Icon::CursorX,
             Tool::CursorY => Icon::CursorY,
             Tool::Dot => Icon::Dot,
+            Tool::Measure => Icon::Measure,
+            Tool::Detail => Icon::Magnify,
         }
     }
 
@@ -779,6 +799,8 @@ impl Tool {
             Tool::CursorX => "Time cursor (X): two of them read the time between and the frequency",
             Tool::CursorY => "Level cursor (Y): two of them read the difference",
             Tool::Dot => "Tracking dot (D): stays on the trace when dragged, with its value",
+            Tool::Measure => "Measuring arrow (M): drag from one point of a trace to another for the time or the level between; click an edge for its period",
+            Tool::Detail => "Magnified detail (I): drag a box over the part to show larger",
         }
     }
 
@@ -795,6 +817,8 @@ impl Tool {
             Tool::CursorX => Key::X,
             Tool::CursorY => Key::Y,
             Tool::Dot => Key::D,
+            Tool::Measure => Key::M,
+            Tool::Detail => Key::I,
         }
     }
 
@@ -806,6 +830,8 @@ impl Tool {
             Tool::Rect => NoteKind::Rect,
             Tool::Ellipse => NoteKind::Ellipse,
             Tool::Band => NoteKind::Band,
+            Tool::Measure => NoteKind::Measure,
+            Tool::Detail => NoteKind::Detail,
             _ => return None,
         })
     }
@@ -833,7 +859,8 @@ enum Drag {
         dot: usize,
         grab: [f32; 2],
     },
-    /// One end of a note: 0 = `a`, 1 = `b`, 2 and 3 the other corners of a box.
+    /// One end of a note: 0 = `a`, 1 = `b`, 2 and 3 the other corners of a box; 4 to 7 those of a
+    /// detail's window.
     Handle {
         note: usize,
         end: usize,
@@ -888,6 +915,8 @@ pub struct FigureEditor {
     show_trace: Option<(usize, bool)>,
     /// The toolbar opens its menu of curves, or closes it: its key was pressed.
     curves_key: bool,
+    /// Lines that show what the thing being dragged is in line with.
+    guides: Vec<[[f32; 2]; 2]>,
     /// Where the context menu was opened, in canvas pixels.
     menu_at: Option<[f32; 2]>,
     /// Several figures on one page.
@@ -1066,8 +1095,9 @@ impl FigureEditor {
         self.edit(None, |fig| {
             if let Some(n) = fig.notes.get(i).cloned() {
                 let mut n = n;
-                for p in [&mut n.a, &mut n.b] {
-                    *p = f.shift(*p, d);
+                n.shift(&f, d);
+                if let Some(w) = &mut n.detail {
+                    w.shift(d, f.plot);
                 }
                 fig.notes.push(n);
                 new = Some(fig.notes.len() - 1);
@@ -1097,9 +1127,7 @@ impl FigureEditor {
         self.edit(Some(("nudge", 0)), |fig| match item {
             Item::Note(i) => {
                 if let Some(n) = fig.notes.get_mut(i) {
-                    for p in [&mut n.a, &mut n.b] {
-                        *p = f.shift(*p, [dx, dy]);
-                    }
+                    n.shift(&f, [dx, dy]);
                 }
             }
             Item::Cursor(i) => {
@@ -1195,7 +1223,7 @@ impl FigureEditor {
 /// The figure still has `item`.
 fn exists(fig: &Figure, item: Item) -> bool {
     match item {
-        Item::Note(i) => i < fig.notes.len(),
+        Item::Note(i) | Item::Detail(i) => i < fig.notes.len(),
         Item::Cursor(i) => i < fig.cursors.len(),
         Item::Dot(i) | Item::DotLabel(i) => i < fig.dots.len(),
         _ => true,
@@ -1499,7 +1527,121 @@ fn handles(fig: &Figure, f: &figure::Frame, item: Item) -> Vec<(usize, [f32; 2])
             vec![(0, [a[0], y]), (1, [b[0], y])]
         }
         NoteKind::Text => Vec::new(),
+        NoteKind::Measure => {
+            let [a, b] = fig.ends_of(n).map(|q| f.at(q));
+            // (its line moves with the text)
+            vec![(0, a), (1, b)]
+        }
+        NoteKind::Detail => {
+            let own = [(0, a), (1, b), (2, [a[0], b[1]]), (3, [b[0], a[1]])];
+            let window = n.detail.iter().flat_map(|w| w.corners(f.plot)).enumerate().map(|(k, q)| (k + 4, q));
+            own.into_iter().chain(window).collect()
+        }
     }
+}
+
+/// Moves a grip of note `i` to canvas point `c`; within `reach` it catches on what is there.
+fn drag_handle(fig: &mut Figure, i: usize, end: usize, c: [f32; 2], f: &figure::Frame, reach: f32) {
+    let Some(n) = fig.notes.get(i) else { return };
+    let p = [f.x_at(c[0]), f.y_at(c[1])];
+    match n.kind {
+        NoteKind::Measure => {
+            // (at the height of the other end there is a time to measure, and no level)
+            let timed = n.span.unwrap_or_default().axis == CursorAxis::X;
+            let other = fig.ends_of(n)[1 - end.min(1)];
+            let (at, on) = fig.snap_end(f, c, timed.then_some(other), reach);
+            let n = &mut fig.notes[i];
+            *if end == 0 { &mut n.a } else { &mut n.b } = at;
+            n.span.get_or_insert_default().on[end] = on;
+        }
+        NoteKind::Detail if end >= 4 => {
+            if let Some(w) = &mut fig.notes[i].detail {
+                w.set_corner(end - 4, c, f.plot);
+            }
+        }
+        NoteKind::Arrow | NoteKind::Line => {
+            // level with the other end, or straight above it
+            let o = f.at(if end == 0 { n.b } else { n.a });
+            let far = dist(c, o) > 4.0 * reach;
+            let q = [0, 1].map(|k| if far && (c[k] - o[k]).abs() < 0.6 * reach { o[k] } else { c[k] });
+            move_handle(&mut fig.notes[i], end, [f.x_at(q[0]), f.y_at(q[1])]);
+        }
+        _ => move_handle(&mut fig.notes[i], end, p),
+    }
+}
+
+/// A measuring arrow being drawn, its second end at canvas point `c`: it measures along the way it
+/// goes further, at the height or the place of that end.
+fn draw_span(fig: &mut Figure, i: usize, c: [f32; 2], f: &figure::Frame, reach: f32) {
+    drag_handle(fig, i, 1, c, f, reach);
+    let Some([a, b]) = fig.notes.get(i).map(|n| fig.ends_of(n)) else { return };
+    let (pa, pb) = (f.at(a), f.at(b));
+    let across = (pb[0] - pa[0]).abs() >= (pb[1] - pa[1]).abs();
+    let s = fig.notes[i].span.get_or_insert_default();
+    (s.axis, s.line) = if across { (CursorAxis::X, b[1]) } else { (CursorAxis::Y, b[0]) };
+}
+
+/// What a note made with a click at `c` has of the data there: a measuring arrow the period of the
+/// trace, a detail the height of the traces and a place for its window.
+fn settle_note(fig: &mut Figure, i: usize, c: [f32; 2], scene: &Scene) {
+    let f = &scene.frame;
+    match fig.notes.get(i).map(|n| n.kind) {
+        Some(NoteKind::Measure) => {
+            let (at, on) = fig.snap_end(f, c, None, 45.0 * f.k);
+            if let Some(trace) = on
+                && let Some(x) = fig.next_like(trace, at[0])
+            {
+                let n = &mut fig.notes[i];
+                (n.a, n.b) = (at, [x, at[1]]);
+                n.span = Some(Span { line: at[1], on: [on; 2], trace, ..Span::default() });
+            }
+        }
+        Some(NoteKind::Detail) => {
+            fig.fit_detail(i);
+            fig.notes[i].detail = Some(fig.place_detail(i, f, &scene.hits));
+        }
+        _ => {}
+    }
+}
+
+/// How far to move what is dragged by `d` for it to be in line with something: its edges and its
+/// middle with those of the other notes and the plot's middle, within `reach`. And the lines that
+/// show it.
+fn lined_up(fig: &Figure, scene: &Scene, item: Item, d: [f32; 2], reach: f32) -> ([f32; 2], Vec<[[f32; 2]; 2]>) {
+    let none = ([0.0; 2], Vec::new());
+    let Some(own) = (match item {
+        Item::Note(i) if fig.notes.get(i).is_some_and(|n| matches!(n.kind, NoteKind::Text | NoteKind::Rect | NoteKind::Ellipse)) => item_box(scene, item),
+        Item::Detail(_) => item_box(scene, item),
+        _ => None,
+    }) else {
+        return none;
+    };
+    let b = Bx { x0: own.x0 + d[0], y0: own.y0 + d[1], x1: own.x1 + d[0], y1: own.y1 + d[1] };
+    let plot = scene.frame.plot;
+    let other = |h: &&figure::Hit| {
+        h.seg.is_none()
+            && h.item.owner() != item.owner()
+            && matches!(h.item, Item::Note(_) | Item::Detail(_) | Item::DotLabel(_) | Item::Legend | Item::Readout | Item::Table)
+    };
+    let mut boxes: Vec<Bx> = scene.hits.iter().filter(other).map(|h| h.bx).collect();
+    let [cx, cy] = plot.center();
+    boxes.push(Bx::new(cx, plot.y0, cx, plot.y1));
+    boxes.push(Bx::new(plot.x0, cy, plot.x1, cy));
+    let (mut by, mut lines) = ([0.0; 2], Vec::new());
+    for (k, by) in by.iter_mut().enumerate() {
+        let ends = |b: &Bx| if k == 0 { [b.x0, b.center()[0], b.x1] } else { [b.y0, b.center()[1], b.y1] };
+        // (the plot's middle line along the way says nothing of the way itself)
+        let named = |o: &&Bx| {
+            ends(o)[0] < ends(o)[2] - 1.0 && !(if k == 0 { o.x0 <= plot.x0 && o.x1 >= plot.x1 } else { o.y0 <= plot.y0 && o.y1 >= plot.y1 }) || ends(o)[0] == ends(o)[2]
+        };
+        let near = boxes.iter().filter(named).flat_map(|o| ends(o).into_iter().map(move |v| (v, *o))).flat_map(|(v, o)| ends(&b).map(|e| (v - e, v, o)));
+        if let Some((off, v, o)) = near.filter(|(off, ..)| off.abs() <= reach).min_by(|p, q| p.0.abs().total_cmp(&q.0.abs())) {
+            *by = off;
+            let all = b.union(o);
+            lines.push(if k == 0 { [[v, all.y0], [v, all.y1]] } else { [[all.x0, v], [all.x1, v]] });
+        }
+    }
+    (by, lines)
 }
 
 fn move_handle(n: &mut Note, end: usize, p: [f64; 2]) {
@@ -1566,12 +1708,15 @@ fn default_note(kind: NoteKind, c: [f32; 2], f: &figure::Frame) -> Note {
     let (a, b) = match kind {
         NoteKind::Arrow => ([c[0] - 110.0 * k, c[1] - 70.0 * k], c),
         NoteKind::Line => (c, [c[0] + 140.0 * k, c[1]]),
+        NoteKind::Measure => ([c[0] - 90.0 * k, c[1]], [c[0] + 90.0 * k, c[1]]),
+        NoteKind::Detail => ([c[0] - 0.05 * f.plot.w(), c[1] - 0.1 * f.plot.h()], [c[0] + 0.05 * f.plot.w(), c[1] + 0.1 * f.plot.h()]),
         NoteKind::Rect | NoteKind::Ellipse => ([c[0] - 80.0 * k, c[1] - 45.0 * k], [c[0] + 80.0 * k, c[1] + 45.0 * k]),
         NoteKind::Band => ([c[0] - 50.0 * k, f.plot.y0], [c[0] + 50.0 * k, f.plot.y1]),
         NoteKind::Text => (c, c),
     };
     let data = |q: [f32; 2]| [f.x_at(q[0]), f.y_at(q[1])];
-    Note { kind, a: data(a), b: data(b), text: if kind == NoteKind::Text { "Text".into() } else { String::new() }, ..Note::default() }
+    let span = (kind == NoteKind::Measure).then(|| Span { line: data(a)[1], ..Span::default() });
+    Note { kind, a: data(a), b: data(b), span, text: if kind == NoteKind::Text { "Text".into() } else { String::new() }, ..Note::default() }
 }
 
 // --- the view ----------------------------------------------------------------------------------
@@ -1622,6 +1767,8 @@ pub enum Act {
     RemoveTrace(usize),
     /// Black ink on white, or back to the theme's colours.
     Ink,
+    /// One of the tools above the page.
+    Tool(Tool),
     /// The figure's settings for new figures, and those of new figures for it.
     SaveDefaults,
     UseDefaults,
@@ -1950,7 +2097,8 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         }
     }
 
-    let shift = ui.input(|i| i.modifiers.shift);
+    // Ctrl: nothing catches
+    let (shift, loose) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
     // a drag begins where the button went down
     let primary = resp.drag_started_by(PointerButton::Primary);
     let pan = resp.drag_started_by(PointerButton::Middle) || resp.drag_started_by(PointerButton::Secondary);
@@ -1972,7 +2120,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         && (resp.dragged() || resp.drag_stopped())
         && let Some(fig) = ed.fig.as_mut()
     {
-        let data = |q: [f32; 2]| [f.x_at(q[0]), f.y_at(q[1])];
+        ed.guides.clear();
         match drag {
             Drag::Pan { view, from } => {
                 let dx = (c[0] - from[0]) as f64 / f.plot.w() as f64;
@@ -1984,13 +2132,22 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
             }
             Drag::Zoom { to, .. } => *to = c,
             Drag::Move { item, last } => {
-                let d = [c[0] - last[0], c[1] - last[1]];
+                let mut d = [c[0] - last[0], c[1] - last[1]];
+                let mut c = c;
+                if !loose {
+                    let (by, lines) = lined_up(fig, &scene, *item, d, 6.0 / k);
+                    (d, c) = ([d[0] + by[0], d[1] + by[1]], [c[0] + by[0], c[1] + by[1]]);
+                    ed.guides = lines;
+                }
                 match *item {
                     Item::Note(i) => {
                         if let Some(n) = fig.notes.get_mut(i) {
-                            for p in [&mut n.a, &mut n.b] {
-                                *p = f.shift(*p, d);
-                            }
+                            n.shift(&f, d);
+                        }
+                    }
+                    Item::Detail(i) => {
+                        if let Some(w) = fig.notes.get_mut(i).and_then(|n| n.detail.as_mut()) {
+                            w.shift(d, f.plot);
                         }
                     }
                     Item::Cursor(i) => {
@@ -2016,13 +2173,14 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
                 }
             }
             Drag::Handle { note, end } => {
-                if let Some(n) = fig.notes.get_mut(*note) {
-                    move_handle(n, *end, data(c));
-                }
+                drag_handle(fig, *note, *end, c, &f, if loose { 0.0 } else { 10.0 / k });
             }
             Drag::Draw { note } => {
-                if let Some(n) = fig.notes.get_mut(*note) {
-                    n.b = data(c);
+                let reach = if loose { 0.0 } else { 10.0 / k };
+                if fig.notes.get(*note).is_some_and(|n| n.kind == NoteKind::Measure) {
+                    draw_span(fig, *note, c, &f, reach);
+                } else {
+                    drag_handle(fig, *note, 1, c, &f, reach);
                 }
             }
             Drag::Place { at, .. } => *at = c,
@@ -2032,7 +2190,8 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
     if resp.drag_stopped()
         && let Some(drag) = ed.drag.take()
     {
-        finish_drag(ed, drag, &f, shift);
+        ed.guides.clear();
+        finish_drag(ed, drag, &scene, shift);
     }
 
     // clicks
@@ -2047,7 +2206,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
         && let Some(c) = cp
     {
         match pick(&scene, None, c, tol) {
-            Some(Item::Note(_) | Item::DotLabel(_)) => ed.focus_text = true,
+            Some(Item::Note(_) | Item::Detail(_) | Item::DotLabel(_)) => ed.focus_text = true,
             Some(Item::Title) => ed.focus_title = true,
             None if in_plot(c) => ed.fit(),
             _ => {}
@@ -2065,7 +2224,7 @@ fn canvas(ed: &mut FigureEditor, ui: &mut Ui, r: Rect, app_theme: ThemeId) -> (R
     }
     if ed.tool != Tool::Zoom {
         resp.context_menu(|ui| {
-            if let Some(a) = context_menu(ed, ui, &f) {
+            if let Some(a) = context_menu(ed, ui, &scene) {
                 act = Some(a);
             }
         });
@@ -2155,13 +2314,20 @@ fn begin_drag(ed: &mut FigureEditor, scene: &Scene, o: [f32; 2], tol: f32) -> Op
             if !inside {
                 return None;
             }
-            let i = add_note(ed, Note { kind, a: data, b: data, text: String::new(), ..Note::default() });
+            let mut n = Note { kind, a: data, b: data, text: String::new(), ..Note::default() };
+            if kind == NoteKind::Measure {
+                let (a, on) = ed.fig.as_ref()?.snap_end(&f, o, None, tol * 1.4);
+                (n.a, n.b) = (a, a);
+                n.span = Some(Span { line: a[1], on: [on; 2], trace: on.unwrap_or(0), ..Span::default() });
+            }
+            let i = add_note(ed, n);
             Some(Drag::Draw { note: i })
         }
     }
 }
 
-fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool) {
+fn finish_drag(ed: &mut FigureEditor, drag: Drag, scene: &Scene, shift: bool) {
+    let f = &scene.frame;
     match drag {
         Drag::Zoom { from, to } => {
             let (w, h) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
@@ -2205,6 +2371,13 @@ fn finish_drag(ed: &mut FigureEditor, drag: Drag, f: &figure::Frame, shift: bool
             {
                 let at = f.at(n.b);
                 *n = default_note(n.kind, at, f);
+                settle_note(fig, note, at, scene);
+                ed.touch();
+            } else if let Some(fig) = ed.fig.as_mut()
+                && fig.notes.get(note).is_some_and(|n| n.kind == NoteKind::Detail)
+            {
+                let window = fig.place_detail(note, f, &scene.hits);
+                fig.notes[note].detail = Some(window);
                 ed.touch();
             }
             if !shift {
@@ -2236,7 +2409,7 @@ fn click(ed: &mut FigureEditor, scene: &Scene, c: [f32; 2], tol: f32, shift: boo
         }
         tool => {
             let Some(kind) = tool.note().filter(|_| inside) else { return };
-            add_note(ed, default_note(kind, c, &f));
+            add_default(ed, kind, c, scene);
             ed.focus_text = kind == NoteKind::Text;
         }
     }
@@ -2272,6 +2445,16 @@ fn add_note(ed: &mut FigureEditor, n: Note) -> usize {
     i
 }
 
+/// A note of kind `kind` where the page was clicked, in one step.
+fn add_default(ed: &mut FigureEditor, kind: NoteKind, c: [f32; 2], scene: &Scene) {
+    let n = default_note(kind, c, &scene.frame);
+    let i = add_note(ed, n);
+    if let Some(fig) = ed.fig.as_mut() {
+        settle_note(fig, i, c, scene);
+        ed.touch();
+    }
+}
+
 fn add_cursor(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> usize {
     let axis = if ed.tool == Tool::CursorY { CursorAxis::Y } else { CursorAxis::X };
     let trace = ed.fig.as_ref().and_then(|fig| nearest_trace(fig, f, c)).unwrap_or(0);
@@ -2298,7 +2481,8 @@ fn add_dot(ed: &mut FigureEditor, f: &figure::Frame, c: [f32; 2]) -> Option<usiz
     Some(i)
 }
 
-fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option<Act> {
+fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, scene: &Scene) -> Option<Act> {
+    let f = &scene.frame;
     let mut act = None;
     let at = ed.menu_at.unwrap_or(f.plot.center());
     let inside = f.plot.contains(at);
@@ -2331,9 +2515,14 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
             Some("place") | None => "Add a cursor here".to_string(),
             Some(place) => format!("Add a {place} cursor here"),
         };
-        for (label, t) in
-            [("Add text here", Tool::Text), (along.as_str(), Tool::CursorX), ("Add a level cursor here", Tool::CursorY), ("Add a tracking dot here", Tool::Dot)]
-        {
+        for (label, t) in [
+            ("Add text here", Tool::Text),
+            (along.as_str(), Tool::CursorX),
+            ("Add a level cursor here", Tool::CursorY),
+            ("Add a tracking dot here", Tool::Dot),
+            ("Add a measuring arrow here", Tool::Measure),
+            ("Magnify this part", Tool::Detail),
+        ] {
             if ui.button(label).clicked() {
                 ed.tool = t;
                 match t {
@@ -2343,6 +2532,11 @@ fn context_menu(ed: &mut FigureEditor, ui: &mut Ui, f: &figure::Frame) -> Option
                     }
                     Tool::Dot => {
                         add_dot(ed, f, at);
+                    }
+                    Tool::Measure | Tool::Detail => {
+                        if let Some(kind) = t.note() {
+                            add_default(ed, kind, at, scene);
+                        }
                     }
                     _ => {
                         add_cursor(ed, f, at);
@@ -2391,9 +2585,15 @@ fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item
     }
     if let Some(sel) = ed.sel {
         let grips = ed.fig.as_ref().map(|fig| handles(fig, &f, sel)).unwrap_or_default();
-        let line =
-            ed.fig.as_ref().is_some_and(|fig| matches!(sel, Item::Note(i) if fig.notes.get(i).is_some_and(|n| matches!(n.kind, NoteKind::Arrow | NoteKind::Line))));
-        let label = if let Item::Dot(i) = sel { item_box(scene, Item::DotLabel(i)) } else { None };
+        let line = ed
+            .fig
+            .as_ref()
+            .is_some_and(|fig| matches!(sel, Item::Note(i) if fig.notes.get(i).is_some_and(|n| matches!(n.kind, NoteKind::Arrow | NoteKind::Line | NoteKind::Measure))));
+        let label = match sel {
+            Item::Dot(i) => item_box(scene, Item::DotLabel(i)),
+            Item::Note(i) => item_box(scene, Item::Detail(i)),
+            _ => None,
+        };
         for b in [item_box(scene, sel).filter(|_| !line), label].into_iter().flatten() {
             let r = xf.r(b).expand(3.0);
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
@@ -2404,6 +2604,9 @@ fn overlay(ed: &FigureEditor, ui: &Ui, scene: &Scene, xf: Xf, hover: Option<Item
             pa.circle_filled(c, 5.0, Color32::WHITE);
             pa.circle_stroke(c, 5.0, Stroke::new(1.6, accent));
         }
+    }
+    for [a, b] in &ed.guides {
+        pa.line_segment([xf.p(*a), xf.p(*b)], Stroke::new(1.0, accent));
     }
     match ed.drag {
         Some(Drag::Zoom { from, to }) => {
@@ -2651,7 +2854,7 @@ fn selection(
     todo: &mut Option<fn(&mut FigureEditor)>,
 ) {
     let title = match item {
-        Item::Note(i) => fig.notes.get(i).map_or("Note", |n| n.kind.label()).to_string(),
+        Item::Note(i) | Item::Detail(i) => fig.notes.get(i).map_or("Note", |n| n.kind.label()).to_string(),
         Item::Cursor(i) => format!("Cursor {} ({})", fig.cursor_name(i), cursor_place(fig, fig.cursors[i].axis)),
         Item::Dot(_) | Item::DotLabel(_) => "Tracking dot".into(),
         Item::Legend => "Legend".into(),
@@ -2661,7 +2864,7 @@ fn selection(
     };
     widgets::group(ui, "fig-selection", &title, Some("selected"), Some(look_accent()), true, |ui| {
         match item {
-            Item::Note(i) => note_props(ui, fig, i, look, ch, focus_text),
+            Item::Note(i) | Item::Detail(i) => note_props(ui, fig, i, look, ch, focus_text),
             Item::Cursor(i) => cursor_props(ui, fig, i, look, ch),
             Item::Dot(i) | Item::DotLabel(i) => dot_props(ui, fig, i, look, ch, focus_text),
             Item::Legend => {
@@ -2708,12 +2911,24 @@ fn look_accent() -> Color32 {
 
 fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes, focus: &mut bool) {
     let page = fig.page();
+    let x_unit = fig.x_unit.clone();
+    let mut fit = false;
     let Some(n) = fig.notes.get_mut(i) else { return };
-    let r = symbols::lines(ui, &mut n.text, "Text (a new line with Enter)", std::mem::take(focus));
+    let hint = match n.kind {
+        NoteKind::Measure => "Name: T, t_r, V_{pp} (empty: \u{394}t, \u{394}V)",
+        NoteKind::Detail => "Title of the detail",
+        _ => "Text (a new line with Enter)",
+    };
+    let r = symbols::lines(ui, &mut n.text, hint, std::mem::take(focus));
     if r.changed() {
         // one's own words now: they stay when the curve is fitted again
         n.fit = None;
         ch.run(true, "note-text", i);
+    }
+    match n.kind {
+        NoteKind::Measure => span_props(ui, n, x_unit == "s", ch),
+        NoteKind::Detail => fit = detail_props(ui, n, ch),
+        _ => {}
     }
     widgets::row(ui, "Text size", |ui| {
         fit_slider(ui);
@@ -2746,10 +2961,10 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
         if n.kind != NoteKind::Text && n.kind != NoteKind::Band {
             ch.step_if(widgets::check(ui, &mut n.dashed, "Dashed").changed());
         }
-        if matches!(n.kind, NoteKind::Rect | NoteKind::Ellipse) {
+        if matches!(n.kind, NoteKind::Rect | NoteKind::Ellipse | NoteKind::Detail) {
             ch.step_if(widgets::check(ui, &mut n.fill, "Filled").changed());
         }
-        if matches!(n.kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line) {
+        if matches!(n.kind, NoteKind::Text | NoteKind::Arrow | NoteKind::Line | NoteKind::Measure) {
             ch.step_if(widgets::check(ui, &mut n.boxed, "Text on a box").changed());
             if n.boxed {
                 let mut coloured = !n.plain_edge;
@@ -2759,6 +2974,51 @@ fn note_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Cha
             }
         }
     });
+    if fit {
+        fig.fit_detail(i);
+        ch.step();
+    }
+}
+
+/// What a measuring arrow measures.
+fn span_props(ui: &mut Ui, n: &mut Note, timed: bool, ch: &mut Changes) {
+    let (a, b) = (n.a, n.b);
+    let had = n.span.unwrap_or_default();
+    let mut s = had;
+    widgets::row(ui, "Measures", |ui| {
+        let across = if timed { "Time" } else { "Across" };
+        if widgets::segmented_low(ui, &mut s.axis, &[(CursorAxis::X, across), (CursorAxis::Y, "Level")]) {
+            s.line = if s.axis == CursorAxis::X { b[1] } else { b[0] };
+            ch.step();
+        }
+    });
+    if timed && s.axis == CursorAxis::X {
+        ch.step_if(widgets::check(ui, &mut s.inverse, "Frequency too (1/\u{394}t)").changed());
+    }
+    if s != had {
+        n.span = Some(s);
+    }
+    let loose = s.on.iter().filter(|on| on.is_none()).count();
+    let said = match loose {
+        0 => "Both ends are on a trace: the value follows its data.",
+        1 => "One end is on a trace; drag the other near one and it catches.",
+        _ if a == b => "Drag its ends apart.",
+        _ => "Drag an end near a trace and it catches there (Ctrl: not).",
+    };
+    widgets::caption(ui, said);
+}
+
+/// The window of a detail; true to fit its height to the traces.
+fn detail_props(ui: &mut Ui, n: &mut Note, ch: &mut Changes) -> bool {
+    if let Some(w) = &mut n.detail {
+        ui.horizontal_wrapped(|ui| {
+            ch.step_if(widgets::check(ui, &mut w.numbers, "Numbers").on_hover_text("At its grid lines").changed());
+            ch.step_if(widgets::check(ui, &mut w.lines, "Lines to it").on_hover_text("From the part it shows").changed());
+        });
+    }
+    let fit = widgets::button(ui, Some(Icon::Fit), "As high as the traces").on_hover_text("Fits the part it shows to the traces there").clicked();
+    widgets::caption(ui, "Drag the frame to show another part, and the window to where it hides nothing.");
+    fit
 }
 
 fn cursor_props(ui: &mut Ui, fig: &mut Figure, i: usize, look: &Look, ch: &mut Changes) {
@@ -3417,6 +3677,17 @@ fn axes_section(ui: &mut Ui, fig: &mut Figure, shown: Option<figure::Frame>, ch:
 pub fn commands(fig: &Figure, prefs: &FigurePrefs, have_record: bool) -> Vec<(String, &'static str, Act, bool)> {
     let mut v = curves::commands(fig);
     let other = defaults::differs(fig, prefs);
+    let tools = [
+        (Tool::Measure, "measuring arrow, for a time or a level on a trace (\u{394}t, \u{394}V)", "M"),
+        (Tool::Detail, "magnify a part of it in a window (inset, zoom)", "I"),
+        (Tool::Text, "text", "T"),
+        (Tool::Arrow, "arrow", "A"),
+        (Tool::Band, "highlight a span", "H"),
+        (Tool::CursorX, "cursor across it (time)", "X"),
+        (Tool::CursorY, "level cursor", "Y"),
+        (Tool::Dot, "tracking dot on a trace", "D"),
+    ];
+    v.extend(tools.map(|(tool, what, key)| (format!("Figure: {what}"), key, Act::Tool(tool), true)));
     v.extend([
         ("Update the figure: new data, its words and looks stay".into(), "U", Act::Update(Fresh::Again), update::ready(fig, have_record)),
         ("Update the figure from a file (CSV, TXT, LTspice)...".into(), "", Act::Update(Fresh::File), true),
@@ -3510,6 +3781,7 @@ pub fn run(app: &mut HusbbApp, act: Act, d: Option<&Derived>) {
         },
         Act::Save | Act::SaveAs => save(app, act == Act::SaveAs),
         Act::Ink => app.figure.toggle_mono(),
+        Act::Tool(tool) => (app.figure.tool, app.figure.drag) = (tool, None),
         Act::Export(out) => {
             let ext = out.ext();
             if let Some(p) = rfd::FileDialog::new().set_file_name(default_name(app, ext)).add_filter(ext.to_uppercase(), &[ext]).save_file() {
@@ -3806,6 +4078,34 @@ pub fn cursors_auto(ed: &mut FigureEditor, v: &str) {
     });
 }
 
+/// A note on the traces for screenshots: "time|-200u,300u|T", "level|0,250u|V_{pp}" for a measuring
+/// arrow between two places of the first trace, "detail|1m,1.2m|Rising edge" for a detail.
+pub fn note_auto(ed: &mut FigureEditor, v: &str, theme: ThemeId) {
+    let Some(scene) = ed.scene(theme) else { return };
+    let mut it = v.split('|');
+    let (kind, at, text) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default());
+    ed.edit(None, |fig| {
+        let unit = fig.x_unit.clone();
+        let xs: Vec<f64> = at.split(',').filter_map(|s| parse_si(s, &unit)).collect();
+        let ([x0, x1], Some(trace)) = (&xs[..], fig.visible().next().map(|(i, _)| i)) else { return };
+        let mut n = Note { a: [*x0, 0.0], b: [*x1, 0.0], text: text.into(), ..Note::default() };
+        if kind == "detail" {
+            n.kind = NoteKind::Detail;
+            fig.notes.push(n);
+            let i = fig.notes.len() - 1;
+            fig.fit_detail(i);
+            fig.notes[i].detail = Some(fig.place_detail(i, &scene.frame, &scene.hits));
+            return;
+        }
+        let axis = if kind == "level" { CursorAxis::Y } else { CursorAxis::X };
+        n.kind = NoteKind::Measure;
+        n.span = Some(Span { axis, on: [Some(trace); 2], trace, ..Span::default() });
+        [n.a, n.b] = fig.ends_of(&n);
+        n.span.get_or_insert_default().line = if axis == CursorAxis::X { n.b[1] } else { *x1 };
+        fig.notes.push(n);
+    });
+}
+
 /// Selects an item, for screenshots of the inspector: "note:0", "cursor:1", "dot:0", "legend".
 pub fn select_auto(ed: &mut FigureEditor, v: &str) {
     let (kind, i) = v.split_once(':').unwrap_or((v, "0"));
@@ -3947,7 +4247,8 @@ mod tests {
         // a stretch along one of the axes is just what shows of it; of a box, all of it does
         let (a, b) = ([all.px(-1.0), all.py(1.5)], [all.px(0.5), all.py(-1.2)]);
         for (to, sides) in [([b[0], a[1] + 1.0], [true, false]), ([a[0] + 1.0, b[1]], [false, true]), (b, [false, false])] {
-            finish_drag(&mut ed, Drag::Zoom { from: a, to }, &all, false);
+            let scene = ed.scene(ThemeId::Paper).unwrap();
+            finish_drag(&mut ed, Drag::Zoom { from: a, to }, &scene, false);
             let f = shown(&mut ed);
             let v = f.view;
             assert!(round(&f), "{sides:?}");
@@ -3999,7 +4300,7 @@ mod tests {
             fig.table.push(Row { source: figure::RowSource::Own, ..Row::default() });
             fig.take(0, figure::Taken::Rms, true);
             fig.add_theory(None, &Look::light());
-            for kind in [NoteKind::Text, NoteKind::Arrow, NoteKind::Line, NoteKind::Rect, NoteKind::Ellipse, NoteKind::Band] {
+            for kind in [NoteKind::Text, NoteKind::Arrow, NoteKind::Line, NoteKind::Rect, NoteKind::Ellipse, NoteKind::Band, NoteKind::Measure, NoteKind::Detail] {
                 // sizes in pixels that come out between two tenths of a point
                 fig.notes.push(Note { kind, text: "V_max".into(), b: [5e-4, 0.5], size: 16.0, width: 1.3, ..Note::default() });
             }
@@ -4131,6 +4432,141 @@ mod tests {
         assert!(ed.fig.as_ref().unwrap().notes.is_empty());
         ed.undo();
         assert_eq!(ed.fig.as_ref().unwrap().notes.len(), 1);
+    }
+
+    /// Drags with the tool `tool` from one canvas point to another.
+    fn draw(ed: &mut FigureEditor, tool: Tool, from: [f32; 2], to: [f32; 2]) -> usize {
+        let scene = ed.scene(ThemeId::Bugra).unwrap();
+        ed.tool = tool;
+        let drag = begin_drag(ed, &scene, from, 7.0).unwrap();
+        let Drag::Draw { note } = drag else { panic!("{drag:?}") };
+        let fig = ed.fig.as_mut().unwrap();
+        if tool == Tool::Measure {
+            draw_span(fig, note, to, &scene.frame, 10.0)
+        } else {
+            drag_handle(fig, note, 1, to, &scene.frame, 10.0)
+        }
+        finish_drag(ed, drag, &scene, false);
+        ed.touch();
+        note
+    }
+
+    #[test]
+    fn a_measuring_arrow_catches_on_the_trace() {
+        let mut ed = editor();
+        ed.edit(None, |fig| {
+            fig.traces.truncate(1);
+            fig.set_style(Style::Plot);
+            fig.traces[0].data = Arc::new(Samples {
+                x: (0..4001).map(|i| i as f64 * 1e-6).collect(),
+                y: (0..4001).map(|i| 2.0 * (i as f64 * 2e-3 * std::f64::consts::PI).sin()).collect(),
+            });
+            fig.fit();
+        });
+        let f = ed.scene(ThemeId::Bugra).unwrap().frame;
+        // from about where it rises through zero to about where it does so again: a period
+        let near = |x: f64, y: f64, off: [f32; 2]| [f.px(x) + off[0], f.py(y) + off[1]];
+        let i = draw(&mut ed, Tool::Measure, near(1e-3, 0.0, [0.0; 2]), near(2e-3, 0.0, [4.0, -3.0]));
+        let fig = ed.fig.as_ref().unwrap();
+        let s = fig.notes[i].span.unwrap();
+        assert_eq!((s.axis, s.on), (CursorAxis::X, [Some(0); 2]));
+        assert!((fig.span_value(&fig.notes[i]).unwrap().0 - 1e-3).abs() < 2e-6, "{:?}", fig.span_value(&fig.notes[i]));
+        let look = look(ThemeId::Bugra);
+        let mut n = fig.notes[i].clone();
+        assert!(fig.span_text(&n, &look).starts_with("\u{394}t = "));
+        (n.text, n.span.as_mut().unwrap().inverse) = ("T".into(), true);
+        let said = fig.span_text(&n, &look);
+        assert!(said.starts_with("T = ") && said.contains("\n1/T = ") && said.ends_with("kHz"), "{said}");
+        // from a peak to the trough: the level between
+        let i = draw(&mut ed, Tool::Measure, near(1.25e-3, 2.0, [2.0, 3.0]), near(1.75e-3, -2.0, [-3.0, -2.0]));
+        let mut fig = ed.fig.clone().unwrap();
+        let (v, unit) = fig.span_value(&fig.notes[i]).unwrap();
+        assert_eq!((fig.notes[i].span.unwrap().axis, unit.as_str()), (CursorAxis::Y, "V"));
+        assert!((v - 4.0).abs() < 0.01, "{v}");
+        // that end brought to the next peak, a little lower: on the peak, and no level between
+        let mut level = fig.clone();
+        drag_handle(&mut level, i, 1, near(2.25e-3, 2.0, [3.0, 4.0]), &f, 10.0);
+        assert!((level.notes[i].b[0] - 2.25e-3).abs() < 2e-6);
+        assert_eq!(level.span_value(&level.notes[i]).unwrap().0, 0.0);
+        // moved, it measures the same; in the scope style too, and with other data the new value
+        let before = fig.notes[i].clone();
+        fig.notes[i].shift(&f, [30.0, 12.0]);
+        assert!(fig.notes[i].a == before.a && fig.notes[i].span != before.span);
+        fig.set_style(Style::Scope);
+        assert!((fig.span_value(&fig.notes[i]).unwrap().0 - v).abs() < 1e-9);
+        let d = Arc::make_mut(&mut fig.traces[0].data);
+        d.y.iter_mut().for_each(|y| *y *= 0.5);
+        assert!((fig.span_value(&fig.notes[i]).unwrap().0 - 2.0).abs() < 0.01);
+        // the trace gone, its ends stay where they were
+        fig.remove_trace(0);
+        assert_eq!(fig.notes[i].span.unwrap().on, [None; 2]);
+        // a click on an edge: its period, in one step of undo
+        let steps = ed.undo.len();
+        let scene = ed.scene(ThemeId::Bugra).unwrap();
+        ed.tool = Tool::Measure;
+        click(&mut ed, &scene, near(1.05e-3, 2.0 * (0.1 * std::f64::consts::PI).sin(), [0.0; 2]), 7.0, false);
+        let fig = ed.fig.as_ref().unwrap();
+        assert!((fig.span_value(fig.notes.last().unwrap()).unwrap().0 - 1e-3).abs() < 2e-6);
+        assert_eq!((ed.undo.len(), ed.tool), (steps + 1, Tool::Select));
+    }
+
+    #[test]
+    fn a_detail_shows_its_part_larger() {
+        let mut ed = editor();
+        let f = ed.scene(ThemeId::Bugra).unwrap().frame;
+        let at = |x: f32, y: f32| [f.plot.x0 + x * f.plot.w(), f.plot.y0 + y * f.plot.h()];
+        let bare = ed.scene(ThemeId::Bugra).unwrap().prims.len();
+        let i = draw(&mut ed, Tool::Detail, at(0.1, 0.1), at(0.2, 0.4));
+        let window = ed.fig.as_ref().unwrap().notes[i].detail.unwrap().on(f.plot);
+        let from = Bx::new(at(0.1, 0.1)[0], at(0.1, 0.1)[1], at(0.2, 0.4)[0], at(0.2, 0.4)[1]);
+        assert!(window.w() > 2.0 * from.w() && !(window.x0 < from.x1 && window.x1 > from.x0 && window.y0 < from.y1 && window.y1 > from.y0), "{window:?}");
+        let scene = ed.scene(ThemeId::Bugra).unwrap();
+        assert!(scene.prims.len() > bare + 5);
+        // the window moves by itself, and no further than the plot; its frame stays
+        assert_eq!(pick(&scene, None, window.center(), 7.0), Some(Item::Detail(i)));
+        ed.sel = None;
+        assert!(matches!(begin_drag(&mut ed, &scene, window.center(), 7.0), Some(Drag::Move { item: Item::Detail(_), .. })));
+        assert_eq!(ed.sel, Some(Item::Note(i)));
+        let fig = ed.fig.as_mut().unwrap();
+        let a = fig.notes[i].a;
+        fig.notes[i].detail.as_mut().unwrap().shift([-1e4, 1e4], f.plot);
+        let moved = fig.notes[i].detail.unwrap().on(f.plot);
+        assert!((moved.x0 - f.plot.x0).abs() < 0.1 && (moved.y1 - f.plot.y1).abs() < 0.1 && (moved.w() - window.w()).abs() < 0.1);
+        assert_eq!(fig.notes[i].a, a);
+        // a corner of it
+        drag_handle(fig, i, 5, [moved.x1 + 50.0, moved.y1 - 20.0], &f, 0.0);
+        let wider = fig.notes[i].detail.unwrap().on(f.plot);
+        assert!((wider.x1 - moved.x1 - 50.0).abs() < 0.1 && (wider.y1 - moved.y1 + 20.0).abs() < 0.1 && (wider.x0 - moved.x0).abs() < 0.1);
+        // both go through a file, and to every kind of picture
+        draw(&mut ed, Tool::Measure, at(0.3, 0.5), at(0.6, 0.52));
+        let fig = ed.fig.as_ref().unwrap();
+        let back = figure::read(&figure::write(fig).unwrap()).unwrap();
+        assert!(back.notes[0].detail == fig.notes[0].detail && back.notes[1].span == fig.notes[1].span);
+        for mono in [false, true] {
+            let scene = figure::render(&Figure { mono, ..back.clone() }, &look_of(&Figure { mono, ..back.clone() }, ThemeId::Bugra));
+            assert!(figure::png(&scene, 0.5).is_ok() && figure::svg(&scene).contains("</svg>"));
+        }
+    }
+
+    #[test]
+    fn what_is_dragged_falls_in_line() {
+        let mut ed = editor();
+        let f = ed.scene(ThemeId::Bugra).unwrap().frame;
+        let c = f.plot.center();
+        ed.edit(None, |fig| {
+            for at in [[c[0] - 200.0, c[1] - 100.0], [c[0] + 60.0, c[1] - 60.0]] {
+                let a = [f.x_at(at[0]), f.y_at(at[1])];
+                fig.notes.push(Note { a, b: a, text: "Text".into(), ..Note::default() });
+            }
+        });
+        let scene = ed.scene(ThemeId::Bugra).unwrap();
+        let fig = ed.fig.as_ref().unwrap();
+        let (first, second) = (item_box(&scene, Item::Note(0)).unwrap(), item_box(&scene, Item::Note(1)).unwrap());
+        // nearly as high as the other one: on its height, with a line to show it
+        let d = [0.0, first.y0 - second.y0 + 4.0];
+        let (by, lines) = lined_up(fig, &scene, Item::Note(1), d, 6.0);
+        assert!((by[1] + 4.0).abs() < 0.01 && lines.iter().any(|l| (l[0][1] - l[1][1]).abs() < 0.01), "{by:?} {lines:?}");
+        assert_eq!(lined_up(fig, &scene, Item::Note(1), [d[0], d[1] + 9.0], 6.0).0[1], 0.0);
     }
 
     #[test]

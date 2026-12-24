@@ -171,6 +171,8 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   yerleştikleri için zoom yapınca onunla birlikte kalırlar. Okuması ders kitaplarındaki gibi yazılan
   **zaman ve seviye imleçleri** (t_A, Δt, 1/Δt, V_A, ΔV); bir izi takip edip değerini gösteren
   **takip noktaları** (istenirse tepe ya da çukura oturur).
+- Kenarlara, tepelere ve çukurlara yapışan, değerini hep güncel tutan **ölçü okları** (Δt, T, V_pp) ve
+  **büyütülmüş ayrıntılar**: çizimin bir parçası kendi penceresinde daha büyük.
 - Varsayılan olarak **temanın renkleri**; her renk, kalınlık, çizgi (düz, kesikli, noktalı,
   nokta-çizgi) ve **veri noktası** (daire, kare, üçgen...) değiştirilebilir. İz başına volt/bölme ve
   konum, bantlarda her ize kendi ölçeği; **eğriler** örneklendiği gibi, **sin(x)/x** ya da
@@ -332,7 +334,7 @@ arasına basit bir USB 2.0 hub koymak sorunu çözdü.** `tools/idle_watch.ps1` 
 | Grafikler: A, Backspace, Delete, C | hepsini sığdır, zoom'u geri al, işaretçi ve notları sil, anlık görüntü |
 | Grafikler: tekerlek, Shift / Ctrl + tekerlek | x, y ya da ikisini zoomla; grafik menüsü için sağ tık |
 | Harmonikler: tekerlek, çubuğa tık | küçükleri büyüt; ona kadarkilerin toplamını izin üstüne çiz |
-| Figür: V Z, T A L R O H, X Y D | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası |
+| Figür: V Z, T A L R O H, X Y D, M I | seç, zoom kutusu; yazı, ok, çizgi, kutu, elips, aralık; imleçler, takip noktası; ölçü oku, büyütülmüş ayrıntı |
 | Figür: C, U | eğri uydur ya da kuram çiz; figüre yeni veri koy |
 | Figür: F, B, E, Ctrl+S | tüm kayıt, siyah-beyaz ve geri, PNG kaydet, figürü kaydet |
 

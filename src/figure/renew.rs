@@ -501,6 +501,12 @@ impl Figure {
             for k in (0..2).filter(|k| moves[*k]) {
                 (n.a[k], n.b[k]) = (same_place(n.a[k], k), same_place(n.b[k], k));
             }
+            if let Some(s) = &mut n.span {
+                let k = usize::from(s.axis == CursorAxis::X);
+                if lost(s.line, k) {
+                    s.line = same_place(s.line, k);
+                }
+            }
         }
         for c in self.cursors.iter_mut().filter(|c| c.found != Some(c.at)) {
             let k = usize::from(c.axis == CursorAxis::Y);

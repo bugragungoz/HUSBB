@@ -22,17 +22,21 @@ use crate::measure::{ceil_125, si, si_sig, si_step, typeset_with};
 
 mod bars;
 mod curves;
+mod detail;
 mod orders;
 mod readout;
 mod renew;
 mod sheet;
+mod span;
 mod taken;
 use bars::{Bars, Value, ground, moved};
 pub use curves::{Calc, Theory, axis_names};
+pub use detail::Detail;
 pub use orders::from_harmonics_file;
 use readout::{ReadoutAt, Strip, readout, readout_size};
 pub use renew::{Given, Made, Origin};
 pub use sheet::{SHEET_EXT, Sheet, letter};
+pub use span::Span;
 pub use taken::Taken;
 
 pub const BRAND: &str = "HUSBB";
@@ -823,6 +827,10 @@ pub enum NoteKind {
     Ellipse,
     /// A highlighted span of time, the whole height of the plot.
     Band,
+    /// An arrow with two heads that tells how far apart its ends are ([`Span`]).
+    Measure,
+    /// A part of the plot, drawn larger in a window ([`Detail`]).
+    Detail,
 }
 
 impl NoteKind {
@@ -834,6 +842,8 @@ impl NoteKind {
             NoteKind::Rect => "Box",
             NoteKind::Ellipse => "Ellipse",
             NoteKind::Band => "Highlight",
+            NoteKind::Measure => "Measuring arrow",
+            NoteKind::Detail => "Magnified detail",
         }
     }
 }
@@ -865,9 +875,28 @@ pub struct Note {
     /// A line where the data have something, the mean of a distribution: where along the axis, and
     /// what it was called. Moved, it marks a place of its own.
     pub found: Option<(f64, String)>,
+    /// What a measuring arrow measures; its text is only the name.
+    pub span: Option<Span>,
+    /// The window of a detail; without one, while it is being drawn, only its frame shows.
+    pub detail: Option<Detail>,
 }
 
 impl Note {
+    /// Moves it by `d` canvas pixels. What a measuring arrow measures stays, its line moves.
+    pub fn shift(&mut self, f: &Frame, d: [f32; 2]) {
+        if self.kind == NoteKind::Measure {
+            let s = self.span.get_or_insert_default();
+            s.line = match s.axis {
+                CursorAxis::X => f.y_at(f.py(s.line) + d[1]),
+                CursorAxis::Y => f.x_at(f.px(s.line) + d[0]),
+            };
+            return;
+        }
+        for p in [&mut self.a, &mut self.b] {
+            *p = f.shift(*p, d);
+        }
+    }
+
     /// What it was put on in the data, as long as it is there.
     fn stands_on(&self) -> Option<&str> {
         self.found.as_ref().filter(|(x, _)| self.a[0] == *x && self.b[0] == *x).map(|(_, called)| called.as_str())
@@ -898,6 +927,8 @@ impl Default for Note {
             dashed: false,
             fit: None,
             found: None,
+            span: None,
+            detail: None,
         }
     }
 }
@@ -1367,6 +1398,9 @@ impl Figure {
         for n in &mut self.notes {
             n.a[1] = conv(n.a[1]);
             n.b[1] = conv(n.b[1]);
+            if let Some(s) = n.span.as_mut().filter(|s| s.axis == CursorAxis::X) {
+                s.line = conv(s.line);
+            }
         }
         self.style = style;
         self.fit_y();
@@ -1725,6 +1759,8 @@ pub enum Item {
     Dot(usize),
     /// The label of a dot, which moves apart from it.
     DotLabel(usize),
+    /// The window of a detail, which moves apart from the part it shows.
+    Detail(usize),
     Legend,
     Readout,
     Table,
@@ -1734,7 +1770,11 @@ pub enum Item {
 impl Item {
     /// What a click on this selects: the dot, for its label.
     pub fn owner(self) -> Item {
-        if let Item::DotLabel(i) = self { Item::Dot(i) } else { self }
+        match self {
+            Item::DotLabel(i) => Item::Dot(i),
+            Item::Detail(i) => Item::Note(i),
+            _ => self,
+        }
     }
 }
 
@@ -2656,6 +2696,11 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
     for it in &mut set.info {
         it.text = look.number(std::mem::take(&mut it.text));
     }
+    // the measuring arrows with their ends on the traces, and their values
+    for (n, own) in set.notes.iter_mut().zip(&fig.notes).filter(|(n, _)| n.kind == NoteKind::Measure) {
+        [n.a, n.b] = fig.ends_of(own);
+        n.text = fig.span_text(own, look);
+    }
     let fig = &set;
     let (w, h) = (fig.width.max(200) as f32, fig.height.max(150) as f32);
     let (page_k, text) = page_scale(fig.width, fig.height, fig.text);
@@ -3109,7 +3154,6 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             band_body(&mut p, &frame, i, n);
         }
     }
-    let columns = (plot.w() as usize).max(16);
     // what a box in a corner would hide, for the boxes placed "Auto"
     let mut crowd: Vec<[f32; 2]> = Vec::new();
     let mut marked: Vec<Prim> = Vec::new();
@@ -3134,21 +3178,8 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             continue;
         }
         let c = look.trace(t);
-        let right = fig.on_right(t);
-        let log_v = if right { log_r } else { log_y };
-        // the line breaks where there is no value (a gap, or at or below zero on a log axis)
-        let place = |x: f64, v: f64| {
-            let y = t.y_of(fig.style, v);
-            (y.is_finite() && !(log_x && x <= 0.0 || log_v && y <= 0.0)).then(|| [frame.px(x), if right { frame.py_r(y) } else { frame.py(y) }])
-        };
-        let mut runs: Vec<Vec<[f32; 2]>> = vec![Vec::new()];
-        for (x, v) in trace_points(t, view.x0, view.x1, columns, log_x) {
-            match (place(x, v), runs.last_mut()) {
-                (Some(q), Some(r)) => r.push(q),
-                (None, Some(r)) if !r.is_empty() => runs.push(Vec::new()),
-                _ => {}
-            }
-        }
+        let place = |x: f64, v: f64| detail::place(fig, t, &frame, x, v);
+        let runs = detail::runs(fig, t, &frame);
         if t.has_bars() {
             let base = ground(fig, t, &frame);
             for r in runs.iter().filter(|r| r.len() > 1) {
@@ -3217,7 +3248,10 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
             }
         }
         for (i, n) in fig.notes.iter().enumerate() {
-            note(&mut probe, fig, &frame, i, n);
+            match n.kind {
+                NoteKind::Detail => detail::hits(&mut probe, &frame, i, n),
+                _ => note(&mut probe, fig, &frame, i, n),
+            }
         }
         probe.hits
     };
@@ -3271,14 +3305,17 @@ fn render_in_face(fig: &Figure, look: &Look) -> Scene {
         }
         v.draw(&mut p);
     }
-    for (i, n) in fig.notes.iter().enumerate() {
-        note(&mut p, fig, &frame, i, n);
+    // (the details under the other notes)
+    for details in [true, false] {
+        for (i, n) in fig.notes.iter().enumerate().filter(|(_, n)| (n.kind == NoteKind::Detail) == details) {
+            note(&mut p, fig, &frame, i, n);
+        }
     }
     // the dots first, so no label covers another dot, nor the notes' text or a box
     let mut taken = dot_marks;
     taken.extend(boxes);
     taken.extend(values.iter().map(|v| v.r));
-    taken.extend(fig.notes.iter().filter(|n| !n.text.trim().is_empty()).map(|n| note_text_box(n, &frame)));
+    taken.extend(fig.notes.iter().filter_map(|n| note_box(n, &frame)));
     taken.extend(fig.cursors.iter().zip(&flags).filter(|(c, _)| c.axis == CursorAxis::X).map(|(c, y)| flag_box(&frame, c, *y)));
     if !fig.dots.is_empty() {
         // the labels keep off the traces, and off the arrows and the cursors' lines
@@ -4063,7 +4100,7 @@ fn cursor_flags(fig: &Figure, f: &Frame, boxes: &[Bx]) -> Vec<f32> {
     let (top, bottom) = (f.plot.y0 + 2.0 * k, f.plot.y1 - (FLAG_H + 2.0) * k);
     // what lies on each cursor: from and to, on the page
     let mut boxes = boxes.to_vec();
-    boxes.extend(fig.notes.iter().filter(|n| !n.text.trim().is_empty()).map(|n| note_text_box(n, f)));
+    boxes.extend(fig.notes.iter().filter_map(|n| note_box(n, f)));
     let on = |c: &Cursor| -> Vec<(f32, f32)> {
         let x = f.px(c.at);
         let dots = crossings(fig, f, c).map(|(_, y)| (y - 6.0 * k, y + 6.0 * k));
@@ -4374,6 +4411,14 @@ fn dot_label_place(at: [f32; 2], size: [f32; 2], k: f32, area: Bx, ink: &Ink, ta
     best.1
 }
 
+/// What a note covers of the plot: its text, or the window of a detail.
+fn note_box(n: &Note, f: &Frame) -> Option<Bx> {
+    if n.kind == NoteKind::Detail {
+        return n.detail.map(|d| d.on(f.plot));
+    }
+    (!n.text.trim().is_empty()).then(|| note_text_box(n, f))
+}
+
 /// Where a note's text box goes and how large it is.
 pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
     let k = f.k;
@@ -4402,6 +4447,7 @@ pub fn note_text_box(n: &Note, f: &Frame) -> Bx {
             let top = f.plot.y0 + 30.0 * k;
             Bx::new(cx - w / 2.0 - pad, top, cx + w / 2.0 + pad, top + h + 2.0 * pad)
         }
+        NoteKind::Measure => span::text_place(n, f, [w + 2.0 * pad, h + 2.0 * pad]),
         _ => Bx::new(a[0], a[1], a[0] + w + 2.0 * pad, a[1] + h + 2.0 * pad),
     };
     // all of it on the plot: moved in from an edge it would cross
@@ -4467,11 +4513,12 @@ impl Occupancy {
             let step = 0.5 / OCC_X as f32;
             match n.kind {
                 NoteKind::Arrow | NoteKind::Line => along(&[a, b], step, &mut noted),
-                NoteKind::Rect | NoteKind::Ellipse => along(&[[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1], [r.x0, r.y0]], step, &mut noted),
+                NoteKind::Measure => along(&span::on_line(n, &f), step, &mut noted),
+                NoteKind::Rect | NoteKind::Ellipse | NoteKind::Detail => along(&[[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1], [r.x0, r.y0]], step, &mut noted),
                 NoteKind::Text | NoteKind::Band => {}
             }
-            if !n.text.trim().is_empty() {
-                let (t, p) = (note_text_box(n, frame), frame.plot);
+            if let Some(t) = note_box(n, frame) {
+                let p = frame.plot;
                 let [x0, x1] = [t.x0, t.x1].map(|x| ((x - p.x0) / p.w() * OCC_X as f32).round() as usize);
                 let [y0, y1] = [t.y0, t.y1].map(|y| ((y - p.y0) / p.h() * OCC_Y as f32).round() as usize);
                 noted.extend((y0..y1).flat_map(|y| (x0..x1).map(move |x| [(x as f32 + 0.5) / OCC_X as f32, (y as f32 + 0.5) / OCC_Y as f32])));
@@ -4562,7 +4609,6 @@ fn note(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, n: &Note) {
         pen = pen.dashed(8.0 * k, 5.0 * k);
     }
     let (a, b) = (f.at(n.a), f.at(n.b));
-    let _ = fig;
     match n.kind {
         NoteKind::Text => {
             let bx = note_text(p, n, f, col).unwrap_or_else(|| Bx::new(a[0], a[1], a[0] + 20.0 * k, a[1] + 20.0 * k));
@@ -4611,6 +4657,8 @@ fn note(p: &mut Painter, fig: &Figure, f: &Frame, i: usize, n: &Note) {
                 p.hits.push(Hit { item: Item::Note(i), bx: tb, seg: None });
             }
         }
+        NoteKind::Measure => span::draw(p, f, i, n, col, pen),
+        NoteKind::Detail => detail::draw(p, fig, f, i, n, col, pen),
     }
 }
 
@@ -6499,7 +6547,15 @@ mod tests {
         let mut fig = sine_figure();
         fig.cursors = vec![Cursor { axis: CursorAxis::Y, trace: 7, at: f64::NAN, ..Cursor::default() }, Cursor { at: 1e300, ..Cursor::default() }];
         fig.dots = vec![Dot { trace: 9, x: 0.0, ..Dot::default() }, Dot { trace: 0, x: f64::NAN, label: true, ..Dot::default() }];
-        fig.notes = vec![Note { a: [f64::NAN, 1.0], b: [f64::INFINITY, -1e300], text: "x".into(), ..Note::default() }];
+        fig.notes = [NoteKind::Text, NoteKind::Measure, NoteKind::Detail]
+            .into_iter()
+            .flat_map(|kind| {
+                let n = Note { kind, a: [f64::NAN, 1.0], b: [f64::INFINITY, -1e300], text: "x".into(), ..Note::default() };
+                let window = Some(Detail { at: [f64::NAN, 3.0, -1.0, 0.0], ..Detail::default() });
+                let span = Some(Span { on: [Some(0), Some(9)], line: f64::NAN, trace: 7, ..Span::default() });
+                [n.clone(), Note { detail: window, span, ..n }, Note { kind, detail: Some(Detail::default()), ..Note::default() }]
+            })
+            .collect();
         let data = Arc::make_mut(&mut fig.traces[0].data);
         data.y.truncate(5);
         data.x[2] = f64::NAN;

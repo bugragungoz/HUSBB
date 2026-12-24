@@ -542,6 +542,23 @@ envelope.
   label looks for the place where it hides none of the traces; drag it to put it elsewhere, and
   **Place the label automatically** lets it choose again. On an XY curve it reads as a point,
   (0.50 V, 1.17 V).
+- **Measuring arrow** (M): drag from one point of a trace to another. Across, the arrow tells the
+  time between them (Δt); up or down, the difference of the levels (ΔV). Its ends catch on a peak, a
+  trough, the trace itself, or where a trace comes to the height of the other end - so from edge to
+  edge is one drag (hold Ctrl and nothing catches). A **click** on an edge measures the period from
+  there. Type a **name** - T, t_r, V_{pp} - and it reads T = 1.000 ms; **Frequency too** adds 1/T.
+  An end on a trace stays on it, so the value follows new data (U). Drag the arrow or its text to
+  move it away from the trace, thin lines lead back to the points; drag an end to measure
+  something else.
+- **Magnified detail** (I): drag a box over an edge, a ringing, a glitch, and that part is drawn
+  larger in a window over the plot, where it hides the least, with numbers of its own. The frame and
+  the window move and change size each by itself; **As high as the traces** fits the frame to them.
+
+![A measured period and peak-peak value, and an edge magnified in a window (demo mode)](figure-detail.png)
+
+- **In line**: a text, a box or a window that is dragged catches where its edges or its middle are
+  in line with another one or with the middle of the plot, and a thin line shows it. Lines and
+  arrows catch when they are level or upright. Ctrl lets them go anywhere.
 - Ctrl+Z and Ctrl+Y undo and redo every change; Delete removes the selection, Ctrl+D duplicates it,
   the arrow keys move it (Shift: further).
 

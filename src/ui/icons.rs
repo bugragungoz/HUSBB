@@ -63,6 +63,8 @@ pub enum Icon {
     CursorX,
     CursorY,
     Dot,
+    Measure,
+    Magnify,
     Redo,
     Github,
     Figure,
@@ -147,6 +149,10 @@ fn body(icon: Icon) -> String {
         Icon::CursorX => r#"<path d="M12 9v11.5"/><path d="M8.2 3.5h7.6L12 8z" fill="white"/>"#,
         Icon::CursorY => r#"<path d="M3.5 12H15"/><path d="M20.5 8.2v7.6L16 12z" fill="white"/>"#,
         Icon::Dot => r#"<path d="M3 15c3-8.5 6-8.5 9 0s6 8.5 9 0" stroke-opacity=".7"/><circle cx="7.5" cy="8.6" r="2.7" fill="white" stroke="none"/>"#,
+        Icon::Measure => r#"<path d="M4 5.5v13M20 5.5v13M5 12h14M8.4 8.8L5.2 12l3.2 3.2M15.6 8.8l3.2 3.2-3.2 3.2"/>"#,
+        Icon::Magnify => {
+            r#"<rect x="10.5" y="3.5" width="10" height="9" rx="1.2"/><rect x="3.5" y="15.5" width="5" height="4.5" rx=".8"/><path d="M3.5 15.5l7-12M8.5 20l12-7.5" stroke-opacity=".6"/>"#
+        }
         Icon::Redo => r#"<path d="M15 13.5l4.5-4.5L15 4.5"/><path d="M19.5 9h-10a5 5 0 0 0 0 10H13"/>"#,
         Icon::Github => {
             r#"<path d="M9 21v-3.2c-3.6-.6-5.5-2.6-5.5-6.3 0-1.4.5-2.6 1.3-3.5-.2-1-.2-2.3.4-3.7 0 0 1.4-.2 3.4 1.3a11 11 0 0 1 6.8 0c2-1.5 3.4-1.3 3.4-1.3.6 1.4.6 2.7.4 3.7.8.9 1.3 2.1 1.3 3.5 0 3.7-1.9 5.7-5.5 6.3V21"/><path d="M9 18.6c-3 .9-3.8-1.2-5.6-1.8"/>"#
@@ -208,7 +214,7 @@ pub fn paint_logo(p: &Painter, rect: Rect) {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 58] = [
+    const ALL: [Icon; 60] = [
         Icon::Play,
         Icon::Stop,
         Icon::Single,
@@ -262,6 +268,8 @@ mod tests {
         Icon::CursorX,
         Icon::CursorY,
         Icon::Dot,
+        Icon::Measure,
+        Icon::Magnify,
         Icon::Redo,
         Icon::Github,
         Icon::Figure,

@@ -34,6 +34,14 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   below, one title band and one signature. One or two in a row, each laid out anew for the size it
   prints at; PNG, SVG, PDF, the clipboard, and a caption that goes through the panels. The page is saved with
   its figures as one `.husbbpage` file to change it later.
+- **Measuring arrows in a figure (M).** Drag from edge to edge or from peak to trough and the arrow
+  writes the time or the level between, with a name of your own (T, t_r, V_pp) and the frequency.
+  Its ends catch on edges, peaks and troughs and stay on the trace, so the value follows new data; a
+  click on an edge measures the period.
+- **Magnified details in a figure (I).** A part of the plot drawn larger in a window with numbers of
+  its own, two lines leading to it, in every export.
+- What is dragged on a figure's page falls in line with the other notes and the plot's middle, lines
+  and arrows come out level or upright, and the tools are in the command search.
 - HUSBB's own file of harmonics (CSV) opens as a figure of bars, with the THD in the table.
 - Figures, pages and data files that were opened or saved are in *Open recent*; the numbers of the
   peaks in the spectrum stay readable where another trace runs behind them.

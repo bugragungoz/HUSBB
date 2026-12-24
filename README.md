@@ -164,6 +164,8 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   so they stay with it when zooming; **time and level cursors** with a read-out in textbook form
   (t_A, Δt, 1/Δt, V_A, ΔV); **tracking dots** that follow a trace and show its value (snapped to a
   peak or trough on request).
+- **Measuring arrows** (Δt, T, V_pp) that catch on edges, peaks and troughs and keep their value
+  current, and **magnified details**: a part of the plot drawn larger in a window of its own.
 - **Colours from the theme** by default, every colour, width, line (solid, dashed, dotted,
   dash-dot) and **data point** (circles, squares, triangles...) free to change; per-trace volts per
   division and position, one scale per trace in bands; **curves** as sampled, **sin(x)/x** or
@@ -319,7 +321,7 @@ laptop and scope fixed it.** `tools/idle_watch.ps1` reproduces the test.
 | Graphs: A, Backspace, Delete, C | fit all, undo zoom, clear markers and notes, snapshot |
 | Graphs: wheel, Shift / Ctrl + wheel | zoom x, y, both; right-click for the graph menu |
 | Harmonics: wheel, click a bar | look closer at the small ones; draw the sum up to it over the trace |
-| Figure: V Z, T A L R O H, X Y D | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot |
+| Figure: V Z, T A L R O H, X Y D, M I | select, zoom box; text, arrow, line, box, ellipse, span; cursors, tracking dot; measuring arrow, magnified detail |
 | Figure: C, U | fit a curve or draw a theory; put new data into the figure |
 | Figure: F, B, E, Ctrl+S | whole record, black and white and back, save a PNG, save the figure |
 

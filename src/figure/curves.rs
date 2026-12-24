@@ -279,6 +279,7 @@ impl Figure {
                 std::cmp::Ordering::Greater => *k -= 1,
             }
         }
+        self.spans_without(i);
         self.calculate();
     }
 
