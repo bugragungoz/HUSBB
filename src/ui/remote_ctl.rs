@@ -145,7 +145,7 @@ fn handle(app: &mut HusbbApp, ctx: &egui::Context, shared: &Shared, req: Request
 }
 
 fn execute(app: &mut HusbbApp, ctx: &egui::Context, shared: &Shared, c: &Command) -> Answer {
-    for group in [common, scope, measure, waveform, husbb_own] {
+    for group in [common, scope, measure, waveform, harmonics, husbb_own] {
         if let Some(answer) = group(app, ctx, shared, c) {
             return answer;
         }
@@ -630,6 +630,48 @@ fn waveform(app: &mut HusbbApp, _ctx: &egui::Context, shared: &Shared, c: &Comma
         Err(undefined())
     };
     Some(answer)
+}
+
+/// The harmonics of a trace, or what they carry of the power: from the fundamental on, separated
+/// by commas.
+fn harmonics(app: &mut HusbbApp, _ctx: &egui::Context, _shared: &Shared, c: &Command) -> Option<Answer> {
+    if !c.header.starts_with("HARM") {
+        return None;
+    }
+    if !c.query {
+        return Some(Err(undefined()));
+    }
+    let power = c.matches("HARMonics:POWer").is_some();
+    let src = match c.arg(0).map(|a| parse_source(Some(a))) {
+        Some(Ok(s)) => s,
+        Some(Err(e)) => return Some(Err(e)),
+        None => Source::Ch1,
+    };
+    let Some(d) = app.displayed() else { return Some(Err(failed("no record yet"))) };
+    let d = app.with_harmonics(&d, if power { [true, true, false] } else { Source::ALL.map(|s| s == src) });
+    if power {
+        let all = d.power_by_order().map(|(.., all)| list(all.iter().map(|o| o.watts)));
+        return Some(all.map(Some).ok_or_else(|| failed("the power needs a voltage on one channel and a current on the other, which repeat")));
+    }
+    let Some((_, h)) = d.harmonics.iter().find(|(s, _)| *s == src) else {
+        return Some(Err(failed(format!("{} is not on, or does not repeat in this record", src.label()))));
+    };
+    let of = |f: &dyn Fn(&husbb::harmonics::Harmonic) -> f64| Some(list(h.lines.iter().map(f)));
+    Some(Ok(if c.matches("HARMonics:RMS").is_some() {
+        of(&|l| l.rms)
+    } else if c.matches("HARMonics:PERCent").is_some() {
+        of(&|l| 100.0 * h.share(l))
+    } else if c.matches("HARMonics:PHASe").is_some() {
+        of(&|l| l.phase)
+    } else if c.matches("HARMonics:FUNDamental").is_some() {
+        Some(nr3(Some(h.f0), 6))
+    } else {
+        return Some(Err(undefined()));
+    }))
+}
+
+fn list(values: impl Iterator<Item = f64>) -> String {
+    values.map(|v| nr3(Some(v), 5)).collect::<Vec<_>>().join(",")
 }
 
 // ---------------------------------------------------------------------------------------------

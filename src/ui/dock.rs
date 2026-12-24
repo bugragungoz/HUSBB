@@ -510,17 +510,24 @@ fn analysis_tab(app: &mut HusbbApp, ui: &mut Ui, d: Option<&Derived>) {
             );
         });
         if bars {
+            let current = p.sensors.iter().any(|s| s.unit() == "A");
             let h = &mut p.fft.harmonics;
             widgets::row(ui, "Up to", |ui| {
                 widgets::segmented(ui, &mut h.orders, &[(10, "10th"), (25, "25th"), (50, "50th")]);
             });
             widgets::row(ui, "Height", |ui| {
-                widgets::segmented(ui, &mut h.level, &[(Level::Percent, "%"), (Level::Rms, "RMS"), (Level::Db, "dB")]);
+                let all = [(Level::Percent, "%"), (Level::Rms, "RMS"), (Level::Db, "dB"), (Level::Watts, "W")];
+                // (watts only where a channel measures a current)
+                let some = current || h.level == Level::Watts;
+                widgets::segmented(ui, &mut h.level, &all[..if some { 4 } else { 3 }]);
             });
-            widgets::row(ui, "Limits", |ui| {
-                let items: Vec<(Standard, String)> = Standard::ALL.iter().map(|&s| (s, s.label().to_string())).collect();
-                widgets::combo(ui, "harm_limits", &mut h.limits, 150.0, &items);
-            });
+            // (the standards limit voltages and currents, not what they carry together)
+            if h.level != Level::Watts {
+                widgets::row(ui, "Limits", |ui| {
+                    let items: Vec<(Standard, String)> = Standard::ALL.iter().map(|&s| (s, s.label().to_string())).collect();
+                    widgets::combo(ui, "harm_limits", &mut h.limits, 150.0, &items);
+                });
+            }
         }
         // (the spectrum's list and the THD measured go by one that is told as well)
         if bars || p.fft.harmonics.f0.is_some() {

@@ -63,6 +63,13 @@ def main():
     volts = [float(v) for v in s.query(":WAVeform:DATA?").split(",")]
     print(f"{len(volts)} points, {dt * 1e6:.3f} us apart, the first at {t0 * 1e3:.3f} ms")
 
+    # how much of each harmonic there is, in percent of the fundamental
+    try:
+        for order, share in enumerate(s.query(":HARMonics:PERCent? CH1").split(",")[:9], 1):
+            print(f"H{order}: {float(share):.2f} %")
+    except RuntimeError as e:
+        print("No harmonics:", e)  # CH1 is off, or does not repeat in this record
+
     # a short sweep with the scope's own generator; the output is switched off afterwards
     s.write(":DDS:TYPE SINE")
     s.write(":DDS:AMP 2")

@@ -254,6 +254,12 @@ All notable changes to HUSBB. Versions follow [Semantic Versioning](https://semv
   and says how many limits lie in the noise. They go into figures, as dashes with a row of the table
   that follow a new record, and into the CSV file; a formula has them as `en50160(n)` and
   `iec61000a(n)`.
+- **The power of each harmonic.** With a voltage on one channel and a current on the other the bars
+  can be in watts: upwards what the load takes, downwards what flows back, with P, the power factor,
+  S, Q, cos φ and the part of the mean values beside them, and the angle between voltage and current
+  of each harmonic. Goes into figures and the CSV file like the others.
+- **The harmonics for scripts**: `:HARMonics:RMS?`, `PERCent?`, `PHASe?`, `FUNDamental?` of a trace and
+  `:HARMonics:POWer?` answer with a value for each order.
 - **THD as a measurement**, in the table with the others: the 2nd to the 50th harmonic together, in
   percent of the fundamental, with statistics, limits, trend and log like any other, the periods it
   is taken over marked on the screen, and `:MEASure:THD? CH1` for scripts. The spectrum's list and its

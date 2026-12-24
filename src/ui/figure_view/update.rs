@@ -40,6 +40,7 @@ fn called(part: &Origin) -> String {
     match part {
         Origin::Spectrum => "the spectrum".into(),
         Origin::Harmonics => "the harmonics".into(),
+        Origin::Power => "the power of the harmonics".into(),
         Origin::Xy => "the XY view".into(),
         Origin::Bode => "the Bode sweep".into(),
         Origin::Graph(settings) => format!("the {} graph", graph::kind_of(settings).map_or("same", graph::Kind::name)),
@@ -87,7 +88,12 @@ pub fn spectra(ed: &FigureEditor) -> Option<[bool; 3]> {
 
 /// The channels whose harmonics the open figure is of, kept up in the same way.
 pub fn harmonics_of(ed: &FigureEditor) -> Option<[bool; 3]> {
-    ed.fig.as_ref().filter(|f| f.made.from == Origin::Harmonics).map(channels)
+    let fig = ed.fig.as_ref()?;
+    match fig.made.from {
+        Origin::Harmonics => Some(channels(fig)),
+        Origin::Power => Some([true, true, false]),
+        _ => None,
+    }
 }
 
 /// The channels `fig` has the data of.
@@ -106,6 +112,10 @@ pub(super) fn of_scope(app: &mut HusbbApp, fig: &Figure, d: Option<&Derived>) ->
         Origin::Spectrum => {
             let d = app.with_spectra(record?, show);
             spectrum(app, &d, show, span).ok_or("the scope has none of the figure's channels on")?
+        }
+        Origin::Power => {
+            let d = app.with_harmonics(record?, [true, true, false]);
+            harmonics::power_again(app, &d, fig).ok_or("the power needs a voltage on one channel and a current on the other")?
         }
         Origin::Harmonics => {
             let d = app.with_harmonics(record?, show);
@@ -255,8 +265,8 @@ pub fn takes(ed: &FigureEditor, view: ViewMode) -> bool {
     let Some(of) = ed.fig.as_ref().and_then(part) else { return false };
     match view {
         ViewMode::Time => of == Origin::Screen,
-        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum | Origin::Harmonics),
-        ViewMode::Fft => matches!(of, Origin::Spectrum | Origin::Harmonics),
+        ViewMode::Split => matches!(of, Origin::Screen | Origin::Spectrum | Origin::Harmonics | Origin::Power),
+        ViewMode::Fft => matches!(of, Origin::Spectrum | Origin::Harmonics | Origin::Power),
         ViewMode::Xy => of == Origin::Xy,
         ViewMode::Bode => of == Origin::Bode,
         ViewMode::Graphs => matches!(of, Origin::Graph(_)),

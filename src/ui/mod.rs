@@ -1204,7 +1204,13 @@ fn write_spectrum_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Resul
 
 /// The harmonics the FFT view shows of a record, a line for each order, written as Settings say.
 fn write_harmonics_csv(path: &Path, d: &Derived, prefs: &Prefs) -> std::io::Result<()> {
-    let shown = prefs.fft.shown(&d.harmonics);
+    let mut shown = prefs.fft.shown(&d.harmonics);
+    // (beside the power the voltage and the current it is of)
+    if prefs.fft.harmonics.level == analysis::Level::Watts
+        && let Some((v, i, _)) = d.power_by_order()
+    {
+        shown = d.harmonics.iter().filter(|(s, _)| *s == v.0 || *s == i.0).collect();
+    }
     if shown.is_empty() {
         return Err(std::io::Error::other("no harmonics"));
     }
@@ -3032,6 +3038,7 @@ fn apply_setup(p: &mut Prefs, kv: &str) -> bool {
             p.fft.harmonics.level = match v {
                 "rms" => analysis::Level::Rms,
                 "db" => analysis::Level::Db,
+                "watts" => analysis::Level::Watts,
                 _ => analysis::Level::Percent,
             }
         }

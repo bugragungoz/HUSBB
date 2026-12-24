@@ -33,7 +33,7 @@ Usage: HUSBB [options] [file]
   --set key=value              start with a setting, for example
                                  theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                                  harmonics=on, orders=10|25|50, f0=<Hz>
-                                 harmlevel=percent|rms|db
+                                 harmlevel=percent|rms|db|watts
                                  setup=<file.ron>, session=<file.husbb>
                                  remote=on|<port>   (scripts over TCP, see docs/REMOTE.md)
                                  mathf=<formula>, mathunit=<unit>

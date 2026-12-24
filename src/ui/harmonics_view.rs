@@ -26,13 +26,15 @@ const WIDEST: f32 = 34.0;
 /// Room over the scale for the tallest bar's value, as a part of the scale.
 pub const HEAD: f32 = 0.08;
 
+mod power;
+
 type Of<'a> = &'a (Source, Harmonics);
 
 /// The level of a line as the bars show it.
 pub fn level_of(kind: Level, h: &Harmonics, l: &Harmonic) -> f64 {
     match kind {
         Level::Percent => 100.0 * h.share(l),
-        Level::Rms => l.rms,
+        Level::Rms | Level::Watts => l.rms,
         Level::Db => 20.0 * h.share(l).max(1e-9).log10(),
     }
 }
@@ -42,7 +44,7 @@ fn limit_level(s: Standard, kind: Level, h: &Harmonics, unit: &str, k: usize) ->
     let share = |rms: f64| rms / h.base().rms;
     s.allowed(h, unit, k).map(|rms| match kind {
         Level::Percent => 100.0 * share(rms),
-        Level::Rms => rms,
+        Level::Rms | Level::Watts => rms,
         Level::Db => 20.0 * share(rms).max(1e-9).log10(),
     })
 }
@@ -215,7 +217,19 @@ pub fn columns(d: &Derived, of: &[Of], orders: usize) -> (Vec<String>, Vec<Vec<f
             columns.push((1..=lines).map(|k| limits.allowed(h, unit, k).unwrap_or(f64::NAN)).collect());
         }
     }
+    // what each carries of the power, beside its voltage and its current
+    if let Some((.., all)) = powers(d, of) {
+        let each = |f: &dyn Fn(&husbb::power::OfOrder) -> f64| (0..lines).map(|k| all.get(k).map_or(f64::NAN, f)).collect::<Vec<f64>>();
+        names.extend(["power_W".to_string(), "current_lag_deg".to_string()]);
+        columns.extend([each(&|o| o.watts), each(&|o| o.angle)]);
+    }
     (names, columns)
+}
+
+/// What each harmonic carries of the power, where the voltage and the current are both in `of`.
+fn powers<'a>(d: &'a Derived, of: &[Of]) -> Option<(Of<'a>, Of<'a>, Vec<husbb::power::OfOrder>)> {
+    let there = |x: Of| of.iter().any(|(s, _)| *s == x.0);
+    d.power_by_order().filter(|(v, i, _)| there(v) && there(i))
 }
 
 /// What was taken apart, a line for each source: for the head of a file.
@@ -228,8 +242,12 @@ pub fn summary(d: &Derived, of: &[Of]) -> Vec<String> {
         let limits = limits.check(h, unit).map_or(String::new(), |v| format!("  {}: {}", limits.name(), v.text()));
         format!("Harmonics of {}: fundamental {}  {} RMS{thd}  DC {}  over {count}{limits}", s.label(), si(h.f0, "Hz"), si(h.lines[0].rms, unit), si(h.dc, unit))
     };
+    let power = powers(d, of).map(|(v, i, all)| {
+        let whole = d.power().map_or(String::new(), |p| format!("{} real, ", si(p.real, "W")));
+        format!("Power of {} and {}: {whole}{} by the fundamental, {} by the mean values", v.0.label(), i.0.label(), si(all[0].watts, "W"), si(v.1.dc * i.1.dc, "W"))
+    });
     let combined = (d.spectra_averaged > 1).then(|| format!("Harmonics: {} records combined", d.spectra_averaged));
-    of.iter().copied().map(line).chain(combined).collect()
+    of.iter().copied().map(line).chain(power).chain(combined).collect()
 }
 
 /// The right-click menu of the bars; returns what the app has to do.
@@ -251,7 +269,12 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, update_figure:
         }
     });
     ui.menu_button("Height of the bars", |ui| {
-        for (level, label) in [(Level::Percent, "% of the fundamental"), (Level::Rms, "RMS value"), (Level::Db, "dB under the fundamental")] {
+        for (level, label) in [
+            (Level::Percent, "% of the fundamental"),
+            (Level::Rms, "RMS value"),
+            (Level::Db, "dB under the fundamental"),
+            (Level::Watts, "Power (voltage \u{d7} current)"),
+        ] {
             if ui.add(egui::Button::new(label).selected(h.level == level)).clicked() {
                 h.level = level;
                 ui.close();
@@ -272,13 +295,15 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, update_figure:
         }
         ui.weak("Any other in Analysis, Spectrum");
     });
-    ui.menu_button("Limits", |ui| {
-        for s in Standard::ALL {
-            if ui.add(egui::Button::new(s.label()).selected(h.limits == s)).on_hover_text(s.about()).clicked() {
-                h.limits = s;
-                ui.close();
+    ui.add_enabled_ui(h.level != Level::Watts, |ui| {
+        ui.menu_button("Limits", |ui| {
+            for s in Standard::ALL {
+                if ui.add(egui::Button::new(s.label()).selected(h.limits == s)).on_hover_text(s.about()).clicked() {
+                    h.limits = s;
+                    ui.close();
+                }
             }
-        }
+        });
     });
     spectrum_view::combine_menu(ui, cfg);
     ui.separator();
@@ -302,26 +327,8 @@ fn context_menu(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, update_figure:
     action
 }
 
-/// Paints the harmonics of `d`; returns the screen rectangle and what its menu asked for.
-pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, with: &Extras) -> (Rect, Option<ScreenAction>) {
-    let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
-    let outer = resp.rect;
-    let t = theme::p();
-    p.rect_filled(outer, CornerRadius::ZERO, t.screen);
-    let full = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM));
-    let line = pos2(full.left(), outer.top() + TOP / 2.0);
-    let mut action = None;
-    resp.context_menu(|ui| action = context_menu(ui, d, cfg, with.update_figure));
-
-    let shown: Vec<Of> = cfg.shown(&d.harmonics);
-    let Some(first) = shown.iter().find(|(s, _)| *s == cfg.main).or(shown.first()).copied() else {
-        st.pointed = None;
-        nothing(&p, full, d, cfg);
-        spectrum_view::top_line(ui, &p, line, &mut cfg.harmonics.on, with, "");
-        return (outer, action);
-    };
-
-    // the wheel over the bars: a closer look at the small ones, or back
+/// The wheel over the bars and a double-click: a closer look at the small ones, or back.
+fn zoom_by_hand(ui: &egui::Ui, resp: &egui::Response, cfg: &mut FftCfg, st: &mut SpecView) {
     if resp.hovered() {
         st.turned += super::widgets::wheel(ui);
         let by = (st.turned / 50.0).trunc() as i32;
@@ -337,6 +344,32 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     if resp.double_clicked() {
         (cfg.harmonics.top, cfg.harmonics.depth) = (1.0, 60.0);
     }
+}
+
+/// Paints the harmonics of `d`; returns the screen rectangle and what its menu asked for.
+pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView, with: &Extras) -> (Rect, Option<ScreenAction>) {
+    let (resp, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let outer = resp.rect;
+    let t = theme::p();
+    p.rect_filled(outer, CornerRadius::ZERO, t.screen);
+    let full = Rect::from_min_max(outer.min + vec2(LEFT, TOP), outer.max - vec2(RIGHT, BOTTOM));
+    let line = pos2(full.left(), outer.top() + TOP / 2.0);
+    let mut action = None;
+    resp.context_menu(|ui| action = context_menu(ui, d, cfg, with.update_figure));
+
+    if cfg.harmonics.level == Level::Watts {
+        power::show(ui, d, cfg, st, with, &resp, &p);
+        return (outer, action);
+    }
+    let shown: Vec<Of> = cfg.shown(&d.harmonics);
+    let Some(first) = shown.iter().find(|(s, _)| *s == cfg.main).or(shown.first()).copied() else {
+        st.pointed = None;
+        nothing(&p, full, d, cfg);
+        spectrum_view::top_line(ui, &p, line, &mut cfg.harmonics.on, with, "");
+        return (outer, action);
+    };
+
+    zoom_by_hand(ui, &resp, cfg, st);
     st.kept = st.kept.filter(|k| *k <= cfg.harmonics.orders);
     let h = cfg.harmonics;
 
@@ -353,7 +386,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
             st.full = full_height(most(&|x, l| x.share(l)).max(1.0), if st.full_of == Level::Percent { st.full } else { 1.0 });
             (0.0, 100.0 * st.full * h.top)
         }
-        Level::Rms => {
+        Level::Rms | Level::Watts => {
             st.full = full_height(most(&|_, l| l.rms), if st.full_of == Level::Rms { st.full } else { 0.0 });
             (0.0, st.full * h.top)
         }
@@ -383,13 +416,8 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     }
     st.pointed = pointed;
 
-    grid(&p, &scale, h.level, units[0]);
-    for (k, light) in [(pointed, 0.09), (st.kept, 0.13)] {
-        if let Some(k) = k {
-            let (l, r) = (bars.centre(k) - bars.pitch() / 2.0, bars.centre(k) + bars.pitch() / 2.0);
-            p.rect_filled(Rect::from_x_y_ranges(l..=r, plot.y_range()), CornerRadius::ZERO, t.ink.gamma_multiply(light));
-        }
-    }
+    grid(&p, &scale, &scale.ticks(), h.level, units[0]);
+    lit(&p, &bars, [pointed, st.kept]);
     paint_bars(&p, &bars, &scale, h.level, &shown);
     let verdicts = verdicts(h.limits, &shown, &units);
     limits(&p, &bars, &scale, &h, &shown, &units);
@@ -408,7 +436,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
     let info = format!("{}  {}", si(first.1.f0, "Hz"), if first.1.periods == 1 { "1 period".to_string() } else { format!("{} periods", first.1.periods) });
     let info = if d.cfg.gate.is_some() { format!("{info} in the gate") } else { info };
     let x = spectrum_view::top_line(ui, &p, line, &mut cfg.harmonics.on, with, &info);
-    let mut right = full.right();
+    let right = full.right();
     let without: Vec<String> = Source::ALL
         .into_iter()
         .filter(|s| cfg.show[s.index()] && d.trace(*s).is_some() && !d.harmonics.iter().any(|(o, _)| o == s))
@@ -440,14 +468,7 @@ pub fn show(ui: &mut egui::Ui, d: &Derived, cfg: &mut FftCfg, st: &mut SpecView,
         (!without.is_empty()).then(|| (without.join(", "), t.muted)),
         (d.spectra_averaged > 0).then(|| (format!("{} records", d.spectra_averaged), t.muted)),
     ];
-    for (text, color) in notes.into_iter().flatten() {
-        let g = p.layout_no_wrap(text, theme::mono(11.0), color);
-        let left = right - g.size().x;
-        if left > x {
-            p.galley(pos2(left, line.y - g.size().y / 2.0), g, color);
-            right = left - 18.0;
-        }
-    }
+    paint_notes(&p, notes.into_iter().flatten(), line.y, x, right);
     if let (Some(k), Some(at)) = (pointed, pointer.filter(|at| bars.order_at(*at).is_some())) {
         read_out(&p, &bars, at, k, &shown, &units, h.limits);
     }
@@ -476,22 +497,53 @@ fn nothing(p: &egui::Painter, full: Rect, d: &Derived, cfg: &FftCfg) {
     p.text(full.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, tip, FontId::proportional(12.5), t.faint);
 }
 
+/// The places of the harmonic pointed at and of the one that is kept.
+fn lit(p: &egui::Painter, bars: &Bars, marked: [Option<usize>; 2]) {
+    for (k, light) in marked.into_iter().zip([0.09, 0.13]) {
+        if let Some(k) = k {
+            let (l, r) = (bars.centre(k) - bars.pitch() / 2.0, bars.centre(k) + bars.pitch() / 2.0);
+            p.rect_filled(Rect::from_x_y_ranges(l..=r, bars.plot.y_range()), CornerRadius::ZERO, theme::p().ink.gamma_multiply(light));
+        }
+    }
+}
+
+/// Notes in the line over the bars from `right` to the left, as many as fit beside what ends at `x`.
+fn paint_notes(p: &egui::Painter, notes: impl Iterator<Item = (String, Color32)>, y: f32, x: f32, mut right: f32) {
+    for (text, color) in notes {
+        let g = p.layout_no_wrap(text, theme::mono(11.0), color);
+        let left = right - g.size().x;
+        if left > x {
+            p.galley(pos2(left, y - g.size().y / 2.0), g, color);
+            right = left - 18.0;
+        }
+    }
+}
+
+/// The ground of the table.
+fn table_panel(p: &egui::Painter, panel: Rect) {
+    let t = theme::p();
+    if theme::hantek_screen() {
+        p.rect_filled(panel, CornerRadius::same(4), t.overlay);
+    } else {
+        p.rect(panel, CornerRadius::same(t.r_field.min(8)), t.overlay, Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
+    }
+}
+
 /// The scale at the left with its lines.
-fn grid(p: &egui::Painter, scale: &Scale, kind: Level, unit: &str) {
+fn grid(p: &egui::Painter, scale: &Scale, ticks: &[f64], kind: Level, unit: &str) {
     let t = theme::p();
     let r = scale.plot;
     let font = theme::mono(10.5);
-    let ticks = scale.ticks();
     let decimals = decimals(if ticks.len() > 1 { ticks[1] - ticks[0] } else { 1.0 });
-    for v in &ticks {
+    for v in ticks {
         let y = scale.y(*v);
         if *v > scale.lo {
             p.extend(Shape::dotted_line(&[pos2(r.left(), y), pos2(r.right(), y)], t.grid_axis, 4.0, 0.6));
         }
         let text = match kind {
             Level::Percent => format!("{v:.decimals$}%"),
-            Level::Rms if *v == 0.0 => format!("0{unit}"),
-            Level::Rms => si(*v, unit),
+            Level::Rms | Level::Watts if *v == 0.0 => format!("0{unit}"),
+            Level::Rms | Level::Watts => si(*v, unit),
             Level::Db => format!("{v:.0}dB"),
         };
         // (the lowest one keeps clear of the word under it)
@@ -685,7 +737,7 @@ fn values(p: &egui::Painter, bars: &Bars, scale: &Scale, cfg: &HarmCfg, shown: &
                 let text = match kind {
                     Level::Percent if v > 99.95 => format!("{v:.0}"),
                     Level::Percent => percent(v, fine),
-                    Level::Rms => si(v, units[i]),
+                    Level::Rms | Level::Watts => si(v, units[i]),
                     Level::Db => format!("{:.0}", v.round() + 0.0),
                 };
                 let size = p.layout_no_wrap(text.clone(), font.clone(), t.ink).size();
@@ -738,6 +790,11 @@ fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], un
             lines.push((format!("{:<4} {share:>6}%  {volts:>7}  {}", "most", if over { "over the limit" } else { "allowed" }), color));
         }
     }
+    beside_pointer(p, bars, at, &lines);
+}
+
+/// Lines beside the pointer, on the side where there is room.
+fn beside_pointer(p: &egui::Painter, bars: &Bars, at: Pos2, lines: &[(String, Color32)]) {
     let right_side = at.x + 300.0 < bars.plot.right();
     let below = at.y < bars.plot.center().y;
     let anchor = at + vec2(if right_side { 14.0 } else { -14.0 }, if below { 14.0 } else { -14.0 });
@@ -747,7 +804,14 @@ fn read_out(p: &egui::Painter, bars: &Bars, at: Pos2, k: usize, shown: &[Of], un
         (true, false) => Align2::LEFT_BOTTOM,
         (false, false) => Align2::RIGHT_BOTTOM,
     };
-    text_panel(p, anchor, align, &lines);
+    // (a line of it takes 25 at most: with little height it stays below the top of the bars)
+    let height = 25.0 * lines.len() as f32 + 8.0;
+    let top = bars.plot.top();
+    if !below && anchor.y - height < top {
+        text_panel(p, pos2(anchor.x, top + 2.0), if right_side { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, lines);
+        return;
+    }
+    text_panel(p, anchor, align, lines);
 }
 
 /// The figures beside the bars: of each source its THD, fundamental and mean, and under them the
@@ -806,11 +870,7 @@ impl Table<'_> {
         let (figures, _) = Self::plan(column.height());
         let bottom = rows.last().map_or(column.top() + PAD + NAMES + THD + figures as f32 * ROW, |(r, _)| r.bottom()) + PAD - 2.0;
         let panel = Rect::from_min_max(column.min, pos2(column.right(), bottom));
-        if theme::hantek_screen() {
-            p.rect_filled(panel, CornerRadius::same(4), t.overlay);
-        } else {
-            p.rect(panel, CornerRadius::same(t.r_field.min(8)), t.overlay, Stroke::new(1.0, t.line_strong), StrokeKind::Inside);
-        }
+        table_panel(p, panel);
         let (small, mono) = (FontId::new(11.0, theme::medium()), theme::mono(12.0));
         let bold = |size: f32| FontId::new(size, theme::mono_bold());
         let (left, right) = (panel.left() + PAD, panel.right() - PAD);
@@ -884,7 +944,7 @@ impl Table<'_> {
             for (i, (_, h)) in self.shown.iter().enumerate() {
                 let s = match kind {
                     Level::Percent => format!("%{}", of_base(h)),
-                    Level::Rms => "RMS".to_string(),
+                    Level::Rms | Level::Watts => "RMS".to_string(),
                     Level::Db => "dB".to_string(),
                 };
                 text(pos2(edge(i), y), Align2::RIGHT_TOP, s, &small, t.muted);
@@ -905,7 +965,7 @@ impl Table<'_> {
             let number = |h: &Harmonics, l: &Harmonic, unit: &str, kind: Level| match kind {
                 Level::Percent => percent(100.0 * h.share(l), fine),
                 Level::Db => format!("{:.1}", level_of(Level::Db, h, l) + 0.0),
-                Level::Rms => volts(l.rms, unit),
+                Level::Rms | Level::Watts => volts(l.rms, unit),
             };
             if one {
                 let (h, unit) = (&self.shown[0].1, self.units[0]);

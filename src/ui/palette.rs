@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, FontId, Key, RichText, Sense, vec2};
 use husbb::acquire::Command;
 use husbb::standards::Standard;
 
-use super::analysis::{Derived, Gate, MeasItem, MeasKind, Source};
+use super::analysis::{Derived, Gate, Level, MeasItem, MeasKind, Source};
 use super::screen::CursorMode;
 use super::{DockTab, HusbbApp, ViewMode, theme};
 
@@ -37,6 +37,8 @@ pub enum Act {
     View(ViewMode),
     /// The harmonics as bars, in the FFT view or under the traces.
     Harmonics,
+    /// What each harmonic carries of the power.
+    PowerOfHarmonics,
     /// These limits at the bars of the harmonics.
     Limits(Standard),
     Dock(DockTab),
@@ -132,6 +134,12 @@ pub fn entries(app: &HusbbApp, d: Option<&Derived>, ready: bool, zoom: f32) -> V
         if view == ViewMode::Fft {
             let there = bars && matches!(app.prefs.view, ViewMode::Split | ViewMode::Fft);
             v.push(Entry::new("View: Harmonics as bars (THD, power analyser)", "", Act::Harmonics, !there));
+            v.push(Entry::new(
+                "View: Power of the harmonics (voltage \u{d7} current)",
+                "",
+                Act::PowerOfHarmonics,
+                !there || app.prefs.fft.harmonics.level != Level::Watts,
+            ));
             for s in Standard::ALL {
                 let name = if s == Standard::Off { "Harmonics: without limits".to_string() } else { format!("Harmonics: limits of {}", s.label()) };
                 v.push(Entry::new(name, "", Act::Limits(s), app.prefs.fft.harmonics.limits != s));
@@ -332,6 +340,10 @@ pub fn run(app: &mut HusbbApp, ctx: &egui::Context, d: Option<&Derived>, act: Ac
             app.prefs.view = v;
             // its row says "spectrum"
             app.prefs.fft.harmonics.on &= v != ViewMode::Fft;
+        }
+        Act::PowerOfHarmonics => {
+            app.prefs.fft.harmonics.level = Level::Watts;
+            run(app, ctx, d, Act::Harmonics);
         }
         Act::Limits(s) => {
             app.prefs.fft.harmonics.limits = s;

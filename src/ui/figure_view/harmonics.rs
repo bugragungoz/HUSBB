@@ -16,6 +16,9 @@ const ROWS: usize = 8;
 /// The harmonics as the FFT view shows them; none where nothing repeats.
 pub fn from_harmonics(app: &HusbbApp, d: &Derived) -> Option<Figure> {
     let cfg = &app.prefs.fft;
+    if cfg.harmonics.level == Level::Watts {
+        return power(&app.prefs, d, cfg.harmonics.orders);
+    }
     let shown = cfg.shown(&d.harmonics);
     let show = Source::ALL.map(|s| shown.iter().any(|(o, _)| *o == s));
     let mut fig = figure(&app.prefs, d, show, cfg.harmonics.level, cfg.harmonics.orders, &[], cfg.harmonics.limits)?;
@@ -56,7 +59,7 @@ fn figure(prefs: &Prefs, d: &Derived, show: [bool; 3], level: Level, orders: usi
     let of = if shown.iter().all(|(_, h)| h.base().order == 1) { "fundamental" } else { "strongest harmonic" };
     (fig.y_label, fig.y_unit) = match level {
         Level::Percent => (format!("Share of the {of}"), "%".into()),
-        Level::Rms => ("RMS value".into(), unit(shown[0].0).to_string()),
+        Level::Rms | Level::Watts => ("RMS value".into(), unit(shown[0].0).to_string()),
         Level::Db => (format!("Level re {of}"), "dB".into()),
     };
     for (s, h) in &shown {
@@ -84,9 +87,64 @@ fn figure(prefs: &Prefs, d: &Derived, show: [bool; 3], level: Level, orders: usi
         }
         _ if h.top >= 1.0 || fig.has_right() => {}
         Level::Percent => (fig.view.y0, fig.view.y1) = over(0.0, 100.0 * h.top * full_height(most(&|x, l| x.share(l)).max(1.0), 1.0)),
-        Level::Rms => (fig.view.y0, fig.view.y1) = over(0.0, h.top * full_height(most(&|_, l| l.rms), 0.0)),
+        Level::Rms | Level::Watts => (fig.view.y0, fig.view.y1) = over(0.0, h.top * full_height(most(&|_, l| l.rms), 0.0)),
     }
     Some(fig.made_from(Origin::Harmonics))
+}
+
+/// The power of the harmonics in the record there is now, up to the last order of `fig`.
+pub(super) fn power_again(app: &HusbbApp, d: &Derived, fig: &Figure) -> Option<Figure> {
+    let most = fig.traces.iter().filter(|t| t.given.is_some()).map(Trace::len).max().unwrap_or(0);
+    power(&app.prefs, d, ORDERS.into_iter().find(|n| *n >= most).unwrap_or(ORDERS[2]))
+}
+
+/// What each harmonic carries of the power as bars, with the power as a whole in the table.
+fn power(prefs: &Prefs, d: &Derived, orders: usize) -> Option<Figure> {
+    let (v, i, all) = d.power_by_order()?;
+    let mut fig = Figure::default();
+    prefs.figure.apply(&mut fig);
+    fig.style = Style::Plot;
+    fig.title = "Power of the harmonics".into();
+    fig.subtitle = format!("{}  \u{b7}  voltage {}, current {}", subtitle(d, &[v]).split("  \u{b7}  THD").next().unwrap_or_default(), v.0.display(), i.0.display());
+    (fig.x_label, fig.x_unit, fig.x_per_div, fig.x_log) = ("Harmonic order".into(), String::new(), 0.0, false);
+    (fig.y_label, fig.y_unit) = ("Real power".into(), "W".into());
+    let seen = &all[..all.len().min(orders)];
+    let data = Samples { x: seen.iter().map(|o| o.order as f64).collect(), y: seen.iter().map(|o| o.watts).collect() };
+    fig.traces.push(Trace {
+        name: "P".into(),
+        unit: "W".into(),
+        role: role_of(Source::Math),
+        curve: Curve::Bars,
+        values: true,
+        data: Arc::new(data),
+        ..Trace::default()
+    });
+    let row = |name: &str, value: String, hidden: bool| Row { name: name.into(), value, item: format!("harmonics power {name}"), hidden, ..Row::default() };
+    let watts = |v: f64| format_sig(Some(v), "W", 3);
+    if let Some(p) = d.power() {
+        let ratio = |v: Option<f64>| v.map_or("--".to_string(), |v| format!("{v:.3}"));
+        fig.table.push(row("Real power P", watts(p.real), false));
+        fig.table.push(row("Apparent power S", format_sig(Some(p.apparent), "VA", 3), false));
+        fig.table.push(row("Reactive power Q", format_sig(Some(p.reactive), "var", 3), true));
+        fig.table.push(row("Power factor", ratio(p.factor()), false));
+        fig.table.push(row("cos \u{3c6}", ratio(p.cos_phi), false));
+    }
+    let (dc, size) = (v.1.dc * i.1.dc, d.power().map_or(0.0, |p| p.apparent));
+    if dc.abs() > 0.001 * size {
+        fig.table.push(row("P of the DC", watts(dc), false));
+    }
+    fig.table.push(row("P of H1", watts(all[0].watts), false));
+    fig.table.push(row("P of the others", watts(all[1..].iter().filter(|o| o.clear).map(|o| o.watts).sum()), false));
+    let thd = |of: Of, what: &str| row(&format!("THD of the {what}"), thd_of(&of.1), false);
+    fig.table.extend([thd(v, "voltage"), thd(i, "current")]);
+    fig.source = source_line();
+    fig.fit();
+    // (from zero up, unless some of it flows back)
+    let (least, most) = seen.iter().fold((0.0, 0.0), |(lo, hi): (f64, f64), o| (lo.min(o.watts), hi.max(o.watts)));
+    if -least < 0.01 * most {
+        (fig.view.y0, fig.view.y1) = (0.0, full_height(most, 0.0) * (1.0 + f64::from(HEAD)));
+    }
+    Some(fig.made_from(Origin::Power))
 }
 
 /// Their fundamentals are the same.
@@ -276,5 +334,28 @@ mod tests {
         let after = taken_apart(sine(1000.0, 3.0), sine(1000.0, 1.0), MathOp::Off);
         assert_eq!(fig.renew(with(&after, &fig.table)), Ok(Vec::new()));
         assert!(told(&fig)[0].1.starts_with("within") && fig.traces.len() == 3, "{:?}", told(&fig));
+    }
+
+    #[test]
+    fn the_power_of_the_harmonics_is_a_figure_that_follows() {
+        use super::super::super::analysis::{Pipeline, ProcCfg};
+        use husbb::measure::parse_si;
+        let volts = |t: f64| sine(1000.0, 3.0)(t) + sine(3000.0, 0.6)(t);
+        // 0.1 V an ampere: 5 A in step, and a third harmonic of 2 A that flows back
+        let record = |a: f64| taken_apart(volts, move |t| 0.1 * a * (sine(1000.0, 5.0)(t) - sine(3000.0, 2.0)(t)), MathOp::Off);
+        let amps = |d: &Derived| Pipeline::default().derive_again(d, &ProcCfg { ohms: [None, Some(0.1)], ..d.cfg }).unwrap();
+        let d = amps(&record(1.0));
+        let mut fig = power(&Prefs::default(), &d, 10).unwrap();
+        let bars = fig.traces[0].data.y.clone();
+        assert!((bars[0] - 7.5).abs() < 0.1 && (bars[2] + 0.6).abs() < 0.05 && bars[4].abs() < 0.02, "{bars:?}");
+        assert!(fig.view.y0 < -0.5 && fig.y_unit == "W" && fig.is_of_bars() && fig.standards().is_empty());
+        let value = |fig: &Figure, name: &str| fig.table.iter().find(|r| r.name == name).unwrap().value.clone();
+        let watts = |fig: &Figure, name: &str| parse_si(&value(fig, name), "W").unwrap();
+        assert!((watts(&fig, "Real power P") - 6.9).abs() < 0.07 && (watts(&fig, "P of the others") + 0.6).abs() < 0.03, "{:?}", fig.table);
+        let half = power(&Prefs::default(), &amps(&record(0.5)), 10).unwrap();
+        assert_eq!(fig.renew(half), Ok(Vec::new()));
+        assert!((fig.traces[0].data.y[0] - 3.75).abs() < 0.1 && (watts(&fig, "Real power P") - 3.45).abs() < 0.07);
+        // two voltages have no power together
+        assert!(power(&Prefs::default(), &record(1.0), 10).is_none());
     }
 }

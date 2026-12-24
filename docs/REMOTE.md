@@ -187,6 +187,22 @@ are always from CH1 to CH2.
 | `:WAVeform:XORigin?` | time of the first sample, from the trigger |
 | `:WAVeform:UNIT? [<source>]` | `V`, `A` for a channel that measures a current, or the unit of the math trace |
 
+### Harmonics
+
+The answers have a value for each order, from the fundamental to the 50th or as far as the sample rate
+reaches, separated by commas. The trace has to be on and to repeat in the record; without a name it is
+CH1.
+
+| Command | |
+|---|---|
+| `:HARMonics:RMS? [<source>]` | RMS values, in the unit of the trace |
+| `:HARMonics:PERCent? [<source>]` | percent of the fundamental |
+| `:HARMonics:PHASe? [<source>]` | phase in degrees beside the fundamental of the same trace |
+| `:HARMonics:FUNDamental? [<source>]` | the frequency of the fundamental, in hertz |
+| `:HARMonics:POWer?` | watts that each harmonic carries, negative where they flow back; needs a voltage on one channel and a current on the other |
+
+The THD is a measurement: `:MEASure:THD? CH1`.
+
 ### HUSBB
 
 | Command | |

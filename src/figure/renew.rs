@@ -14,6 +14,8 @@ pub enum Origin {
     Screen,
     Spectrum,
     Harmonics,
+    /// What each harmonic carries of the power.
+    Power,
     Xy,
     /// A frequency response.
     Bode,

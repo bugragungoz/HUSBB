@@ -337,6 +337,13 @@ harmonic, with its value over it.
   draws from the mains, in amperes up to the 40th; it needs a channel set to a current probe or a
   shunt. *Within, 4 in the noise* means that four of the limits are lower than what the noise of the
   record can hide.
+- **The power of each harmonic** (**Height**: W) needs a voltage on one channel and a current on the
+  other (the channel's More, *Measures*). A bar upwards is power the load takes, one downwards power
+  that flows back, as the harmonics of a rectifier do into the mains. The real power P, the power
+  factor, S, Q and cos φ stand beside the bars, with a table of what each harmonic carries and how
+  far its current is behind its voltage (φ). P is the sum of them all and of the *P of the DC*, which
+  the mean values carry. Where everything is negative the current probe is the wrong way round. A
+  bar that is only just there is of a harmonic lost in the noise.
 - **Taking it along**: **Copy the table** (right-click) for a spreadsheet, **Export** (E, or
   *Harmonics as CSV* in its menu) for a file with order, frequency, RMS, percent and phase up to the
   50th, **Send to figure** for a report (section 11).
@@ -548,6 +555,9 @@ envelope.
 With **Limits** on in the harmonics view the figure has them too: a dash across each bar and a row of
 the table that says what is over. The curve button adds the dashes later. They follow a new record,
 and are formulas like the others: `en50160(n)` in percent, `iec61000a(n)` in amperes.
+
+With the height of the bars in **W** the figure shows what each harmonic carries of the power, with P,
+S, the power factor, cos φ and both THDs in the table.
 
 ![Harmonics of a square wave before and behind an RC low-pass, with the theory for both (demo mode)](figure-harmonics.png)
 

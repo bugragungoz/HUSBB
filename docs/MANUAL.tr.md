@@ -351,6 +351,12 @@ kaçıncı harmonikten ne kadar içerdiğini bir enerji analizörü gibi göster
   şebekeden çektiği akım içindir: 40'ıncıya kadar amper olarak; akım probuna ya da şönte ayarlanmış
   bir kanal ister. *Within, 4 in the noise*, sınırlardan dördünün kayıttaki gürültünün
   gizleyebileceği düzeyin altında kaldığını söyler.
+- **Her harmoniğin gücü** (**Height**: W) bir kanalda gerilim, öbüründe akım ister (kanalın More
+  bölümündeki *Measures*). Yukarı giden çubuk yükün aldığı güçtür; aşağı giden geri akan güçtür, bir
+  doğrultucunun harmoniklerinin şebekeye yaptığı gibi. Çubukların yanında aktif güç P, güç faktörü,
+  S, Q ve cos φ durur; tablo her harmoniğin taşıdığı gücü ve akımının geriliminden ne kadar geride
+  olduğunu (φ) verir. P, bunların hepsiyle ortalama değerlerin taşıdığı *P of the DC*'nin toplamıdır.
+  Her şey eksi çıkıyorsa akım probu ters takılmıştır. Soluk çubuk gürültüde kaybolan bir harmoniğindir.
 - **Dışarı alma**: hesap tablosu için **Copy the table** (sağ tık); sıra, frekans, RMS, yüzde ve fazı
   50'nciye kadar içeren bir dosya için **Export** (E ya da menüsündeki *Harmonics as CSV*); rapor için
   **Send to figure** (bölüm 11).
@@ -561,6 +567,9 @@ zarf eğrisi olur.
 Harmonik görünümünde **Limits** açıksa sınırlar figüre de geçer: her çubuğun üstünde bir çizgi,
 tabloda neyin aştığını söyleyen bir satır. Eğri düğmesi çizgileri sonradan da ekler. Yeni kaydı izlerler
 ve öbürleri gibi formüldürler: `en50160(n)` yüzde, `iec61000a(n)` amper olarak.
+
+Çubukların yüksekliği **W** iken figür her harmoniğin taşıdığı gücü gösterir; tablosunda P, S, güç
+faktörü, cos φ ve iki THD bulunur.
 
 ![Bir kare dalganın RC alçak geçirenden önceki ve sonraki harmonikleri, ikisinin de kuramıyla (demo modu)](figure-harmonics.png)
 

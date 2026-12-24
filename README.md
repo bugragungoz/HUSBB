@@ -88,7 +88,7 @@ is computed there. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
   fundamental a signal is made of, up to the 10th, 25th or 50th, in percent, RMS or dB, for CH1, CH2
   and math side by side, with the **THD**. Taken over whole periods, so a square wave has its 33.3 %,
   20.0 %, 14.3 % at any time base. Click a harmonic, and the sum of all up to it is drawn over the
-  trace.
+  trace. With a voltage and a current: **the power each harmonic carries**.
 - **Frequency response (Bode plot)** with the built-in generator: a logarithmic sine sweep with the
   timebase and V/div set for every frequency, gain and phase from the two channels' tone phasors,
   **-3 dB bandwidth, phase and gain margins** drawn on the plots, saved as PNG, SVG, PDF or CSV.
@@ -359,7 +359,7 @@ Command-line options, mainly for automation:
 --set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              start with this theme
 --set harmonics=on           the FFT views show the harmonics as bars; --set orders=10|25|50,
-                             --set harmlevel=percent|rms|db, --set f0=<Hz>|auto and
+                             --set harmlevel=percent|rms|db|watts, --set f0=<Hz>|auto and
                              --set harmlimits=en50160|iec61000 say how
 --set shunt1=<ohms>|off      CH1 measures a current through this shunt (shunt2: CH2)
 <file>                       open a session (.husbb), a setup (.ron), a figure (.husbbfig, .husbbpage)

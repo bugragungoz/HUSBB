@@ -15,7 +15,7 @@ use husbb::decode::{self, Annotation, CanCfg, SpiCfg, UartCfg};
 use husbb::dsp::{self, MathOp, Stats};
 use husbb::harmonics::{self, About, Harmonics};
 use husbb::measure::{self, Cycles, Measurements, PairMeasurements, ceil_125};
-use husbb::power::Power;
+use husbb::power::{self, OfOrder, Power};
 use husbb::protocol::COUNTS_PER_DIV;
 use husbb::spectrum::{Averager, Combine, Distortion, Spectrum, Window, db};
 use husbb::standards::Standard;
@@ -171,6 +171,8 @@ pub enum Level {
     Rms,
     /// Decibels under the fundamental.
     Db,
+    /// What it carries of the power, in watts: one channel measures a voltage, the other a current.
+    Watts,
 }
 
 /// The harmonics as bars, as a power analyser shows them.
@@ -228,7 +230,8 @@ impl FftCfg {
     /// The sources whose harmonics are wanted: those shown as bars, and the main one always, for
     /// its fundamental and its THD.
     pub fn harmonics_of(&self) -> [bool; 3] {
-        Source::ALL.map(|s| s == self.main || self.harmonics.on && self.show[s.index()])
+        let both = |s: Source| self.harmonics.level == Level::Watts && s != Source::Math;
+        Source::ALL.map(|s| s == self.main || self.harmonics.on && (self.show[s.index()] || both(s)))
     }
 
     /// What the view shows of what `there` is (spectra, or harmonics): of the sources switched
@@ -1068,15 +1071,30 @@ impl Derived {
         self.harmonics.iter().find(|(s, _)| *s == self.cfg.fft.main).map(|(_, h)| h.f0)
     }
 
+    /// The channel that shows a voltage and the one that shows a current, where there are both.
+    fn voltage_and_current(&self) -> Option<(&TraceData, &TraceData)> {
+        let (a, b) = (self.trace(Source::Ch1)?, self.trace(Source::Ch2)?);
+        match (a.unit, b.unit) {
+            ("V", "A") => Some((a, b)),
+            ("A", "V") => Some((b, a)),
+            _ => None,
+        }
+    }
+
+    /// The harmonics of the voltage and of the current with what each order carries of the power,
+    /// where both have been taken apart.
+    #[allow(clippy::type_complexity)]
+    pub fn power_by_order(&self) -> Option<(&(Source, Harmonics), &(Source, Harmonics), Vec<OfOrder>)> {
+        let (v, i) = self.voltage_and_current()?;
+        let of = |t: &TraceData| self.harmonics.iter().find(|(s, _)| *s == t.source);
+        let (v, i) = (of(v)?, of(i)?);
+        Some((v, i, power::by_order(&v.1, &i.1)?))
+    }
+
     /// The power, where one channel shows a voltage and the other a current.
     pub fn power(&self) -> Option<Power> {
         *self.power.get_or_init(|| {
-            let (a, b) = (self.trace(Source::Ch1)?, self.trace(Source::Ch2)?);
-            let (v, i) = match (a.unit, b.unit) {
-                ("V", "A") => (a, b),
-                ("A", "V") => (b, a),
-                _ => return None,
-            };
+            let (v, i) = self.voltage_and_current()?;
             let freq = |t: &TraceData| self.meas.get(&t.source).and_then(|m| m.freq);
             Power::of(&self.gated(v)?.0, &self.gated(i)?.0, 1.0 / self.dt, (v.lsb, i.lsb), freq(v).or(freq(i)))
         })

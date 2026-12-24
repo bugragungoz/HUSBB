@@ -91,6 +91,7 @@ geldikten sonra geri kalan her şey orada hesaplanıyor. Ayrıntılar: [docs/PRO
   içerdiği; 10'uncu, 25'inci ya da 50'nci harmoniğe kadar, yüzde, RMS ya da dB olarak, CH1, CH2 ve
   math yan yana, **THD** ile. Tam periyotlar üzerinden hesaplanır; bir kare dalga her zaman tabanında
   %33,3, %20,0, %14,3 verir. Bir harmoniğe tıklayınca ona kadarkilerin toplamı izin üstüne çizilir.
+  Gerilim ve akım birlikte ölçülürken **her harmoniğin taşıdığı güç** de görünür.
 - Dahili jeneratörle **frekans yanıtı (Bode diyagramı)**: her frekansta zaman tabanı ve V/div'i
   kendisi ayarlayan logaritmik sinüs taraması, iki kanalın ton fazörlerinden kazanç ve faz,
   çizimde gösterilen **-3 dB bant genişliği, faz ve kazanç payı**; PNG, SVG, PDF ya da CSV olarak
@@ -375,7 +376,7 @@ Komut satırı seçenekleri, çoğunlukla otomasyon için:
 --set theme=bugra|bugra-light|lab|hantek|graphite|midnight|paper
                              bu temayla başla
 --set harmonics=on           FFT görünümleri harmonikleri çubuklarla göstersin; nasıl olacağını
-                             --set orders=10|25|50, --set harmlevel=percent|rms|db ve
+                             --set orders=10|25|50, --set harmlevel=percent|rms|db|watts ve
                              --set f0=<Hz>|auto söyler
 --set shunt1=<ohm>|off       CH1 bu şönt üzerinden akım ölçer (shunt2: CH2)
 --set setup=<dosya.ron>      kurulum dosyası aç (osiloskop kısmı bağlanınca gönderilir)

@@ -2,7 +2,7 @@
 
 use std::f64::consts::TAU;
 
-use crate::harmonics::{About, Harmonics};
+use crate::harmonics::{About, Harmonic, Harmonics};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Power {
@@ -63,6 +63,36 @@ impl Power {
     }
 }
 
+/// The power that one harmonic of the voltage carries with that of the current.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OfOrder {
+    pub order: usize,
+    /// Watts; negative where this harmonic flows back.
+    pub watts: f64,
+    /// Degrees by which the current is behind the voltage. Above -180, up to 180.
+    pub angle: f64,
+    /// Both stand clear of the noise: else the angle, and with it the power, says little.
+    pub clear: bool,
+}
+
+/// What each harmonic carries of the power of a voltage with the harmonics `v` and a current with
+/// those of `i`, taken from the same samples; none where they do not repeat together.
+pub fn by_order(v: &Harmonics, i: &Harmonics) -> Option<Vec<OfOrder>> {
+    if (v.f0 / i.f0 - 1.0).abs() > 0.01 {
+        return None;
+    }
+    // compared in the middle of what they were taken over, where a small difference between the
+    // two frequencies found does the least
+    let middle = 0.5 * (v.periods as f64 / v.f0).min(i.periods as f64 / i.f0);
+    let phase = |h: &Harmonics, k: usize| k as f64 * TAU * (h.f0 * (middle - h.zero)).fract() + h.lines[k - 1].phase.to_radians();
+    let of = |(a, b): (&Harmonic, &Harmonic)| {
+        let angle = phase(v, a.order) - phase(i, b.order);
+        let turned = angle.to_degrees().rem_euclid(360.0);
+        OfOrder { order: a.order, watts: a.rms * b.rms * angle.cos(), angle: if turned > 180.0 { turned - 360.0 } else { turned }, clear: v.is_clear(a) && i.is_clear(b) }
+    };
+    Some(v.lines.iter().zip(&i.lines).map(of).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +148,26 @@ mod tests {
         assert_eq!(p.cos_phi, None);
         assert!(Power::of(&[1.0], &[1.0], 1.0, (0.0, 0.0), None).is_none());
         assert_eq!(Power::of(&[0.0; 50], &[0.0; 50], 1.0, (0.0, 0.0), None).unwrap().factor(), None);
+    }
+
+    #[test]
+    fn the_harmonics_carry_the_power_together() {
+        // 11 % of a third harmonic that flows back, a fifth of the current alone
+        let v = wave(|a| 325.0 * (a + 0.7).sin() + 30.0 * (3.0 * a + 0.4).sin());
+        let i = wave(|a| 2.0 * (a + 0.7 - 0.5).sin() - 1.0 * (3.0 * a + 0.4).sin() + 0.5 * (5.0 * a).sin());
+        let of = |x: &[f64], about| Harmonics::of(x, RATE, 0.0, about).unwrap();
+        let (hv, hi) = (of(&v, About::Guess(50.0)), of(&i, About::Told(50.0)));
+        let p = by_order(&hv, &hi).unwrap();
+        near(p[0].watts, 325.0 * 0.5_f64.cos(), 0.2);
+        near(p[0].angle, 0.5_f64.to_degrees(), 0.1);
+        near(p[2].watts, -15.0, 0.05);
+        near(p[2].angle.abs(), 180.0, 0.5);
+        near(p[4].watts, 0.0, 0.05);
+        assert!(p[0].clear && p[2].clear);
+        let all = Power::of(&v, &i, RATE, (0.0, 0.0), Some(50.0)).unwrap();
+        near(p.iter().map(|o| o.watts).sum(), all.real, 0.3);
+        // a current of another frequency has no power with it
+        let other = of(&wave(|a| (2.0 * a).sin()), About::Guess(100.0));
+        assert!(by_order(&hv, &other).is_none());
     }
 }

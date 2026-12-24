@@ -32,7 +32,7 @@ impl Settable {
             stats: !trend && fig.table.iter().any(|r| !r.stats.is_empty()),
             info: !fig.info.is_empty(),
             legend: fig.visible().nth(1).is_some(),
-            curves: !matches!(from, Origin::Spectrum | Origin::Harmonics | Origin::Bode),
+            curves: !matches!(from, Origin::Spectrum | Origin::Harmonics | Origin::Power | Origin::Bode),
             file: *from == Origin::File,
         }
     }
